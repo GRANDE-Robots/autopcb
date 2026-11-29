@@ -1,8 +1,8 @@
 """test_placement_coupling.py: moves and rerouting are proposed and checked together.
 
-Two small one-layer boards, each closed by locked walls or copper: a barrier
-that a relocation opens, and a doorway sealed by a movable part and a fence
-track at once.
+Small one-layer boards closed by locked walls or copper: a barrier that a
+relocation opens, a doorway sealed by a movable part and a fence track at once,
+and a bottleneck whose distant wall parts a cut certificate brings into play.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -13,9 +13,11 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pcbnew
 
+from pcb.board_cuts import CutRelief
 from pcb.net_routing.batch import preview_round
 from pcb.net_routing.model import Site
 from pcb.net_routing.recovery import RecoveryPolicy
@@ -115,6 +117,24 @@ class SmallBoards:
         self.track("SIGNAL", (1, 2), (9, 5))
         return self.save(), b1, r50
 
+    def bottleneck(self) -> Path:
+        """Two wall parts leave a one-track gap that three nets must share.
+
+        SIGNAL, A and B each have a locked pad on either side of the wall. W1 and
+        W2 may move, and both lie farther from every pad than the nearby radius.
+
+        Returns the board path.
+        """
+        self.net("WALL1", "WALL2", "A", "B")
+        self.place("J1", (2.0, 4.0))
+        self.place("J2", (8.0, 4.0))
+        self.part("W1", (5.0, 2.05), (0.6, 3.3), "WALL1")
+        self.part("W2", (5.0, 5.95), (0.6, 3.3), "WALL2")
+        for net, y in (("A", 6.0), ("B", 2.0)):
+            self.part(f"{net}1", (2.0, y), (0.5, 0.5), net, locked=True)
+            self.part(f"{net}2", (8.0, y), (0.5, 0.5), net, locked=True)
+        return self.save()
+
     def doorway(self) -> tuple[Path, str]:
         """A wall with one doorway, sealed by part P1 and by a fence track.
 
@@ -191,6 +211,48 @@ class PlacementCouplingTests(unittest.TestCase):
                 self.assertEqual(result["validation"]["footprint_moves"], ["R50"])
                 self.assertEqual(result["validation"]["candidate_unconnected"], 0)
                 self.assertEqual(source.read_bytes(), before)
+
+    def test_a_cut_certificate_brings_distant_bottleneck_parts_into_the_moves(self):
+        with tempfile.TemporaryDirectory(prefix="autopcb-bottleneck-") as folder:
+            project = Path(folder)
+            source = SmallBoards(project).bottleneck()
+            request = self.request()
+            policy = {
+                "route": request["shared"],
+                "max_pins": 2,
+                "placement": {"locked": False},
+            }
+            fixed = dict(request, search={**request["search"], "seconds": 10})
+            self.assertNotEqual(
+                preview_round(project, [fixed], workers=1)["status"],
+                "validated_preview",
+            )
+            anchors = tuple(
+                Site(Point.from_mm(at), "F.Cu") for at in ((2.0, 4.0), (8.0, 4.0))
+            )
+            board = pcbnew.LoadBoard(str(source))
+            self.assertEqual(sorted(CutRelief()(board, policy, "SIGNAL")), ["W1", "W2"])
+            arguments = (board, request, policy, RecoveryPolicy(), anchors, ())
+            # Without the certificate, no part is near enough to be tried.
+            with mock.patch.object(CutRelief, "__call__", lambda *_: frozenset()):
+                self.assertEqual(placement_requests(*arguments), ([], []))
+            candidates, _ = placement_requests(*arguments)
+            result = {}
+            for candidate in candidates:
+                candidate["search"].update(seconds=10)
+                result = preview_round(project, [candidate], workers=1)
+                if result["status"] == "validated_preview":
+                    break
+            self.assertEqual(result["status"], "validated_preview")
+            self.assertTrue(set(result["validation"]["footprint_moves"]) & {"W1", "W2"})
+            # SIGNAL is the only net requested: A and B stay open.
+            self.assertEqual(
+                (
+                    result["validation"]["baseline_unconnected"],
+                    result["validation"]["candidate_unconnected"],
+                ),
+                (3, 2),
+            )
 
     def test_a_move_carries_the_copper_its_diagnosed_route_crosses(self):
         with tempfile.TemporaryDirectory(prefix="autopcb-doorway-") as folder:

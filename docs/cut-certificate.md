@@ -54,17 +54,34 @@ The gaps are measured on a grid, and every rounding goes toward more capacity. A
 
 ## Limits
 
-- It is a necessary condition. No certificate does not mean the board is routable.
-- It counts capacity, not crossings. Nets that must cross each other on one layer, with no shortage of room, are not detected. The one-layer temperature board stalls for that reason and gets no certificate.
+- It is a necessary condition. No certificate does not mean the board is routable. This is inherent to a lower bound: proving a board routable takes a routing, which the router supplies.
+- It counts capacity, not crossings. Nets that must cross each other on one layer, with no shortage of room, are not detected. The one-layer temperature board stalls for that reason and gets no certificate. A sound crossing count needs the nets' pads on the boundary of the routable area, which real boards rarely have, so it is not implemented.
 - The search tries rectangles around each pad and every straight cut across the board, not every region.
 - A multi-pad net counts once, however many times it must cross.
-- A blocked-cell mask is kept per net. A board whose nets times grid cells exceed 50 million is not searched, and its report says so under `skipped`.
+- One blocked-cell mask is kept per set of routing rules, not per net, with every pad an obstacle. A net's own pads are reopened by their boxes, which can only add capacity. A board whose rule sets times grid cells exceed 50 million is not searched, and its report says so under `skipped`.
+
+## Cost
+
+Synthetic boards with a wall of through-hole pads and one 3 mm gap, two layers, nets crossing the wall, KiCad 10.0.8 on this container:
+
+| Board | Parts | Nets | Grid step | Time | Memory growth | Bound |
+| --- | --- | --- | --- | --- | --- | --- |
+| 40 x 30 mm | 146 | 60 | 0.05 mm | 6.7 s | 33 MiB | at least 40 of 60 |
+| 80 x 60 mm | 656 | 300 | 0.07 mm | 125 s | 71 MiB | at least 280 of 300 |
+
+Both certificates verified. Before masks were shared and relief recounts limited to a window, the same boards took 27 s and 392 s. Most of the remaining time is the relief recounts. The grid grows past 0.05 mm on the larger board to stay within the router's cell limit.
 
 ## Relief
 
-When a board has a certificate, the report also lists `relief`: the parts whose absence would lower the bound. Each part with no pad on a crossing net is left out in turn and the same rectangle is recounted. On the walled board every wall part is listed, each lowering the bound to 0, because removing one opens the wall.
+When a board has a certificate, the report also lists `relief`: the parts whose absence would lower the bound. Only parts with a pad at the rectangle's border are tried, and never a part on a crossing net. Each is left out in turn and only a window around its pads is recomputed. When no single part helps and at most 12 parts are at the border, every pair is tried, so a bottleneck two parts form together is found. On the walled board every wall part is listed, each lowering the bound to 0.
 
-Relief shows where room could be made. It does not propose a position for the part, and it costs one recount per part.
+Relief shows where room could be made. It does not propose a position for a part.
+
+## Use in the router
+
+When a net fails and its pads still have a way through, the router's move diagnosis normally relaxes only the parts near the net's ends. It now also relaxes the relief parts of a certificate that names the net as crossing. The certificate is searched once per placement on a 0.1 mm grid, with a 4 million cell limit so it stays cheap, and is remembered.
+
+On a one-layer board where two wall parts more than 3 mm from every pad leave a one-track gap that three nets need, fixed placement fails and the old move generator proposes no candidate, because no part is near enough. With relief it proposes six, and one moves both wall parts and routes SIGNAL. The other two nets were not requested, so they stay open.
 
 ## Where it appears
 

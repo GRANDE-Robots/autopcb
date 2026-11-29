@@ -200,11 +200,14 @@ class MoveGuide:
         """Relax the parts near the anchors, or every movable part when the net is cut off.
 
         A net that pads and saved copper leave no way through may need a
-        distant part moved. One that still has a way through does not.
+        distant part moved. One that still has a way through keeps to the parts
+        nearby, plus the parts a cut certificate names when the net shares a
+        bottleneck with others.
         ``records`` are the copper items a repair may remove; the relaxed
         route may cross them as well.
         """
         import pcbnew
+        from pcb.board_cuts import cut_relief
         from pcb.net_routing.obstructions import diagnose
         from pcb.net_routing.rework import ReworkWeights
         from pcb.routability import GridModel
@@ -215,9 +218,17 @@ class MoveGuide:
             board, policy=policy, saved_copper=True
         ).cut_off(target)
         # The parts a route starts and ends on are its endpoints, not obstructions.
+        relaxed = options if cut_off else nearby
+        if not cut_off and len(options) > len(nearby):
+            # A net that shares a bottleneck with others may need a distant part moved too.
+            relief = cut_relief(board, policy, target)
+            relaxed = [
+                *nearby,
+                *(item for item in options[len(nearby) :] if item[1] in relief),
+            ]
         movable = {
             item[2].m_Uuid.AsString(): weights.placement_mm
-            for item in (options if cut_off else nearby)
+            for item in relaxed
             if not any(
                 pad.HitTest(pcbnew.VECTOR2I(anchor.point.x, anchor.point.y))
                 for pad in item[2].Pads()

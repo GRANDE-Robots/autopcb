@@ -11,10 +11,11 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pcbnew
 
-from pcb.board_cuts import BoardCuts
+from pcb.board_cuts import BoardCuts, CutRelief
 from pcb.cut_certificate import Box, CutCertificate, CutCount, CutProblem
 from pcb.route_optimizer import mm
 from pcb.routability import Routability
@@ -168,8 +169,8 @@ class BoardCutTests(unittest.TestCase):
     """Tests of the cut certificate on a KiCad board split by a wall of pads."""
 
     @staticmethod
-    def pad(board, reference, net, at, through=False):
-        """Add a one-pad part: a 1 mm round pad, surface-mount or through-hole.
+    def pad(board, reference, net, at, through=False, size=1.0):
+        """Add a one-pad part: a round pad, surface-mount or through-hole.
 
         Inputs:
             board: Board that receives the part and, if new, the net.
@@ -177,6 +178,7 @@ class BoardCutTests(unittest.TestCase):
             net: Net of the pad.
             at: Position in mm.
             through: Whether the pad is plated through every copper layer.
+            size: Pad diameter in mm.
         """
         if not board.FindNet(net):
             board.Add(pcbnew.NETINFO_ITEM(board, net))
@@ -189,7 +191,7 @@ class BoardCutTests(unittest.TestCase):
         pad = pcbnew.PAD(footprint)
         pad.SetNumber("1")
         pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
-        pad.SetSize(pcbnew.VECTOR2I(mm(1), mm(1)))
+        pad.SetSize(pcbnew.VECTOR2I(mm(size), mm(size)))
         if through:
             pad.SetDrillSize(pcbnew.VECTOR2I(mm(0.4), mm(0.4)))
             pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
@@ -254,7 +256,7 @@ class BoardCutTests(unittest.TestCase):
     def test_a_board_beyond_the_cell_limit_is_skipped_and_says_so(self):
         with tempfile.TemporaryDirectory() as folder:
             cuts = BoardCuts(self.walled(folder, (3.3, 4.7)))
-            cuts.MAX_NET_CELLS = 10
+            cuts.MAX_MASK_CELLS = 10
             report = cuts.report()
             self.assertIsNone(report["certificate"])
             self.assertIn("exceed the limit", report["skipped"])
@@ -264,8 +266,8 @@ class BoardCutTests(unittest.TestCase):
             board = self.walled(folder, (3.2, 4.8))
             report = BoardCuts(board, policy={"route": {"layers": ["F.Cu"]}}).report()
             self.assertEqual(
-                [item["part"] for item in report["relief"]],
-                [f"W{index}" for index in range(1, 9)],
+                [item["parts"] for item in report["relief"]],
+                [[f"W{index}"] for index in range(1, 9)],
             )
             self.assertTrue(
                 all(item["unroutable_at_least"] == 0 for item in report["relief"])
@@ -283,9 +285,67 @@ class BoardCutTests(unittest.TestCase):
             self.assertEqual(report["certificate"]["crossing"], ["A", "SIGNAL"])
             self.assertEqual(report["certificate"]["unroutable_at_least"], 1)
             self.assertEqual(
-                [item["part"] for item in report["relief"]],
-                [f"W{index}" for index in range(1, 9)],
+                [item["parts"] for item in report["relief"]],
+                [[f"W{index}"] for index in range(1, 9)],
             )
+
+    def test_relief_tries_pairs_when_no_single_part_opens_the_cut(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = pcbnew.LoadBoard(
+                str(boards.RouteOptimizerTests.make_board(Path(folder)))
+            )
+            # Each wall position holds two stacked parts, so one alone opens nothing.
+            for index, y in enumerate((1, 3, 5, 7)):
+                for copy in "AB":
+                    self.pad(
+                        board, f"W{index + 1}{copy}", "OTHER", (5, y), True, size=2.0
+                    )
+            self.pad(board, "A1", "A", (2, 4))
+            self.pad(board, "A2", "A", (8, 3))
+            report = BoardCuts(board).report()
+            self.assertEqual(report["certificate"]["unroutable_at_least"], 2)
+            self.assertEqual(
+                [item["parts"] for item in report["relief"]],
+                [[f"W{index}A", f"W{index}B"] for index in range(1, 5)],
+            )
+
+    def test_a_hole_clearance_wider_than_the_net_clearance_gives_no_false_bound(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = pcbnew.LoadBoard(
+                str(boards.RouteOptimizerTests.make_board(Path(folder)))
+            )
+            board.GetDesignSettings().m_HoleClearance = mm(2)
+            self.pad(board, "H1", "H", (2, 6.5), through=True)
+            self.pad(board, "H2", "H", (8, 6.5), through=True)
+            # H routes alone: its own pads, whatever their hole clearance, never block it.
+            self.assertNotIn("H", Routability(board).report()["unroutable"])
+            found = BoardCuts(board).report()["certificate"]
+            self.assertTrue(found is None or "H" not in found["crossing"])
+
+    def test_relief_is_kept_on_disk_for_the_next_process_and_keyed_by_placement(self):
+        one_layer = {"route": {"layers": ["F.Cu"]}}
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            tempfile.TemporaryDirectory() as cache,
+        ):
+            board = self.walled(folder, (3.2, 4.8))
+            with mock.patch.object(CutRelief, "FOLDER", Path(cache)):
+                self.assertEqual(
+                    sorted(CutRelief()(board, one_layer, "SIGNAL")),
+                    [f"W{index}" for index in range(1, 9)],
+                )
+                self.assertEqual(len(list(Path(cache).glob("*.json"))), 1)
+                # A fresh instance, as in a new process, reads the file and does not search.
+                with mock.patch.object(BoardCuts, "report", side_effect=AssertionError):
+                    self.assertEqual(len(CutRelief()(board, one_layer, "A")), 8)
+                    self.assertEqual(
+                        CutRelief()(board, one_layer, "OTHER"), frozenset()
+                    )
+                # Moving a part is a new placement and is searched again.
+                wall = board.FindFootprintByReference("W1")
+                wall.SetPosition(pcbnew.VECTOR2I(mm(5), mm(0.4)))
+                CutRelief()(board, one_layer, "SIGNAL")
+                self.assertEqual(len(list(Path(cache).glob("*.json"))), 2)
 
     def test_no_certificate_means_no_relief(self):
         with tempfile.TemporaryDirectory() as folder:

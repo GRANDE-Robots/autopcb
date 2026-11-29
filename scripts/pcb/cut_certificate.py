@@ -62,6 +62,8 @@ class CutProblem:
         free: ``free(net, layer, x, y)`` says whether a track centre of the net may
             lie on the cell. Calling a blocked cell free only weakens the bound.
         pads: Net name to the cell boxes of its pads.
+        free_any: Optional faster ``free_any(nets, layer, x, y)`` that says whether
+            the cell is free for at least one of the nets. It must agree with ``free``.
     """
 
     nx: int
@@ -71,6 +73,7 @@ class CutProblem:
     pitch_nm: int
     free: Callable[[str, int, int, int], bool]
     pads: dict[str, tuple[Box, ...]]
+    free_any: Callable[[tuple[str, ...], int, int, int], bool] | None = None
 
 
 class CutCount:
@@ -122,12 +125,17 @@ class CutCount:
 
         A cell is free when a track centre of at least one crossing net may lie on it.
         """
-        lengths, nets = [], self.crossing(region)
+        lengths, nets = [], tuple(self.crossing(region))
+        free, free_any = self.problem.free, self.problem.free_any
         for layer in range(self.problem.layers):
             for side in self.sides(region):
                 run = 0
                 for x, y in side:
-                    if any(self.problem.free(net, layer, x, y) for net in nets):
+                    if (
+                        free_any(nets, layer, x, y)
+                        if free_any
+                        else any(free(net, layer, x, y) for net in nets)
+                    ):
                         run += 1
                     elif run:
                         lengths.append(run)

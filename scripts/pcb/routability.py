@@ -143,21 +143,49 @@ class GridModel:
         It is bounded by the board outline, inset by the copper-to-edge clearance, and
         blocked by the obstacles.
         """
-        width, clearance, via_size, via_drill = self.rules(net)
+        return self.grid(net, *self.rules(net))
+
+    def grid(
+        self,
+        net: str,
+        width: int,
+        clearance: int,
+        via_size: int,
+        via_drill: int,
+        *,
+        window: tuple[Point, Point] | None = None,
+        skip: tuple[str, ...] = (),
+    ) -> GridRouter:
+        """A grid router for given rules, as seen by a net of that name.
+
+        Inputs:
+            net: Net whose own copper is not an obstacle. A name no copper carries
+                makes every pad an obstacle.
+            width, clearance, via_size, via_drill: Routing rules in nanometres.
+            window: Low and high corners that replace the board bounds, or None.
+            skip: Footprint UUIDs whose pads are left out of the obstacles.
+        """
         # The router keeps a clearance from its bounds; the board needs its copper-to-edge rule.
         inset = max(0, self.edge - clearance)
         x0, y0, x1, y1 = (
             value + sign * inset for value, sign in zip(self.outline, (1, 1, -1, -1))
         )
-        lower = Point(x0, y0)
-        upper = Point(
-            x0 + (x1 - x0) // self.step * self.step,
-            y0 + (y1 - y0) // self.step * self.step,
+        lower, upper = window or (
+            Point(x0, y0),
+            Point(
+                x0 + (x1 - x0) // self.step * self.step,
+                y0 + (y1 - y0) // self.step * self.step,
+            ),
         )
         # Tracks and vias can be rerouted, so by default only pads, keepouts and kept zones stand in the way.
         copper = self.obstacles.copper.values() if self.saved_copper else ()
         shapes = (
-            *(shape for shapes in self.obstacles.pads.values() for shape in shapes),
+            *(
+                shape
+                for owner, shapes in self.obstacles.pads.items()
+                if owner not in skip
+                for shape in shapes
+            ),
             *(shape for item in copper for shape in item.shapes),
             *self.obstacles.fixed,
         )

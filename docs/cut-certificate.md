@@ -6,7 +6,7 @@ The routability proof in `scripts/pcb/routability.py` judges one net at a time. 
 
 Take a rectangle of the board, with the parts in place.
 
-- **Demand.** A net with one pad wholly inside the rectangle and one wholly outside must cross its boundary at least once.
+- **Demand.** A net with one pad wholly inside the rectangle, one wholly outside, and no pad that straddles the boundary must cross it with a track at least once. A straddling pad's own copper can carry its net across, so such a net is not counted.
 - **Capacity.** A crossing track passes through a border cell of the rectangle that is free for its net, on some layer. Along one side on one layer, the free cells form runs. Tracks of different nets keep a centre spacing of at least the pitch, so a run of k cells at grid step s holds at most floor((k + 1) s / pitch) + 1 tracks.
 - **Bound.** If the demand exceeds the summed capacity, at least `demand - capacity` nets cannot be completed by any router while the parts stay in place.
 
@@ -18,7 +18,7 @@ Every approximation makes the bound weaker, never stronger:
 
 - A cell counts as free for a net when the net could centre a track within one grid step of it.
 - Pad boxes are rounded outward and grown by a cell, so fewer nets count as crossing.
-- The pitch is the smallest track width plus the smallest clearance among the judged nets, which no pair of nets can beat.
+- The pitch is the smallest track width plus the smallest clearance among the judged nets, which no pair of nets can beat. It is a physical distance and does not grow when the grid is coarse.
 - Corner cells count on two sides.
 - Nets that own a zone, and nets in the policy's `exclude_nets`, are left out, because a zone can join pads without a track.
 
@@ -41,6 +41,7 @@ These are software checks with KiCad 10.0.8 geometry. The bound has not been com
 - It counts capacity, not crossings. Nets that must cross each other on one layer, with no shortage of room, are not detected. The one-layer temperature board stalls for that reason and gets no certificate.
 - The search tries rectangles around each pad and every straight cut across the board, not every region.
 - A multi-pad net counts once, however many times it must cross.
+- A blocked-cell mask is kept per net. A board whose nets times grid cells exceed 50 million is not searched, and its report says so under `skipped`.
 
 ## Where it appears
 

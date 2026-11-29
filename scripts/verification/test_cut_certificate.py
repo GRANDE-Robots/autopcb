@@ -106,6 +106,13 @@ class CutCertificateTests(unittest.TestCase):
         self.assertEqual(count.crossing(Box(0, 0, 3, 4)), ["N0", "N1", "N2"])
         self.assertEqual(count.crossing(Box(0, 0, 6, 4)), [])
 
+    def test_a_net_with_a_pad_across_the_boundary_needs_no_track_across(self):
+        grid = self.wall(set(), 1)
+        pads = {"N0": (Box(0, 0, 0, 0), Box(6, 0, 6, 0), Box(2, 2, 4, 2))}
+        problem = CutProblem(7, 5, 1, 100, 100, grid.problem.free, pads)
+        self.assertEqual(CutCount(problem).crossing(Box(0, 0, 3, 4)), [])
+        self.assertIsNone(CutCertificate(problem).best())
+
     def test_a_gap_holds_as_many_tracks_as_its_width_allows(self):
         count = CutCount(self.wall({1, 2, 3}, 1, pitch_steps=2).problem)
         self.assertEqual(count.gaps(Box(0, 0, 3, 4)), [3])
@@ -230,6 +237,23 @@ class BoardCutTests(unittest.TestCase):
             self.assertTrue(report["verified"])
             # The back layer doubles the gap, and then the count proves nothing.
             self.assertIsNone(BoardCuts(board).report()["certificate"])
+
+    def test_track_spacing_does_not_grow_with_a_coarse_grid(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.walled(folder, (2.5, 5.5))
+            fine = BoardCuts(board).problem().pitch_nm
+            coarse = BoardCuts(board, step=mm(1)).problem()
+            self.assertEqual((coarse.step_nm, coarse.pitch_nm), (mm(1), fine))
+            self.assertLess(fine, mm(1))
+            self.assertIsNone(BoardCuts(board, step=mm(1)).report()["certificate"])
+
+    def test_a_board_beyond_the_cell_limit_is_skipped_and_says_so(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cuts = BoardCuts(self.walled(folder, (3.3, 4.7)))
+            cuts.MAX_NET_CELLS = 10
+            report = cuts.report()
+            self.assertIsNone(report["certificate"])
+            self.assertIn("exceed the limit", report["skipped"])
 
     def test_a_sealed_wall_certifies_every_crossing_net(self):
         with tempfile.TemporaryDirectory() as folder:

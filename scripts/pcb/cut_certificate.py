@@ -81,12 +81,18 @@ class CutCount:
         self.problem = problem
 
     def crossing(self, region: Box) -> list[str]:
-        """Sorted nets with a pad wholly inside the region and a pad wholly outside."""
+        """Sorted nets that need a track across the region's boundary.
+
+        A net counts when it has a pad wholly inside the region and a pad wholly
+        outside, and no pad that straddles the boundary: a straddling pad's own
+        copper can carry the net across without a track.
+        """
         return sorted(
             net
             for net, boxes in self.problem.pads.items()
             if any(box.inside(region) for box in boxes)
             and any(box.apart(region) for box in boxes)
+            and all(box.inside(region) or box.apart(region) for box in boxes)
         )
 
     def sides(self, region: Box) -> list[list[tuple[int, int]]]:

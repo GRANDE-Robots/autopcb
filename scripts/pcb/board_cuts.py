@@ -18,6 +18,8 @@ from pcb.routability import GridModel
 class BoardCuts:
     """The cut certificate of a board with its parts in place."""
 
+    MAX_NET_CELLS = 50_000_000
+
     def __init__(self, board, *, policy=None, critical_nets=(), step=mm(0.1)):
         """Read the board into a grid model.
 
@@ -60,18 +62,26 @@ class BoardCuts:
         model, nets = self.model, self.nets()
         step, (left, top, right, bottom) = model.step, model.outline
         nx, ny = (right - left) // step + 1, (bottom - top) // step + 1
-        routers = {net: model.router(net) for net in nets}
         rules = [model.rules(net) for net in nets]
+        masks = {}
+        for net in nets:
+            # Keep only the blocked cells and the frame: a whole router per net does not scale.
+            router = model.router(net)
+            masks[net] = (
+                router.lower.x,
+                router.lower.y,
+                router.nx,
+                router.ny,
+                {name: frozenset(router.blocked[name]) for name in model.layers},
+            )
 
         def free(net: str, layer: int, x: int, y: int) -> bool:
             """Whether the net may centre a track within a step of the cell."""
-            router, name = routers[net], model.layers[layer]
-            column = (left + x * step - router.lower.x) // step
-            row = (top + y * step - router.lower.y) // step
+            x0, y0, columns, rows, blocked = masks[net]
+            column, row = (left + x * step - x0) // step, (top + y * step - y0) // step
+            taken = blocked[model.layers[layer]]
             return any(
-                0 <= cx < router.nx
-                and 0 <= cy < router.ny
-                and (cx, cy) not in router.blocked[name]
+                0 <= cx < columns and 0 <= cy < rows and (cx, cy) not in taken
                 for cx in (column, column + 1)
                 for cy in (row, row + 1)
             )
@@ -92,9 +102,8 @@ class BoardCuts:
             len(model.layers),
             step,
             # Two tracks of nets a and b sit at least wa/2 + wb/2 + max(ca, cb) apart.
-            max(step, min(r[0] for r in rules) + min(r[1] for r in rules))
-            if rules
-            else step,
+            # The spacing is physical: it must not grow with a coarser grid.
+            max(1, min(r[0] for r in rules) + min(r[1] for r in rules)) if rules else 1,
             free,
             {net: tuple(box(pad) for pad in model.pads(net)) for net in nets},
         )
@@ -106,8 +115,22 @@ class BoardCuts:
             The grid step and track spacing in millimetres, the judged nets, the
             best certificate or None, its region in board millimetres, and whether
             the recount confirmed it. No certificate does not show the board is
-            routable.
+            routable. A board whose nets times grid cells exceed MAX_NET_CELLS is not
+            searched: the report then has no certificate and says why in ``skipped``.
         """
+        cells = (
+            len(self.nets())
+            * len(self.model.layers)
+            * ((self.model.outline[2] - self.model.outline[0]) // self.model.step + 1)
+            * ((self.model.outline[3] - self.model.outline[1]) // self.model.step + 1)
+        )
+        if cells > self.MAX_NET_CELLS:
+            return {
+                "step_mm": self.model.step / 1e6,
+                "certificate": None,
+                "verified": False,
+                "skipped": f"{cells} net cells exceed the limit of {self.MAX_NET_CELLS}",
+            }
         problem = self.problem()
         search = CutCertificate(problem)
         found = search.best()

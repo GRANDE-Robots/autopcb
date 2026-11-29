@@ -222,7 +222,7 @@ class BoardCutTests(unittest.TestCase):
         self.pad(board, "B2", "B", (8, 7))
         return board
 
-    def test_three_nets_through_a_two_track_gap_are_certified_on_one_layer(self):
+    def test_three_nets_through_a_one_track_gap_are_certified_on_one_layer(self):
         one_layer = {"route": {"layers": ["F.Cu"]}}
         with tempfile.TemporaryDirectory() as folder:
             board = self.walled(folder, (3.2, 4.8))
@@ -233,10 +233,14 @@ class BoardCutTests(unittest.TestCase):
             report = BoardCuts(board, policy=one_layer).report()
             found = report["certificate"]
             self.assertEqual(found["crossing"], ["A", "B", "SIGNAL"])
-            self.assertEqual((found["capacity"], found["unroutable_at_least"]), (2, 1))
+            self.assertEqual((found["capacity"], found["unroutable_at_least"]), (1, 2))
             self.assertTrue(report["verified"])
-            # The back layer doubles the gap, and then the count proves nothing.
-            self.assertIsNone(BoardCuts(board).report()["certificate"])
+            # A coarser grid rounds the gap up to two tracks: a weaker bound, still safe.
+            coarse = BoardCuts(board, policy=one_layer, step=mm(0.1)).report()
+            self.assertEqual(coarse["certificate"]["unroutable_at_least"], 1)
+            # The back layer doubles the gap.
+            both = BoardCuts(board).report()["certificate"]
+            self.assertEqual((both["capacity"], both["unroutable_at_least"]), (2, 1))
 
     def test_track_spacing_does_not_grow_with_a_coarse_grid(self):
         with tempfile.TemporaryDirectory() as folder:

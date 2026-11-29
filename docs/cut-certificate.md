@@ -27,13 +27,30 @@ Every approximation makes the bound weaker, never stronger:
 | Check | Result |
 | --- | --- |
 | Brute force | On 3000 random one-layer grids with two nets, every routing was enumerated under the spacing rule. The certified bound never exceeded the true number of unroutable nets. |
-| KiCad board, narrow gap, one layer | Three nets must pass a wall of through-hole pads with one gap. Each net alone has a route, so the single-net proof finds nothing. The certificate proves at least 1 net cannot be completed: 3 must cross and the gap holds 2. |
-| Same board, two layers | No certificate: the back layer doubles the capacity. |
+| KiCad board, 0.6 mm gap, one layer | Three nets must pass a wall of through-hole pads with one gap. Each net alone has a route in the single-net proof's eased model, so that proof finds nothing. The certificate proves at least 2 nets cannot be completed: 3 must cross and the gap holds 1. |
+| Same board, two layers | At least 1 net: the back layer doubles the capacity to 2. |
 | Same board, sealed wall | Capacity 0, and all 3 nets are certified. |
 | Same board, wide gap | No certificate. |
 | Generated temperature board | No certificate on one or two layers. |
 
-These are software checks with KiCad 10.0.8 geometry. The bound has not been compared with a run of the detailed router on the walled board.
+These are software checks with KiCad 10.0.8 geometry.
+
+## Compared with the router
+
+The detailed router ran on the same walled boards, one layer, 0.2 mm tracks and clearance, up to 60 s per case.
+
+| Board and nets | Certificate | Router |
+| --- | --- | --- |
+| 0.6 mm gap, 3 nets | At least 2 of 3 cannot be completed | No route found |
+| 0.6 mm gap, 2 nets | At least 2 of the 3 crossing nets | No route found. It reports no path for either net alone: the gap is exactly one track and two clearances wide. |
+| 2.0 mm gap, 3 nets | None | No candidate within the time limit. Its failures were route-shape rejections and time limits, not a proof. |
+| 2.0 mm gap, 2 nets | None | Routed and validated |
+
+The router never completed more nets than the certificate allows. In the third row the certificate is silent and the router fails, which shows what the bound does not cover: ordering and search limits, not room.
+
+## Grid step
+
+The gaps are measured on a grid, and every rounding goes toward more capacity. A finer grid rounds less. On the 0.6 mm gap, a 0.1 mm step counts room for 2 tracks and a 0.05 mm step counts 1. The default step is 0.05 mm. The search took 0.2 s at 0.05 mm and 1.1 s at 0.02 mm on this 10 x 8 mm board.
 
 ## Limits
 

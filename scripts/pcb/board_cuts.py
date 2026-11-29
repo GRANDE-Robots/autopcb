@@ -20,7 +20,7 @@ class BoardCuts:
 
     MAX_NET_CELLS = 50_000_000
 
-    def __init__(self, board, *, policy=None, critical_nets=(), step=mm(0.1)):
+    def __init__(self, board, *, policy=None, critical_nets=(), step=mm(0.05)):
         """Read the board into a grid model.
 
         Inputs:
@@ -28,7 +28,8 @@ class BoardCuts:
             policy: Routing policy, or None. Its route layers, widths, clearances
                 and exclude_nets apply.
             critical_nets: Nets whose reference corridors count as obstacles.
-            step: Smallest grid pitch in nanometres.
+            step: Smallest grid pitch in nanometres. A finer grid rounds the gaps
+                less and so gives a tighter bound, at more cost.
         """
         self.board, self.policy = board, policy or {}
         self.model = GridModel(

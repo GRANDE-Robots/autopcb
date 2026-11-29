@@ -177,6 +177,10 @@ class BoardCuts:
             set(certificate["crossing"]),
         )
         for footprint in self.board.GetFootprints():
+            uuid = footprint.m_Uuid.AsString()
+            # A part already left out cannot be left out again.
+            if self.model.footprints.get(uuid, footprint) is None:
+                continue
             # A part on a crossing net lowers the count by removing the net, not the congestion.
             if any(str(pad.GetNetname()) in crossing for pad in footprint.Pads()):
                 continue
@@ -185,7 +189,7 @@ class BoardCuts:
                 policy=self.policy,
                 critical_nets=self.critical_nets,
                 step=self.step,
-                footprints={footprint.m_Uuid.AsString(): None},
+                footprints={**self.model.footprints, uuid: None},
             )
             bound = CutCertificate(without.problem()).certificate(region)[
                 "unroutable_at_least"

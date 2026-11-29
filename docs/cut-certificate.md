@@ -60,6 +60,12 @@ The gaps are measured on a grid, and every rounding goes toward more capacity. A
 - A multi-pad net counts once, however many times it must cross.
 - A blocked-cell mask is kept per net. A board whose nets times grid cells exceed 50 million is not searched, and its report says so under `skipped`.
 
+## Relief
+
+When a board has a certificate, the report also lists `relief`: the parts whose absence would lower the bound. Each part with no pad on a crossing net is left out in turn and the same rectangle is recounted. On the walled board every wall part is listed, each lowering the bound to 0, because removing one opens the wall.
+
+Relief shows where room could be made. It does not propose a position for the part, and it costs one recount per part.
+
 ## Where it appears
 
-`placement-study --variants` records the certificate of each packed board under `packing.cuts`, and its summary counts the boards with one as `certified_congested`.
+`placement-study --variants` records the certificate and relief of each packed board under `packing.cuts`, and its summary counts the boards with one as `certified_congested`.

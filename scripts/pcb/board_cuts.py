@@ -20,7 +20,9 @@ class BoardCuts:
 
     MAX_NET_CELLS = 50_000_000
 
-    def __init__(self, board, *, policy=None, critical_nets=(), step=mm(0.05)):
+    def __init__(
+        self, board, *, policy=None, critical_nets=(), step=mm(0.05), footprints=None
+    ):
         """Read the board into a grid model.
 
         Inputs:
@@ -30,10 +32,16 @@ class BoardCuts:
             critical_nets: Nets whose reference corridors count as obstacles.
             step: Smallest grid pitch in nanometres. A finer grid rounds the gaps
                 less and so gives a tighter bound, at more cost.
+            footprints: Footprint UUID to None to leave that part's pads out.
         """
         self.board, self.policy = board, policy or {}
+        self.critical_nets, self.step = critical_nets, step
         self.model = GridModel(
-            board, policy=policy, critical_nets=critical_nets, step=step
+            board,
+            policy=policy,
+            critical_nets=critical_nets,
+            step=step,
+            footprints=footprints,
         )
 
     def nets(self) -> list[str]:
@@ -45,7 +53,7 @@ class BoardCuts:
         zoned = {str(zone.GetNetname()) for zone in self.board.Zones()}
         skipped = zoned | set(self.policy.get("exclude_nets", []))
         counts = {}
-        for pad in self.board.GetPads():
+        for pad in (pad for part in self.model.parts() for pad in part.Pads()):
             name = str(pad.GetNetname())
             if name and not name.startswith("unconnected-") and name not in skipped:
                 counts[name] = counts.get(name, 0) + 1
@@ -114,8 +122,8 @@ class BoardCuts:
 
         Outputs:
             The grid step and track spacing in millimetres, the judged nets, the
-            best certificate or None, its region in board millimetres, and whether
-            the recount confirmed it. No certificate does not show the board is
+            best certificate or None, its region in board millimetres, whether the
+            recount confirmed it, and the parts whose absence would lower the bound. No certificate does not show the board is
             routable. A board whose nets times grid cells exceed MAX_NET_CELLS is not
             searched: the report then has no certificate and says why in ``skipped``.
         """
@@ -147,4 +155,52 @@ class BoardCuts:
                 for origin, cell in zip((left, top, left, top), found["region"])
             ],
             "verified": bool(found) and search.verify(found),
+            "relief": self.relief(found) if found else [],
         }
+
+    def relief(self, certificate: dict) -> list[dict]:
+        """The parts whose absence would lower a certificate's bound.
+
+        Each part with no pad on a crossing net is left out in turn and the same
+        region is recounted. This shows what moving the part clear of the region
+        could gain, not what a given move does.
+
+        Inputs:
+            certificate: A certificate of this board.
+        Outputs:
+            For each part that lowers the bound, its reference and the recounted
+            ``unroutable_at_least``, lowest bound first, then by reference.
+        """
+        region, found, crossing = (
+            Box(*certificate["region"]),
+            [],
+            set(certificate["crossing"]),
+        )
+        for footprint in self.board.GetFootprints():
+            uuid = footprint.m_Uuid.AsString()
+            # A part already left out cannot be left out again.
+            if self.model.footprints.get(uuid, footprint) is None:
+                continue
+            # A part on a crossing net lowers the count by removing the net, not the congestion.
+            if any(str(pad.GetNetname()) in crossing for pad in footprint.Pads()):
+                continue
+            without = BoardCuts(
+                self.board,
+                policy=self.policy,
+                critical_nets=self.critical_nets,
+                step=self.step,
+                footprints={**self.model.footprints, uuid: None},
+            )
+            bound = CutCertificate(without.problem()).certificate(region)[
+                "unroutable_at_least"
+            ]
+            if bound < certificate["unroutable_at_least"]:
+                found.append(
+                    {
+                        "part": str(footprint.GetReference()),
+                        "unroutable_at_least": bound,
+                    }
+                )
+        return sorted(
+            found, key=lambda item: (item["unroutable_at_least"], item["part"])
+        )

@@ -259,6 +259,39 @@ class BoardCutTests(unittest.TestCase):
             self.assertIsNone(report["certificate"])
             self.assertIn("exceed the limit", report["skipped"])
 
+    def test_relief_names_the_wall_parts_and_not_the_parts_of_crossing_nets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.walled(folder, (3.2, 4.8))
+            report = BoardCuts(board, policy={"route": {"layers": ["F.Cu"]}}).report()
+            self.assertEqual(
+                [item["part"] for item in report["relief"]],
+                [f"W{index}" for index in range(1, 9)],
+            )
+            self.assertTrue(
+                all(item["unroutable_at_least"] == 0 for item in report["relief"])
+            )
+
+    def test_relief_keeps_parts_that_were_already_left_out(self):
+        one_layer = {"route": {"layers": ["F.Cu"]}}
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.walled(folder, (3.2, 4.8))
+            gone = board.FindFootprintByReference("B1").m_Uuid.AsString()
+            report = BoardCuts(
+                board, policy=one_layer, footprints={gone: None}
+            ).report()
+            # Without B1 only SIGNAL and A cross the one-track gap.
+            self.assertEqual(report["certificate"]["crossing"], ["A", "SIGNAL"])
+            self.assertEqual(report["certificate"]["unroutable_at_least"], 1)
+            self.assertEqual(
+                [item["part"] for item in report["relief"]],
+                [f"W{index}" for index in range(1, 9)],
+            )
+
+    def test_no_certificate_means_no_relief(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = BoardCuts(self.walled(folder, (2.5, 5.5))).report()
+            self.assertEqual(report["relief"], [])
+
     def test_a_sealed_wall_certifies_every_crossing_net(self):
         with tempfile.TemporaryDirectory() as folder:
             found = BoardCuts(self.walled(folder, (3.3, 4.7))).report()["certificate"]

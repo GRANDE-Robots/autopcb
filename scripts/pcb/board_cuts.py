@@ -11,8 +11,12 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
+import os
+import tempfile
+from pathlib import Path
 
 from pcb.cut_certificate import Box, CutCertificate, CutProblem
 from pcb.route_optimizer import Point, mm
@@ -99,9 +103,34 @@ class BoardCuts:
             min((bottom - top) // step, -(-(bounds.GetBottom() - top) // step) + grow),
         )
 
-    def halo(self, rule: tuple[int, int, int, int]) -> int:
-        """Cells around a pad that its copper can block for a track of the rule."""
-        return (rule[0] // 2 + rule[1]) // self.model.step + 2
+    def reach(self, rule, shape=None) -> int:
+        """How far in nanometres an obstacle can block centres of a track of the rule.
+
+        The track's half width plus the larger of the rule's clearance and the
+        obstacle's own clearance, such as a hole clearance, plus two grid steps.
+        """
+        own = shape.min_track_clearance if shape is not None else 0
+        return rule[0] // 2 + max(rule[1], own) + 2 * self.model.step
+
+    def cells(self, lower, upper, grow: int) -> Box:
+        """The cells of a box in nanometres grown by a distance, rounded outward."""
+        step, (left, top, right, bottom) = self.model.step, self.model.outline
+        return Box(
+            max(0, (lower.x - grow - left) // step),
+            max(0, (lower.y - grow - top) // step),
+            min((right - left) // step, -(-(upper.x + grow - left) // step)),
+            min((bottom - top) // step, -(-(upper.y + grow - top) // step)),
+        )
+
+    def shapes(self, without=()) -> dict[str, list]:
+        """The pad obstacles of the board by net, leaving out the given parts."""
+        found = {}
+        for owner, shapes in self.model.obstacles.pads.items():
+            if owner in without:
+                continue
+            for shape in shapes:
+                found.setdefault(shape.net, []).append(shape)
+        return found
 
     def mask(self, rule) -> tuple:
         """The blocked cells of a rule set with every pad an obstacle, built once.
@@ -125,8 +154,9 @@ class BoardCuts:
     def opened(self, rule, parts) -> dict[str, set]:
         """The cells of a rule's mask that leaving parts out would unblock.
 
-        Only a window around the parts' pads is recomputed, once with the parts
-        and once without, on the mask's own grid.
+        Only a window around the parts' pad obstacles, grown by how far each can
+        block, is recomputed, once with the parts and once without, on the mask's
+        own grid.
 
         Inputs:
             rule: Rule set of the mask.
@@ -135,25 +165,20 @@ class BoardCuts:
             For each routed layer, the unblocked cells in the mask's coordinates.
         """
         x0, y0, columns, rows, _ = self.mask(rule)
-        step, reach, found = (
-            self.model.step,
-            self.halo(rule) + 2,
-            {name: set() for name in self.model.layers},
-        )
+        step, found = self.model.step, {name: set() for name in self.model.layers}
         skip = tuple(part.m_Uuid.AsString() for part in parts)
-        for part in parts:
-            boxes = [pad.GetBoundingBox() for pad in part.Pads()]
-            if not boxes:
+        for owner in skip:
+            shapes = self.model.obstacles.pads.get(owner, ())
+            if not shapes:
                 continue
+            reach = max(self.reach(rule, shape) for shape in shapes) + 2 * step
             low = (
-                max(0, (min(b.GetX() for b in boxes) - x0) // step - reach),
-                max(0, (min(b.GetY() for b in boxes) - y0) // step - reach),
+                max(0, (min(s.lower.x for s in shapes) - reach - x0) // step),
+                max(0, (min(s.lower.y for s in shapes) - reach - y0) // step),
             )
             high = (
-                min(
-                    columns - 1, (max(b.GetRight() for b in boxes) - x0) // step + reach
-                ),
-                min(rows - 1, (max(b.GetBottom() for b in boxes) - y0) // step + reach),
+                min(columns - 1, (max(s.upper.x for s in shapes) + reach - x0) // step),
+                min(rows - 1, (max(s.upper.y for s in shapes) + reach - y0) // step),
             )
             if low[0] >= high[0] or low[1] >= high[1]:
                 continue
@@ -183,10 +208,12 @@ class BoardCuts:
         masks = {rule: self.mask(rule) for rule in set(rules.values())}
         opened = {rule: self.opened(rule, without) for rule in masks}
         # A net's own pads do not block it: reopen every cell their copper could have blocked.
-        buckets = {}
-        for net, items in pads.items():
-            for pad in items:
-                halo = self.box(pad, self.halo(rules[net]))
+        buckets, shapes = {}, self.shapes({part.m_Uuid.AsString() for part in without})
+        for net in pads:
+            for shape in shapes.get(net, ()):
+                halo = self.cells(
+                    shape.lower, shape.upper, self.reach(rules[net], shape)
+                )
                 for bx in range(halo.x0 // self.BUCKET, halo.x1 // self.BUCKET + 1):
                     for by in range(halo.y0 // self.BUCKET, halo.y1 // self.BUCKET + 1):
                         buckets.setdefault((bx, by), []).append((net, halo))
@@ -299,12 +326,13 @@ class BoardCuts:
             recounted ``unroutable_at_least``, lowest bound first, then by reference.
         """
         region, crossing = Box(*certificate["region"]), set(certificate["crossing"])
-        reach = max(self.halo(self.model.rules(net)) for net in crossing)
+        rules = [self.model.rules(net) for net in crossing]
 
         def at_border(footprint) -> bool:
-            """Whether a pad of the part, with its halo, covers a border cell."""
-            for pad in footprint.Pads():
-                box = self.box(pad, reach)
+            """Whether a pad obstacle of the part, with its reach, covers a border cell."""
+            for shape in self.model.obstacles.pads.get(footprint.m_Uuid.AsString(), ()):
+                reach = max(self.reach(rule, shape) for rule in rules)
+                box = self.cells(shape.lower, shape.upper, reach)
                 interior = (
                     region.x0 < box.x0
                     and box.x1 < region.x1
@@ -351,18 +379,54 @@ class CutRelief:
 
     STEP = mm(0.1)
     MAX_MASK_CELLS = 4_000_000
-    REMEMBERED = 16
+    FOLDER = Path(tempfile.gettempdir()) / "autopcb-cut-relief"
 
-    def __init__(self):
-        """Start with nothing remembered."""
-        self.known = {}
+    def key(self, board, policy) -> str:
+        """A digest of everything the certificate depends on.
+
+        The parts' poses, every pad's net, place and size, the outline and the
+        policy. Tracks are left out: they do not change the certificate. The
+        router runs each recovery in a fresh process, so the digest names a file
+        that later processes can reuse.
+        """
+        pads = sorted(
+            (
+                pad.GetParentFootprint().m_Uuid.AsString(),
+                str(pad.GetNumber()),
+                str(pad.GetNetname()),
+                pad.GetPosition().x,
+                pad.GetPosition().y,
+                pad.GetSize().x,
+                pad.GetSize().y,
+                pad.GetDrillSize().x,
+                pad.GetOrientationDegrees(),
+                pad.GetLayerSet().FmtHex(),
+            )
+            for pad in board.GetPads()
+        )
+        box = board.GetBoardEdgesBoundingBox()
+        settings = board.GetDesignSettings()
+        material = json.dumps(
+            {
+                "pads": pads,
+                "outline": [box.GetX(), box.GetY(), box.GetRight(), box.GetBottom()],
+                "edge": settings.m_CopperEdgeClearance,
+                "hole": settings.m_HoleClearance,
+                "policy": policy or {},
+                "step": self.STEP,
+            },
+            sort_keys=True,
+            default=str,
+        )
+        return hashlib.sha256(material.encode()).hexdigest()
 
     def __call__(self, board, policy, net: str) -> frozenset[str]:
         """References of the parts whose absence would relieve the net's cut.
 
         The certificate depends on the parts and the policy, not on the tracks, so
-        it is searched once per placement. A coarse grid and a low cell limit keep
-        it cheap inside the router: a board over the limit gives no parts.
+        it is searched once per placement and kept in a file under FOLDER. A coarse
+        grid and a low cell limit keep it cheap inside the router: a board over the
+        limit gives no parts.
 
         Inputs:
             board: Loaded KiCad board.
@@ -372,39 +436,25 @@ class CutRelief:
             The relief parts when a certificate names the net as crossing, else an
             empty set.
         """
-        key = (
-            str(board.GetFileName()),
-            json.dumps(policy or {}, sort_keys=True, default=str),
-            tuple(
-                sorted(
-                    (
-                        part.m_Uuid.AsString(),
-                        part.GetPosition().x,
-                        part.GetPosition().y,
-                        part.GetOrientationDegrees(),
-                        part.GetLayer(),
-                    )
-                    for part in board.GetFootprints()
-                )
-            ),
-        )
-        if key not in self.known:
-            if len(self.known) >= self.REMEMBERED:
-                self.known.clear()
+        path = self.FOLDER / f"{self.key(board, policy)}.json"
+        try:
+            known = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
             cuts = BoardCuts(board, policy=policy, step=self.STEP)
             cuts.MAX_MASK_CELLS = self.MAX_MASK_CELLS
             report = cuts.report()
             found = report["certificate"]
-            self.known[key] = (
-                frozenset(found["crossing"]) if found else frozenset(),
-                frozenset(
-                    reference
-                    for item in report["relief"]
-                    for reference in item["parts"]
+            known = {
+                "crossing": sorted(found["crossing"]) if found else [],
+                "parts": sorted(
+                    {ref for item in report["relief"] for ref in item["parts"]}
                 ),
-            )
-        crossing, parts = self.known[key]
-        return parts if net in crossing else frozenset()
+            }
+            self.FOLDER.mkdir(parents=True, exist_ok=True)
+            partial = path.with_suffix(f".{os.getpid()}.tmp")
+            partial.write_text(json.dumps(known), encoding="utf-8")
+            os.replace(partial, path)
+        return frozenset(known["parts"]) if net in known["crossing"] else frozenset()
 
 
 cut_relief = CutRelief()

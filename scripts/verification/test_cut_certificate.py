@@ -11,10 +11,11 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pcbnew
 
-from pcb.board_cuts import BoardCuts
+from pcb.board_cuts import BoardCuts, CutRelief
 from pcb.cut_certificate import Box, CutCertificate, CutCount, CutProblem
 from pcb.route_optimizer import mm
 from pcb.routability import Routability
@@ -307,6 +308,44 @@ class BoardCutTests(unittest.TestCase):
                 [item["parts"] for item in report["relief"]],
                 [[f"W{index}A", f"W{index}B"] for index in range(1, 5)],
             )
+
+    def test_a_hole_clearance_wider_than_the_net_clearance_gives_no_false_bound(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = pcbnew.LoadBoard(
+                str(boards.RouteOptimizerTests.make_board(Path(folder)))
+            )
+            board.GetDesignSettings().m_HoleClearance = mm(2)
+            self.pad(board, "H1", "H", (2, 6.5), through=True)
+            self.pad(board, "H2", "H", (8, 6.5), through=True)
+            # H routes alone: its own pads, whatever their hole clearance, never block it.
+            self.assertNotIn("H", Routability(board).report()["unroutable"])
+            found = BoardCuts(board).report()["certificate"]
+            self.assertTrue(found is None or "H" not in found["crossing"])
+
+    def test_relief_is_kept_on_disk_for_the_next_process_and_keyed_by_placement(self):
+        one_layer = {"route": {"layers": ["F.Cu"]}}
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            tempfile.TemporaryDirectory() as cache,
+        ):
+            board = self.walled(folder, (3.2, 4.8))
+            with mock.patch.object(CutRelief, "FOLDER", Path(cache)):
+                self.assertEqual(
+                    sorted(CutRelief()(board, one_layer, "SIGNAL")),
+                    [f"W{index}" for index in range(1, 9)],
+                )
+                self.assertEqual(len(list(Path(cache).glob("*.json"))), 1)
+                # A fresh instance, as in a new process, reads the file and does not search.
+                with mock.patch.object(BoardCuts, "report", side_effect=AssertionError):
+                    self.assertEqual(len(CutRelief()(board, one_layer, "A")), 8)
+                    self.assertEqual(
+                        CutRelief()(board, one_layer, "OTHER"), frozenset()
+                    )
+                # Moving a part is a new placement and is searched again.
+                wall = board.FindFootprintByReference("W1")
+                wall.SetPosition(pcbnew.VECTOR2I(mm(5), mm(0.4)))
+                CutRelief()(board, one_layer, "SIGNAL")
+                self.assertEqual(len(list(Path(cache).glob("*.json"))), 2)
 
     def test_no_certificate_means_no_relief(self):
         with tempfile.TemporaryDirectory() as folder:

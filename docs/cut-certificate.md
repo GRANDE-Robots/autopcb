@@ -58,7 +58,7 @@ The gaps are measured on a grid, and every rounding goes toward more capacity. A
 - It counts capacity, not crossings. Nets that must cross each other on one layer, with no shortage of room, are not detected. The one-layer temperature board stalls for that reason and gets no certificate. A sound crossing count needs the nets' pads on the boundary of the routable area, which real boards rarely have, so it is not implemented.
 - The search tries rectangles around each pad and every straight cut across the board, not every region.
 - A multi-pad net counts once, however many times it must cross.
-- One blocked-cell mask is kept per set of routing rules, not per net, with every pad an obstacle. A net's own pads are reopened by their boxes, which can only add capacity. A board whose rule sets times grid cells exceed 50 million is not searched, and its report says so under `skipped`.
+- One blocked-cell mask is kept per set of routing rules, not per net, with every pad an obstacle. A net's own pads are reopened over each pad obstacle's box grown by half the track width plus the larger of the net's clearance and the pad's own clearance, such as a hole clearance. This can only add capacity. A board whose rule sets times grid cells exceed 50 million is not searched, and its report says so under `skipped`.
 
 ## Cost
 
@@ -79,7 +79,7 @@ Relief shows where room could be made. It does not propose a position for a part
 
 ## Use in the router
 
-When a net fails and its pads still have a way through, the router's move diagnosis normally relaxes only the parts near the net's ends. It now also relaxes the relief parts of a certificate that names the net as crossing. The certificate is searched once per placement on a 0.1 mm grid, with a 4 million cell limit so it stays cheap, and is remembered.
+When a net fails and its pads still have a way through, the router's move diagnosis normally relaxes only the parts near the net's ends. It now also relaxes the relief parts of a certificate that names the net as crossing. The certificate is searched once per placement on a 0.1 mm grid, with a 4 million cell limit so it stays cheap. The router runs each recovery in a fresh process, so the result is kept in a small JSON file in the system temporary folder, named by a digest of the pads, outline, clearances and policy. Tracks are not in the digest because they do not change the certificate.
 
 On a one-layer board where two wall parts more than 3 mm from every pad leave a one-track gap that three nets need, fixed placement fails and the old move generator proposes no candidate, because no part is near enough. With relief it proposes six, and one moves both wall parts and routes SIGNAL. The other two nets were not requested, so they stay open.
 

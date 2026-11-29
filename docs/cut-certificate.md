@@ -9,8 +9,9 @@ Take a rectangle of the board, with the parts in place.
 - **Demand.** A net with one pad wholly inside the rectangle, one wholly outside, and no pad that straddles the boundary must cross it with a track at least once. A straddling pad's own copper can carry its net across, so such a net is not counted.
 - **Capacity.** A crossing track passes through a border cell of the rectangle that is free for its net, on some layer. Along one side on one layer, the free cells form runs. Tracks of different nets keep a centre spacing of at least the pitch, so a run of k cells at grid step s holds at most floor((k + 1) s / pitch) + 1 tracks.
 - **Bound.** If the demand exceeds the summed capacity, at least `demand - capacity` nets cannot be completed by any router while the parts stay in place.
+- **Families.** Several rectangles add up. Every routed net that must cross at least one of them takes a track slot on the boundary of one. So at least the number of nets that cross any of them, minus the sum of their capacities, cannot be completed. A net that crosses two rectangles counts once and uses room in both, so overlap only weakens the bound.
 
-The certificate is the rectangle, the crossing nets, the capacity and the bound. `CutCertificate.verify` recounts it from the rectangle alone, so a certificate does not depend on trusting the search that found it. It does depend on the grid model.
+The certificate is the rectangle, the crossing nets, the capacity and the bound. `CutCertificate.verify` recounts it from the rectangle alone, so a certificate does not depend on trusting the search that found it. It does depend on the grid model. A family is the list of rectangles, the union of their crossing nets, the summed capacity and the bound, and `CutFamily.verify` recounts every rectangle the same way.
 
 ## Why the bound is safe
 
@@ -32,6 +33,10 @@ Every approximation makes the bound weaker, never stronger:
 | Same board, sealed wall | Capacity 0, and all 3 nets are certified. |
 | Same board, wide gap | No certificate. |
 | Generated temperature board | No certificate on one or two layers. |
+| Same walled board with a sealed ring of pads around a fourth net's pad, one layer | The best rectangle proves 2, the family of the wall and the ring proves 3. |
+| Brute force, families | On the same 3000 random grids, the family bound never exceeded the true count and never fell below the best rectangle. |
+| Synthetic 45 x 30 mm board, two walls with a 3 mm gap each, 40 nets across each, two layers | The best rectangle proves at least 20 of 80. The family of both walls proves at least 40. Both verified, 9.5 s. |
+| 44 crowded variants of the catalog boards, one and two layers | No certificate and no family on any of the 88 cases. Their 3 or 4 nets do not run out of room, so the catalog evidence for the certificate is still the hand-built boards. |
 
 These are software checks with KiCad 10.0.8 geometry.
 
@@ -56,7 +61,7 @@ The gaps are measured on a grid, and every rounding goes toward more capacity. A
 
 - It is a necessary condition. No certificate does not mean the board is routable. This is inherent to a lower bound: proving a board routable takes a routing, which the router supplies.
 - It counts capacity, not crossings. Nets that must cross each other on one layer, with no shortage of room, are not detected. The one-layer temperature board stalls for that reason and gets no certificate. A sound crossing count needs the nets' pads on the boundary of the routable area, which real boards rarely have, so it is not implemented.
-- The search tries rectangles around each pad and every straight cut across the board, not every region.
+- The search tries rectangles around each pad and every straight cut across the board, not every region. The family is chosen greedily among them, so a better family may exist.
 - A multi-pad net counts once, however many times it must cross.
 - One blocked-cell mask is kept per set of routing rules, not per net, with every pad an obstacle. A net's own pads are reopened over each pad obstacle's box grown by half the track width plus the larger of the net's clearance and the pad's own clearance, such as a hole clearance. This can only add capacity. A board whose rule sets times grid cells exceed 50 million is not searched, and its report says so under `skipped`.
 
@@ -79,10 +84,10 @@ Relief shows where room could be made. It does not propose a position for a part
 
 ## Use in the router
 
-When a net fails and its pads still have a way through, the router's move diagnosis normally relaxes only the parts near the net's ends. It now also relaxes the relief parts of a certificate that names the net as crossing. The certificate is searched once per placement on a 0.1 mm grid, with a 4 million cell limit so it stays cheap. The router runs each recovery in a fresh process, so the result is kept in a small JSON file in the system temporary folder, named by a digest of the pads, outline, clearances and policy. Tracks are not in the digest because they do not change the certificate.
+When a net fails and its pads still have a way through, the router's move diagnosis normally relaxes only the parts near the net's ends. It now also relaxes the relief parts of every rectangle of the family that names the net as crossing, so a net held by a second bottleneck is helped too. The certificate is searched once per placement on a 0.1 mm grid, with a 4 million cell limit so it stays cheap. The router runs each recovery in a fresh process, so the result is kept in a small JSON file in the system temporary folder, named by a digest of the pads, outline, clearances and policy. Tracks are not in the digest because they do not change the certificate.
 
 On a one-layer board where two wall parts more than 3 mm from every pad leave a one-track gap that three nets need, fixed placement fails and the old move generator proposes no candidate, because no part is near enough. With relief it proposes six, and one moves both wall parts and routes SIGNAL. The other two nets were not requested, so they stay open.
 
 ## Where it appears
 
-`placement-study --variants` records the certificate and relief of each packed board under `packing.cuts`, and its summary counts the boards with one as `certified_congested`.
+`placement-study --variants` records the certificate, family and relief of each packed board under `packing.cuts`. Its summary counts the boards with a certificate as `certified_congested` and adds up the family bounds as `certified_unroutable_nets`.

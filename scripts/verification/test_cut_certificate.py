@@ -16,7 +16,7 @@ from unittest import mock
 import pcbnew
 
 from pcb.board_cuts import BoardCuts, CutRelief
-from pcb.cut_certificate import Box, CutCertificate, CutCount, CutProblem
+from pcb.cut_certificate import Box, CutCertificate, CutCount, CutFamily, CutProblem
 from pcb.route_optimizer import mm
 from pcb.routability import Routability
 from verification import test_route_optimizer as boards
@@ -155,14 +155,50 @@ class CutCertificateTests(unittest.TestCase):
                 {"A": (pads[0], pads[1]), "B": (pads[2], pads[3])},
                 pitch_steps=rng.choice((1, 2)),
             )
-            found = CutCertificate(grid.problem).best()
+            search = CutCertificate(grid.problem)
+            positive = search.positive()
+            found, family = search.best(positive), CutFamily(search).best(positive)
             if found is None:
+                self.assertIsNone(family)
                 continue
             certified += 1
-            self.assertLessEqual(
-                found["unroutable_at_least"], 2 - grid.most_routable(), found
+            truth = 2 - grid.most_routable()
+            self.assertLessEqual(found["unroutable_at_least"], truth, found)
+            self.assertLessEqual(family["unroutable_at_least"], truth, family)
+            self.assertGreaterEqual(
+                family["unroutable_at_least"], found["unroutable_at_least"]
             )
+            self.assertTrue(CutFamily(search).verify(family))
         self.assertGreater(certified, 20)
+
+    def two_walls(self):
+        """A 13 x 5 grid with two sealed walls, each crossed by its own two nets."""
+        blocked = [(x, y) for x in (3, 9) for y in range(5)]
+        pads = {
+            "L0": ((0, 0), (5, 0)),
+            "L1": ((0, 4), (5, 4)),
+            "R0": ((7, 0), (12, 0)),
+            "R1": ((7, 4), (12, 4)),
+        }
+        return CutCertificate(Grid(13, 5, blocked, pads).problem)
+
+    def test_separate_bottlenecks_add_up_in_a_family(self):
+        search = self.two_walls()
+        positive = search.positive()
+        family = CutFamily(search).best(positive)
+        self.assertEqual(search.best(positive)["unroutable_at_least"], 2)
+        self.assertEqual(family["crossing"], ["L0", "L1", "R0", "R1"])
+        self.assertEqual((family["capacity"], family["unroutable_at_least"]), (0, 4))
+        self.assertEqual(len(family["regions"]), 2)
+        self.assertTrue(CutFamily(search).verify(family))
+
+    def test_family_verifier_rejects_altered_families(self):
+        search = self.two_walls()
+        family, check = CutFamily(search).best(search.positive()), CutFamily(search)
+        self.assertFalse(check.verify({**family, "unroutable_at_least": 5}))
+        self.assertFalse(check.verify({**family, "regions": family["regions"][:1]}))
+        self.assertFalse(check.verify({**family, "regions": [[0, 0, 99, 4]]}))
+        self.assertFalse(check.verify({**family, "regions": []}))
 
 
 class BoardCutTests(unittest.TestCase):
@@ -237,6 +273,8 @@ class BoardCutTests(unittest.TestCase):
             self.assertEqual(found["crossing"], ["A", "B", "SIGNAL"])
             self.assertEqual((found["capacity"], found["unroutable_at_least"]), (1, 2))
             self.assertTrue(report["verified"])
+            self.assertEqual(report["family"]["unroutable_at_least"], 2)
+            self.assertTrue(report["family_verified"])
             # A coarser grid rounds the gap up to two tracks: a weaker bound, still safe.
             coarse = BoardCuts(board, policy=one_layer, step=mm(0.1)).report()
             self.assertEqual(coarse["certificate"]["unroutable_at_least"], 1)
@@ -336,7 +374,9 @@ class BoardCutTests(unittest.TestCase):
                 )
                 self.assertEqual(len(list(Path(cache).glob("*.json"))), 1)
                 # A fresh instance, as in a new process, reads the file and does not search.
-                with mock.patch.object(BoardCuts, "report", side_effect=AssertionError):
+                with mock.patch.object(
+                    CutRelief, "regions", side_effect=AssertionError
+                ):
                     self.assertEqual(len(CutRelief()(board, one_layer, "A")), 8)
                     self.assertEqual(
                         CutRelief()(board, one_layer, "OTHER"), frozenset()
@@ -346,6 +386,41 @@ class BoardCutTests(unittest.TestCase):
                 wall.SetPosition(pcbnew.VECTOR2I(mm(5), mm(0.4)))
                 CutRelief()(board, one_layer, "SIGNAL")
                 self.assertEqual(len(list(Path(cache).glob("*.json"))), 2)
+
+    def test_relief_covers_every_region_of_the_family(self):
+        one_layer = {"route": {"layers": ["F.Cu"]}}
+        ring = [
+            (round(7 + dx, 3), round(1.2 + dy, 3))
+            for dx in (-0.8, 0, 0.8)
+            for dy in (-0.8, 0, 0.8)
+            if dx or dy
+        ]
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            tempfile.TemporaryDirectory() as cache,
+        ):
+            board = self.walled(folder, (3.2, 4.8))
+            for index, at in enumerate(ring):
+                self.pad(board, f"R{index + 1}", "OTHER", at, through=True, size=0.9)
+            self.pad(board, "D1", "D", (7, 1.2), size=0.5)
+            self.pad(board, "D2", "D", (9.2, 1.2))
+            report = BoardCuts(board, policy=one_layer).report()
+            # The wall bounds A, B and SIGNAL; the sealed ring around D1 adds D.
+            self.assertEqual(report["certificate"]["unroutable_at_least"], 2)
+            self.assertEqual(report["family"]["unroutable_at_least"], 3)
+            self.assertTrue(report["family_verified"])
+            # The router's 0.1 mm grid rounds the ring open, so search at 0.05 mm.
+            with (
+                mock.patch.object(CutRelief, "FOLDER", Path(cache)),
+                mock.patch.object(CutRelief, "STEP", mm(0.05)),
+            ):
+                ring_parts = CutRelief()(board, one_layer, "D")
+                wall_parts = CutRelief()(board, one_layer, "SIGNAL")
+            # R4 sits against the board edge, so leaving it out opens nothing.
+            self.assertEqual(
+                sorted(ring_parts), ["R1", "R2", "R3", "R5", "R6", "R7", "R8"]
+            )
+            self.assertEqual(sorted(wall_parts), [f"W{index}" for index in range(1, 9)])
 
     def test_no_certificate_means_no_relief(self):
         with tempfile.TemporaryDirectory() as folder:

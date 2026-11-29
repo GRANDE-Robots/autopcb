@@ -18,7 +18,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from pcb.cut_certificate import Box, CutCertificate, CutProblem
+from pcb.cut_certificate import Box, CutCertificate, CutFamily, CutProblem
 from pcb.route_optimizer import Point, mm
 from pcb.routability import GridModel
 
@@ -265,35 +265,50 @@ class BoardCuts:
             free_any,
         )
 
+    def oversized(self) -> str | None:
+        """Why the board is too large to search, or None when it is not.
+
+        The masks hold one blocked-cell set per rule set and layer, so their cells
+        are the rule sets times the layers times the grid cells.
+        """
+        cells = (
+            len({self.model.rules(net) for net in self.nets()})
+            * len(self.model.layers)
+            * ((self.model.outline[2] - self.model.outline[0]) // self.model.step + 1)
+            * ((self.model.outline[3] - self.model.outline[1]) // self.model.step + 1)
+        )
+        if cells > self.MAX_MASK_CELLS:
+            return f"{cells} mask cells exceed the limit of {self.MAX_MASK_CELLS}"
+        return None
+
     def report(self) -> dict:
         """Search the board for a cut certificate.
 
         Outputs:
             The grid step and track spacing in millimetres, the judged nets, the
             best certificate or None, its region in board millimetres, whether the
-            recount confirmed it, and the parts whose absence would lower the bound.
+            recount confirmed it, the family of regions whose bounds add up and its
+            recount, and the parts whose absence would lower the single bound.
             No certificate does not show the board is routable. A board whose rule
             sets times grid cells exceed MAX_MASK_CELLS is not searched: the report
             then has no certificate and says why in ``skipped``.
         """
-        nets = self.nets()
-        cells = (
-            len({self.model.rules(net) for net in nets})
-            * len(self.model.layers)
-            * ((self.model.outline[2] - self.model.outline[0]) // self.model.step + 1)
-            * ((self.model.outline[3] - self.model.outline[1]) // self.model.step + 1)
-        )
-        if cells > self.MAX_MASK_CELLS:
+        skipped = self.oversized()
+        if skipped:
             return {
                 "step_mm": self.model.step / 1e6,
                 "certificate": None,
                 "verified": False,
+                "family": None,
+                "family_verified": False,
                 "relief": [],
-                "skipped": f"{cells} mask cells exceed the limit of {self.MAX_MASK_CELLS}",
+                "skipped": skipped,
             }
         problem = self.problem()
         search = CutCertificate(problem)
-        found = search.best()
+        positive = search.positive()
+        found, family = search.best(positive), CutFamily(search)
+        combined = family.best(positive)
         left, top = self.model.outline[:2]
         return {
             "step_mm": problem.step_nm / 1e6,
@@ -306,6 +321,8 @@ class BoardCuts:
                 for origin, cell in zip((left, top, left, top), found["region"])
             ],
             "verified": bool(found) and search.verify(found),
+            "family": combined,
+            "family_verified": bool(combined) and family.verify(combined),
             "relief": self.relief(found) if found else [],
         }
 
@@ -384,8 +401,9 @@ class CutRelief:
     def key(self, board, policy) -> str:
         """A digest of everything the certificate depends on.
 
-        The parts' poses, every pad's net, place and size, the outline and the
-        policy. Tracks are left out: they do not change the certificate. The
+        The parts' poses, every pad's net, place and size, the outline, the
+        policy and the kind of search, so files from an older search are not read.
+        Tracks are left out: they do not change the certificate. The
         router runs each recovery in a fresh process, so the digest names a file
         that later processes can reuse.
         """
@@ -414,47 +432,68 @@ class CutRelief:
                 "hole": settings.m_HoleClearance,
                 "policy": policy or {},
                 "step": self.STEP,
+                "kind": "family",
             },
             sort_keys=True,
             default=str,
         )
         return hashlib.sha256(material.encode()).hexdigest()
 
+    def regions(self, board, policy) -> list[dict]:
+        """Search the board's cut family and the relief of each of its regions.
+
+        Outputs:
+            One entry per family region: its crossing nets and the references of
+            the parts whose absence would lower its bound. Empty when the board is
+            over the cell limit or has no certificate.
+        """
+        cuts = BoardCuts(board, policy=policy, step=self.STEP)
+        cuts.MAX_MASK_CELLS = self.MAX_MASK_CELLS
+        if cuts.oversized():
+            return []
+        search = CutCertificate(cuts.problem())
+        family = CutFamily(search).best(search.positive())
+        found = (
+            [search.recount(region) for region in family["regions"]] if family else []
+        )
+        return [
+            {
+                "crossing": item["crossing"],
+                "parts": sorted(
+                    {ref for entry in cuts.relief(item) for ref in entry["parts"]}
+                ),
+            }
+            for item in found
+        ]
+
     def __call__(self, board, policy, net: str) -> frozenset[str]:
-        """References of the parts whose absence would relieve the net's cut.
+        """References of the parts whose absence would relieve the net's cuts.
 
         The certificate depends on the parts and the policy, not on the tracks, so
-        it is searched once per placement and kept in a file under FOLDER. A coarse
-        grid and a low cell limit keep it cheap inside the router: a board over the
-        limit gives no parts.
+        its family is searched once per placement and kept in a file under FOLDER. A
+        coarse grid and a low cell limit keep it cheap inside the router: a board
+        over the limit gives no parts.
 
         Inputs:
             board: Loaded KiCad board.
             policy: Routing policy, or None.
             net: Net the router could not complete.
         Outputs:
-            The relief parts when a certificate names the net as crossing, else an
-            empty set.
+            The relief parts of every family region that names the net as
+            crossing, else an empty set.
         """
         path = self.FOLDER / f"{self.key(board, policy)}.json"
         try:
             known = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            cuts = BoardCuts(board, policy=policy, step=self.STEP)
-            cuts.MAX_MASK_CELLS = self.MAX_MASK_CELLS
-            report = cuts.report()
-            found = report["certificate"]
-            known = {
-                "crossing": sorted(found["crossing"]) if found else [],
-                "parts": sorted(
-                    {ref for item in report["relief"] for ref in item["parts"]}
-                ),
-            }
+            known = self.regions(board, policy)
             self.FOLDER.mkdir(parents=True, exist_ok=True)
             partial = path.with_suffix(f".{os.getpid()}.tmp")
             partial.write_text(json.dumps(known), encoding="utf-8")
             os.replace(partial, path)
-        return frozenset(known["parts"]) if net in known["crossing"] else frozenset()
+        return frozenset(
+            ref for item in known if net in item["crossing"] for ref in item["parts"]
+        )
 
 
 cut_relief = CutRelief()

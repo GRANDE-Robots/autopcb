@@ -4,8 +4,10 @@ A net with one pad inside a rectangle of the board and another outside must cros
 the rectangle's boundary. Tracks that cross the same free gap on one layer keep
 a centre spacing, so each gap holds a bounded number of them. When more nets must
 cross than the gaps hold, the difference is a lower bound on the nets no router
-can complete while the parts stay in place. The bound is a necessary condition:
-a board with no certificate may still be unroutable.
+can complete while the parts stay in place. Several regions add up: the nets that
+cross any of them, beyond the sum of their capacities, are unroutable too. The
+bound is a necessary condition: a board with no certificate may still be
+unroutable.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -203,21 +205,48 @@ class CutCertificate:
         }
         return sorted(grown | cuts, key=lambda box: (box.x0, box.y0, box.x1, box.y1))
 
-    def best(self) -> dict | None:
+    def positive(self) -> list[dict]:
+        """The certificates of the candidate regions that prove a net unroutable.
+
+        Outputs:
+            Certificates with a bound above zero, largest bound first and, for equal
+            bounds, in region order.
+        """
+        found = [self.certificate(region) for region in self.regions()]
+        return sorted(
+            (item for item in found if item["unroutable_at_least"] > 0),
+            key=lambda item: -item["unroutable_at_least"],
+        )
+
+    def best(self, positive: list[dict] | None = None) -> dict | None:
         """The certificate with the largest bound among the candidate regions.
 
+        Inputs:
+            positive: The output of ``positive``, when already computed.
         Outputs:
             The certificate, or None when no candidate proves any net unroutable.
             None does not show the board is routable.
         """
-        found = None
-        for region in self.regions():
-            item = self.certificate(region)
-            if item["unroutable_at_least"] > (
-                found["unroutable_at_least"] if found else 0
-            ):
-                found = item
-        return found
+        found = self.positive() if positive is None else positive
+        return found[0] if found else None
+
+    def recount(self, region) -> dict | None:
+        """The certificate of a stated region, or None when it is not a grid box.
+
+        Inputs:
+            region: A stated region, expected as [x0, y0, x1, y1] in cells.
+        """
+        p = self.problem
+        if (
+            not isinstance(region, list)
+            or len(region) != 4
+            or any(type(value) is not int for value in region)
+        ):
+            return None
+        x0, y0, x1, y1 = region
+        if not (0 <= x0 <= x1 < p.nx and 0 <= y0 <= y1 < p.ny):
+            return None
+        return self.certificate(Box(x0, y0, x1, y1))
 
     def verify(self, certificate: dict) -> bool:
         """Recount a certificate from its region alone.
@@ -227,14 +256,90 @@ class CutCertificate:
             capacity and bound equal the stated ones. The check trusts the problem,
             not the search that produced the certificate.
         """
-        region, p = certificate.get("region"), self.problem
-        if (
-            not isinstance(region, list)
-            or len(region) != 4
-            or any(type(value) is not int for value in region)
-        ):
+        found = self.recount(certificate.get("region"))
+        return found is not None and found == certificate
+
+
+class CutFamily:
+    """Add up the bounds of several regions whose crossing nets differ.
+
+    Every routed net that must cross at least one region of a family takes a track
+    slot on the boundary of one of them, so the routed nets among the union of the
+    crossing nets are at most the sum of the capacities. The union minus that sum is
+    a lower bound on the unroutable nets. A net that crosses several regions counts
+    once in the union and still uses capacity in each, so overlap only weakens the
+    bound, never makes it unsound. One region alone gives its own certificate.
+    """
+
+    def __init__(self, search: CutCertificate):
+        """Remember the search whose regions the family draws from."""
+        self.search = search
+
+    @staticmethod
+    def family(certificates: list[dict]) -> dict:
+        """State the combined count of the given region certificates.
+
+        Outputs:
+            The regions as cell boxes, the union of their crossing nets, the sum of
+            their capacities and ``unroutable_at_least``: the union beyond the sum,
+            never below zero.
+        """
+        crossing = sorted({net for item in certificates for net in item["crossing"]})
+        capacity = sum(item["capacity"] for item in certificates)
+        return {
+            "regions": [item["region"] for item in certificates],
+            "crossing": crossing,
+            "capacity": capacity,
+            "unroutable_at_least": max(0, len(crossing) - capacity),
+        }
+
+    def best(self, positive: list[dict]) -> dict | None:
+        """A family with a large bound, chosen greedily from the positive regions.
+
+        Each step adds the region whose not yet covered crossing nets most exceed
+        its capacity, while that gain is positive. Gains only fall as nets are
+        covered, so a stale gain is recomputed before it is trusted. Regions with the
+        same crossing nets keep only the smallest capacity.
+
+        Inputs:
+            positive: The output of ``CutCertificate.positive``.
+        Outputs:
+            The family, or None when no region proves a net unroutable. Its bound is
+            at least that of the best single region.
+        """
+        unique = {}
+        for item in positive:
+            key = frozenset(item["crossing"])
+            if key not in unique or item["capacity"] < unique[key]["capacity"]:
+                unique[key] = item
+        items = sorted(unique.values(), key=lambda item: item["region"])
+        gains = [len(item["crossing"]) - item["capacity"] for item in items]
+        chosen, covered, pending = [], set(), set(range(len(items)))
+        while pending:
+            index = max(pending, key=lambda i: (gains[i], -i))
+            fresh = (
+                len(set(items[index]["crossing"]) - covered) - items[index]["capacity"]
+            )
+            if fresh <= 0 and gains[index] <= 0:
+                break
+            if fresh < gains[index]:
+                gains[index] = fresh
+                continue
+            pending.discard(index)
+            if fresh > 0:
+                chosen.append(items[index])
+                covered |= set(items[index]["crossing"])
+        return self.family(chosen) if chosen else None
+
+    def verify(self, family: dict) -> bool:
+        """Recount a family from its regions alone.
+
+        Outputs:
+            True when every region lies on the grid and the recounted union,
+            capacity sum and bound equal the stated ones.
+        """
+        regions = family.get("regions")
+        if not isinstance(regions, list) or not regions:
             return False
-        x0, y0, x1, y1 = region
-        if not (0 <= x0 <= x1 < p.nx and 0 <= y0 <= y1 < p.ny):
-            return False
-        return self.certificate(Box(x0, y0, x1, y1)) == certificate
+        certificates = [self.search.recount(region) for region in regions]
+        return None not in certificates and self.family(certificates) == family

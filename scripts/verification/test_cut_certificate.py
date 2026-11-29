@@ -1,0 +1,274 @@
+"""test_cut_certificate.py: tests of the cut count that certifies unroutable nets.
+
+Copyright: GRANDE Robots and Aaron John Sabu
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+import random
+import tempfile
+import unittest
+from pathlib import Path
+
+import pcbnew
+
+from pcb.board_cuts import BoardCuts
+from pcb.cut_certificate import Box, CutCertificate, CutCount, CutProblem
+from pcb.route_optimizer import mm
+from pcb.routability import Routability
+from verification import test_route_optimizer as boards
+
+
+class Grid:
+    """A one-layer test grid with blocked cells and two-pad nets on single cells."""
+
+    def __init__(self, nx, ny, blocked, nets, *, pitch_steps=1):
+        """Build the problem.
+
+        Inputs:
+            nx, ny: Grid size in cells.
+            blocked: Blocked cells as (x, y).
+            nets: Net name to its two pad cells.
+            pitch_steps: Track centre spacing in grid steps.
+        """
+        self.nx, self.ny, self.blocked, self.nets = nx, ny, set(blocked), nets
+        self.pitch_steps = pitch_steps
+        self.problem = CutProblem(
+            nx,
+            ny,
+            1,
+            100,
+            100 * pitch_steps,
+            lambda net, layer, x, y: (x, y) not in self.blocked,
+            {
+                name: tuple(Box(x, y, x, y) for x, y in cells)
+                for name, cells in nets.items()
+            },
+        )
+
+    def paths(self, name):
+        """Every simple 8-connected path of free cells between the net's two pads."""
+        start, goal = self.nets[name]
+        found, stack = [], [(start, (start,))]
+        while stack:
+            cell, path = stack.pop()
+            if cell == goal:
+                found.append(frozenset(path))
+                continue
+            for dx, dy in itertools.product((-1, 0, 1), repeat=2):
+                step = (cell[0] + dx, cell[1] + dy)
+                if (
+                    (dx or dy)
+                    and 0 <= step[0] < self.nx
+                    and 0 <= step[1] < self.ny
+                    and step not in self.blocked
+                    and step not in path
+                ):
+                    stack.append((step, path + (step,)))
+        return found
+
+    def most_routable(self):
+        """The most nets that route together with every pair of nets a pitch apart."""
+        names = sorted(self.nets)
+        options = {name: self.paths(name) for name in names}
+
+        def clear(a, b):
+            """Whether every cell of one path is a pitch away from the other."""
+            return all(math.dist(p, q) >= self.pitch_steps for p in a for q in b)
+
+        def extend(index, chosen):
+            """The most nets routable from this index on, given the chosen paths."""
+            if index == len(names):
+                return len(chosen)
+            best = extend(index + 1, chosen)
+            for path in options[names[index]]:
+                if all(clear(path, other) for other in chosen):
+                    best = max(best, extend(index + 1, chosen + [path]))
+            return best
+
+        return extend(0, [])
+
+
+class CutCertificateTests(unittest.TestCase):
+    """Tests of the crossing count, the capacity, the search and the verifier."""
+
+    def wall(self, gap_cells, nets, pitch_steps=1):
+        """A 7 x 5 grid split by a wall at x = 3 with free cells at the given rows."""
+        blocked = [(3, y) for y in range(5) if y not in gap_cells]
+        pads = {f"N{i}": ((0, i), (6, i)) for i in range(nets)}
+        return Grid(7, 5, blocked, pads, pitch_steps=pitch_steps)
+
+    def test_nets_with_pads_on_both_sides_must_cross(self):
+        grid = self.wall({2}, 3)
+        count = CutCount(grid.problem)
+        self.assertEqual(count.crossing(Box(0, 0, 3, 4)), ["N0", "N1", "N2"])
+        self.assertEqual(count.crossing(Box(0, 0, 6, 4)), [])
+
+    def test_a_net_with_a_pad_across_the_boundary_needs_no_track_across(self):
+        grid = self.wall(set(), 1)
+        pads = {"N0": (Box(0, 0, 0, 0), Box(6, 0, 6, 0), Box(2, 2, 4, 2))}
+        problem = CutProblem(7, 5, 1, 100, 100, grid.problem.free, pads)
+        self.assertEqual(CutCount(problem).crossing(Box(0, 0, 3, 4)), [])
+        self.assertIsNone(CutCertificate(problem).best())
+
+    def test_a_gap_holds_as_many_tracks_as_its_width_allows(self):
+        count = CutCount(self.wall({1, 2, 3}, 1, pitch_steps=2).problem)
+        self.assertEqual(count.gaps(Box(0, 0, 3, 4)), [3])
+        self.assertEqual(count.capacity(Box(0, 0, 3, 4)), 3)
+
+    def test_wall_with_no_gap_certifies_every_crossing_net(self):
+        search = CutCertificate(self.wall(set(), 3).problem)
+        found = search.best()
+        self.assertEqual(found["unroutable_at_least"], 3)
+        self.assertEqual(found["capacity"], 0)
+        self.assertTrue(search.verify(found))
+
+    def test_open_board_gives_no_certificate(self):
+        self.assertIsNone(
+            CutCertificate(Grid(7, 5, [], {"A": ((0, 0), (6, 4))}).problem).best()
+        )
+
+    def test_verifier_rejects_altered_or_malformed_certificates(self):
+        search = CutCertificate(self.wall(set(), 3).problem)
+        found = search.best()
+        self.assertFalse(search.verify({**found, "capacity": found["capacity"] + 1}))
+        self.assertFalse(search.verify({**found, "crossing": found["crossing"][:1]}))
+        self.assertFalse(search.verify({**found, "region": [0, 0, 99, 4]}))
+        self.assertFalse(search.verify({**found, "region": "all"}))
+
+    def test_bound_never_exceeds_the_true_count_on_random_grids(self):
+        rng, certified = random.Random(7), 0
+        for _ in range(3000):
+            nx, ny = rng.randint(4, 5), rng.randint(3, 4)
+            cells = [(x, y) for x in range(nx) for y in range(ny)]
+            pads = rng.sample(cells, 4)
+            blocked = [
+                cell for cell in cells if cell not in pads and rng.random() < 0.35
+            ]
+            grid = Grid(
+                nx,
+                ny,
+                blocked,
+                {"A": (pads[0], pads[1]), "B": (pads[2], pads[3])},
+                pitch_steps=rng.choice((1, 2)),
+            )
+            found = CutCertificate(grid.problem).best()
+            if found is None:
+                continue
+            certified += 1
+            self.assertLessEqual(
+                found["unroutable_at_least"], 2 - grid.most_routable(), found
+            )
+        self.assertGreater(certified, 20)
+
+
+class BoardCutTests(unittest.TestCase):
+    """Tests of the cut certificate on a KiCad board split by a wall of pads."""
+
+    @staticmethod
+    def pad(board, reference, net, at, through=False):
+        """Add a one-pad part: a 1 mm round pad, surface-mount or through-hole.
+
+        Inputs:
+            board: Board that receives the part and, if new, the net.
+            reference: Reference of the part.
+            net: Net of the pad.
+            at: Position in mm.
+            through: Whether the pad is plated through every copper layer.
+        """
+        if not board.FindNet(net):
+            board.Add(pcbnew.NETINFO_ITEM(board, net))
+        footprint, position = (
+            pcbnew.FOOTPRINT(board),
+            pcbnew.VECTOR2I(mm(at[0]), mm(at[1])),
+        )
+        footprint.SetReference(reference)
+        footprint.SetPosition(position)
+        pad = pcbnew.PAD(footprint)
+        pad.SetNumber("1")
+        pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
+        pad.SetSize(pcbnew.VECTOR2I(mm(1), mm(1)))
+        if through:
+            pad.SetDrillSize(pcbnew.VECTOR2I(mm(0.4), mm(0.4)))
+            pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
+            pad.SetLayerSet(pcbnew.PAD.PTHMask())
+        else:
+            pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+            pad.SetLayerSet(pcbnew.PAD.SMDMask())
+        pad.SetPosition(position)
+        pad.SetNetCode(board.FindNet(net).GetNetCode())
+        footprint.Add(pad)
+        board.Add(footprint)
+
+    def walled(self, folder, gap):
+        """The fixture board with a through-hole wall at x = 5 mm and three nets across.
+
+        Inputs:
+            folder: Folder that receives the board file.
+            gap: The y positions in mm of the two wall pads beside the gap.
+        Outputs:
+            The board: SIGNAL, A and B each have one pad on either side of the wall.
+        """
+        board = pcbnew.LoadBoard(
+            str(boards.RouteOptimizerTests.make_board(Path(folder)))
+        )
+        for index, y in enumerate((0.5, 1.5, 2.5, *gap, 5.5, 6.5, 7.5)):
+            self.pad(board, f"W{index + 1}", "OTHER", (5, y), through=True)
+        self.pad(board, "A1", "A", (2, 4))
+        self.pad(board, "A2", "A", (8, 3))
+        self.pad(board, "B1", "B", (2, 6))
+        self.pad(board, "B2", "B", (8, 7))
+        return board
+
+    def test_three_nets_through_a_two_track_gap_are_certified_on_one_layer(self):
+        one_layer = {"route": {"layers": ["F.Cu"]}}
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.walled(folder, (3.2, 4.8))
+            # Each net alone has a route, so the single-net proof finds nothing.
+            self.assertEqual(
+                Routability(board, policy=one_layer).report()["unroutable"], []
+            )
+            report = BoardCuts(board, policy=one_layer).report()
+            found = report["certificate"]
+            self.assertEqual(found["crossing"], ["A", "B", "SIGNAL"])
+            self.assertEqual((found["capacity"], found["unroutable_at_least"]), (2, 1))
+            self.assertTrue(report["verified"])
+            # The back layer doubles the gap, and then the count proves nothing.
+            self.assertIsNone(BoardCuts(board).report()["certificate"])
+
+    def test_track_spacing_does_not_grow_with_a_coarse_grid(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.walled(folder, (2.5, 5.5))
+            fine = BoardCuts(board).problem().pitch_nm
+            coarse = BoardCuts(board, step=mm(1)).problem()
+            self.assertEqual((coarse.step_nm, coarse.pitch_nm), (mm(1), fine))
+            self.assertLess(fine, mm(1))
+            self.assertIsNone(BoardCuts(board, step=mm(1)).report()["certificate"])
+
+    def test_a_board_beyond_the_cell_limit_is_skipped_and_says_so(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cuts = BoardCuts(self.walled(folder, (3.3, 4.7)))
+            cuts.MAX_NET_CELLS = 10
+            report = cuts.report()
+            self.assertIsNone(report["certificate"])
+            self.assertIn("exceed the limit", report["skipped"])
+
+    def test_a_sealed_wall_certifies_every_crossing_net(self):
+        with tempfile.TemporaryDirectory() as folder:
+            found = BoardCuts(self.walled(folder, (3.3, 4.7))).report()["certificate"]
+            self.assertEqual((found["capacity"], found["unroutable_at_least"]), (0, 3))
+
+    def test_a_wide_gap_gives_no_certificate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.walled(folder, (2.5, 5.5))
+            self.assertIsNone(
+                BoardCuts(board, policy={"route": {"layers": ["F.Cu"]}}).report()[
+                    "certificate"
+                ]
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

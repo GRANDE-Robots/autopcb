@@ -286,7 +286,13 @@ class VariantStudyTests(unittest.TestCase):
                 )
                 cut = ["/SCL"] if len(requests) == 1 else []
                 Path(record).write_text(
-                    json.dumps({"moved": [], "routability": {"unroutable": cut}})
+                    json.dumps(
+                        {
+                            "moved": [],
+                            "routability": {"unroutable": cut},
+                            "cuts": {"certificate": None},
+                        }
+                    )
                 )
 
             @staticmethod
@@ -345,6 +351,7 @@ class VariantStudyTests(unittest.TestCase):
             {
                 "variants": 2,
                 "unroutable_as_placed": 1,
+                "certified_congested": 0,
                 "fixed_stalled": 1,
                 "moves_reached_zero_opens": 2,
                 "criterion_met": 1,

@@ -391,7 +391,8 @@ class VariantStudy:
 
         Outputs:
             A placement_variant_study report with the budget, the seeds, counts of
-            variants, boards unroutable as placed, stalled fixed arms, moving arms that
+            variants, boards unroutable as placed, boards with a cut certificate, stalled
+            fixed arms, moving arms that
             reached zero opens and met criteria, each variant and the toolchain.
         """
         variants = [self.variant(seed) for seed in self.seeds]
@@ -407,6 +408,9 @@ class VariantStudy:
                 "unroutable_as_placed": sum(
                     bool(item["packing"]["routability"]["unroutable"])
                     for item in variants
+                ),
+                "certified_congested": sum(
+                    bool(item["packing"]["cuts"]["certificate"]) for item in variants
                 ),
                 "fixed_stalled": sum(v["fixed_stalled"] for v in verdicts),
                 "moves_reached_zero_opens": sum(

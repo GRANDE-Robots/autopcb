@@ -18,6 +18,7 @@ from core.kicad_campaign import CampaignPlanner
 from pcb.footprint_pose import native_pose_change
 from pcb.move_scope import MoveScope
 from pcb.net_routing.relocation import _courtyard_conflicts, _courtyard_geometry
+from pcb.board_cuts import BoardCuts
 from pcb.routability import Routability
 
 GAP = 10_000
@@ -97,7 +98,7 @@ class CrowdedVariant:
         Outputs:
             A record with the seed, the target point in mm, each moved part's reference,
             old and new position in mm and rotation in degrees, and the routability
-            report of the packed board.
+            report and the cut certificate report of the packed board.
         """
         import pcbnew
 
@@ -197,6 +198,11 @@ class CrowdedVariant:
             "point_mm": [point[0] / 1e6, point[1] / 1e6],
             "moved": moved,
             "routability": Routability(
+                pcbnew.LoadBoard(str(self.path)),
+                policy=self.policy,
+                critical_nets=self.policy.get("exclude_nets", ()),
+            ).report(),
+            "cuts": BoardCuts(
                 pcbnew.LoadBoard(str(self.path)),
                 policy=self.policy,
                 critical_nets=self.policy.get("exclude_nets", ()),

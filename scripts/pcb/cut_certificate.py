@@ -1,0 +1,232 @@
+"""cut_certificate.py: certify that some nets cannot all be routed, by counting a cut.
+
+A net with one pad inside a rectangle of the board and another outside must cross
+the rectangle's boundary. Tracks that cross the same free gap on one layer keep
+a centre spacing, so each gap holds a bounded number of them. When more nets must
+cross than the gaps hold, the difference is a lower bound on the nets no router
+can complete while the parts stay in place. The bound is a necessary condition:
+a board with no certificate may still be unroutable.
+
+Copyright: GRANDE Robots and Aaron John Sabu
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable
+
+
+@dataclass(frozen=True)
+class Box:
+    """A rectangle of grid cells, both corners included.
+
+    Inputs:
+        x0, y0, x1, y1: Cell indices of the low and high corners.
+    """
+
+    x0: int
+    y0: int
+    x1: int
+    y1: int
+
+    def inside(self, other: "Box") -> bool:
+        """Whether this box lies wholly within the other."""
+        return (
+            other.x0 <= self.x0
+            and other.y0 <= self.y0
+            and self.x1 <= other.x1
+            and self.y1 <= other.y1
+        )
+
+    def apart(self, other: "Box") -> bool:
+        """Whether the two boxes share no cell."""
+        return (
+            self.x1 < other.x0
+            or other.x1 < self.x0
+            or self.y1 < other.y0
+            or other.y1 < self.y0
+        )
+
+
+@dataclass(frozen=True)
+class CutProblem:
+    """A routing grid reduced to what a cut count needs.
+
+    Inputs:
+        nx, ny: Grid size in cells.
+        layers: Number of routed copper layers.
+        step_nm: Grid pitch in nanometres.
+        pitch_nm: Smallest centre spacing of two tracks of different nets on one
+            layer, in nanometres. It must not exceed the true spacing of any pair,
+            or the bound is unsound.
+        free: ``free(net, layer, x, y)`` says whether a track centre of the net may
+            lie on the cell. Calling a blocked cell free only weakens the bound.
+        pads: Net name to the cell boxes of its pads.
+    """
+
+    nx: int
+    ny: int
+    layers: int
+    step_nm: int
+    pitch_nm: int
+    free: Callable[[str, int, int, int], bool]
+    pads: dict[str, tuple[Box, ...]]
+
+
+class CutCount:
+    """Count the nets that must cross a rectangle and the tracks its boundary holds."""
+
+    def __init__(self, problem: CutProblem):
+        """Remember the problem."""
+        self.problem = problem
+
+    def crossing(self, region: Box) -> list[str]:
+        """Sorted nets that need a track across the region's boundary.
+
+        A net counts when it has a pad wholly inside the region and a pad wholly
+        outside, and no pad that straddles the boundary: a straddling pad's own
+        copper can carry the net across without a track.
+        """
+        return sorted(
+            net
+            for net, boxes in self.problem.pads.items()
+            if any(box.inside(region) for box in boxes)
+            and any(box.apart(region) for box in boxes)
+            and all(box.inside(region) or box.apart(region) for box in boxes)
+        )
+
+    def sides(self, region: Box) -> list[list[tuple[int, int]]]:
+        """The region's border cells that touch a cell outside it, one list per side.
+
+        A side on the edge of the grid has nothing beyond it and is left out. Any
+        path that leaves the region passes through one of these cells.
+        """
+        p, columns, rows = (
+            self.problem,
+            range(region.x0, region.x1 + 1),
+            range(region.y0, region.y1 + 1),
+        )
+        sides = []
+        if region.y0 > 0:
+            sides.append([(x, region.y0) for x in columns])
+        if region.y1 < p.ny - 1:
+            sides.append([(x, region.y1) for x in columns])
+        if region.x0 > 0:
+            sides.append([(region.x0, y) for y in rows])
+        if region.x1 < p.nx - 1:
+            sides.append([(region.x1, y) for y in rows])
+        return sides
+
+    def gaps(self, region: Box) -> list[int]:
+        """Lengths in cells of the free runs along the region's sides, on every layer.
+
+        A cell is free when a track centre of at least one crossing net may lie on it.
+        """
+        lengths, nets = [], self.crossing(region)
+        for layer in range(self.problem.layers):
+            for side in self.sides(region):
+                run = 0
+                for x, y in side:
+                    if any(self.problem.free(net, layer, x, y) for net in nets):
+                        run += 1
+                    elif run:
+                        lengths.append(run)
+                        run = 0
+                if run:
+                    lengths.append(run)
+        return lengths
+
+    def capacity(self, region: Box) -> int:
+        """The most tracks of different nets that can cross the region's boundary.
+
+        A free run of k cells allows centres over less than (k + 1) steps, so it
+        holds at most floor((k + 1) * step / pitch) + 1 tracks. Corner cells count
+        on two sides, which only raises the capacity.
+        """
+        p = self.problem
+        return sum((k + 1) * p.step_nm // p.pitch_nm + 1 for k in self.gaps(region))
+
+
+class CutCertificate:
+    """Find and check rectangles whose boundary cannot carry the nets that must cross."""
+
+    MARGINS = (0, 1, 2, 4, 8, 16)
+
+    def __init__(self, problem: CutProblem):
+        """Remember the problem."""
+        self.problem, self.count = problem, CutCount(problem)
+
+    def certificate(self, region: Box) -> dict:
+        """State the count for one region.
+
+        Outputs:
+            The region as [x0, y0, x1, y1] in cells, the nets that must cross, the
+            boundary capacity in tracks, and ``unroutable_at_least``: the crossing
+            nets beyond the capacity, never below zero.
+        """
+        crossing, capacity = self.count.crossing(region), self.count.capacity(region)
+        return {
+            "region": [region.x0, region.y0, region.x1, region.y1],
+            "crossing": crossing,
+            "capacity": capacity,
+            "unroutable_at_least": max(0, len(crossing) - capacity),
+        }
+
+    def regions(self) -> list[Box]:
+        """Candidate rectangles: grown pads and every cut across the whole board.
+
+        Each pad is boxed and grown by MARGINS cells. Every column and every row
+        also gives a cut that splits the board in two.
+        """
+        p = self.problem
+        cuts = {Box(0, 0, x, p.ny - 1) for x in range(p.nx - 1)} | {
+            Box(0, 0, p.nx - 1, y) for y in range(p.ny - 1)
+        }
+        grown = {
+            Box(
+                max(0, box.x0 - margin),
+                max(0, box.y0 - margin),
+                min(p.nx - 1, box.x1 + margin),
+                min(p.ny - 1, box.y1 + margin),
+            )
+            for boxes in p.pads.values()
+            for box in boxes
+            for margin in self.MARGINS
+        }
+        return sorted(grown | cuts, key=lambda box: (box.x0, box.y0, box.x1, box.y1))
+
+    def best(self) -> dict | None:
+        """The certificate with the largest bound among the candidate regions.
+
+        Outputs:
+            The certificate, or None when no candidate proves any net unroutable.
+            None does not show the board is routable.
+        """
+        found = None
+        for region in self.regions():
+            item = self.certificate(region)
+            if item["unroutable_at_least"] > (
+                found["unroutable_at_least"] if found else 0
+            ):
+                found = item
+        return found
+
+    def verify(self, certificate: dict) -> bool:
+        """Recount a certificate from its region alone.
+
+        Outputs:
+            True when the region lies on the grid and its recounted crossing nets,
+            capacity and bound equal the stated ones. The check trusts the problem,
+            not the search that produced the certificate.
+        """
+        region, p = certificate.get("region"), self.problem
+        if (
+            not isinstance(region, list)
+            or len(region) != 4
+            or any(type(value) is not int for value in region)
+        ):
+            return False
+        x0, y0, x1, y1 = region
+        if not (0 <= x0 <= x1 < p.nx and 0 <= y0 <= y1 < p.ny):
+            return False
+        return self.certificate(Box(x0, y0, x1, y1)) == certificate

@@ -439,7 +439,7 @@ class CutExplanation:
         Outputs:
             Sentences naming the crowded area in board millimetres, the nets that
             cannot all fit, the family total when it proves more, and the parts whose
-            move would help, or why nothing was found.
+            move would help, or that no tested move did.
         """
         if report.get("skipped"):
             return [
@@ -472,8 +472,9 @@ class CutExplanation:
             )
         else:
             lines.append(
-                "No part or pair of parts at its edge would make room: the parts on "
-                "the crossing nets or the outline have to change."
+                "No tested move of one part, or of a pair of parts at its edge, "
+                "lowered that count. Moves of more parts, the parts on the crossing "
+                "nets and the outline were not searched."
             )
         return lines
 

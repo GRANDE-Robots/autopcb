@@ -310,14 +310,21 @@ class ServeApp:
             The status code, content type and body. The page and ``/api/info`` are served
             without a token and every other path needs it (401). ``/api/info`` reports
             the product, version and API level, and whether this request's token is
-            right. An address that sent ten wrong tokens within a minute gets 429
-            until the oldest is a minute old. A missing project is 404, a busy
+            right. An address that sent ten wrong tokens within a minute, to
+            ``/api/info`` or any other path, gets 429 until the oldest is a minute
+            old; ``/api/info`` without a token is never refused. A missing project is 404, a busy
             project 409 and a bad request 400.
         """
         parts = urlsplit(url)
         query = parse_qs(parts.query)
         if method == "GET" and parts.path == "/":
             return 200, "text/html; charset=utf-8", PAGE.read_bytes()
+        checking = parts.path != "/api/info" or "Authorization" in headers
+        if checking and self.lockout.locked(client):
+            return self.json(429, {"error": "Too many wrong tokens; wait a minute"})
+        authorized = self.authorized(headers)
+        if checking and not authorized:
+            self.lockout.failed(client)
         if method == "GET" and parts.path == "/api/info":
             return self.json(
                 200,
@@ -325,13 +332,10 @@ class ServeApp:
                     "product": "AutoPCB",
                     "version": self.version(),
                     "api": 1,
-                    "authorized": self.authorized(headers),
+                    "authorized": authorized,
                 },
             )
-        if self.lockout.locked(client):
-            return self.json(429, {"error": "Too many wrong tokens; wait a minute"})
-        if not self.authorized(headers):
-            self.lockout.failed(client)
+        if not authorized:
             return self.json(401, {"error": "Missing or wrong access token"})
         try:
             if method == "GET" and parts.path == "/api/projects":

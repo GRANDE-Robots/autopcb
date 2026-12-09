@@ -97,6 +97,15 @@ class ServeTests(unittest.TestCase):
         later = self.app.handle("GET", "/api/projects", self.auth, b"", "a")[0]
         self.assertEqual((locked, other, later), (429, 200, 200))
 
+    def test_wrong_tokens_checked_through_info_count_toward_the_lockout(self):
+        wrong = {"Authorization": "Bearer wrong"}
+        with mock.patch("sys.stderr"):
+            for _ in range(TokenLockout.ATTEMPTS):
+                status, _, body = self.app.handle("GET", "/api/info", wrong, b"", "a")
+                self.assertEqual((status, json.loads(body)["authorized"]), (200, False))
+        self.assertEqual(self.app.handle("GET", "/api/info", wrong, b"", "a")[0], 429)
+        self.assertEqual(self.app.handle("GET", "/api/info", {}, b"", "a")[0], 200)
+
     def test_page_announces_changes_and_shows_keyboard_focus(self):
         page = self.call("GET", "/", headers={})[1].decode()
         self.assertIn('id="jobs" class="empty" role="status" aria-live="polite"', page)

@@ -68,6 +68,8 @@ class CutProblem:
             the cell is free for at least one of the nets. It must agree with ``free``.
         groups: Cell boxes around pads that belong together, such as the pads of
             one part, tried as regions like single pads. They only add candidates.
+        rules_nm: Optional track width and clearance of each net, in nanometres.
+            A region's capacity then uses the spacing of its crossing nets alone.
     """
 
     nx: int
@@ -79,6 +81,23 @@ class CutProblem:
     pads: dict[str, tuple[Box, ...]]
     free_any: Callable[[tuple[str, ...], int, int, int], bool] | None = None
     groups: tuple[Box, ...] = ()
+    rules_nm: dict[str, tuple[int, int]] | None = None
+
+    def pitch(self, nets) -> int:
+        """The smallest centre spacing of two tracks of the nets, in nanometres.
+
+        Tracks of nets a and b sit at least (wa + wb) / 2 + max(ca, cb) apart, which
+        is never less than the narrowest width plus the smallest clearance among
+        the nets. Without rules for every net it is ``pitch_nm``.
+        """
+        nets = list(nets)
+        if not nets or not self.rules_nm or any(n not in self.rules_nm for n in nets):
+            return self.pitch_nm
+        return max(
+            1,
+            min(self.rules_nm[n][0] for n in nets)
+            + min(self.rules_nm[n][1] for n in nets),
+        )
 
 
 class CutCount:
@@ -153,11 +172,13 @@ class CutCount:
         """The most tracks of different nets that can cross the region's boundary.
 
         A free run of k cells allows centres over less than (k + 1) steps, so it
-        holds at most floor((k + 1) * step / pitch) + 1 tracks. Corner cells count
-        on two sides, which only raises the capacity.
+        holds at most floor((k + 1) * step / pitch) + 1 tracks. The pitch is that
+        of the crossing nets: tracks of other nets only take room. Corner cells
+        count on two sides, which only raises the capacity.
         """
         p = self.problem
-        return sum((k + 1) * p.step_nm // p.pitch_nm + 1 for k in self.gaps(region))
+        pitch = p.pitch(self.crossing(region))
+        return sum((k + 1) * p.step_nm // pitch + 1 for k in self.gaps(region))
 
 
 class CutCertificate:

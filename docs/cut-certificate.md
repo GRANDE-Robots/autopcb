@@ -19,7 +19,7 @@ Every approximation makes the bound weaker, never stronger:
 
 - A cell counts as free for a net when the net could centre a track within one grid step of it.
 - Pad boxes are rounded outward and grown by a cell, so fewer nets count as crossing.
-- The pitch is the smallest track width plus the smallest clearance among the judged nets, which no pair of nets can beat. It is a physical distance and does not grow when the grid is coarse.
+- A rectangle's pitch is the smallest track width plus the smallest clearance among its crossing nets. Two tracks of nets a and b sit at least (wa + wb) / 2 + max(ca, cb) apart, which is never less. Tracks of other nets only take room, so a narrow net elsewhere on the board does not loosen the count. The pitch is a physical distance and does not grow when the grid is coarse.
 - Corner cells count on two sides.
 - Nets that own a zone, and nets in the policy's `exclude_nets`, are left out, because a zone can join pads without a track.
 
@@ -33,6 +33,7 @@ Every approximation makes the bound weaker, never stronger:
 | Same board, sealed wall | Capacity 0, and all 3 nets are certified. |
 | Same board, wide gap | No certificate. |
 | Generated temperature board | No certificate on one or two layers. |
+| Same walled board, 1.4 mm copper gap, crossing nets at 0.4 mm, one layer | With the board-wide pitch of the narrow wall net, no certificate. With the crossing nets' own 0.6 mm pitch, track centres fit between 3.7 and 4.3 mm, so the gap holds 2 of the 3 nets and at least 1 is certified. |
 | Same walled board with a sealed ring of pads around a fourth net's pad, one layer | The best rectangle proves 2, the family of the wall and the ring proves 3. |
 | Brute force, families | On the same 3000 random grids, the family bound never exceeded the true count and never fell below the best rectangle. |
 | Synthetic 45 x 30 mm board, two walls with a 3 mm gap each, 40 nets across each, two layers | The best rectangle proves at least 20 of 80. The family of both walls proves at least 40. Both verified, 9.5 s. |
@@ -65,6 +66,7 @@ The gaps are measured on a grid, and every rounding goes toward more capacity. A
 - It counts capacity, not crossings. Nets that must cross each other on one layer, with no shortage of room, are not detected. The one-layer temperature board stalls for that reason and gets no certificate. A sound crossing count needs the nets' pads on the boundary of the routable area, which real boards rarely have, so it is not implemented.
 - The search tries rectangles around each pad, around each part's pads, and every straight cut across the board, not every region. A part's box finds the escape bottleneck around a dense part: on a 9 x 9 grid with three nets enclosed by a ring of obstacles with a one-cell gap, no pad's box gives a certificate and the part's box proves 1. With at most 20 rectangles of distinct crossing nets, the family is the best subset of them, found by branch and bound from a greedy start. With more, the greedy family is kept and a better one may exist.
 - A multi-pad net counts once, however many times it must cross.
+- Widths and clearances come from each net's class and the policy. Custom DRC rules are not read. A custom rule that lowers clearance, such as one between the two nets of a differential pair, can make the bound too strong, so leave such nets out with `exclude_nets`. Catalog boards already leave their pairs out.
 - One blocked-cell mask is kept per set of routing rules, not per net, with every pad an obstacle. A net's own pads are reopened over each pad obstacle's box grown by half the track width plus the larger of the net's clearance and the pad's own clearance, such as a hole clearance. This can only add capacity. A board whose rule sets times grid cells exceed 50 million is not searched, and its report says so under `skipped`.
 
 ## Cost
@@ -88,7 +90,7 @@ Relief shows where room could be made. It does not propose a position for a part
 
 ## Use in the router
 
-When a net fails and its pads still have a way through, the router's move diagnosis normally relaxes only the parts near the net's ends. It now also relaxes the relief parts of every rectangle of the family that names the net as crossing, so a net held by a second bottleneck is helped too. The certificate is searched once per placement on a 0.05 mm grid when its masks fit 4 million cells, and otherwise on a 0.1 mm grid, which rounds narrow pockets between pads open. The finer grid took 6.1 s instead of 2.3 s on the 212-part board above. The router runs each recovery in a fresh process, so the result is kept in a small JSON file in the system temporary folder, named by a digest of the pads, outline, clearances, policy, grid steps and cell limit. Tracks are not in the digest because they do not change the certificate. At most 512 files are kept, and the least recently used are deleted.
+When a net fails and its pads still have a way through, the router's move diagnosis normally relaxes only the parts near the net's ends. It now also relaxes the relief parts of every rectangle of the family that names the net as crossing, so a net held by a second bottleneck is helped too. The certificate is searched once per placement on a 0.05 mm grid when its masks fit 4 million cells, and otherwise on a 0.1 mm grid, which rounds narrow pockets between pads open. The finer grid took 6.1 s instead of 2.3 s on the 212-part board above. The router runs each recovery in a fresh process, so the result is kept in a small JSON file in the system temporary folder, named by a digest of the pads, their net classes, the classes' track widths and clearances, the outline, policy, grid steps and cell limit. Tracks are not in the digest because they do not change the certificate. At most 512 files are kept, and the least recently used are deleted.
 
 The move generator also tries the three nearest eligible relief parts outside the nearby radius individually. A certificate measures competition among nets, so a single-net corridor search can miss those parts or run out of time. Moves supported by a corridor take priority. Each additional proposal goes through the usual placement and routing checks.
 

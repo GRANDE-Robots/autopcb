@@ -18,6 +18,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from core.pcb_io import net_classes
 from pcb.cut_certificate import Box, CutCertificate, CutFamily, CutProblem
 from pcb.route_optimizer import Point, mm
 from pcb.routability import GridModel
@@ -274,6 +275,7 @@ class BoardCuts:
             {net: tuple(self.box(pad) for pad in items) for net, items in pads.items()},
             free_any,
             self.groups(pads),
+            {net: (rule[0], rule[1]) for net, rule in rules.items()},
         )
 
     def groups(self, pads: dict[str, list]) -> tuple[Box, ...]:
@@ -490,9 +492,10 @@ class CutRelief:
     def key(self, board, policy) -> str:
         """A digest of everything the certificate depends on.
 
-        The parts' poses, every pad's net, place and size, the outline, the
-        policy, the grid steps and cell limit that choose the grid, and the kind
-        of search, so files from an older search are not read.
+        The parts' poses, every pad's net, net class, place and size, the net
+        classes' track widths and clearances, the outline, the policy, the grid
+        steps and cell limit that choose the grid, and the kind of search, so
+        files from an older search are not read.
         Tracks are left out: they do not change the certificate. The
         router runs each recovery in a fresh process, so the digest names a file
         that later processes can reuse.
@@ -502,6 +505,7 @@ class CutRelief:
                 pad.GetParentFootprint().m_Uuid.AsString(),
                 str(pad.GetNumber()),
                 str(pad.GetNetname()),
+                str(pad.GetNetClassName()),
                 pad.GetPosition().x,
                 pad.GetPosition().y,
                 pad.GetSize().x,
@@ -520,10 +524,14 @@ class CutRelief:
                 "outline": [box.GetX(), box.GetY(), box.GetRight(), box.GetBottom()],
                 "edge": settings.m_CopperEdgeClearance,
                 "hole": settings.m_HoleClearance,
+                "classes": {
+                    name: (item.GetTrackWidth(), item.GetClearance())
+                    for name, item in net_classes(board).items()
+                },
                 "policy": policy or {},
                 "steps": self.STEPS,
                 "limit": self.MAX_MASK_CELLS,
-                "kind": "family",
+                "kind": "family, crossing-net pitch",
             },
             sort_keys=True,
             default=str,

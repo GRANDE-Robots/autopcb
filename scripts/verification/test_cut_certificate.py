@@ -120,6 +120,21 @@ class CutCertificateTests(unittest.TestCase):
         self.assertEqual(count.gaps(Box(0, 0, 3, 4)), [3])
         self.assertEqual(count.capacity(Box(0, 0, 3, 4)), 3)
 
+    def test_capacity_uses_the_spacing_of_the_crossing_nets_alone(self):
+        problem = self.wall({1, 2, 3}, 2).problem
+        region = Box(0, 0, 3, 4)
+        self.assertEqual(CutCount(problem).capacity(region), 5)
+        # Wide crossing nets: a narrow net that does not cross leaves them no room.
+        wide = dataclasses.replace(
+            problem,
+            pads={**problem.pads, "X": (Box(0, 0, 0, 0), Box(1, 0, 1, 0))},
+            rules_nm={"N0": (150, 50), "N1": (150, 50), "X": (50, 50)},
+        )
+        self.assertEqual(wide.pitch(["N0", "N1"]), 200)
+        self.assertEqual(CutCount(wide).capacity(region), 3)
+        # A net without rules falls back to the board-wide spacing.
+        self.assertEqual(wide.pitch(["N0", "N2"]), 100)
+
     def test_wall_with_no_gap_certifies_every_crossing_net(self):
         search = CutCertificate(self.wall(set(), 3).problem)
         found = search.best()
@@ -364,6 +379,33 @@ class BoardCutTests(unittest.TestCase):
             # The back layer doubles the gap.
             both = BoardCuts(board).report()["certificate"]
             self.assertEqual((both["capacity"], both["unroutable_at_least"]), (2, 1))
+
+    def test_wide_crossing_tracks_are_certified_where_a_narrow_net_elsewhere_hid_them(
+        self,
+    ):
+        wide = {
+            "route": {"layers": ["F.Cu"]},
+            "net_overrides": {net: {"width_mm": 0.4} for net in ("A", "B", "SIGNAL")},
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.walled(folder, (2.8, 5.2))
+            problem = BoardCuts(board, policy=wide).problem()
+            # The narrow wall net OTHER sets the board-wide spacing.
+            self.assertIsNone(
+                CutCertificate(dataclasses.replace(problem, rules_nm=None)).best()
+            )
+            report = BoardCuts(board, policy=wide).report()
+            found = report["certificate"]
+            self.assertEqual(found["crossing"], ["A", "B", "SIGNAL"])
+            self.assertEqual((found["capacity"], found["unroutable_at_least"]), (2, 1))
+            self.assertTrue(report["verified"])
+
+    def test_relief_key_changes_with_a_net_class_width(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.walled(folder, (3.2, 4.8))
+            before = CutRelief().key(board, {})
+            board.GetAllNetClasses()["Default"].SetTrackWidth(mm(0.3))
+            self.assertNotEqual(CutRelief().key(board, {}), before)
 
     def test_track_spacing_does_not_grow_with_a_coarse_grid(self):
         with tempfile.TemporaryDirectory() as folder:

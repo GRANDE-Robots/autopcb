@@ -66,6 +66,8 @@ class CutProblem:
         pads: Net name to the cell boxes of its pads.
         free_any: Optional faster ``free_any(nets, layer, x, y)`` that says whether
             the cell is free for at least one of the nets. It must agree with ``free``.
+        groups: Cell boxes around pads that belong together, such as the pads of
+            one part, tried as regions like single pads. They only add candidates.
     """
 
     nx: int
@@ -76,6 +78,7 @@ class CutProblem:
     free: Callable[[str, int, int, int], bool]
     pads: dict[str, tuple[Box, ...]]
     free_any: Callable[[tuple[str, ...], int, int, int], bool] | None = None
+    groups: tuple[Box, ...] = ()
 
 
 class CutCount:
@@ -183,10 +186,12 @@ class CutCertificate:
         }
 
     def regions(self) -> list[Box]:
-        """Candidate rectangles: grown pads and every cut across the whole board.
+        """Candidate rectangles: grown pads and groups and every cut across the board.
 
-        Each pad is boxed and grown by MARGINS cells. Every column and every row
-        also gives a cut that splits the board in two.
+        Each pad and each group of pads, such as one part's, is boxed and grown by
+        MARGINS cells: a group's box finds the escape bottleneck around a dense part
+        that no single pad's box matches. Every column and every row also gives a
+        cut that splits the board in two.
         """
         p = self.problem
         cuts = {Box(0, 0, x, p.ny - 1) for x in range(p.nx - 1)} | {
@@ -199,8 +204,7 @@ class CutCertificate:
                 min(p.nx - 1, box.x1 + margin),
                 min(p.ny - 1, box.y1 + margin),
             )
-            for boxes in p.pads.values()
-            for box in boxes
+            for box in [*(box for boxes in p.pads.values() for box in boxes), *p.groups]
             for margin in self.MARGINS
         }
         return sorted(grown | cuts, key=lambda box: (box.x0, box.y0, box.x1, box.y1))
@@ -271,6 +275,8 @@ class CutFamily:
     bound, never makes it unsound. One region alone gives its own certificate.
     """
 
+    EXACT_REGIONS = 20
+
     def __init__(self, search: CutCertificate):
         """Remember the search whose regions the family draws from."""
         self.search = search
@@ -294,12 +300,15 @@ class CutFamily:
         }
 
     def best(self, positive: list[dict]) -> dict | None:
-        """A family with a large bound, chosen greedily from the positive regions.
+        """The family with the largest bound, exact for up to EXACT_REGIONS regions.
 
-        Each step adds the region whose not yet covered crossing nets most exceed
-        its capacity, while that gain is positive. Gains only fall as nets are
-        covered, so a stale gain is recomputed before it is trusted. Regions with the
-        same crossing nets keep only the smallest capacity.
+        Regions with the same crossing nets keep only the smallest capacity. A
+        greedy pass first adds the region whose not yet covered crossing nets most
+        exceed its capacity, while that gain is positive; gains only fall as nets
+        are covered, so a stale gain is recomputed before it is trusted. With at
+        most EXACT_REGIONS distinct regions, a branch and bound then searches every
+        subset, starting from the greedy bound. Beyond that the greedy family is
+        returned and may not be the best.
 
         Inputs:
             positive: The output of ``CutCertificate.positive``.
@@ -329,7 +338,48 @@ class CutFamily:
             if fresh > 0:
                 chosen.append(items[index])
                 covered |= set(items[index]["crossing"])
+        if chosen and len(items) <= self.EXACT_REGIONS:
+            chosen = self.exact(items, chosen)
         return self.family(chosen) if chosen else None
+
+    def exact(self, items: list[dict], start: list[dict]) -> list[dict]:
+        """The subset of the regions with the largest bound, by branch and bound.
+
+        Adding regions to a family gains at most the sum, over those regions, of
+        their not yet covered crossing nets beyond their capacity. Only regions
+        whose such gain is positive can help, so that sum bounds every branch.
+
+        Inputs:
+            items: Regions with distinct crossing sets, in a fixed order.
+            start: A family to beat, such as the greedy one.
+        Outputs:
+            The regions of a best family, in the order of ``items``.
+        """
+        crossing = [frozenset(item["crossing"]) for item in items]
+        best = [self.family(start)["unroutable_at_least"], start]
+
+        def grow(index, chosen, covered, capacity):
+            """Try each remaining region in or out of the family."""
+            value = len(covered) - capacity
+            if value > best[0]:
+                best[:] = [value, [items[i] for i in chosen]]
+            reach = sum(
+                max(0, len(crossing[i] - covered) - items[i]["capacity"])
+                for i in range(index, len(items))
+            )
+            if index == len(items) or value + reach <= best[0]:
+                return
+            if len(crossing[index] - covered) > items[index]["capacity"]:
+                grow(
+                    index + 1,
+                    chosen + [index],
+                    covered | crossing[index],
+                    capacity + items[index]["capacity"],
+                )
+            grow(index + 1, chosen, covered, capacity)
+
+        grow(0, [], frozenset(), 0)
+        return best[1]
 
     def verify(self, family: dict) -> bool:
         """Recount a family from its regions alone.

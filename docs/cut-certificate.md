@@ -36,6 +36,8 @@ Every approximation makes the bound weaker, never stronger:
 | Same walled board with a sealed ring of pads around a fourth net's pad, one layer | The best rectangle proves 2, the family of the wall and the ring proves 3. |
 | Brute force, families | On the same 3000 random grids, the family bound never exceeded the true count and never fell below the best rectangle. |
 | Synthetic 45 x 30 mm board, two walls with a 3 mm gap each, 40 nets across each, two layers | The best rectangle proves at least 20 of 80. The family of both walls proves at least 40. Both verified, 9.5 s. |
+| Brute force, three nets | On 800 random grids of 5 to 6 by 3 to 4 cells with three nets, 44 certified, the family bound never exceeded the true count, and on one the family proved more than the best rectangle. |
+| Exact family against greedy | On 1500 random grids with four nets (186 certified), branch and bound never found a better family than the greedy. A hand-built case of three rectangles shows the greedy can lose: it proves 5 where the best family proves 6. |
 | 44 crowded variants of the catalog boards, one and two layers | No certificate and no family on any of the 88 cases. Their 3 or 4 nets do not run out of room, so the catalog evidence for the certificate is still the hand-built boards. |
 
 These are software checks with KiCad 10.0.8 geometry.
@@ -61,7 +63,7 @@ The gaps are measured on a grid, and every rounding goes toward more capacity. A
 
 - It is a necessary condition. No certificate does not mean the board is routable. This is inherent to a lower bound: proving a board routable takes a routing, which the router supplies.
 - It counts capacity, not crossings. Nets that must cross each other on one layer, with no shortage of room, are not detected. The one-layer temperature board stalls for that reason and gets no certificate. A sound crossing count needs the nets' pads on the boundary of the routable area, which real boards rarely have, so it is not implemented.
-- The search tries rectangles around each pad and every straight cut across the board, not every region. The family is chosen greedily among them, so a better family may exist.
+- The search tries rectangles around each pad, around each part's pads, and every straight cut across the board, not every region. A part's box finds the escape bottleneck around a dense part: on a 9 x 9 grid with three nets enclosed by a ring of obstacles with a one-cell gap, no pad's box gives a certificate and the part's box proves 1. With at most 20 rectangles of distinct crossing nets, the family is the best subset of them, found by branch and bound from a greedy start. With more, the greedy family is kept and a better one may exist.
 - A multi-pad net counts once, however many times it must cross.
 - One blocked-cell mask is kept per set of routing rules, not per net, with every pad an obstacle. A net's own pads are reopened over each pad obstacle's box grown by half the track width plus the larger of the net's clearance and the pad's own clearance, such as a hole clearance. This can only add capacity. A board whose rule sets times grid cells exceed 50 million is not searched, and its report says so under `skipped`.
 
@@ -76,6 +78,8 @@ Synthetic boards with a wall of through-hole pads and one 3 mm gap, two layers, 
 
 Both certificates verified. Before masks were shared and relief recounts limited to a window, the same boards took 27 s and 392 s. Most of the remaining time is the relief recounts. The grid grows past 0.05 mm on the larger board to stay within the router's cell limit.
 
+A net's routing rules are now read once per board rather than once per relief recount. For the router's relief search on two-wall boards, this took a 45 x 30 mm board with 212 parts from 13.5 s to 2.3 s, and a 90 x 60 mm board with 512 parts from 135 s to 9.8 s, both at 0.1 mm and with the same relief parts.
+
 ## Relief
 
 When a board has a certificate, the report also lists `relief`: the parts whose absence would lower the bound. Only parts with a pad at the rectangle's border are tried, and never a part on a crossing net. Each is left out in turn and only a window around its pads is recomputed. When no single part helps and at most 12 parts are at the border, every pair is tried, so a bottleneck two parts form together is found. On the walled board every wall part is listed, each lowering the bound to 0.
@@ -84,7 +88,7 @@ Relief shows where room could be made. It does not propose a position for a part
 
 ## Use in the router
 
-When a net fails and its pads still have a way through, the router's move diagnosis normally relaxes only the parts near the net's ends. It now also relaxes the relief parts of every rectangle of the family that names the net as crossing, so a net held by a second bottleneck is helped too. The certificate is searched once per placement on a 0.1 mm grid, with a 4 million cell limit so it stays cheap. The router runs each recovery in a fresh process, so the result is kept in a small JSON file in the system temporary folder, named by a digest of the pads, outline, clearances and policy. Tracks are not in the digest because they do not change the certificate.
+When a net fails and its pads still have a way through, the router's move diagnosis normally relaxes only the parts near the net's ends. It now also relaxes the relief parts of every rectangle of the family that names the net as crossing, so a net held by a second bottleneck is helped too. The certificate is searched once per placement on a 0.05 mm grid when its masks fit 4 million cells, and otherwise on a 0.1 mm grid, which rounds narrow pockets between pads open. The finer grid took 6.1 s instead of 2.3 s on the 212-part board above. The router runs each recovery in a fresh process, so the result is kept in a small JSON file in the system temporary folder, named by a digest of the pads, outline, clearances, policy, grid steps and cell limit. Tracks are not in the digest because they do not change the certificate. At most 512 files are kept, and the least recently used are deleted.
 
 The move generator also tries the three nearest eligible relief parts outside the nearby radius individually. A certificate measures competition among nets, so a single-net corridor search can miss those parts or run out of time. Moves supported by a corridor take priority. Each additional proposal goes through the usual placement and routing checks.
 

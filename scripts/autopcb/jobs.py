@@ -527,6 +527,105 @@ class ElectricalReview:
         return content, None
 
 
+class ReviewDraft:
+    """Starts an electrical review report for the verified sources and attaches it."""
+
+    FILE = "electrical-review.json"
+
+    @staticmethod
+    def template(verification: dict, profile: dict) -> dict:
+        """The unfilled version 1 report for the sources a verification checked.
+
+        Inputs:
+            verification: The verify report, with its source hashes and reference screen.
+            profile: The project profile; its ``electrical_review`` pointer is ignored.
+        Outputs:
+            A report with the bound sources and policy digest, an empty reviewer and a
+            pending ``electrical`` check, plus a pending ``reference_copper`` check with
+            one empty disposition per finding when the board has a reference pair.
+        """
+        policy = dict(profile)
+        policy.pop("electrical_review", None)
+        checks = {"electrical": {"status": "pending", "method": "", "measurements": []}}
+        reference = verification["reference_screen"]
+        if reference["pairs"]:
+            checks["reference_copper"] = {
+                "status": "pending",
+                "method": "",
+                "measurements": [],
+                "findings": {finding["id"]: "" for finding in reference["findings"]},
+            }
+        return {
+            "schema_version": 1,
+            "reviewer": "",
+            "sources": {
+                key: value
+                for key, value in verification["inputs"].items()
+                if key != PROFILE_NAME
+            },
+            "policy_sha256": design.digest(policy),
+            "checks": checks,
+        }
+
+    @classmethod
+    def draft(cls, paths: ProjectPaths, storage: ProjectStorage) -> dict:
+        """Write the unfilled report beside the project's other data.
+
+        Inputs:
+            paths: The saved project.
+            storage: Its storage; the last verify report is read from its results.
+        Outputs:
+            A review_draft report naming the new file. Raises FileNotFoundError when
+            the project has not been verified, RuntimeError when its sources changed
+            since, and FileExistsError when the report file exists.
+        """
+        report = storage.results / "verification.json"
+        if not report.is_file():
+            raise FileNotFoundError("Run verify before drafting the electrical review.")
+        verification = json.loads(report.read_text(encoding="utf-8"))
+        if verification["inputs"] != SourceSnapshot.capture(paths).hashes:
+            raise RuntimeError(
+                "The saved sources changed since the last verify; run verify again."
+            )
+        target = storage.data / cls.FILE
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write_json(target, cls.template(verification, ProjectProfile.read(paths.root)))
+        return {
+            "schema_version": 1,
+            "kind": "review_draft",
+            "status": "drafted",
+            "file": str(target),
+        }
+
+    @classmethod
+    def attach(cls, paths: ProjectPaths, storage: ProjectStorage) -> dict:
+        """Point the project profile at the finished report by its SHA-256.
+
+        Inputs:
+            paths: The saved project; its ``autopcb.project.json`` is rewritten.
+            storage: Its storage, whose data folder holds the report.
+        Outputs:
+            A review_attach report with the pointer. Raises FileNotFoundError when
+            the report is missing. Verify then judges whether the report passes.
+        """
+        target = storage.data / cls.FILE
+        if not target.is_file():
+            raise FileNotFoundError(f"No electrical review at {target}")
+        pointer = {"file": cls.FILE, "sha256": sha(target)}
+        profile = {
+            **ProjectProfile.read(paths.root),
+            "schema_version": 1,
+            "electrical_review": pointer,
+        }
+        publish_report(paths.root / PROFILE_NAME, profile)
+        return {
+            "schema_version": 1,
+            "kind": "review_attach",
+            "status": "attached",
+            "electrical_review": pointer,
+        }
+
+
 class DesignChecks:
     """Gathers native findings, the reference screen and review blockers."""
 

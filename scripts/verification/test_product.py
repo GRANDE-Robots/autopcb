@@ -500,6 +500,65 @@ class ElectricalEvidenceTests(unittest.TestCase):
             project.board.write_text("(kicad_pcb (version 1))", encoding="utf-8")
             self.assertIn("exact sources", evidence()[1])
 
+    def test_a_drafted_review_filled_in_and_attached_is_accepted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            board = root / "results" / "projects" / "Board" / "Board.kicad_pcb"
+            board.parent.mkdir(parents=True)
+            board.write_text("(kicad_pcb)", encoding="utf-8")
+            project = ProjectPaths(board)
+            (project.root / PROFILE_NAME).write_text(
+                json.dumps({"schema_version": 1, "design": "fixture"}),
+                encoding="utf-8",
+            )
+            storage = ProjectStorage.managed(board, root)
+            with self.assertRaisesRegex(FileNotFoundError, "Run verify"):
+                jobs.ReviewDraft.draft(project, storage)
+            reference = {
+                "pairs": [["P", "N"]],
+                "findings": [{"id": "via_transition/current"}],
+            }
+            storage.results.mkdir(parents=True)
+            (storage.results / "verification.json").write_text(
+                json.dumps(
+                    {
+                        "inputs": SourceSnapshot.capture(project).hashes,
+                        "reference_screen": reference,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            path = Path(jobs.ReviewDraft.draft(project, storage)["file"])
+            with self.assertRaises(FileExistsError):
+                jobs.ReviewDraft.draft(project, storage)
+            report = json.loads(path.read_text(encoding="utf-8"))
+            self.assertNotIn(PROFILE_NAME, report["sources"])
+            self.assertEqual(
+                report["checks"]["reference_copper"]["findings"],
+                {"via_transition/current": ""},
+            )
+            report["reviewer"] = "Fixture"
+            for check in report["checks"].values():
+                check.update(status="pass", method="Bench", measurements={"count": 1})
+            report["checks"]["reference_copper"]["findings"][
+                "via_transition/current"
+            ] = "Reviewed launch"
+            path.write_text(json.dumps(report), encoding="utf-8")
+            jobs.ReviewDraft.attach(project, storage)
+
+            def blocker():
+                """The review blocker for the project as it is saved now."""
+                return jobs.ElectricalReview.evidence(
+                    project, SourceSnapshot.capture(project), reference, storage
+                )[1]
+
+            self.assertIsNone(blocker())
+            board.write_text("(kicad_pcb (version 1))", encoding="utf-8")
+            self.assertIn("exact sources", blocker())
+            with self.assertRaisesRegex(RuntimeError, "verify again"):
+                path.unlink()
+                jobs.ReviewDraft.draft(project, storage)
+
 
 class NativeProductTests(unittest.TestCase):
     """Tests for building products with the matched native toolchain."""

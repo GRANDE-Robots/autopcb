@@ -5,6 +5,7 @@
 - [Results layout](results-layout.md)
 - [Algorithm guide](algorithm.pdf)
 - [Editable Markdown source](algorithm.md)
+- [Worked example: temperature sensor from requirements to a verified board](worked-example.md)
 - [USB breakout review and bring-up](usb-breakout-review.md)
 - [Temperature sensor review and bring-up](temperature-sensor-review.md)
 - [Installation and workspace commands](../README.md)
@@ -21,4 +22,5 @@
 | [`results-layout.md`](results-layout.md) | The folders and files AutoPCB writes under `results/`, and the command that writes each. | None | Root `README.md` |
 | [`temperature-sensor-review.md`](temperature-sensor-review.md) | Measured KiCad results, calculated supply, bus and self-heating figures, and a bench bring-up procedure for the catalog temperature sensor design. | None | Root `README.md` |
 | [`usb-breakout-review.md`](usb-breakout-review.md) | Launch dispositions and a bench bring-up procedure for the catalog USB breakout design. | None | Root `README.md` |
+| [`worked-example.md`](worked-example.md) | Every command from requirements to a KiCad-verified temperature sensor, with the measured opens, times and the electrical review step. | None | Root `README.md` |
 | [`workflow.html`](workflow.html) | A map of how placement, routing and verification decisions are made, with measured results. | None | Root `README.md` |

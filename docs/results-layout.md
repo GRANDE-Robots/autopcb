@@ -30,6 +30,8 @@ results/
 | `create` | A native project and its routing policy | `results/projects/<name>/` or the folder given with `--output`, and `config/projects/<key>/autopcb.json` |
 | `configure-layout` | The routing policy | `config/projects/<key>/autopcb.json` |
 | `verify` | The verification report | `results/jobs/<project>/verification.json` |
+| `review draft` | An unfilled electrical review report | `data/projects/<project>/electrical-review.json`; an existing file is never replaced |
+| `review attach` | The review pointer, with the report's SHA-256 | `results/projects/<name>/autopcb.project.json` |
 | `route` | A run record and a lock file | `results/jobs/<project>/autoroute/` |
 | `apply` | The board, a recovery copy and the run record | `results/projects/<name>/` board file, and `results/jobs/<project>/autoroute/` |
 | `export` | A package folder | `results/exports/<project>-draft/` or `-checked/`, or the folder given with `--output` |
@@ -68,7 +70,7 @@ Observed files, with `<name>` the folder name:
 | --- | --- |
 | `<name>.kicad_pro`, `<name>.kicad_pcb`, `<name>.kicad_sch`, `<name>.kicad_dru` | The native project, board, schematic and design rules. |
 | `<name>.kicad_prl` | KiCad's local state file for the project. AutoPCB code does not mention it, and `.gitignore` ignores it. |
-| `autopcb.project.json` | The project profile: proposal ID, requirements, supply voltage, copper layer count, differential pairs, assumptions and `high_speed_reviewed`. |
+| `autopcb.project.json` | The project profile: proposal ID, requirements, supply voltage, copper layer count, differential pairs, assumptions and `high_speed_reviewed`, plus the `electrical_review` pointer once `review attach` has run. |
 | `design-proposal.json` | A copy of the approved proposal. |
 | `fp-lib-table`, `sym-lib-table` | Library tables. |
 | `libraries/AutoPCB.kicad_sym` | The generated symbols. |

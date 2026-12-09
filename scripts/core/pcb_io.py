@@ -116,11 +116,14 @@ class DuplicateImageHandlerFilter:
         """Filter the duplicate-handler debug notice, retaining other wx logs.
 
         A Python whose wx bindings do not load (pcbnew can still import) runs the
-        block unfiltered: the notice is noise, not a failure.
+        block unfiltered: the notice is noise, not a failure. A broken wx raises
+        ImportError on the first import and AttributeError on later ones.
         """
         try:
             import wx
-        except ImportError:
+
+            wx.Log
+        except (ImportError, AttributeError):
             yield
             return
 

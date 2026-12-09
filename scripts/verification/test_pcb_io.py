@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -58,7 +59,11 @@ class BoardSaveGuardTests(unittest.TestCase):
         with mock.patch.dict("sys.modules", {"wx": None}):
             with pcb_io.quiet_duplicate_image_handlers():
                 ran.append(True)
-        self.assertEqual(ran, [True])
+        # A partly initialized wx, as a second import of a broken one leaves.
+        with mock.patch.dict("sys.modules", {"wx": types.ModuleType("wx")}):
+            with pcb_io.quiet_duplicate_image_handlers():
+                ran.append(True)
+        self.assertEqual(ran, [True, True])
 
     def test_kicad_image_handler_filter_preserves_other_warnings(self):
         try:

@@ -10,6 +10,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -130,6 +131,15 @@ class CommandParser:
         commands.add_parser("inspect", help="read board layout geometry")
         commands.add_parser(
             "verify", help="independent verification without changing the saved design"
+        )
+        review = commands.add_parser(
+            "review", help="draft or attach the source-bound electrical review"
+        )
+        review.add_argument(
+            "step",
+            choices=("draft", "attach"),
+            help="draft writes an unfilled report for the verified sources; "
+            "attach records the finished report's SHA-256 in the project profile",
         )
         commands.add_parser(
             "configure-layout", help="write a starter routing policy for review"
@@ -299,6 +309,15 @@ class ActionRunner:
                 output = workspace.results / "sources" / proposal["proposal_id"]
                 output.parent.mkdir(parents=True, exist_ok=True)
             return SourceLookup.run(proposal, output)
+        if args.action == "review":
+            project = workspace.project(args.project)
+            storage = workspace.storage(project.entry)
+            step = (
+                jobs.ReviewDraft.draft
+                if args.step == "draft"
+                else jobs.ReviewDraft.attach
+            )
+            return step(project, storage)
         native = Native.discover(cli=args.kicad_cli, python=args.kicad_python)
         if args.action == "doctor":
             report = {
@@ -306,6 +325,7 @@ class ActionRunner:
                 "kind": "doctor",
                 "status": "ok",
                 **native.status(),
+                "pairing_qr": importlib.util.find_spec("segno") is not None,
             }
             if args.output:
                 jobs.write_json(args.output, report)

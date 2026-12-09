@@ -30,6 +30,8 @@ results/
 | `create` | A native project and its routing policy | `results/projects/<name>/` or the folder given with `--output`, and `config/projects/<key>/autopcb.json` |
 | `configure-layout` | The routing policy | `config/projects/<key>/autopcb.json` |
 | `verify` | The verification report | `results/jobs/<project>/verification.json` |
+| `review draft` | An unfilled electrical review report | `data/projects/<project>/electrical-review.json`; an existing file is never replaced |
+| `review attach` | The review pointer, with the report's SHA-256 | `results/projects/<name>/autopcb.project.json` |
 | `route` | A run record and a lock file | `results/jobs/<project>/autoroute/` |
 | `apply` | The board, a recovery copy and the run record | `results/projects/<name>/` board file, and `results/jobs/<project>/autoroute/` |
 | `export` | A package folder | `results/exports/<project>-draft/` or `-checked/`, or the folder given with `--output` |
@@ -68,7 +70,7 @@ Observed files, with `<name>` the folder name:
 | --- | --- |
 | `<name>.kicad_pro`, `<name>.kicad_pcb`, `<name>.kicad_sch`, `<name>.kicad_dru` | The native project, board, schematic and design rules. |
 | `<name>.kicad_prl` | KiCad's local state file for the project. AutoPCB code does not mention it, and `.gitignore` ignores it. |
-| `autopcb.project.json` | The project profile: proposal ID, requirements, supply voltage, copper layer count, differential pairs, assumptions and `high_speed_reviewed`. |
+| `autopcb.project.json` | The project profile: proposal ID, requirements, supply voltage, copper layer count, differential pairs, assumptions and `high_speed_reviewed`, plus the `electrical_review` pointer once `review attach` has run. |
 | `design-proposal.json` | A copy of the approved proposal. |
 | `fp-lib-table`, `sym-lib-table` | Library tables. |
 | `libraries/AutoPCB.kicad_sym` | The generated symbols. |
@@ -168,7 +170,7 @@ A `placement_variant_study` report has `schema_version` 2. Version 1 had no cut 
 | `routability` | Grid step in mm, the nets with no path as placed, and for each such net its groups of reachable pads and the blockers. |
 | `cuts` | The cut report described below. |
 
-`cuts` has the grid `step_mm` and track `pitch_mm` in mm and the judged `nets`. `certificate` is the rectangle with the largest bound, or null: its `region` in grid cells (left, top, right, bottom), the `crossing` nets, the `capacity` in tracks and `unroutable_at_least`, the number of nets that cannot all be routed. `region_mm` is the same rectangle in board mm and `verified` says the recount from the region alone agreed. `family` holds the `regions` whose bounds add up, the union of their `crossing` nets, the summed `capacity` and its own `unroutable_at_least`, never below the single certificate's; `family_verified` says every region recounted. `relief` lists the `parts` (one reference or a pair) whose absence lowers the single bound, with the recounted `unroutable_at_least`. A board too large to search has `skipped` with the reason and no certificate.
+`cuts` has the grid `step_mm` and track `pitch_mm` in mm and the judged `nets`. `certificate` is the rectangle with the largest bound, or null: its `region` in grid cells (left, top, right, bottom), the `crossing` nets, the `capacity` in tracks and `unroutable_at_least`, the number of nets that cannot all be routed. `region_mm` is the same rectangle in board mm and `verified` says the recount from the region alone agreed. `family` holds the `regions` whose bounds add up, the union of their `crossing` nets, the summed `capacity` and its own `unroutable_at_least`, never below the single certificate's; `family_verified` says every region recounted. `relief` lists the `parts` (one reference or a pair) whose absence lowers the single bound, with the recounted `unroutable_at_least`. A board too large to search has `skipped` with the reason and no certificate. `explanation` restates the result in plain sentences: the crowded area in mm, the nets that cannot all fit, the family total when larger, and the parts to move.
 
 `summary` counts the `variants`, those `unroutable_as_placed`, those with a certificate (`certified_congested`), the sum of family bounds (`certified_unroutable_nets`, a count of nets), the fixed arms that stalled, the moving arms that reached zero opens and those that met the study criterion. No certificate does not mean a board is routable.
 
@@ -189,6 +191,8 @@ While a command runs you may see these. They are removed or replaced when it fin
 | `.autopcb-stage-*` | Beside the target folder | `create`, `export`, `lookup-sources` |
 | `.autopcb-report-*` | Beside the target report | `verify`, `qualify` |
 | `.autoroute-*.tmp` | `results/jobs/<project>/autoroute/` | `route` |
+
+One folder outlives the run. `autopcb-cut-relief/` in the system temporary folder holds the router's cut relief, one JSON file per placement, so later recovery processes skip the search. It keeps the 512 most recently used files, and deleting it is always safe.
 
 ## Tools that write beside the project
 

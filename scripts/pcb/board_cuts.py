@@ -18,6 +18,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from core.pcb_io import net_classes
 from pcb.cut_certificate import Box, CutCertificate, CutFamily, CutProblem
 from pcb.route_optimizer import Point, mm
 from pcb.routability import GridModel
@@ -53,7 +54,17 @@ class BoardCuts:
             step=step,
             footprints=footprints,
         )
-        self.masks = {}
+        self.masks, self.net_rules = {}, {}
+
+    def rules(self, net: str) -> tuple[int, int, int, int]:
+        """The net's routing rules, read once: leaving parts out does not change them.
+
+        Outputs:
+            Track width, clearance, via diameter and via drill in nanometres.
+        """
+        if net not in self.net_rules:
+            self.net_rules[net] = self.model.rules(net)
+        return self.net_rules[net]
 
     def pads(self, without=()) -> dict[str, list]:
         """The pads of each net the count can judge, by net name.
@@ -77,7 +88,7 @@ class BoardCuts:
         judged = {}
         for name in sorted(n for n, pads in found.items() if len(pads) > 1):
             try:
-                self.model.rules(name)
+                self.rules(name)
             except ValueError:
                 continue
             judged[name] = found[name]
@@ -204,7 +215,7 @@ class BoardCuts:
         model = self.model
         step, (left, top, right, bottom) = model.step, model.outline
         pads = self.pads({part.m_Uuid.AsString() for part in without})
-        rules = {net: model.rules(net) for net in pads}
+        rules = {net: self.rules(net) for net in pads}
         masks = {rule: self.mask(rule) for rule in set(rules.values())}
         opened = {rule: self.opened(rule, without) for rule in masks}
         # A net's own pads do not block it: reopen every cell their copper could have blocked.
@@ -263,7 +274,33 @@ class BoardCuts:
             free,
             {net: tuple(self.box(pad) for pad in items) for net, items in pads.items()},
             free_any,
+            self.groups(pads),
+            {net: (rule[0], rule[1]) for net, rule in rules.items()},
         )
+
+    def groups(self, pads: dict[str, list]) -> tuple[Box, ...]:
+        """The box around each part's judged pads, for parts with more than one.
+
+        Inputs:
+            pads: The judged pads by net, as from ``pads``.
+        """
+        parts = {}
+        for items in pads.values():
+            for pad in items:
+                parts.setdefault(pad.GetParentFootprint().m_Uuid.AsString(), []).append(
+                    self.box(pad)
+                )
+        found = [
+            Box(
+                min(box.x0 for box in boxes),
+                min(box.y0 for box in boxes),
+                max(box.x1 for box in boxes),
+                max(box.y1 for box in boxes),
+            )
+            for boxes in parts.values()
+            if len(boxes) > 1
+        ]
+        return tuple(sorted(found, key=lambda box: (box.x0, box.y0, box.x1, box.y1)))
 
     def oversized(self) -> str | None:
         """Why the board is too large to search, or None when it is not.
@@ -272,7 +309,7 @@ class BoardCuts:
         are the rule sets times the layers times the grid cells.
         """
         cells = (
-            len({self.model.rules(net) for net in self.nets()})
+            len({self.rules(net) for net in self.nets()})
             * len(self.model.layers)
             * ((self.model.outline[2] - self.model.outline[0]) // self.model.step + 1)
             * ((self.model.outline[3] - self.model.outline[1]) // self.model.step + 1)
@@ -288,7 +325,8 @@ class BoardCuts:
             The grid step and track spacing in millimetres, the judged nets, the
             best certificate or None, its region in board millimetres, whether the
             recount confirmed it, the family of regions whose bounds add up and its
-            recount, and the parts whose absence would lower the single bound.
+            recount, the parts whose absence would lower the single bound, and an
+            ``explanation`` of all this in plain sentences.
             No certificate does not show the board is routable. A board whose rule
             sets times grid cells exceed MAX_MASK_CELLS is not searched: the report
             then has no certificate and says why in ``skipped``.
@@ -303,6 +341,7 @@ class BoardCuts:
                 "family_verified": False,
                 "relief": [],
                 "skipped": skipped,
+                "explanation": CutExplanation()({"skipped": skipped}),
             }
         problem = self.problem()
         search = CutCertificate(problem)
@@ -310,7 +349,7 @@ class BoardCuts:
         found, family = search.best(positive), CutFamily(search)
         combined = family.best(positive)
         left, top = self.model.outline[:2]
-        return {
+        report = {
             "step_mm": problem.step_nm / 1e6,
             "pitch_mm": problem.pitch_nm / 1e6,
             "nets": sorted(problem.pads),
@@ -325,6 +364,8 @@ class BoardCuts:
             "family_verified": bool(combined) and family.verify(combined),
             "relief": self.relief(found) if found else [],
         }
+        report["explanation"] = CutExplanation()(report)
+        return report
 
     def relief(self, certificate: dict) -> list[dict]:
         """The parts whose absence would lower a certificate's bound.
@@ -343,7 +384,7 @@ class BoardCuts:
             recounted ``unroutable_at_least``, lowest bound first, then by reference.
         """
         region, crossing = Box(*certificate["region"]), set(certificate["crossing"])
-        rules = [self.model.rules(net) for net in crossing]
+        rules = [self.rules(net) for net in crossing]
 
         def at_border(footprint) -> bool:
             """Whether a pad obstacle of the part, with its reach, covers a border cell."""
@@ -391,18 +432,70 @@ class BoardCuts:
         )
 
 
+class CutExplanation:
+    """Plain-language sentences for a cut report, for people who do not read JSON."""
+
+    def __call__(self, report: dict) -> list[str]:
+        """Explain a report from ``BoardCuts.report``.
+
+        Outputs:
+            Sentences naming the crowded area in board millimetres, the nets that
+            cannot all fit, the family total when it proves more, and the parts whose
+            move would help, or that no tested move did.
+        """
+        if report.get("skipped"):
+            return [
+                f"The board is too large to check for crowded areas: {report['skipped']}."
+            ]
+        found = report.get("certificate")
+        if not found:
+            return [
+                "No area was found where the nets that must cross its edge outnumber "
+                "the room for tracks. That does not prove the board can be routed."
+            ]
+        left, top, right, bottom = report["region_mm"]
+        lines = [
+            f"{len(found['crossing'])} nets ({', '.join(found['crossing'])}) must cross "
+            f"the edge of the area from ({left:.2f}, {top:.2f}) mm to ({right:.2f}, "
+            f"{bottom:.2f}) mm, which has room for {found['capacity']} tracks, so at "
+            f"least {found['unroutable_at_least']} of them cannot be routed as placed."
+        ]
+        family = report.get("family")
+        if family and family["unroutable_at_least"] > found["unroutable_at_least"]:
+            lines.append(
+                f"Counting {len(family['regions'])} crowded areas together, at least "
+                f"{family['unroutable_at_least']} nets cannot be routed as placed."
+            )
+        if report.get("relief"):
+            best = report["relief"][0]
+            lines.append(
+                f"Moving {' and '.join(best['parts'])} clear of the area would lower "
+                f"that count to {best['unroutable_at_least']}."
+            )
+        else:
+            lines.append(
+                "No tested move of one part, or of a pair of parts at its edge, "
+                "lowered that count. Moves of more parts, the parts on the crossing "
+                "nets and the outline were not searched."
+            )
+        return lines
+
+
 class CutRelief:
     """The parts a cut certificate says to move for a net, remembered per placement."""
 
-    STEP = mm(0.1)
+    STEPS = (mm(0.05), mm(0.1))
     MAX_MASK_CELLS = 4_000_000
+    MAX_FILES = 512
     FOLDER = Path(tempfile.gettempdir()) / "autopcb-cut-relief"
 
     def key(self, board, policy) -> str:
         """A digest of everything the certificate depends on.
 
-        The parts' poses, every pad's net, place and size, the outline, the
-        policy and the kind of search, so files from an older search are not read.
+        The parts' poses, every pad's net, net class, place and size, the net
+        classes' track widths and clearances, the outline, the policy, the grid
+        steps and cell limit that choose the grid, and the kind of search, so
+        files from an older search are not read.
         Tracks are left out: they do not change the certificate. The
         router runs each recovery in a fresh process, so the digest names a file
         that later processes can reuse.
@@ -412,6 +505,7 @@ class CutRelief:
                 pad.GetParentFootprint().m_Uuid.AsString(),
                 str(pad.GetNumber()),
                 str(pad.GetNetname()),
+                str(pad.GetNetClassName()),
                 pad.GetPosition().x,
                 pad.GetPosition().y,
                 pad.GetSize().x,
@@ -430,9 +524,14 @@ class CutRelief:
                 "outline": [box.GetX(), box.GetY(), box.GetRight(), box.GetBottom()],
                 "edge": settings.m_CopperEdgeClearance,
                 "hole": settings.m_HoleClearance,
+                "classes": {
+                    name: (item.GetTrackWidth(), item.GetClearance())
+                    for name, item in net_classes(board).items()
+                },
                 "policy": policy or {},
-                "step": self.STEP,
-                "kind": "family",
+                "steps": self.STEPS,
+                "limit": self.MAX_MASK_CELLS,
+                "kind": "family, crossing-net pitch",
             },
             sort_keys=True,
             default=str,
@@ -442,14 +541,20 @@ class CutRelief:
     def regions(self, board, policy) -> list[dict]:
         """Search the board's cut family and the relief of each of its regions.
 
+        The finest step in STEPS whose masks fit MAX_MASK_CELLS is used: a coarse
+        grid rounds narrow pockets between pads open and misses their regions.
+
         Outputs:
             One entry per family region: its crossing nets and the references of
             the parts whose absence would lower its bound. Empty when the board is
-            over the cell limit or has no certificate.
+            over the cell limit at every step or has no certificate.
         """
-        cuts = BoardCuts(board, policy=policy, step=self.STEP)
-        cuts.MAX_MASK_CELLS = self.MAX_MASK_CELLS
-        if cuts.oversized():
+        for step in self.STEPS:
+            cuts = BoardCuts(board, policy=policy, step=step)
+            cuts.MAX_MASK_CELLS = self.MAX_MASK_CELLS
+            if not cuts.oversized():
+                break
+        else:
             return []
         search = CutCertificate(cuts.problem())
         family = CutFamily(search).best(search.positive())
@@ -471,8 +576,8 @@ class CutRelief:
 
         The certificate depends on the parts and the policy, not on the tracks, so
         its family is searched once per placement and kept in a file under FOLDER. A
-        coarse grid and a low cell limit keep it cheap inside the router: a board
-        over the limit gives no parts.
+        low cell limit keeps it cheap inside the router: a board over the limit at
+        the coarsest step gives no parts.
 
         Inputs:
             board: Loaded KiCad board.
@@ -485,15 +590,32 @@ class CutRelief:
         path = self.FOLDER / f"{self.key(board, policy)}.json"
         try:
             known = json.loads(path.read_text(encoding="utf-8"))
+            os.utime(path)
         except (OSError, ValueError):
             known = self.regions(board, policy)
             self.FOLDER.mkdir(parents=True, exist_ok=True)
             partial = path.with_suffix(f".{os.getpid()}.tmp")
             partial.write_text(json.dumps(known), encoding="utf-8")
             os.replace(partial, path)
+            self.prune()
         return frozenset(
             ref for item in known if net in item["crossing"] for ref in item["parts"]
         )
+
+    def prune(self) -> None:
+        """Delete the least recently used files beyond MAX_FILES.
+
+        Reading a file refreshes its time, so the placements still being routed
+        stay. A file another process removed first is skipped.
+        """
+        files = []
+        for path in self.FOLDER.glob("*.json"):
+            try:
+                files.append((path.stat().st_mtime, path))
+            except OSError:
+                pass
+        for _, path in sorted(files, reverse=True)[self.MAX_FILES :]:
+            path.unlink(missing_ok=True)
 
 
 cut_relief = CutRelief()

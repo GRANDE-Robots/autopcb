@@ -5,6 +5,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import math
 import random
@@ -119,11 +120,43 @@ class CutCertificateTests(unittest.TestCase):
         self.assertEqual(count.gaps(Box(0, 0, 3, 4)), [3])
         self.assertEqual(count.capacity(Box(0, 0, 3, 4)), 3)
 
+    def test_capacity_uses_the_spacing_of_the_crossing_nets_alone(self):
+        problem = self.wall({1, 2, 3}, 2).problem
+        region = Box(0, 0, 3, 4)
+        self.assertEqual(CutCount(problem).capacity(region), 5)
+        # Wide crossing nets: a narrow net that does not cross leaves them no room.
+        wide = dataclasses.replace(
+            problem,
+            pads={**problem.pads, "X": (Box(0, 0, 0, 0), Box(1, 0, 1, 0))},
+            rules_nm={"N0": (150, 50), "N1": (150, 50), "X": (50, 50)},
+        )
+        self.assertEqual(wide.pitch(["N0", "N1"]), 200)
+        self.assertEqual(CutCount(wide).capacity(region), 3)
+        # A net without rules falls back to the board-wide spacing.
+        self.assertEqual(wide.pitch(["N0", "N2"]), 100)
+
     def test_wall_with_no_gap_certifies_every_crossing_net(self):
         search = CutCertificate(self.wall(set(), 3).problem)
         found = search.best()
         self.assertEqual(found["unroutable_at_least"], 3)
         self.assertEqual(found["capacity"], 0)
+        self.assertTrue(search.verify(found))
+
+    def test_a_part_box_finds_an_escape_bottleneck_no_single_pad_box_finds(self):
+        ring = {
+            (x, y)
+            for x in range(1, 8)
+            for y in range(1, 8)
+            if x in (1, 7) or y in (1, 7)
+        } - {(4, 1)}
+        nets = {"A": ((2, 2), (0, 8)), "B": ((6, 2), (8, 8)), "C": ((4, 6), (8, 0))}
+        grid = Grid(9, 9, ring, nets, pitch_steps=2)
+        self.assertIsNone(CutCertificate(grid.problem).best())
+        part = dataclasses.replace(grid.problem, groups=(Box(2, 2, 6, 6),))
+        search = CutCertificate(part)
+        found = search.best()
+        self.assertEqual(found["region"], [1, 1, 7, 7])
+        self.assertEqual((found["capacity"], found["unroutable_at_least"]), (2, 1))
         self.assertTrue(search.verify(found))
 
     def test_open_board_gives_no_certificate(self):
@@ -138,6 +171,33 @@ class CutCertificateTests(unittest.TestCase):
         self.assertFalse(search.verify({**found, "crossing": found["crossing"][:1]}))
         self.assertFalse(search.verify({**found, "region": [0, 0, 99, 4]}))
         self.assertFalse(search.verify({**found, "region": "all"}))
+
+    def test_family_bound_never_exceeds_the_true_count_with_three_nets(self):
+        rng, certified, gained = random.Random(11), 0, 0
+        for _ in range(800):
+            nx, ny = rng.randint(5, 6), rng.randint(3, 4)
+            cells = [(x, y) for x in range(nx) for y in range(ny)]
+            pads = rng.sample(cells, 6)
+            blocked = [
+                cell for cell in cells if cell not in pads and rng.random() < 0.4
+            ]
+            grid = Grid(
+                nx,
+                ny,
+                blocked,
+                {name: (pads[2 * k], pads[2 * k + 1]) for k, name in enumerate("ABC")},
+            )
+            search = CutCertificate(grid.problem)
+            positive = search.positive()
+            found, family = search.best(positive), CutFamily(search).best(positive)
+            if found is None:
+                continue
+            certified += 1
+            truth = 3 - grid.most_routable()
+            self.assertLessEqual(family["unroutable_at_least"], truth, family)
+            gained += family["unroutable_at_least"] > found["unroutable_at_least"]
+        self.assertGreater(certified, 30)
+        self.assertGreaterEqual(gained, 1)
 
     def test_bound_never_exceeds_the_true_count_on_random_grids(self):
         rng, certified = random.Random(7), 0
@@ -191,6 +251,23 @@ class CutCertificateTests(unittest.TestCase):
         self.assertEqual((family["capacity"], family["unroutable_at_least"]), (0, 4))
         self.assertEqual(len(family["regions"]), 2)
         self.assertTrue(CutFamily(search).verify(family))
+
+    def test_exact_search_beats_a_greedy_first_pick(self):
+        positive = [
+            {"region": [0, 0, 1, 1], "crossing": ["a", "b", "c", "d"], "capacity": 1},
+            {"region": [1, 0, 2, 1], "crossing": ["a", "b", "e"], "capacity": 0},
+            {"region": [2, 0, 3, 1], "crossing": ["c", "d", "f"], "capacity": 0},
+        ]
+
+        class Greedy(CutFamily):
+            """The family search with the exact step turned off."""
+
+            EXACT_REGIONS = 0
+
+        self.assertEqual(Greedy(None).best(positive)["unroutable_at_least"], 5)
+        family = CutFamily(None).best(positive)
+        self.assertEqual(family["unroutable_at_least"], 6)
+        self.assertEqual(family["regions"], [[1, 0, 2, 1], [2, 0, 3, 1]])
 
     def test_family_verifier_rejects_altered_families(self):
         search = self.two_walls()
@@ -303,6 +380,33 @@ class BoardCutTests(unittest.TestCase):
             both = BoardCuts(board).report()["certificate"]
             self.assertEqual((both["capacity"], both["unroutable_at_least"]), (2, 1))
 
+    def test_wide_crossing_tracks_are_certified_where_a_narrow_net_elsewhere_hid_them(
+        self,
+    ):
+        wide = {
+            "route": {"layers": ["F.Cu"]},
+            "net_overrides": {net: {"width_mm": 0.4} for net in ("A", "B", "SIGNAL")},
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.walled(folder, (2.8, 5.2))
+            problem = BoardCuts(board, policy=wide).problem()
+            # The narrow wall net OTHER sets the board-wide spacing.
+            self.assertIsNone(
+                CutCertificate(dataclasses.replace(problem, rules_nm=None)).best()
+            )
+            report = BoardCuts(board, policy=wide).report()
+            found = report["certificate"]
+            self.assertEqual(found["crossing"], ["A", "B", "SIGNAL"])
+            self.assertEqual((found["capacity"], found["unroutable_at_least"]), (2, 1))
+            self.assertTrue(report["verified"])
+
+    def test_relief_key_changes_with_a_net_class_width(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.walled(folder, (3.2, 4.8))
+            before = CutRelief().key(board, {})
+            board.GetAllNetClasses()["Default"].SetTrackWidth(mm(0.3))
+            self.assertNotEqual(CutRelief().key(board, {}), before)
+
     def test_track_spacing_does_not_grow_with_a_coarse_grid(self):
         with tempfile.TemporaryDirectory() as folder:
             board = self.walled(folder, (2.5, 5.5))
@@ -407,6 +511,14 @@ class BoardCutTests(unittest.TestCase):
                 wall.SetPosition(pcbnew.VECTOR2I(mm(5), mm(0.4)))
                 CutRelief()(board, one_layer, "SIGNAL")
                 self.assertEqual(len(list(Path(cache).glob("*.json"))), 2)
+                # Beyond MAX_FILES the least recently used placements are deleted.
+                with mock.patch.object(CutRelief, "MAX_FILES", 1):
+                    wall.SetPosition(pcbnew.VECTOR2I(mm(5), mm(0.3)))
+                    newest = CutRelief().key(board, one_layer)
+                    CutRelief()(board, one_layer, "SIGNAL")
+                self.assertEqual(
+                    [path.stem for path in Path(cache).glob("*.json")], [newest]
+                )
 
     def test_relief_covers_every_region_of_the_family(self):
         one_layer = {"route": {"layers": ["F.Cu"]}}
@@ -430,11 +542,8 @@ class BoardCutTests(unittest.TestCase):
             self.assertEqual(report["certificate"]["unroutable_at_least"], 2)
             self.assertEqual(report["family"]["unroutable_at_least"], 3)
             self.assertTrue(report["family_verified"])
-            # The router's 0.1 mm grid rounds the ring open, so search at 0.05 mm.
-            with (
-                mock.patch.object(CutRelief, "FOLDER", Path(cache)),
-                mock.patch.object(CutRelief, "STEP", mm(0.05)),
-            ):
+            # A 0.1 mm grid rounds the ring open; the board fits at 0.05 mm.
+            with mock.patch.object(CutRelief, "FOLDER", Path(cache)):
                 ring_parts = CutRelief()(board, one_layer, "D")
                 wall_parts = CutRelief()(board, one_layer, "SIGNAL")
             # R4 sits against the board edge, so leaving it out opens nothing.
@@ -442,6 +551,40 @@ class BoardCutTests(unittest.TestCase):
                 sorted(ring_parts), ["R1", "R2", "R3", "R5", "R6", "R7", "R8"]
             )
             self.assertEqual(sorted(wall_parts), [f"W{index}" for index in range(1, 9)])
+
+    def test_relief_falls_back_to_the_coarse_grid_when_the_fine_one_is_too_big(self):
+        one_layer = {"route": {"layers": ["F.Cu"]}}
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            tempfile.TemporaryDirectory() as cache,
+        ):
+            board = self.walled(folder, (3.2, 4.8))
+            coarse = BoardCuts(board, policy=one_layer, step=mm(0.1))
+            coarse.MAX_MASK_CELLS = 0
+            cells = int(coarse.oversized().split()[0])
+            with (
+                mock.patch.object(CutRelief, "FOLDER", Path(cache)),
+                mock.patch.object(CutRelief, "MAX_MASK_CELLS", cells),
+            ):
+                self.assertEqual(
+                    sorted(CutRelief()(board, one_layer, "SIGNAL")),
+                    [f"W{index}" for index in range(1, 9)],
+                )
+            with (
+                mock.patch.object(CutRelief, "FOLDER", Path(cache)),
+                mock.patch.object(CutRelief, "MAX_MASK_CELLS", cells - 1),
+            ):
+                self.assertEqual(CutRelief()(board, one_layer, "SIGNAL"), frozenset())
+
+    def test_report_explains_the_crowded_area_in_plain_words(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = BoardCuts(self.walled(folder, (3.3, 4.7))).report()
+            wide = BoardCuts(self.walled(folder, (2.5, 5.5))).report()
+        first = report["explanation"][0]
+        self.assertIn("3 nets (A, B, SIGNAL) must cross", first)
+        self.assertIn("at least 3 of them cannot be routed as placed", first)
+        self.assertIn("Moving W", report["explanation"][-1])
+        self.assertIn("does not prove", wide["explanation"][0])
 
     def test_no_certificate_means_no_relief(self):
         with tempfile.TemporaryDirectory() as folder:

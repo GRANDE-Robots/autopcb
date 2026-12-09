@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+env:
+  GRADLE_OPTS: >-
+    -Dorg.gradle.internal.repository.max.retries=5
+    -Dorg.gradle.internal.repository.initial.backoff=2000
+
 concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
@@ -23,6 +28,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
       - name: Build and unit test
         run: cd apps/android && ./gradlew assembleDebug testDebugUnitTest
       - name: Checksum
@@ -44,6 +50,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

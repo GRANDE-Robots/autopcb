@@ -27,22 +27,24 @@ button.act:disabled { opacity: .5; }
 .detail { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .empty, .error { color: var(--muted); }
 .error { color: var(--bad); }
+header h1 { margin: 0; font-size: 17px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 </style>
 </head>
 <body>
-<header>AutoPCB</header>
+<header><h1>AutoPCB</h1></header>
 <main>
-  <section><h2>Projects</h2><div id="projects" class="empty">Loading…</div></section>
-  <section id="selected" hidden>
+  <section aria-labelledby="projects-title"><h2 id="projects-title">Projects</h2><div id="projects" class="empty" aria-live="polite">Loading…</div></section>
+  <section id="selected" aria-labelledby="name" hidden>
     <h2 id="name"></h2>
-    <img id="board" class="board" alt="Board preview">
-    <div class="actions">
+    <img id="board" class="board" alt="">
+    <div class="actions" role="group" aria-label="Run on this project">
       <button class="act" data-action="verify">Verify</button>
       <button class="act" data-action="route">Route</button>
       <button class="act" data-action="export">Export</button>
     </div>
   </section>
-  <section><h2>Jobs</h2><div id="jobs" class="empty">No jobs yet.</div></section>
+  <section aria-labelledby="jobs-title"><h2 id="jobs-title">Jobs</h2><div id="jobs" class="empty" role="status" aria-live="polite">No jobs yet.</div></section>
 </main>
 <script>
 const tokenKey = "autopcb-token";
@@ -110,6 +112,7 @@ function choose(project, button) {
   document.querySelectorAll(".project").forEach((node) => node.setAttribute("aria-pressed", String(node === button)));
   document.getElementById("selected").hidden = false;
   document.getElementById("name").textContent = project.name;
+  document.getElementById("board").alt = "Board preview of " + project.name;
   showBoard(project).catch((error) => alert(error.message));
 }
 

@@ -10,6 +10,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -306,6 +307,7 @@ class ActionRunner:
                 "kind": "doctor",
                 "status": "ok",
                 **native.status(),
+                "pairing_qr": importlib.util.find_spec("segno") is not None,
             }
             if args.output:
                 jobs.write_json(args.output, report)

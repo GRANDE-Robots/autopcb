@@ -15,8 +15,9 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
-from autopcb.serve import JobRunner, PairingCode, Server, ServeApp
+from autopcb.serve import JobRunner, PairingCode, Server, ServeApp, TokenLockout
 from autopcb.workspace import Workspace
 
 
@@ -81,6 +82,27 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(
             (status, json.loads(payload)["projects"][0]["path"]), (200, self.entry)
         )
+
+    def test_wrong_tokens_lock_the_address_out_for_a_minute(self):
+        now = [0.0]
+        self.app.lockout = TokenLockout(clock=lambda: now[0])
+        wrong = {"Authorization": "Bearer wrong"}
+        with mock.patch("sys.stderr"):
+            for _ in range(TokenLockout.ATTEMPTS):
+                status, _, _ = self.app.handle("GET", "/api/projects", wrong, b"", "a")
+                self.assertEqual(status, 401)
+        locked = self.app.handle("GET", "/api/projects", self.auth, b"", "a")[0]
+        other = self.app.handle("GET", "/api/projects", self.auth, b"", "b")[0]
+        now[0] = TokenLockout.WINDOW_S
+        later = self.app.handle("GET", "/api/projects", self.auth, b"", "a")[0]
+        self.assertEqual((locked, other, later), (429, 200, 200))
+
+    def test_page_announces_changes_and_shows_keyboard_focus(self):
+        page = self.call("GET", "/", headers={})[1].decode()
+        self.assertIn('id="jobs" class="empty" role="status" aria-live="polite"', page)
+        self.assertIn(":focus-visible", page)
+        self.assertIn('alt = "Board preview of " + project.name', page)
+        self.assertIn("<h1>AutoPCB</h1>", page)
 
     def test_token_in_the_url_is_never_accepted(self):
         self.assertEqual(

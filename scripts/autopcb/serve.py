@@ -162,6 +162,44 @@ class JobRunner:
         return job
 
 
+class TokenLockout:
+    """Refuses an address for a while after too many requests with a wrong token.
+
+    The token is 128 bits, so guessing is already hopeless; the lockout stops a
+    misconfigured or hostile client from flooding the server and the log.
+    """
+
+    ATTEMPTS = 10
+    WINDOW_S = 60.0
+
+    def __init__(self, clock=time.monotonic):
+        """Inputs:
+        clock: Source of monotonic seconds.
+        """
+        self.clock, self.failures, self.lock = clock, {}, threading.Lock()
+
+    def recent(self, client: str) -> list[float]:
+        """The client's failures within the window; older ones are forgotten."""
+        now = self.clock()
+        kept = [t for t in self.failures.get(client, ()) if now - t < self.WINDOW_S]
+        if kept:
+            self.failures[client] = kept
+        else:
+            self.failures.pop(client, None)
+        return kept
+
+    def locked(self, client: str) -> bool:
+        """Say whether the client has used up its wrong tokens in the window."""
+        with self.lock:
+            return len(self.recent(client)) >= self.ATTEMPTS
+
+    def failed(self, client: str) -> None:
+        """Record one wrong token from the client and log it to standard error."""
+        with self.lock:
+            self.failures[client] = [*self.recent(client), self.clock()]
+        print(f"autopcb serve: wrong access token from {client}", file=sys.stderr)
+
+
 class ServeApp:
     """Answer the phone page's requests; transport-free so it is easy to test."""
 
@@ -184,6 +222,7 @@ class ServeApp:
             runner,
             cli,
         )
+        self.lockout = TokenLockout()
 
     def authorized(self, headers) -> bool:
         """Say whether a request carries the access token.
@@ -257,7 +296,7 @@ class ServeApp:
             return target.read_bytes()
 
     def handle(
-        self, method: str, url: str, headers, body: bytes
+        self, method: str, url: str, headers, body: bytes, client: str = ""
     ) -> tuple[int, str, bytes]:
         """Answer one request without any transport.
 
@@ -266,11 +305,14 @@ class ServeApp:
             url: Request path and query.
             headers: Request headers.
             body: Request body bytes.
+            client: Address of the client, for the wrong-token lockout.
         Outputs:
             The status code, content type and body. The page and ``/api/info`` are served
             without a token and every other path needs it (401). ``/api/info`` reports
-            the product, version and API level, and whether this request's token is right. A missing project is 404, a busy project 409
-            and a bad request 400.
+            the product, version and API level, and whether this request's token is
+            right. An address that sent ten wrong tokens within a minute gets 429
+            until the oldest is a minute old. A missing project is 404, a busy
+            project 409 and a bad request 400.
         """
         parts = urlsplit(url)
         query = parse_qs(parts.query)
@@ -286,7 +328,10 @@ class ServeApp:
                     "authorized": self.authorized(headers),
                 },
             )
+        if self.lockout.locked(client):
+            return self.json(429, {"error": "Too many wrong tokens; wait a minute"})
         if not self.authorized(headers):
+            self.lockout.failed(client)
             return self.json(401, {"error": "Missing or wrong access token"})
         try:
             if method == "GET" and parts.path == "/api/projects":
@@ -370,7 +415,11 @@ class Server:
                 """Pass one request to the app and send its response, never cached."""
                 length = int(self.headers.get("Content-Length") or 0)
                 status, kind, payload = app_ref.handle(
-                    method, self.path, self.headers, self.rfile.read(length)
+                    method,
+                    self.path,
+                    self.headers,
+                    self.rfile.read(length),
+                    self.client_address[0],
                 )
                 self.send_response(status)
                 self.send_header("Content-Type", kind)

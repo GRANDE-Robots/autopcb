@@ -173,16 +173,19 @@ class MoveGuide:
     Every candidate is still rerouted and checked natively.
     """
 
-    def __init__(self, board, witnesses=(), movable=frozenset()):
+    def __init__(self, board, witnesses=(), movable=frozenset(), distant_relief=()):
         """Hold the diagnosed witnesses for a board.
 
         Inputs:
             board: native board.
             witnesses: repair witnesses from the relaxed diagnosis.
             movable: UUIDs of the parts the diagnosis relaxed.
+            distant_relief: eligible cut-relief options outside the nearby radius,
+                nearest first.
         """
         self.board, self.witnesses = board, tuple(witnesses)
         self.movable = frozenset(movable)
+        self.distant_relief = tuple(distant_relief)
 
     @classmethod
     def diagnose(
@@ -219,13 +222,14 @@ class MoveGuide:
         ).cut_off(target)
         # The parts a route starts and ends on are its endpoints, not obstructions.
         relaxed = options if cut_off else nearby
+        distant_relief = []
         if not cut_off and len(options) > len(nearby):
             # A net that shares a bottleneck with others may need a distant part moved too.
             relief = cut_relief(board, policy, target)
-            relaxed = [
-                *nearby,
-                *(item for item in options[len(nearby) :] if item[1] in relief),
+            distant_relief = [
+                item for item in options[len(nearby) :] if item[1] in relief
             ]
+            relaxed = [*nearby, *distant_relief]
         movable = {
             item[2].m_Uuid.AsString(): weights.placement_mm
             for item in relaxed
@@ -235,8 +239,11 @@ class MoveGuide:
                 for anchor in anchors
             )
         }
+        distant_relief = [
+            item for item in distant_relief if item[2].m_Uuid.AsString() in movable
+        ][:3]
         if not movable or not recovery.obstruction_trials:
-            return cls(board)
+            return cls(board, distant_relief=distant_relief)
         settings = {**request["shared"], **request["nets"][0]}
         witnesses, _ = diagnose(
             board,
@@ -253,6 +260,7 @@ class MoveGuide:
             board,
             (witness for witness in witnesses if witness.identifiers & movable.keys()),
             movable.keys(),
+            distant_relief,
         )
 
     def parts(self, witness) -> frozenset[str]:
@@ -288,7 +296,7 @@ class MoveGuide:
         ]
 
     def selections(self, options, nearby):
-        """Diagnosed parts first, then the nearest singles and pairs."""
+        """Try witnessed moves first, then nearby and cut-relief singles and nearby pairs."""
         by_id = {item[2].m_Uuid.AsString(): item for item in options}
         diagnosed = [
             tuple(
@@ -305,6 +313,7 @@ class MoveGuide:
         for selection in (
             *diagnosed,
             *((item,) for item in nearest),
+            *((item,) for item in self.distant_relief),
             *itertools.combinations(nearest, 2),
         ):
             key = tuple(item[1] for item in selection)

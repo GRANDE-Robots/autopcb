@@ -254,6 +254,33 @@ class PlacementCouplingTests(unittest.TestCase):
                 (3, 2),
             )
 
+    def test_cut_relief_still_proposes_a_move_when_no_corridor_is_found(self):
+        with tempfile.TemporaryDirectory(prefix="autopcb-cut-relief-") as folder:
+            source = SmallBoards(Path(folder)).bottleneck()
+            request = self.request()
+            policy = {"route": request["shared"], "placement": {"locked": False}}
+            board = pcbnew.LoadBoard(str(source))
+            anchors = tuple(
+                Site(Point.from_mm(at), "F.Cu") for at in ((2.0, 4.0), (8.0, 4.0))
+            )
+            with (
+                mock.patch.object(CutRelief, "__call__", return_value={"W2", "J1"}),
+                mock.patch(
+                    "pcb.net_routing.obstructions.diagnose",
+                    return_value=([], ["Obstruction diagnosis time limit"]),
+                ),
+            ):
+                candidates, descriptions = placement_requests(
+                    board, request, policy, RecoveryPolicy(), anchors, ()
+                )
+            self.assertTrue(candidates)
+            for candidate, description in zip(candidates, descriptions):
+                self.assertEqual(
+                    [move["reference"] for move in candidate["movable"]], ["W2"]
+                )
+                self.assertEqual(description["selection"], "placement_hypothesis")
+                self.assertFalse(description["clears_corridor"])
+
     def test_a_move_carries_the_copper_its_diagnosed_route_crosses(self):
         with tempfile.TemporaryDirectory(prefix="autopcb-doorway-") as folder:
             project = Path(folder)

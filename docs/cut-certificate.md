@@ -86,6 +86,8 @@ Relief shows where room could be made. It does not propose a position for a part
 
 When a net fails and its pads still have a way through, the router's move diagnosis normally relaxes only the parts near the net's ends. It now also relaxes the relief parts of every rectangle of the family that names the net as crossing, so a net held by a second bottleneck is helped too. The certificate is searched once per placement on a 0.1 mm grid, with a 4 million cell limit so it stays cheap. The router runs each recovery in a fresh process, so the result is kept in a small JSON file in the system temporary folder, named by a digest of the pads, outline, clearances and policy. Tracks are not in the digest because they do not change the certificate.
 
+The move generator also tries the three nearest eligible relief parts outside the nearby radius individually. A certificate measures competition among nets, so a single-net corridor search can miss those parts or run out of time. Moves supported by a corridor take priority. Each additional proposal goes through the usual placement and routing checks.
+
 On a one-layer board where two wall parts more than 3 mm from every pad leave a one-track gap that three nets need, fixed placement fails and the old move generator proposes no candidate, because no part is near enough. With relief it proposes six, and one moves both wall parts and routes SIGNAL. The other two nets were not requested, so they stay open.
 
 ## Where it appears

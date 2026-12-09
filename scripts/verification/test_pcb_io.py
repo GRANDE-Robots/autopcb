@@ -51,8 +51,20 @@ class BoardSaveGuardTests(unittest.TestCase):
             copper_width(wrapped)
         self.assertEqual(copper_width(wrapped, layer=pcbnew.F_Cu), 600000)
 
+    def test_image_handler_filter_runs_the_block_when_wx_cannot_load(self):
+        from unittest import mock
+
+        ran = []
+        with mock.patch.dict("sys.modules", {"wx": None}):
+            with pcb_io.quiet_duplicate_image_handlers():
+                ran.append(True)
+        self.assertEqual(ran, [True])
+
     def test_kicad_image_handler_filter_preserves_other_warnings(self):
-        import wx
+        try:
+            import wx
+        except ImportError:
+            self.skipTest("wx bindings do not load in this Python")
 
         messages = []
 

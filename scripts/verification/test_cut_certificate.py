@@ -215,7 +215,20 @@ class BoardCutTests(unittest.TestCase):
             at: Position in mm.
             through: Whether the pad is plated through every copper layer.
             size: Pad diameter in mm.
+        Failures:
+            AssertionError when the pad would overlap a pad of another net, such
+            as the fixture's J1 and J2 SIGNAL pads at (2, 2) and (8, 5) mm.
         """
+        for other in board.GetPads():
+            if other.GetNetname() == net:
+                continue
+            reach = (size + max(other.GetSize().x, other.GetSize().y) / 1e6) / 2
+            centre = other.GetPosition()
+            if math.dist(at, (centre.x / 1e6, centre.y / 1e6)) < reach:
+                raise AssertionError(
+                    f"{reference} at {at} mm overlaps "
+                    f"{other.GetParentFootprint().GetReference()}"
+                )
         if not board.FindNet(net):
             board.Add(pcbnew.NETINFO_ITEM(board, net))
         footprint, position = (
@@ -239,6 +252,14 @@ class BoardCutTests(unittest.TestCase):
         pad.SetNetCode(board.FindNet(net).GetNetCode())
         footprint.Add(pad)
         board.Add(footprint)
+
+    def test_fixture_refuses_a_pad_on_a_reserved_pad(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = pcbnew.LoadBoard(
+                str(boards.RouteOptimizerTests.make_board(Path(folder)))
+            )
+            with self.assertRaisesRegex(AssertionError, "overlaps J1"):
+                self.pad(board, "X1", "OTHER", (2, 2.3))
 
     def walled(self, folder, gap):
         """The fixture board with a through-hole wall at x = 5 mm and three nets across.

@@ -113,8 +113,16 @@ class DuplicateImageHandlerFilter:
 
     @contextmanager
     def __call__(self):
-        """Filter the duplicate-handler debug notice, retaining other wx logs."""
-        import wx
+        """Filter the duplicate-handler debug notice, retaining other wx logs.
+
+        A Python whose wx bindings do not load (pcbnew can still import) runs the
+        block unfiltered: the notice is noise, not a failure.
+        """
+        try:
+            import wx
+        except ImportError:
+            yield
+            return
 
         previous = wx.Log.GetActiveTarget()
 

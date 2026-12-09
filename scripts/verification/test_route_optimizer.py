@@ -871,7 +871,10 @@ class RouteOptimizerTests(unittest.TestCase):
         self.assertNotIn((267, 260), mask)
 
     def test_route_cli_keeps_real_warnings_but_filters_duplicate_image_debug(self):
-        import wx
+        try:
+            import wx
+        except ImportError:
+            self.skipTest("wx bindings do not load in this Python")
 
         messages = []
 

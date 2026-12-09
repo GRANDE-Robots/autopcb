@@ -19,8 +19,14 @@ AutoPCB does not replace editing in KiCad or engineering review. Production appr
 
 ## Requirements
 
-- Python 3.9 or newer.
-- KiCad 10 with a Python that can import `pcbnew`. Set `KICAD_CLI` and `KICAD_PYTHON` if the executables need to be selected explicitly. CI installs the current KiCad 10 release on each system without pinning a patch version. The local Linux runs behind this README used KiCad 10.0.8, and the manual Windows installer check is pinned to KiCad 10.0.6.
+- Python 3.9 or newer. The board workers run in the Python that can import KiCad's `pcbnew`. KiCad's `wx` bindings are needed only to quiet a log notice; a Python that imports `pcbnew` but not `wx` still works.
+- KiCad 10 with a Python that can import `pcbnew`. Set `KICAD_CLI` and `KICAD_PYTHON` if the executables need to be selected explicitly. The KiCad version each check used:
+
+  | Check | KiCad |
+  | --- | --- |
+  | CI on Linux, macOS and Windows | The current KiCad 10 release at the time of the run, not pinned. Each job logs `kicad-cli version` in its install step. |
+  | Local Linux runs behind this README | 10.0.8 |
+  | Manual Windows installer check (`packaging/check_windows_release.ps1`) | 10.0.6, the version that check was written for. Any KiCad 10 release that `doctor` accepts should pass. |
 - Optional extras in `pyproject.toml`: `desktop` (PySide6), `benchmark` (psutil), `review` (Pillow, pypdfium2, markdown-it-py) and `desktop-build` (PySide6, PyInstaller).
 - Building the Windows installer also needs Inno Setup 6.
 

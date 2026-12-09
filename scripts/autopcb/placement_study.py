@@ -398,7 +398,7 @@ class VariantStudy:
         variants = [self.variant(seed) for seed in self.seeds]
         verdicts = [item["study"]["verdict"] for item in variants]
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "kind": "placement_variant_study",
             "status": "measured",
             "budget": self.budget.as_dict(),

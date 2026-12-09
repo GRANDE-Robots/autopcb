@@ -159,6 +159,19 @@ FOLDER/
 
 The study routes private copies of the board in a temporary folder and removes them afterwards. The report goes to standard output. `--output FILE` also writes it to a new JSON file and fails if the file exists or its folder does not. The report `kind` is `placement_study`, or `placement_variant_study` with `--variants`. `--seed` sets the first packing seed.
 
+A `placement_variant_study` report has `schema_version` 2. Version 1 had no cut family and named one part per relief entry. Each entry of `variants` has the `seed`, the `packing` record and the `study`, a `placement_study` report of the packed copy. `packing` holds:
+
+| Key | Meaning |
+| --- | --- |
+| `seed`, `point_mm` | Packing seed and the point the parts were pushed towards, in mm. |
+| `moved` | Each moved part with its reference, `from_mm`, `to_mm` and `rotation_deg`. |
+| `routability` | Grid step in mm, the nets with no path as placed, and for each such net its groups of reachable pads and the blockers. |
+| `cuts` | The cut report described below. |
+
+`cuts` has the grid `step_mm` and track `pitch_mm` in mm and the judged `nets`. `certificate` is the rectangle with the largest bound, or null: its `region` in grid cells (left, top, right, bottom), the `crossing` nets, the `capacity` in tracks and `unroutable_at_least`, the number of nets that cannot all be routed. `region_mm` is the same rectangle in board mm and `verified` says the recount from the region alone agreed. `family` holds the `regions` whose bounds add up, the union of their `crossing` nets, the summed `capacity` and its own `unroutable_at_least`, never below the single certificate's; `family_verified` says every region recounted. `relief` lists the `parts` (one reference or a pair) whose absence lowers the single bound, with the recounted `unroutable_at_least`. A board too large to search has `skipped` with the reason and no certificate.
+
+`summary` counts the `variants`, those `unroutable_as_placed`, those with a certificate (`certified_congested`), the sum of family bounds (`certified_unroutable_nets`, a count of nets), the fixed arms that stalled, the moving arms that reached zero opens and those that met the study criterion. No certificate does not mean a board is routable.
+
 ### benchmark
 
 `benchmark` has no `--output`. Each arm runs on a private copy in a temporary folder that is removed afterwards. The `routing_benchmark` report with wall time, sampled peak memory in bytes and open counts goes to standard output only.

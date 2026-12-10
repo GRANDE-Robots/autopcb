@@ -19,6 +19,10 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
     steps:
       - uses: actions/checkout@v5
       - name: Install KiCad 10
@@ -29,11 +33,15 @@ jobs:
           sudo /usr/bin/python3 -m pip install --break-system-packages psutil markdown-it-py Pillow pypdfium2 ruff
           kicad-cli version
       - name: Test
-        run: xvfb-run -a /usr/bin/python3 scripts/run.py --project . --kicad-python /usr/bin/python3 test -v
+        run: xvfb-run -a /usr/bin/python3 scripts/run.py --project . --kicad-python /usr/bin/python3 test -v --shard ${{ matrix.shard }}
 
   macos:
     runs-on: macos-15
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
     env:
       KICAD_CLI: /Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli
     steps:
@@ -47,11 +55,15 @@ jobs:
           python=$(ls /Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/*/bin/python3 | head -1)
           "$python" -m ensurepip --upgrade || true
           "$python" -m pip install psutil markdown-it-py Pillow pypdfium2 ruff
-          "$python" scripts/run.py --project . --kicad-python "$python" test -v
+          "$python" scripts/run.py --project . --kicad-python "$python" test -v --shard ${{ matrix.shard }}
 
   windows:
     runs-on: windows-2022
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
     steps:
       - uses: actions/checkout@v5
       - name: Install KiCad 10
@@ -62,7 +74,7 @@ jobs:
         run: |
           $python = "C:\Program Files\KiCad\10.0\bin\python.exe"
           & $python -m pip install psutil markdown-it-py Pillow pypdfium2 ruff
-          & $python scripts\run.py --project . --kicad-python $python test -v
+          & $python scripts\run.py --project . --kicad-python $python test -v --shard ${{ matrix.shard }}
           $code = $LASTEXITCODE
           Write-Host "Test process exit code: $code"
           if ($code -ne 0) { exit 1 }

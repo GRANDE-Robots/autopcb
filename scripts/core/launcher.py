@@ -495,6 +495,12 @@ on hold until reviewed; a status check or image is not a fabrication approval.
             help="show every repeated KiCad warning",
         )
         test.add_argument(
+            "--shard",
+            type=TestShard,
+            metavar="K/N",
+            help="run only part K of the test modules split N ways",
+        )
+        test.add_argument(
             "--document-python",
             type=Path,
             help="Python with markdown-it-py for PDF tests (auto-detected by default)",
@@ -653,6 +659,25 @@ class CommandFor:
 command_for = CommandFor()
 
 
+class TestShard:
+    """One of N parts of the regression test modules, for running the suite in parallel."""
+
+    def __init__(self, value: str):
+        """Parse ``K/N``.
+
+        Raises ValueError unless K and N are whole numbers with 1 <= K <= N.
+        """
+        part, _, count = value.partition("/")
+        self.part, self.count = int(part), int(count)
+        if not 1 <= self.part <= self.count:
+            raise ValueError(f"Shard {value} is not K/N with 1 <= K <= N")
+
+    def modules(self, folder: Path) -> list[str]:
+        """Every N-th test module by file name, starting at the K-th, as module names."""
+        names = sorted(path.stem for path in folder.glob("test_*.py"))
+        return [f"verification.{name}" for name in names[self.part - 1 :: self.count]]
+
+
 class RegressionRun:
     """Streams the regression tests and summarizes KiCad's repeated image-handler notice."""
 
@@ -724,16 +749,23 @@ class Launcher:
         if args.group == "test":
             if rest:
                 parser.error("test takes no additional arguments")
+            selection = (
+                args.shard.modules(SCRIPTS / "verification")
+                if args.shard
+                else [
+                    "discover",
+                    "-s",
+                    str(SCRIPTS / "verification"),
+                    "-p",
+                    "test_*.py",
+                ]
+            )
             command = [
                 str(args.kicad_python),
                 "-B",
                 "-m",
                 "unittest",
-                "discover",
-                "-s",
-                str(SCRIPTS / "verification"),
-                "-p",
-                "test_*.py",
+                *selection,
                 "-v" if args.verbose else "-q",
             ]
         else:
@@ -760,7 +792,7 @@ class Launcher:
                 print(str(error), file=sys.stderr)
                 return 2
             status = run_tests(command)
-            if status:
+            if status or (args.shard and args.shard.part != 1):
                 return status
             document_check = (
                 "import importlib.util, sys, unittest\n"

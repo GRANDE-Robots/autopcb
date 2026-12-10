@@ -40,6 +40,22 @@ class Budget:
         }
 
 
+class MachineBudget:
+    """Router settings for the machine a preview runs on.
+
+    ``standard`` searches with two worker processes. ``low`` searches with one,
+    which roughly halves the peak memory and the cores in use, and doubles each
+    batch's search time to make up for it.
+    """
+
+    PROFILES = {"standard": (2, 1), "low": (1, 2)}
+
+    def __init__(self, name: str = "standard"):
+        """Choose a profile by name; raises KeyError for an unknown name."""
+        self.name = name
+        self.workers, self.seconds_scale = self.PROFILES[name]
+
+
 class Layout:
     """Routing preview, comparison and guarded apply for one native project."""
 
@@ -183,6 +199,7 @@ class Layout:
         resume: str | None = None,
         allow_placement: bool = False,
         renew: str | None = None,
+        machine: MachineBudget | None = None,
     ) -> dict:
         """Run a bounded routing preview and keep it as a source-bound run.
 
@@ -193,6 +210,7 @@ class Layout:
             resume: ID of a source-matched run to resume.
             allow_placement: Let the router move parts; otherwise placement is kept.
             renew: ID of a preview to recheck and rebuild in a new run.
+            machine: Worker count and search-time scale; ``standard`` when None.
         Outputs:
             The router's result plus kind ``layout_preview`` and the path of the run
             record. Raises ValueError when the project has no routing policy or an ID is
@@ -202,7 +220,16 @@ class Layout:
             raise ValueError(
                 "Create and review the project routing policy before running layout."
             )
-        args = ["run", "--max-rounds", str(rounds), "--seconds-per-batch", str(seconds)]
+        machine = machine or MachineBudget()
+        args = [
+            "run",
+            "--max-rounds",
+            str(rounds),
+            "--seconds-per-batch",
+            str(seconds * machine.seconds_scale),
+            "--workers",
+            str(machine.workers),
+        ]
         if not allow_placement:
             args.append("--keep-placement")
         if memory_gib is not None:

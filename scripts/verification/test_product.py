@@ -20,6 +20,7 @@ import unittest
 from unittest import mock
 
 from autopcb import cli, design, jobs, qualification
+from autopcb.layout import Layout, MachineBudget
 from autopcb.workspace import Workspace
 from core.paths import (
     ProjectStorage,
@@ -300,6 +301,44 @@ class RequirementsTests(unittest.TestCase):
         proposal["layers"] = 16
         with self.assertRaisesRegex(ValueError, "approval"):
             design.validated(proposal, approval)
+
+
+class MachineBudgetTests(unittest.TestCase):
+    """Tests that the route budget profile sets the router's workers and batch time."""
+
+    def router_args(self, machine):
+        """Run a preview with the router call captured and return its arguments.
+
+        Inputs:
+            machine: MachineBudget, or None for the default.
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "autopcb.json"
+            config.write_text("{}", encoding="utf-8")
+            storage = mock.Mock(results=Path(folder))
+            storage.config_file.return_value = config
+            layout = Layout(mock.Mock(), mock.Mock(), storage)
+            with mock.patch.object(
+                Layout, "_invoke", return_value={"run_id": "0" * 32}
+            ) as invoke:
+                layout.preview(rounds=3, seconds=30, machine=machine)
+        return invoke.call_args.args[1]
+
+    def test_the_standard_budget_searches_with_two_workers(self):
+        args = self.router_args(None)
+        self.assertEqual(args[args.index("--workers") + 1], "2")
+        self.assertEqual(args[args.index("--seconds-per-batch") + 1], "30")
+
+    def test_the_low_budget_uses_one_worker_and_twice_the_batch_time(self):
+        args = self.router_args(MachineBudget("low"))
+        self.assertEqual(args[args.index("--workers") + 1], "1")
+        self.assertEqual(args[args.index("--seconds-per-batch") + 1], "60")
+
+    def test_route_accepts_only_known_budgets(self):
+        parser = cli.CommandParser()()
+        self.assertEqual(parser.parse_args(["route", "--budget", "low"]).budget, "low")
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            parser.parse_args(["route", "--budget", "tiny"])
 
 
 class ReferenceRoutingBudgetTests(unittest.TestCase):

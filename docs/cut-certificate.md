@@ -86,7 +86,7 @@ A net's routing rules are now read once per board rather than once per relief re
 
 When a board has a certificate, the report also lists `relief`: the parts whose absence would lower the bound. Only parts with a pad at the rectangle's border are tried, and never a part on a crossing net. Each is left out in turn and only a window around its pads is recomputed. When no single part helps and at most 12 parts are at the border, every pair is tried, so a bottleneck two parts form together is found. On the walled board every wall part is listed, each lowering the bound to 0.
 
-Relief shows where room could be made. It does not propose a position for a part.
+Relief shows where room could be made. It does not propose a position for a part. Pushing each relief part just past its region's border was tried and dropped. On the bottleneck board below, the region is the left half of the board, and a 0.25 mm push of a wall part across its border moves the bottleneck into the matching right-hand region instead of freeing slots. The move that routes the board pulls W1 and W2 apart along the border, widening the gap, and no push across the border produces it. With or without the pushes, the same move routed SIGNAL, third of six candidates, in about 3.7 s. A position search would need to rank poses by recounting the family with the part moved, which this version does not do.
 
 ## Use in the router
 

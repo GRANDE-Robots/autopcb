@@ -58,6 +58,60 @@ class LauncherTests(unittest.TestCase):
             action=action,
         )
 
+    def test_shards_split_the_test_modules_without_overlap(self):
+        folder = SCRIPTS / "verification"
+        everything = sorted(
+            f"verification.{path.stem}" for path in folder.glob("test_*.py")
+        )
+        parts = [run.TestShard(f"{k}/3").modules(folder) for k in (1, 2, 3)]
+        self.assertEqual(sorted(sum(parts, [])), everything)
+        self.assertLessEqual(max(map(len, parts)) - min(map(len, parts)), 1)
+        for value in ("0/2", "3/2", "a/b", "2"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                run.TestShard(value)
+
+    def test_a_shard_runs_only_its_modules_and_only_the_first_runs_the_pdf_tests(self):
+        commands = []
+
+        def record(command):
+            """Keep the command and report success."""
+            commands.append(command)
+            return 0
+
+        with (
+            mock.patch.object(run, "run_test_suite", side_effect=record),
+            mock.patch.object(
+                run, "resolve_document_python", return_value=Path(sys.executable)
+            ),
+        ):
+            for value in ("2/2", "1/2"):
+                commands.clear()
+                status = run.main(
+                    ["--kicad-python", sys.executable, "test", "--shard", value]
+                )
+                self.assertEqual(status, 0)
+                expected = run.TestShard(value).modules(SCRIPTS / "verification")
+                self.assertEqual(commands[0][4:-1], expected)
+                self.assertEqual(len(commands), 2 if value == "1/2" else 1)
+
+    def test_a_shard_without_pdf_tests_needs_no_document_python(self):
+        with (
+            mock.patch.object(run, "run_test_suite", return_value=0) as suite,
+            mock.patch.object(
+                run, "resolve_document_python", side_effect=ValueError("no markdown")
+            ),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(
+                run.main(["--kicad-python", sys.executable, "test", "--shard", "2/2"]),
+                0,
+            )
+            self.assertEqual(suite.call_count, 1)
+            self.assertEqual(
+                run.main(["--kicad-python", sys.executable, "test", "--shard", "1/2"]),
+                2,
+            )
+
     def test_action_specs_are_immutable_and_staging_is_not_exposed(self):
         action = run.ACTIONS["check"]["power"]
         self.assertEqual(action.module, "verification.audit_pcb_power_terminals")

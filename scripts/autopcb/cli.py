@@ -18,7 +18,7 @@ import signal
 import sys
 
 from autopcb import design, jobs
-from autopcb.layout import Budget, Layout
+from autopcb.layout import Budget, Layout, MachineBudget
 from autopcb.native import Native
 from autopcb.workspace import Workspace
 from core.project import ProjectPaths
@@ -152,6 +152,13 @@ class CommandParser:
         reuse.add_argument("--resume")
         reuse.add_argument("--renew")
         route.add_argument("--allow-placement", action="store_true")
+        route.add_argument(
+            "--budget",
+            choices=tuple(MachineBudget.PROFILES),
+            default="standard",
+            help="low: one search worker and twice the seconds per batch, "
+            "for machines with 2 cores or 4 GB of memory",
+        )
         for name, description in (
             ("compare", "inspect the saved and previewed board"),
             ("apply", "explicitly save a validated routing improvement"),
@@ -364,6 +371,7 @@ class ActionRunner:
                 resume=args.resume,
                 renew=args.renew,
                 allow_placement=args.allow_placement,
+                machine=MachineBudget(args.budget),
             )
         if args.action == "compare":
             return Layout(native, project, storage).compare(args.run_id)

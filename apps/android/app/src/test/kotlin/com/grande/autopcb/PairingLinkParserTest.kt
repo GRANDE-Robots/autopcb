@@ -12,6 +12,10 @@ import org.junit.Test
 
 class PairingLinkParserTest {
 
+    private companion object {
+        const val PIN = "df4c0c347bd9e1e47e797307db1e87dd635b2e6b42fbccb1dfda7ffaab8b155e"
+    }
+
     private val parse = PairingLinkParser()
 
     @Test
@@ -40,10 +44,27 @@ class PairingLinkParserTest {
     }
 
     @Test
-    fun rejectsSchemeOtherThanHttp() {
-        assertNull(parse("https://h:1/#token=abc"))
+    fun rejectsSchemeOtherThanHttpOrHttps() {
         assertNull(parse("ftp://h:1/#token=abc"))
         assertNull(parse("h:1/#token=abc"))
+    }
+
+    @Test
+    fun readsTheCertificatePinOfAnHttpsLink() {
+        val link = parse("https://pc.tail.ts.net:8765/#token=abc&pin=${PIN.uppercase()}")
+        assertEquals(Origin("https", "pc.tail.ts.net", 8765), link?.origin)
+        assertEquals("abc", link?.token)
+        assertEquals(PIN, link?.pin?.hex)
+        assertEquals(Origin("https", "h", 443), parse("https://h/#pin=$PIN&token=abc")?.origin)
+    }
+
+    @Test
+    fun requiresAPinForHttpsAndNoneForHttp() {
+        assertNull(parse("https://h:1/#token=abc"))
+        assertNull(parse("https://h:1/#token=abc&pin=1234"))
+        assertNull(parse("https://h:1/#token=abc&pin=${"g".repeat(64)}"))
+        assertNull(parse("http://h:1/#token=abc&pin=$PIN"))
+        assertNull(parse("http://h:1/#token=abc")?.pin)
     }
 
     @Test

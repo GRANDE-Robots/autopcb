@@ -4,16 +4,22 @@ KiCad runs only on desktop systems, so a phone drives the jobs here. Every
 request except the page and the version check needs the access token printed
 at startup, sent in the Authorization header and nowhere else. The default
 address is this computer only; pass --host to reach it over a LAN or Tailscale.
+Off this computer the server speaks TLS with a self-signed certificate whose
+fingerprint the pairing link carries, so the apps trust that certificate alone.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
 from __future__ import annotations
 
+import datetime
+import hashlib
 import io
+import ipaddress
 import json
 import os
 import secrets
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -399,16 +405,127 @@ class PairingCode:
         return buffer.getvalue()
 
 
+class ServeCertificate:
+    """A self-signed certificate for serving over TLS, kept between runs.
+
+    Keeping it means a paired phone keeps trusting the server after a restart. The
+    key is readable by its owner only.
+    """
+
+    DAYS = 3650
+
+    def __init__(self, folder: Path):
+        """Inputs:
+        folder: Folder that holds ``key.pem`` and ``cert.pem``; created when needed.
+        """
+        self.folder = folder
+        self.key, self.cert = folder / "key.pem", folder / "cert.pem"
+
+    @staticmethod
+    def local(host: str) -> bool:
+        """Whether the address reaches this computer only, so TLS adds nothing."""
+        if host == "localhost":
+            return True
+        try:
+            return ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
+
+    def pin(self) -> str:
+        """The SHA-256 fingerprint of the certificate, as lower-case hex."""
+        der = ssl.PEM_cert_to_DER_cert(self.cert.read_text(encoding="ascii"))
+        return hashlib.sha256(der).hexdigest()
+
+    def __call__(self) -> bool:
+        """Make sure a usable certificate is on disk.
+
+        Outputs:
+            True when the key and an unexpired certificate exist, written now when
+            missing or expired. False when the optional ``cryptography`` package
+            (``pip install "autopcb[phone]"``) is not installed.
+        """
+        try:
+            from cryptography import x509
+            from cryptography.hazmat.primitives import hashes, serialization
+            from cryptography.hazmat.primitives.asymmetric import ec
+            from cryptography.x509.oid import NameOID
+        except ImportError:
+            return False
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if self.key.exists() and self.cert.exists():
+            try:
+                current = x509.load_pem_x509_certificate(self.cert.read_bytes())
+                expires = getattr(current, "not_valid_after_utc", None) or (
+                    current.not_valid_after.replace(tzinfo=datetime.timezone.utc)
+                )
+                if expires > now + datetime.timedelta(days=1):
+                    return True
+            except ValueError:
+                pass
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "AutoPCB serve")])
+        certificate = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(minutes=5))
+            .not_valid_after(now + datetime.timedelta(days=self.DAYS))
+            .sign(key, hashes.SHA256())
+        )
+        self.folder.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(self.key, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(
+                key.private_bytes(
+                    serialization.Encoding.PEM,
+                    serialization.PrivateFormat.PKCS8,
+                    serialization.NoEncryption(),
+                )
+            )
+        self.cert.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+        return True
+
+
+class TlsHttpServer(ThreadingHTTPServer):
+    """A threading HTTP server that logs a dropped TLS handshake as one line.
+
+    Browsers drop the handshake while they show the self-signed certificate warning,
+    and a client that speaks plain HTTP fails it; neither needs a traceback.
+    """
+
+    def handle_error(self, request, client_address) -> None:
+        """Log a failed TLS handshake or dropped connection; report anything else."""
+        failure = sys.exc_info()[1]
+        if isinstance(failure, (ssl.SSLError, ConnectionError)):
+            print(
+                f"Dropped a connection from {client_address[0]}: {failure}",
+                file=sys.stderr,
+                flush=True,
+            )
+        else:
+            super().handle_error(request, client_address)
+
+
 class Server:
     """Bind the app to an address and serve until interrupted."""
 
-    def __init__(self, app: ServeApp, host: str, port: int):
+    def __init__(
+        self,
+        app: ServeApp,
+        host: str,
+        port: int,
+        certificate: ServeCertificate | None = None,
+    ):
         """Bind the app to an address.
 
         Inputs:
             app: App that answers the requests.
             host: Address to listen on.
             port: Port to listen on.
+            certificate: Certificate to serve TLS with, already on disk, or None for
+                plain HTTP.
         """
         app_ref = app
 
@@ -444,15 +561,28 @@ class Server:
                 """Keep the server quiet."""
                 pass
 
-        self.app, self.http = app, ThreadingHTTPServer((host, port), Handler)
+        self.app, self.http = app, TlsHttpServer((host, port), Handler)
+        self.pin = None
+        if certificate:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(certificate.cert, certificate.key)
+            self.http.socket = context.wrap_socket(
+                self.http.socket, server_side=True, do_handshake_on_connect=False
+            )
+            self.pin = certificate.pin()
 
     @property
     def url(self) -> str:
-        """The pairing link: the address with the token in the fragment.
+        """The pairing link: the address with the token, and any pin, in the fragment.
 
         A browser never sends the fragment to the server, so it stays out of logs.
+        Over TLS the link is https and carries ``pin``, the certificate's SHA-256
+        fingerprint, which the apps require the server to present.
         """
         host, port = self.http.server_address[:2]
+        if self.pin:
+            return f"https://{host}:{port}/#token={self.app.token}&pin={self.pin}"
         return f"http://{host}:{port}/#token={self.app.token}"
 
     def run(self) -> None:

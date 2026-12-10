@@ -6,6 +6,8 @@
 import XCTest
 
 final class LinkParserTests: XCTestCase {
+    private let pin = "df4c0c347bd9e1e47e797307db1e87dd635b2e6b42fbccb1dfda7ffaab8b155e"
+
     func testValidLinkGivesOriginAndToken() {
         let link = LinkParser()("http://192.168.1.5:8765/#token=abc123")
         XCTAssertEqual(link?.origin, Origin(scheme: "http", host: "192.168.1.5", port: 8765))
@@ -23,7 +25,6 @@ final class LinkParserTests: XCTestCase {
     }
 
     func testWrongSchemeIsRejected() {
-        XCTAssertNil(LinkParser()("https://192.168.1.5:8765/#token=abc"))
         XCTAssertNil(LinkParser()("ftp://192.168.1.5:8765/#token=abc"))
         XCTAssertNil(LinkParser()("192.168.1.5:8765/#token=abc"))
     }
@@ -37,6 +38,35 @@ final class LinkParserTests: XCTestCase {
     func testLoginURLCarriesTokenInFragmentOnly() {
         let link = LinkParser()("http://h.test:9/#token=abc")
         XCTAssertEqual(link?.loginURL.absoluteString, "http://h.test:9/#token=abc")
+    }
+
+    func testHttpsLinkCarriesTheCertificatePin() {
+        let link = LinkParser()("https://pc.tail.ts.net:8765/#token=abc&pin=\(pin.uppercased())")
+        XCTAssertEqual(link?.origin, Origin(scheme: "https", host: "pc.tail.ts.net", port: 8765))
+        XCTAssertEqual(link?.pin?.hex, pin)
+        XCTAssertEqual(LinkParser()("https://h.test/#pin=\(pin)&token=t")?.origin.port, 443)
+    }
+
+    func testHttpsNeedsAPinAndHttpTakesNone() {
+        XCTAssertNil(LinkParser()("https://h.test:9/#token=abc"))
+        XCTAssertNil(LinkParser()("https://h.test:9/#token=abc&pin=1234"))
+        XCTAssertNil(LinkParser()("https://h.test:9/#token=abc&pin=\(String(repeating: "g", count: 64))"))
+        XCTAssertNil(LinkParser()("http://h.test:9/#token=abc&pin=\(pin)"))
+        XCTAssertNil(LinkParser()("http://h.test:9/#token=abc")?.pin)
+    }
+
+    func testPinMatchesOnlyTheSha256OfTheBytes() {
+        let abc = CertificatePin("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        XCTAssertEqual(abc?.matches(Data("abc".utf8)), true)
+        XCTAssertEqual(abc?.matches(Data("abd".utf8)), false)
+        XCTAssertNil(CertificatePin(String(pin.dropFirst())))
+    }
+
+    func testStoredLinkWithoutAPinStillDecodes() throws {
+        let json = #"{"origin":{"scheme":"http","host":"h.test","port":9},"token":"t"}"#
+        let link = try JSONDecoder().decode(PairingLink.self, from: Data(json.utf8))
+        XCTAssertNil(link.pin)
+        XCTAssertEqual(link.token, "t")
     }
 
     func testOriginMatchesOnlySameSchemeHostAndPort() {

@@ -54,10 +54,10 @@ The detailed router ran on the same walled boards, one layer, 0.2 mm tracks and 
 | --- | --- | --- |
 | 0.6 mm gap, 3 nets | At least 2 of 3 cannot be completed | No route found |
 | 0.6 mm gap, 2 nets | At least 2 of the 3 crossing nets | No route found. It reports no path for either net alone: the gap is exactly one track and two clearances wide. |
-| 2.0 mm gap, 3 nets | None | No candidate within the time limit. Its failures were route-shape rejections and time limits, not a proof. |
+| 2.0 mm gap, 3 nets | None | No candidate within 60 s. Given 240 s it routed and validated in 245 s, after rejecting 367 combined routes as staircases and expanding 6.2 million search states. |
 | 2.0 mm gap, 2 nets | None | Routed and validated |
 
-The router never completed more nets than the certificate allows. In the third row the certificate is silent and the router fails, which shows what the bound does not cover: ordering and search limits, not room.
+The router never completed more nets than the certificate allows. In the third row the certificate is silent and the 60 s router fails, though the board is routable: the failure was a search budget spent mostly on combined routes the staircase style rule threw away, not a lack of room. The bound does not cover ordering and search limits, and a silent certificate is no promise that a time-limited search will finish.
 
 ## Grid step
 

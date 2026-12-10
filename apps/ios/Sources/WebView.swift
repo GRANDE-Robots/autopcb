@@ -1,6 +1,6 @@
 // WebView.swift
 // Responsibility: WKWebView wrapper that loads the AutoPCB page for the paired
-// origin and refuses to navigate anywhere else.
+// origin, trusts only its pinned certificate and refuses to navigate anywhere else.
 //
 // Copyright: GRANDE Robots and Aaron John Sabu
 
@@ -17,7 +17,7 @@ struct WebView: UIViewRepresentable {
     let onFailure: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(origin: link.origin, onFailure: onFailure)
+        Coordinator(link: link, onFailure: onFailure)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -36,16 +36,24 @@ struct WebView: UIViewRepresentable {
         }
     }
 
-    /// Navigation delegate that locks the view to one origin.
+    /// Navigation delegate that locks the view to one origin and, over TLS, to its
+    /// pinned certificate.
     final class Coordinator: NSObject, WKNavigationDelegate {
-        private let origin: Origin
+        private let link: PairingLink
+        private var origin: Origin { link.origin }
         var onFailure: () -> Void
         /// The reload count of the last load request.
         private(set) var loadedCount = 0
 
-        init(origin: Origin, onFailure: @escaping () -> Void) {
-            self.origin = origin
+        init(link: PairingLink, onFailure: @escaping () -> Void) {
+            self.link = link
             self.onFailure = onFailure
+        }
+
+        func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge)
+            async -> (URLSession.AuthChallengeDisposition, URLCredential?)
+        {
+            link.answer(challenge)
         }
 
         /// Loads the login URL and remembers which reload count it answers.

@@ -1,6 +1,7 @@
 // PairingLink.swift
-// Responsibility: the paired server's origin and access token, and the parser
-// that reads them from the link printed by `autopcb serve`. Pure logic, no I/O.
+// Responsibility: the paired server's origin, access token and certificate pin, and
+// the parser that reads them from the link printed by `autopcb serve`. Pure logic,
+// no I/O.
 //
 // Copyright: GRANDE Robots and Aaron John Sabu
 
@@ -8,12 +9,17 @@ import Foundation
 
 /// The scheme, host and port that identify one `autopcb serve` instance.
 struct Origin: Codable, Equatable {
-    /// URL scheme in lower case; only "http" is ever stored.
+    /// URL scheme in lower case: "http", or "https" for a server that speaks TLS.
     let scheme: String
     /// Host name or address in lower case, without IPv6 brackets.
     let host: String
-    /// TCP port; 80 when the link named none.
+    /// TCP port; 80 for http and 443 for https when the link named none.
     let port: Int
+
+    /// The port a URL with this scheme and no port reaches.
+    static func defaultPort(_ scheme: String) -> Int {
+        scheme == "https" ? 443 : 80
+    }
 
     /// The origin as a URL with no path, for example `http://192.168.1.5:8765`.
     var url: URL {
@@ -28,16 +34,19 @@ struct Origin: Codable, Equatable {
     func matches(_ url: URL) -> Bool {
         return url.scheme?.lowercased() == scheme
             && url.host?.lowercased() == host
-            && (url.port ?? 80) == port
+            && (url.port ?? Origin.defaultPort(scheme)) == port
     }
 }
 
-/// An origin together with the bearer token that authorizes API calls to it.
+/// An origin together with the bearer token that authorizes API calls to it and,
+/// over TLS, the certificate it must present.
 struct PairingLink: Codable, Equatable {
     /// The server this link points to.
     let origin: Origin
     /// The access token from the link fragment.
     let token: String
+    /// The certificate fingerprint; present exactly when the origin is https.
+    var pin: CertificatePin? = nil
 
     /// The URL that logs the AutoPCB web page in: `{origin}/#token=TOKEN`.
     var loginURL: URL {
@@ -48,28 +57,37 @@ struct PairingLink: Codable, Equatable {
     }
 }
 
-/// Reads a pairing link of the form `http://HOST:PORT/#token=TOKEN`.
+/// Reads a pairing link of the form `http://HOST:PORT/#token=TOKEN` or
+/// `https://HOST:PORT/#token=TOKEN&pin=SHA256`.
 struct LinkParser {
     /// Parses pasted or scanned text into a pairing link.
     ///
     /// Inputs: text, the link; surrounding whitespace and extra fragment
     /// parameters are ignored.
-    /// Outputs: the link, or nil when the scheme is not http, the host is
-    /// missing, or the fragment has no non-empty `token`.
+    /// Outputs: the link, or nil when the scheme is not http or https, the host is
+    /// missing, the fragment has no non-empty `token`, or an https link lacks a
+    /// 64-digit hex `pin` (an http link must carry none).
     func callAsFunction(_ text: String) -> PairingLink? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let components = URLComponents(string: trimmed),
-            components.scheme?.lowercased() == "http",
+            let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
             let host = components.host, !host.isEmpty,
             let fragment = components.fragment
         else { return nil }
-        let tokens = fragment.split(separator: "&").compactMap { pair -> String? in
-            let parts = pair.split(separator: "=", maxSplits: 1)
-            return parts.count == 2 && parts[0] == "token" ? String(parts[1]) : nil
+        func field(_ name: Substring) -> String? {
+            fragment.split(separator: "&").compactMap { pair -> String? in
+                let parts = pair.split(separator: "=", maxSplits: 1)
+                return parts.count == 2 && parts[0] == name ? String(parts[1]) : nil
+            }.first
         }
-        guard let token = tokens.first else { return nil }
+        guard let token = field("token") else { return nil }
+        let pinText = field("pin")
+        guard (pinText != nil) == (scheme == "https") else { return nil }
+        let pin = pinText.flatMap { CertificatePin($0) }
+        if pinText != nil && pin == nil { return nil }
         let origin = Origin(
-            scheme: "http", host: host.lowercased(), port: components.port ?? 80)
-        return PairingLink(origin: origin, token: token)
+            scheme: scheme, host: host.lowercased(),
+            port: components.port ?? Origin.defaultPort(scheme))
+        return PairingLink(origin: origin, token: token, pin: pin)
     }
 }

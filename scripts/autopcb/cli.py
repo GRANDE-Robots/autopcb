@@ -20,7 +20,7 @@ import sys
 from autopcb import design, jobs
 from autopcb.layout import Budget, Layout, MachineBudget
 from autopcb.native import Native
-from autopcb.workspace import Workspace
+from autopcb.workspace import UserData, Workspace
 from core.project import ProjectPaths
 
 
@@ -44,14 +44,7 @@ class DesktopWorkspace:
             return requested
         if not getattr(sys, "frozen", False):
             return Path(".")
-        home = Path.home()
-        if sys.platform == "win32":
-            data = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
-        elif sys.platform == "darwin":
-            data = home / "Library" / "Application Support"
-        else:
-            data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
-        workspace = data / "AutoPCB" / "Workspace"
+        workspace = UserData()() / "Workspace"
         try:
             workspace.mkdir(parents=True, exist_ok=True)
         except OSError as error:
@@ -503,11 +496,18 @@ class AutoPcbCommand:
         Inputs:
             args: Parsed command line with the host, port and optional token.
         Outputs:
-            0 after the server stops.
+            0 after the server stops. An address beyond this computer is served over
+            TLS with the certificate kept in the per-user AutoPCB folder.
         """
         import secrets
 
-        from autopcb.serve import JobRunner, PairingCode, ServeApp, Server
+        from autopcb.serve import (
+            JobRunner,
+            PairingCode,
+            ServeApp,
+            ServeCertificate,
+            Server,
+        )
 
         workspace = Workspace(args.workspace)
         extra = tuple(
@@ -519,6 +519,8 @@ class AutoPcbCommand:
             if value
             for item in (flag, str(value))
         )
+        certificate = ServeCertificate(UserData()() / "serve")
+        secure = not certificate.local(args.host) and certificate()
         server = Server(
             ServeApp(
                 workspace,
@@ -528,11 +530,24 @@ class AutoPcbCommand:
             ),
             args.host,
             args.port,
+            certificate if secure else None,
         )
         print(
             f"AutoPCB is serving {workspace.root}. Open this link on your phone:\n{server.url}",
             flush=True,
         )
+        if server.pin:
+            print(
+                "A browser warns about the self-signed certificate; the AutoPCB apps "
+                f"trust only its fingerprint {server.pin}.",
+                flush=True,
+            )
+        elif not certificate.local(args.host):
+            print(
+                'Install "autopcb[phone]" to serve this address over TLS; until then '
+                "the access token crosses the network in plain text.",
+                flush=True,
+            )
         code = PairingCode.draw(server.url)
         print(
             code or 'Install "autopcb[phone]" to also print this link as a QR code.',

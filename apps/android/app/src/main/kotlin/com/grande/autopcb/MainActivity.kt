@@ -29,9 +29,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var overlay: View
     private lateinit var overlayText: TextView
     private lateinit var retryButton: Button
-    private var reloadNeeded = false
+    private var reloadNeeded = true
 
-    /** Opens the pair screen when nothing is stored, otherwise loads the paired page. */
+    /** Opens the pair screen when nothing is stored, otherwise prepares the paired page. */
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,11 +59,13 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = false
             allowContentAccess = false
         }
-        webView.webViewClient = OriginLockedClient(link.origin) { showOverlay(R.string.status_unreachable, true) }
-        webView.loadUrl(link.loginUrl)
+        webView.webViewClient = OriginLockedClient(link.origin, link.pin) { showOverlay(R.string.status_unreachable, true) }
     }
 
-    /** Checks the server each time the app comes to the front. */
+    /**
+     * Checks the server each time the app comes to the front. The page, and with it
+     * the token, loads only after the check has seen the pinned certificate.
+     */
     override fun onResume() {
         super.onResume()
         if (::link.isInitialized) check()

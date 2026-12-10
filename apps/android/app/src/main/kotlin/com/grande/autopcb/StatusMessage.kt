@@ -15,6 +15,7 @@ class StatusMessage {
     @StringRes
     operator fun invoke(status: ServerStatus): Int = when (status) {
         ServerStatus.UNREACHABLE -> R.string.status_unreachable
+        ServerStatus.UNTRUSTED -> R.string.status_untrusted
         ServerStatus.NOT_AUTOPCB -> R.string.status_not_autopcb
         ServerStatus.TOKEN_REJECTED -> R.string.status_token_rejected
         ServerStatus.READY -> R.string.status_ready

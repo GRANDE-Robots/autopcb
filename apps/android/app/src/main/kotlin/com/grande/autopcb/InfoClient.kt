@@ -9,6 +9,8 @@ package com.grande.autopcb
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.cert.CertificateException
+import javax.net.ssl.HttpsURLConnection
 
 /**
  * Calls `GET {origin}/api/info` with the bearer token.
@@ -23,11 +25,17 @@ class InfoClient(
     /**
      * Asks one server about itself. Blocks, so call it off the main thread.
      *
-     * Outputs: UNREACHABLE on any IOException or timeout, NOT_AUTOPCB when the status
-     * is not 200, otherwise the classified reply.
+     * Outputs: UNTRUSTED when a TLS server presents a certificate other than the
+     * pinned one, UNREACHABLE on any other IOException or timeout, NOT_AUTOPCB when
+     * the status is not 200, otherwise the classified reply.
      */
     operator fun invoke(link: PairingLink): ServerStatus {
         val connection = URL("${link.origin}/api/info").openConnection() as HttpURLConnection
+        val pin = link.pin
+        if (connection is HttpsURLConnection && pin != null) {
+            connection.sslSocketFactory = pin.socketFactory
+            connection.hostnameVerifier = pin.hostnameVerifier(link.origin)
+        }
         return try {
             connection.connectTimeout = timeoutMs
             connection.readTimeout = timeoutMs
@@ -37,8 +45,9 @@ class InfoClient(
             } else {
                 classify(connection.inputStream.use { it.readBytes().decodeToString() })
             }
-        } catch (_: IOException) {
-            ServerStatus.UNREACHABLE
+        } catch (failure: IOException) {
+            val untrusted = generateSequence<Throwable>(failure) { it.cause }.any { it is CertificateException }
+            if (untrusted) ServerStatus.UNTRUSTED else ServerStatus.UNREACHABLE
         } finally {
             connection.disconnect()
         }

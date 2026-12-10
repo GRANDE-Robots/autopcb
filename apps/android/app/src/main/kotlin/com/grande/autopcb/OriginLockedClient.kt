@@ -1,24 +1,29 @@
 /*
- * OriginLockedClient.kt: keeps a WebView on the paired origin and reports main-frame load errors.
+ * OriginLockedClient.kt: keeps a WebView on the paired origin and certificate and reports load errors.
  *
  * Copyright: GRANDE Robots and Aaron John Sabu
  */
 
 package com.grande.autopcb
 
+import android.net.http.SslCertificate
+import android.net.http.SslError
+import android.os.Build
+import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 
 /**
- * A WebViewClient that never leaves [origin].
+ * A WebViewClient that never leaves [origin] and, over TLS, trusts only [pin].
  *
- * Inputs: the paired [origin] and [onMainFrameError], called when the page itself
- * fails to load.
+ * Inputs: the paired [origin], its certificate [pin] (null for http), and
+ * [onMainFrameError], called when the page itself fails to load.
  */
 class OriginLockedClient(
     private val origin: Origin,
+    private val pin: CertificatePin?,
     private val onMainFrameError: () -> Unit,
 ) : WebViewClient() {
 
@@ -30,4 +35,26 @@ class OriginLockedClient(
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
         if (request.isForMainFrame) onMainFrameError()
     }
+
+    /**
+     * Proceeds only for the paired origin presenting the pinned certificate and
+     * cancels every other connection. The app's network security config trusts no
+     * authority, so every HTTPS connection arrives here, not only self-signed ones.
+     */
+    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        val der = encoded(error.certificate)
+        if (pin != null && der != null && origin.contains(error.url) && pin.matches(der)) {
+            handler.proceed()
+        } else {
+            handler.cancel()
+            onMainFrameError()
+        }
+    }
+
+    private fun encoded(certificate: SslCertificate): ByteArray? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            certificate.x509Certificate?.encoded
+        } else {
+            SslCertificate.saveState(certificate).getByteArray("x509-certificate")
+        }
 }

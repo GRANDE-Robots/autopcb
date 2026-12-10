@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -53,6 +54,7 @@ class BoardCuts:
             footprints: Footprint UUID to None to leave that part's pads out.
         """
         self.board, self.policy = board, policy or {}
+        self.critical_nets, self.footprints = critical_nets, footprints
         self.model = GridModel(
             board,
             policy=policy,
@@ -308,21 +310,43 @@ class BoardCuts:
         ]
         return tuple(sorted(found, key=lambda box: (box.x0, box.y0, box.x1, box.y1)))
 
-    def oversized(self) -> str | None:
-        """Why the board is too large to search, or None when it is not.
-
-        The masks hold one blocked-cell set per rule set and layer, so their cells
-        are the rule sets times the layers times the grid cells.
-        """
-        cells = (
+    def mask_cells(self) -> int:
+        """The cells of the blocked-cell masks: rule sets times layers times grid cells."""
+        return (
             len({self.rules(net) for net in self.nets()})
             * len(self.model.layers)
             * ((self.model.outline[2] - self.model.outline[0]) // self.model.step + 1)
             * ((self.model.outline[3] - self.model.outline[1]) // self.model.step + 1)
         )
-        if cells > self.MAX_MASK_CELLS:
-            return f"{cells} mask cells exceed the limit of {self.MAX_MASK_CELLS}"
-        return None
+
+    def fitted(self, limit: int) -> "BoardCuts":
+        """This search, or the same board on the finest coarser grid that fits.
+
+        The step grows in 0.01 mm increments until the masks hold at most
+        ``limit`` cells, or until one cell spans the board. A coarser grid rounds
+        more gaps open, so its bound is weaker but still sound.
+        """
+        cuts, span = (
+            self,
+            max(
+                self.model.outline[2] - self.model.outline[0],
+                self.model.outline[3] - self.model.outline[1],
+            ),
+        )
+        while cuts.mask_cells() > limit and cuts.model.step < span:
+            ratio = math.sqrt(cuts.mask_cells() / max(limit, 1))
+            step = max(
+                cuts.model.step + 10_000,
+                math.ceil(cuts.model.step * ratio / 10_000) * 10_000,
+            )
+            cuts = BoardCuts(
+                self.board,
+                policy=self.policy,
+                critical_nets=self.critical_nets,
+                step=step,
+                footprints=self.footprints,
+            )
+        return cuts
 
     def report(self) -> dict:
         """Search the board for a cut certificate.
@@ -335,23 +359,16 @@ class BoardCuts:
             family and their recount, the parts whose absence would lower the single bound, and an
             ``explanation`` of all this in plain sentences.
             No certificate does not show the board is routable. A board whose rule
-            sets times grid cells exceed MAX_MASK_CELLS is not searched: the report
-            then has no certificate and says why in ``skipped``.
+            sets times grid cells exceed MAX_MASK_CELLS is searched on the finest
+            coarser grid that fits, and ``coarsened_from_mm`` names the step asked
+            for.
         """
-        skipped = self.oversized()
-        if skipped:
-            return {
-                "step_mm": self.model.step / 1e6,
-                "certificate": None,
-                "verified": False,
-                "family": None,
-                "family_verified": False,
-                "weighted": None,
-                "weighted_verified": False,
-                "relief": [],
-                "skipped": skipped,
-                "explanation": CutExplanation()({"skipped": skipped}),
-            }
+        cuts = self.fitted(self.MAX_MASK_CELLS)
+        if cuts is not self:
+            report = cuts.report()
+            report["coarsened_from_mm"] = self.model.step / 1e6
+            report["explanation"] = CutExplanation()(report)
+            return report
         problem = self.problem()
         search = CutCertificate(problem)
         positive = search.positive()
@@ -457,18 +474,21 @@ class CutExplanation:
             the parts whose
             move would help, or that no tested move did.
         """
-        if report.get("skipped"):
-            return [
-                f"The board is too large to check for crowded areas: {report['skipped']}."
-            ]
+        lines = []
+        if report.get("coarsened_from_mm"):
+            lines.append(
+                f"The board was checked on a {report['step_mm']:.2f} mm grid instead "
+                f"of {report['coarsened_from_mm']:.2f} mm to fit in memory, which can "
+                "only find fewer crowded areas."
+            )
         found = report.get("certificate")
         if not found:
-            return [
+            return lines + [
                 "No area was found where the nets that must cross its edge outnumber "
                 "the room for tracks. That does not prove the board can be routed."
             ]
         left, top, right, bottom = report["region_mm"]
-        lines = [
+        lines += [
             f"{len(found['crossing'])} nets ({', '.join(found['crossing'])}) must cross "
             f"the edge of the area from ({left:.2f}, {top:.2f}) mm to ({right:.2f}, "
             f"{bottom:.2f}) mm, which has room for {found['capacity']} tracks, so at "
@@ -505,7 +525,7 @@ class CutExplanation:
 class CutRelief:
     """The parts a cut certificate says to move for a net, remembered per placement."""
 
-    STEPS = (mm(0.05), mm(0.1))
+    STEP = mm(0.05)
     MAX_MASK_CELLS = 4_000_000
     MAX_FILES = 512
     FOLDER = Path(tempfile.gettempdir()) / "autopcb-cut-relief"
@@ -515,7 +535,7 @@ class CutRelief:
 
         The parts' poses, every pad's net, net class, place and size, the net
         classes' track widths and clearances, the outline, the policy, the grid
-        steps and cell limit that choose the grid, and the kind of search, so
+        step and cell limit that choose the grid, and the kind of search, so
         files from an older search are not read.
         Tracks are left out: they do not change the certificate. The
         router runs each recovery in a fresh process, so the digest names a file
@@ -550,9 +570,9 @@ class CutRelief:
                     for name, item in net_classes(board).items()
                 },
                 "policy": policy or {},
-                "steps": self.STEPS,
+                "step": self.STEP,
                 "limit": self.MAX_MASK_CELLS,
-                "kind": "family, crossing-net pitch",
+                "kind": "family, crossing-net pitch, fitted grid",
             },
             sort_keys=True,
             default=str,
@@ -562,21 +582,18 @@ class CutRelief:
     def regions(self, board, policy) -> list[dict]:
         """Search the board's cut family and the relief of each of its regions.
 
-        The finest step in STEPS whose masks fit MAX_MASK_CELLS is used: a coarse
-        grid rounds narrow pockets between pads open and misses their regions.
+        The search runs at STEP, or on the finest coarser grid whose masks fit
+        MAX_MASK_CELLS: a coarse grid rounds narrow pockets between pads open and
+        can miss their regions.
 
         Outputs:
             One entry per family region: its crossing nets and the references of
-            the parts whose absence would lower its bound. Empty when the board is
-            over the cell limit at every step or has no certificate.
+            the parts whose absence would lower its bound. Empty when the board has
+            no certificate.
         """
-        for step in self.STEPS:
-            cuts = BoardCuts(board, policy=policy, step=step)
-            cuts.MAX_MASK_CELLS = self.MAX_MASK_CELLS
-            if not cuts.oversized():
-                break
-        else:
-            return []
+        cuts = BoardCuts(board, policy=policy, step=self.STEP).fitted(
+            self.MAX_MASK_CELLS
+        )
         search = CutCertificate(cuts.problem())
         family = CutFamily(search).best(search.positive())
         found = (

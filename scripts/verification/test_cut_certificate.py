@@ -483,13 +483,15 @@ class BoardCutTests(unittest.TestCase):
             self.assertLess(fine, mm(1))
             self.assertIsNone(BoardCuts(board, step=mm(1)).report()["certificate"])
 
-    def test_a_board_beyond_the_cell_limit_is_skipped_and_says_so(self):
+    def test_a_board_beyond_the_cell_limit_is_checked_on_a_coarser_grid(self):
         with tempfile.TemporaryDirectory() as folder:
             cuts = BoardCuts(self.walled(folder, (3.3, 4.7)))
-            cuts.MAX_MASK_CELLS = 10
+            cuts.MAX_MASK_CELLS = 20_000
             report = cuts.report()
-            self.assertIsNone(report["certificate"])
-            self.assertIn("exceed the limit", report["skipped"])
+            self.assertLessEqual(cuts.fitted(20_000).mask_cells(), 20_000)
+        self.assertEqual((report["step_mm"], report["coarsened_from_mm"]), (0.1, 0.05))
+        self.assertEqual(report["certificate"]["unroutable_at_least"], 3)
+        self.assertIn("0.10 mm grid instead of 0.05 mm", report["explanation"][0])
 
     def test_relief_names_the_wall_parts_and_not_the_parts_of_crossing_nets(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -619,29 +621,27 @@ class BoardCutTests(unittest.TestCase):
             )
             self.assertEqual(sorted(wall_parts), [f"W{index}" for index in range(1, 9)])
 
-    def test_relief_falls_back_to_the_coarse_grid_when_the_fine_one_is_too_big(self):
+    def test_relief_coarsens_the_grid_until_its_masks_fit(self):
         one_layer = {"route": {"layers": ["F.Cu"]}}
+        walls = [f"W{index}" for index in range(1, 9)]
         with (
             tempfile.TemporaryDirectory() as folder,
             tempfile.TemporaryDirectory() as cache,
         ):
             board = self.walled(folder, (3.2, 4.8))
-            coarse = BoardCuts(board, policy=one_layer, step=mm(0.1))
-            coarse.MAX_MASK_CELLS = 0
-            cells = int(coarse.oversized().split()[0])
-            with (
-                mock.patch.object(CutRelief, "FOLDER", Path(cache)),
-                mock.patch.object(CutRelief, "MAX_MASK_CELLS", cells),
-            ):
-                self.assertEqual(
-                    sorted(CutRelief()(board, one_layer, "SIGNAL")),
-                    [f"W{index}" for index in range(1, 9)],
-                )
-            with (
-                mock.patch.object(CutRelief, "FOLDER", Path(cache)),
-                mock.patch.object(CutRelief, "MAX_MASK_CELLS", cells - 1),
-            ):
-                self.assertEqual(CutRelief()(board, one_layer, "SIGNAL"), frozenset())
+            cells = BoardCuts(board, policy=one_layer, step=mm(0.1)).mask_cells()
+            fine = BoardCuts(board, policy=one_layer)
+            self.assertEqual(fine.fitted(cells).model.step, mm(0.1))
+            self.assertEqual(fine.fitted(cells - 1).model.step, mm(0.11))
+            found = {}
+            for limit in (cells - 1, cells // 4):
+                with (
+                    mock.patch.object(CutRelief, "FOLDER", Path(cache)),
+                    mock.patch.object(CutRelief, "MAX_MASK_CELLS", limit),
+                ):
+                    found[limit] = sorted(CutRelief()(board, one_layer, "SIGNAL"))
+        self.assertEqual(found[cells - 1], walls)
+        self.assertEqual(found[cells // 4], [])
 
     def test_report_explains_the_crowded_area_in_plain_words(self):
         with tempfile.TemporaryDirectory() as folder:

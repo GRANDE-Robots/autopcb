@@ -786,13 +786,18 @@ class Launcher:
                     ).returncode
                 return run_test_suite(value)
 
+            # Only an unsharded run and shard 1 run the PDF tests; they check the
+            # document Python before the long suite starts.
+            pdf_tests = not args.shard or args.shard.part == 1
             try:
-                document_python = resolve_document_python(args.document_python)
+                document_python = (
+                    resolve_document_python(args.document_python) if pdf_tests else None
+                )
             except ValueError as error:
                 print(str(error), file=sys.stderr)
                 return 2
             status = run_tests(command)
-            if status or (args.shard and args.shard.part != 1):
+            if status or not pdf_tests:
                 return status
             document_check = (
                 "import importlib.util, sys, unittest\n"

@@ -94,6 +94,24 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(commands[0][4:-1], expected)
                 self.assertEqual(len(commands), 2 if value == "1/2" else 1)
 
+    def test_a_shard_without_pdf_tests_needs_no_document_python(self):
+        with (
+            mock.patch.object(run, "run_test_suite", return_value=0) as suite,
+            mock.patch.object(
+                run, "resolve_document_python", side_effect=ValueError("no markdown")
+            ),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(
+                run.main(["--kicad-python", sys.executable, "test", "--shard", "2/2"]),
+                0,
+            )
+            self.assertEqual(suite.call_count, 1)
+            self.assertEqual(
+                run.main(["--kicad-python", sys.executable, "test", "--shard", "1/2"]),
+                2,
+            )
+
     def test_action_specs_are_immutable_and_staging_is_not_exposed(self):
         action = run.ACTIONS["check"]["power"]
         self.assertEqual(action.module, "verification.audit_pcb_power_terminals")

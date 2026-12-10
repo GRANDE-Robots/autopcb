@@ -14,7 +14,6 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
-import math
 import os
 import tempfile
 from pathlib import Path
@@ -310,43 +309,47 @@ class BoardCuts:
         ]
         return tuple(sorted(found, key=lambda box: (box.x0, box.y0, box.x1, box.y1)))
 
-    def mask_cells(self) -> int:
-        """The cells of the blocked-cell masks: rule sets times layers times grid cells."""
+    def mask_cells(self, step: int | None = None) -> int:
+        """The cells of the blocked-cell masks: rule sets times layers times grid cells.
+
+        Inputs:
+            step: Grid step in nanometres, or None for this search's step.
+        """
+        step = step or self.model.step
+        left, top, right, bottom = self.model.outline
         return (
             len({self.rules(net) for net in self.nets()})
             * len(self.model.layers)
-            * ((self.model.outline[2] - self.model.outline[0]) // self.model.step + 1)
-            * ((self.model.outline[3] - self.model.outline[1]) // self.model.step + 1)
+            * ((right - left) // step + 1)
+            * ((bottom - top) // step + 1)
         )
 
     def fitted(self, limit: int) -> "BoardCuts":
         """This search, or the same board on the finest coarser grid that fits.
 
-        The step grows in 0.01 mm increments until the masks hold at most
-        ``limit`` cells, or until one cell spans the board. A coarser grid rounds
-        more gaps open, so its bound is weaker but still sound.
+        The finest step, in 0.01 mm increments, whose masks hold at most ``limit``
+        cells is found by bisection on the exact count, or one cell spanning the
+        board when none fits. A coarser grid rounds more gaps open, so its bound
+        is weaker but still sound.
         """
-        cuts, span = (
-            self,
-            max(
-                self.model.outline[2] - self.model.outline[0],
-                self.model.outline[3] - self.model.outline[1],
-            ),
+        if self.mask_cells() <= limit:
+            return self
+        left, top, right, bottom = self.model.outline
+        low = self.model.step // 10_000 + 1
+        high = max(right - left, bottom - top) // 10_000 + 1
+        while low < high:
+            middle = (low + high) // 2
+            if self.mask_cells(middle * 10_000) <= limit:
+                high = middle
+            else:
+                low = middle + 1
+        return BoardCuts(
+            self.board,
+            policy=self.policy,
+            critical_nets=self.critical_nets,
+            step=low * 10_000,
+            footprints=self.footprints,
         )
-        while cuts.mask_cells() > limit and cuts.model.step < span:
-            ratio = math.sqrt(cuts.mask_cells() / max(limit, 1))
-            step = max(
-                cuts.model.step + 10_000,
-                math.ceil(cuts.model.step * ratio / 10_000) * 10_000,
-            )
-            cuts = BoardCuts(
-                self.board,
-                policy=self.policy,
-                critical_nets=self.critical_nets,
-                step=step,
-                footprints=self.footprints,
-            )
-        return cuts
 
     def report(self) -> dict:
         """Search the board for a cut certificate.

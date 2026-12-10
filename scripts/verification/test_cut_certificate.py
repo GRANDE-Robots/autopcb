@@ -633,6 +633,10 @@ class BoardCutTests(unittest.TestCase):
             fine = BoardCuts(board, policy=one_layer)
             self.assertEqual(fine.fitted(cells).model.step, mm(0.1))
             self.assertEqual(fine.fitted(cells - 1).model.step, mm(0.11))
+            for limit in range(cells // 9, cells, cells // 7):
+                step = fine.fitted(limit).model.step
+                self.assertLessEqual(fine.mask_cells(step), limit)
+                self.assertGreater(fine.mask_cells(step - mm(0.01)), limit)
             found = {}
             for limit in (cells - 1, cells // 4):
                 with (

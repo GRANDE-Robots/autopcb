@@ -37,8 +37,9 @@ class OriginLockedClient(
     }
 
     /**
-     * Proceeds past the self-signed certificate warning only for the paired origin
-     * presenting the pinned certificate; cancels every other TLS error.
+     * Proceeds only for the paired origin presenting the pinned certificate and
+     * cancels every other connection. The app's network security config trusts no
+     * authority, so every HTTPS connection arrives here, not only self-signed ones.
      */
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
         val der = encoded(error.certificate)

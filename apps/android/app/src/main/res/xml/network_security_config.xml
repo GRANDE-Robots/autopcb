@@ -1,9 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  network_security_config.xml: allows the plain HTTP that autopcb serve speaks without its phone extra.
+  network_security_config.xml: trusts no certificate authority and allows the plain
+  HTTP that autopcb serve speaks without its phone extra.
+
+  The app talks only to the paired computer, whose self-signed certificate the
+  pairing pin names. With no trust anchors every HTTPS connection, the WebView's
+  included, fails system validation, so the pin check in CertificatePin and
+  OriginLockedClient decides each one; a certificate an authority vouches for gets
+  no way around it.
 
   Copyright: GRANDE Robots and Aaron John Sabu
 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors />
+    </base-config>
 </network-security-config>

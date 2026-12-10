@@ -17,7 +17,14 @@ from unittest import mock
 import pcbnew
 
 from pcb.board_cuts import BoardCuts, CutRelief
-from pcb.cut_certificate import Box, CutCertificate, CutCount, CutFamily, CutProblem
+from pcb.cut_certificate import (
+    Box,
+    CutCertificate,
+    CutCount,
+    CutFamily,
+    CutProblem,
+    CutWeights,
+)
 from pcb.route_optimizer import mm
 from pcb.routability import Routability
 from verification import test_route_optimizer as boards
@@ -195,6 +202,10 @@ class CutCertificateTests(unittest.TestCase):
             certified += 1
             truth = 3 - grid.most_routable()
             self.assertLessEqual(family["unroutable_at_least"], truth, family)
+            weighted = CutWeights(search).best(positive, family)
+            if weighted:
+                self.assertLessEqual(weighted["unroutable_at_least"], truth, weighted)
+                self.assertTrue(CutWeights(search).verify(weighted))
             gained += family["unroutable_at_least"] > found["unroutable_at_least"]
         self.assertGreater(certified, 30)
         self.assertGreaterEqual(gained, 1)
@@ -276,6 +287,62 @@ class CutCertificateTests(unittest.TestCase):
         self.assertFalse(check.verify({**family, "regions": family["regions"][:1]}))
         self.assertFalse(check.verify({**family, "regions": [[0, 0, 99, 4]]}))
         self.assertFalse(check.verify({**family, "regions": []}))
+
+    def test_half_weights_on_an_odd_cycle_prove_more_than_any_family(self):
+        positive = [
+            {"region": [i, 0, i + 1, 1], "crossing": pair, "capacity": 1}
+            for i, pair in enumerate((["A", "B"], ["B", "C"], ["A", "C"]))
+        ]
+        family = CutFamily(None).best(positive)
+        weighted = CutWeights(None).best(positive, family)
+        self.assertEqual(family["unroutable_at_least"], 1)
+        self.assertEqual(weighted["weights"], ["1/2", "1/2", "1/2"])
+        self.assertEqual(
+            (weighted["value"], weighted["unroutable_at_least"]), ("3/2", 2)
+        )
+
+    def test_weights_give_nothing_where_the_family_is_already_best(self):
+        search = self.two_walls()
+        positive = search.positive()
+        family = CutFamily(search).best(positive)
+        self.assertIsNone(CutWeights(search).best(positive, family))
+
+    def pockets(self):
+        """Three walled pockets, each with one gap and two nets of A, B and C.
+
+        Each net has a pad in two pockets and each gap holds one track, so at most
+        one net routes: two are unroutable, which no family of the pockets shows.
+        """
+        blocked = []
+        for x0 in (0, 6, 12):
+            for x, y in itertools.product(range(x0, x0 + 5), range(5)):
+                ring = x in (x0, x0 + 4) or y in (0, 4)
+                if ring and (x, y) != (x0 + 2, 4):
+                    blocked.append((x, y))
+        nets = {"A": ((2, 2), (13, 1)), "B": ((1, 1), (8, 2)), "C": ((7, 1), (14, 2))}
+        return CutCertificate(Grid(17, 8, blocked, nets, pitch_steps=4).problem)
+
+    def test_pockets_that_share_nets_are_proved_by_weights(self):
+        search = self.pockets()
+        positive = search.positive()
+        family = CutFamily(search).best(positive)
+        weighted = CutWeights(search).best(positive, family)
+        self.assertEqual(family["unroutable_at_least"], 1)
+        self.assertEqual(len(weighted["regions"]), 3)
+        self.assertEqual(weighted["unroutable_at_least"], 2)
+        self.assertTrue(CutWeights(search).verify(weighted))
+
+    def test_weighted_verifier_rejects_altered_certificates(self):
+        search = self.pockets()
+        positive = search.positive()
+        weighted = CutWeights(search).best(positive, CutFamily(search).best(positive))
+        check = CutWeights(search)
+        self.assertFalse(check.verify({**weighted, "unroutable_at_least": 3}))
+        self.assertFalse(check.verify({**weighted, "weights": ["1", "1", "1"]}))
+        self.assertFalse(check.verify({**weighted, "weights": ["1/2", "0", "1/2"]}))
+        self.assertFalse(check.verify({**weighted, "weights": ["x", "1/2", "1/2"]}))
+        self.assertFalse(check.verify({**weighted, "regions": weighted["regions"][:2]}))
+        self.assertFalse(check.verify({**weighted, "regions": [[0, 0, 99, 4]] * 3}))
 
 
 class BoardCutTests(unittest.TestCase):
@@ -416,13 +483,15 @@ class BoardCutTests(unittest.TestCase):
             self.assertLess(fine, mm(1))
             self.assertIsNone(BoardCuts(board, step=mm(1)).report()["certificate"])
 
-    def test_a_board_beyond_the_cell_limit_is_skipped_and_says_so(self):
+    def test_a_board_beyond_the_cell_limit_is_checked_on_a_coarser_grid(self):
         with tempfile.TemporaryDirectory() as folder:
             cuts = BoardCuts(self.walled(folder, (3.3, 4.7)))
-            cuts.MAX_MASK_CELLS = 10
+            cuts.MAX_MASK_CELLS = 20_000
             report = cuts.report()
-            self.assertIsNone(report["certificate"])
-            self.assertIn("exceed the limit", report["skipped"])
+            self.assertLessEqual(cuts.fitted(20_000).mask_cells(), 20_000)
+        self.assertEqual((report["step_mm"], report["coarsened_from_mm"]), (0.1, 0.05))
+        self.assertEqual(report["certificate"]["unroutable_at_least"], 3)
+        self.assertIn("0.10 mm grid instead of 0.05 mm", report["explanation"][0])
 
     def test_relief_names_the_wall_parts_and_not_the_parts_of_crossing_nets(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -552,29 +621,31 @@ class BoardCutTests(unittest.TestCase):
             )
             self.assertEqual(sorted(wall_parts), [f"W{index}" for index in range(1, 9)])
 
-    def test_relief_falls_back_to_the_coarse_grid_when_the_fine_one_is_too_big(self):
+    def test_relief_coarsens_the_grid_until_its_masks_fit(self):
         one_layer = {"route": {"layers": ["F.Cu"]}}
+        walls = [f"W{index}" for index in range(1, 9)]
         with (
             tempfile.TemporaryDirectory() as folder,
             tempfile.TemporaryDirectory() as cache,
         ):
             board = self.walled(folder, (3.2, 4.8))
-            coarse = BoardCuts(board, policy=one_layer, step=mm(0.1))
-            coarse.MAX_MASK_CELLS = 0
-            cells = int(coarse.oversized().split()[0])
-            with (
-                mock.patch.object(CutRelief, "FOLDER", Path(cache)),
-                mock.patch.object(CutRelief, "MAX_MASK_CELLS", cells),
-            ):
-                self.assertEqual(
-                    sorted(CutRelief()(board, one_layer, "SIGNAL")),
-                    [f"W{index}" for index in range(1, 9)],
-                )
-            with (
-                mock.patch.object(CutRelief, "FOLDER", Path(cache)),
-                mock.patch.object(CutRelief, "MAX_MASK_CELLS", cells - 1),
-            ):
-                self.assertEqual(CutRelief()(board, one_layer, "SIGNAL"), frozenset())
+            cells = BoardCuts(board, policy=one_layer, step=mm(0.1)).mask_cells()
+            fine = BoardCuts(board, policy=one_layer)
+            self.assertEqual(fine.fitted(cells).model.step, mm(0.1))
+            self.assertEqual(fine.fitted(cells - 1).model.step, mm(0.11))
+            for limit in range(cells // 9, cells, cells // 7):
+                step = fine.fitted(limit).model.step
+                self.assertLessEqual(fine.mask_cells(step), limit)
+                self.assertGreater(fine.mask_cells(step - mm(0.01)), limit)
+            found = {}
+            for limit in (cells - 1, cells // 4):
+                with (
+                    mock.patch.object(CutRelief, "FOLDER", Path(cache)),
+                    mock.patch.object(CutRelief, "MAX_MASK_CELLS", limit),
+                ):
+                    found[limit] = sorted(CutRelief()(board, one_layer, "SIGNAL"))
+        self.assertEqual(found[cells - 1], walls)
+        self.assertEqual(found[cells // 4], [])
 
     def test_report_explains_the_crowded_area_in_plain_words(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -604,6 +675,75 @@ class BoardCutTests(unittest.TestCase):
                     "certificate"
                 ]
             )
+
+    def pockets(self, folder):
+        """A 27 x 10 mm board with three walled pockets on net OTHER, one track wide.
+
+        Each pocket's wall is one through-hole part, so its pads form a group box,
+        and a two-pad part inside each pocket joins two of nets A, B and C.
+
+        Inputs:
+            folder: Folder that receives the board file.
+        Outputs:
+            The board loaded back from its file.
+        """
+        board = pcbnew.BOARD()
+        for name in ("OTHER", "A", "B", "C"):
+            board.Add(pcbnew.NETINFO_ITEM(board, name))
+        corners = ((0, 0), (27, 0), (27, 10), (0, 10))
+        for start, end in zip(corners, corners[1:] + corners[:1]):
+            edge = pcbnew.PCB_SHAPE(board)
+            edge.SetShape(pcbnew.SHAPE_T_SEGMENT)
+            edge.SetLayer(pcbnew.Edge_Cuts)
+            edge.SetStart(pcbnew.VECTOR2I(mm(start[0]), mm(start[1])))
+            edge.SetEnd(pcbnew.VECTOR2I(mm(end[0]), mm(end[1])))
+            edge.SetWidth(mm(0.05))
+            board.Add(edge)
+
+        def part(reference, pads, through):
+            """Add a part with pads given as (net, x mm, y mm)."""
+            footprint = pcbnew.FOOTPRINT(board)
+            footprint.SetReference(reference)
+            footprint.SetPosition(pcbnew.VECTOR2I(mm(pads[0][1]), mm(pads[0][2])))
+            for number, (net, x, y) in enumerate(pads, 1):
+                pad = pcbnew.PAD(footprint)
+                pad.SetNumber(str(number))
+                pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
+                pad.SetSize(pcbnew.VECTOR2I(mm(1), mm(1)))
+                if through:
+                    pad.SetDrillSize(pcbnew.VECTOR2I(mm(0.4), mm(0.4)))
+                    pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
+                    pad.SetLayerSet(pcbnew.PAD.PTHMask())
+                else:
+                    pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+                    pad.SetLayerSet(pcbnew.PAD.SMDMask())
+                pad.SetPosition(pcbnew.VECTOR2I(mm(x), mm(y)))
+                pad.SetNetCode(board.FindNet(net).GetNetCode())
+                footprint.Add(pad)
+            board.Add(footprint)
+
+        for i, (first, second) in enumerate((("A", "B"), ("B", "C"), ("C", "A"))):
+            x0 = 1 + 8.5 * i
+            ring = [(x0 + dx, 1) for dx in range(7)]
+            ring += [(x0 + dx, 7) for dx in (0, 1, 2.2, 3.8, 5, 6)]
+            ring += [(x0 + dx, y) for dx in (0, 6) for y in range(2, 7)]
+            part(f"W{i + 1}", [("OTHER", x, y) for x, y in ring], True)
+            part(f"U{i + 1}", [(first, x0 + 1.2, 2.2), (second, x0 + 4.8, 5.8)], False)
+        path = Path(folder) / "pockets.kicad_pcb"
+        board.Save(str(path))
+        return pcbnew.LoadBoard(str(path))
+
+    def test_pockets_sharing_nets_are_proved_by_weights_on_a_board(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.pockets(folder)
+            report = BoardCuts(board, policy={"route": {"layers": ["F.Cu"]}}).report()
+        self.assertEqual(report["family"]["unroutable_at_least"], 1)
+        weighted = report["weighted"]
+        self.assertEqual(weighted["weights"], ["1/2", "1/2", "1/2"])
+        self.assertEqual(weighted["crossing"], ["A", "B", "C"])
+        self.assertEqual(weighted["unroutable_at_least"], 2)
+        self.assertTrue(report["weighted_verified"])
+        self.assertIn("Weighting 3 crowded areas", " ".join(report["explanation"]))
 
 
 if __name__ == "__main__":

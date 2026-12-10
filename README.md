@@ -104,7 +104,7 @@ By default routing may move any footprint, on either side, with any pad type and
 
 The ordinary router preserves declared differential copper. Pair seeding currently covers a single two-terminal pair on a new catalog board with parallel pad rows. Existing boards can be routed and reviewed with their saved pair geometry.
 
-On a machine with 2 cores or 4 GB of memory, add `--budget low` to `route`: the search runs one worker process instead of two and gives each batch twice the `--seconds`. BUDGET_EVIDENCE
+On a machine with 2 cores or 4 GB of memory, add `--budget low` to `route`: the search runs one worker process instead of two and gives each batch twice the `--seconds`. On the temperature board of the [worked example](docs/worked-example.md), pinned to 2 cores with `--rounds 3 --memory-gib 3`, both budgets went from 13 to 9 opens. Standard took 90 s with a peak resident memory of 811 MiB across the process tree; low took 94 s and 720 MiB. A machine with only 4 GB of memory has not been tested.
 
 A preview with zero measured opens and no queued work has the status `preview_zero_opens`. Pending work can be resumed. An exhausted search with opens reports `stalled` and exits with code 2. Apply saves a validated improvement, and Verify independently checks the saved board. Checked manufacturing export also requires a source-bound electrical review.
 

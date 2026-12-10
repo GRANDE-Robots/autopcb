@@ -8,6 +8,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import importlib.util
+import contextlib
 import hashlib
 import io
 import json
@@ -253,7 +254,8 @@ class ServeTests(unittest.TestCase):
         with mock.patch("sys.stderr", new_callable=io.StringIO) as log:
             with socket.create_connection(server.http.server_address[:2]) as plain:
                 plain.sendall(b"GET / HTTP/1.1\r\n\r\n")
-                plain.recv(1)
+                with contextlib.suppress(ConnectionError):
+                    plain.recv(1)
             for _ in range(50):
                 if log.getvalue():
                     break

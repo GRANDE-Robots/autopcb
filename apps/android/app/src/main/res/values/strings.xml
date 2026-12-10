@@ -9,7 +9,7 @@
     <string name="pair_intro">On your computer run autopcb serve, then scan the QR code it shows or paste the link it prints. Use this only on a network you trust.</string>
     <string name="scan_button">Scan QR code</string>
     <string name="scan_prompt">Scan the QR code shown by autopcb serve</string>
-    <string name="link_hint">http://HOST:PORT/#token=TOKEN</string>
+    <string name="link_hint">https://HOST:PORT/#token=TOKEN&amp;pin=SHA256</string>
     <string name="pair_button">Pair</string>
     <string name="retry">Retry</string>
     <string name="pair_again">Pair again</string>
@@ -18,6 +18,7 @@
     <string name="status_checking">Checking the computer…</string>
     <string name="status_ready">Paired.</string>
     <string name="status_unreachable">Cannot reach the computer. Check that autopcb serve is running and that this phone is on the same network or Tailscale.</string>
+    <string name="status_untrusted">The computer presented a different certificate than when you paired. If you did not delete AutoPCB\'s saved certificate on that computer, someone may be intercepting the connection. Pair again only with a link from your own screen.</string>
     <string name="status_not_autopcb">That address is not a supported AutoPCB server.</string>
     <string name="status_token_rejected">The computer rejected the access token. Pair again with the newest link.</string>
 </resources>

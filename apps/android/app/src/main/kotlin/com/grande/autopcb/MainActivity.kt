@@ -59,7 +59,7 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = false
             allowContentAccess = false
         }
-        webView.webViewClient = OriginLockedClient(link.origin) { showOverlay(R.string.status_unreachable, true) }
+        webView.webViewClient = OriginLockedClient(link.origin, link.pin) { showOverlay(R.string.status_unreachable, true) }
         webView.loadUrl(link.loginUrl)
     }
 

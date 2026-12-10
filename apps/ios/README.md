@@ -2,16 +2,16 @@
 
 A thin SwiftUI shell that controls `autopcb serve` running on your computer. A phone cannot run KiCad, so the app pairs with the server, keeps the pairing in the Keychain, and shows the server's web page in a locked web view.
 
-**Build status: not compiled by the author.** The code was written in a container with no Xcode. The pure logic (`Core/`) and its unit tests were compiled and run with the Swift 6.0.3 toolchain on Linux. The SwiftUI, UIKit, AVFoundation, WebKit and Security code and the UI tests were not compiled anywhere. The first real build is the macOS CI job.
+**Build status: built only in CI.** The code is written in a container with no Xcode. The macOS CI job (`.github/workflows/ios.yml`) is the only place it is compiled and its unit and UI tests run, on a simulator. `Core/` uses CryptoKit and Security for the certificate pin, so it no longer builds with the Swift toolchain on Linux.
 
 ## How to pair
 
 1. On the computer, run `autopcb serve --host ADDRESS`, where ADDRESS is a LAN or Tailscale address of the computer.
-2. The server prints a link of the form `http://HOST:PORT/#token=TOKEN` and draws it as a QR code.
+2. The server prints a link of the form `https://HOST:PORT/#token=TOKEN&pin=SHA256` and draws it as a QR code. Without the server's `phone` extra the link is `http://HOST:PORT/#token=TOKEN`.
 3. In the app, tap Scan QR code and point the camera at the code, or paste the link into the field and tap Pair.
 4. The app calls `/api/info` with the token. Only a server that is AutoPCB, speaks API level 1 and accepts the token is stored.
 
-Messages: unreachable (any network error or a 5 second timeout), not an AutoPCB server or unsupported API level, token rejected, or ready.
+Messages: unreachable (any network error or a 5 second timeout), different certificate, not an AutoPCB server or unsupported API level, token rejected, or ready.
 
 ## Build and test
 
@@ -27,14 +27,15 @@ xcodebuild test -project AutoPCB.xcodeproj -scheme AutoPCB \
 
 The Xcode project is generated from `project.yml` and is not committed. The same steps run in `.github/workflows/ios.yml`, which picks the first available iPhone simulator.
 
-Unit tests cover the link parser and the `/api/info` classifier. The UI tests check that a fresh launch shows the Scan, link and Pair controls and that `http://127.0.0.1:1/#token=x` shows the unreachable message. They assume no stored pairing, so reset the simulator if a manual run paired it.
+Unit tests cover the link parser, the certificate pin and the `/api/info` classifier. The UI tests check that a fresh launch shows the Scan, link and Pair controls and that `http://127.0.0.1:1/#token=x` shows the unreachable message. They assume no stored pairing, so reset the simulator if a manual run paired it.
 
 ## Security notes
 
-- The token and origin are stored as one Keychain item (`kSecClassGenericPassword`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). They are never written to UserDefaults or logged. The token is sent only in the `Authorization` header and in the URL fragment, which never reaches a server log.
+- The token, origin and certificate pin are stored as one Keychain item (`kSecClassGenericPassword`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). They are never written to UserDefaults or logged. The token is sent only in the `Authorization` header and in the URL fragment, which never reaches a server log.
 - The web view is locked to the paired origin. Any navigation whose scheme, host or port differs is cancelled without a message, which also blocks `file:` URLs. The web view uses a non-persistent data store.
 - Forget this computer, and Pair again, delete the Keychain item and return to the pair screen.
-- The server speaks plain HTTP. `Info.plist` sets `NSAllowsArbitraryLoads` to true because the exception for local networks does not cover Tailscale addresses (100.x.y.z or MagicDNS names), which iOS does not treat as local. Anyone who can see the traffic can read the token, so use the link only over a network you trust: a home LAN you control or Tailscale, which encrypts traffic between your devices.
+- An https pairing trusts exactly one certificate: the one whose SHA-256 the link carries (`CertificatePin`). The `/api/info` probe and the web view answer every TLS challenge through `PairingLink.answer`, which accepts only the paired host and port presenting that certificate. A different certificate is reported as untrusted and the page is not opened.
+- An `http://` link, from a server without the `phone` extra, is still accepted. `Info.plist` sets `NSAllowsArbitraryLoads` to true for it because the exception for local networks does not cover Tailscale addresses (100.x.y.z or MagicDNS names), which iOS does not treat as local. Over such a link anyone who can see the traffic can read the token, so use it only over a network you trust.
 - `NSLocalNetworkUsageDescription` explains the local network permission prompt; `NSCameraUsageDescription` explains the camera prompt.
 
 ## Limits
@@ -45,7 +46,7 @@ The app is verified only by the CI simulator run; there is no hardware evidence.
 
 | File | Relevance | Dependencies | Used by |
 | --- | --- | --- | --- |
-| [`Core/`](Core/) | Pure Swift logic with no UI or I/O: the pairing link parser, origin check and `/api/info` classifier. | Foundation | `Sources`, `Tests` |
+| [`Core/`](Core/) | Pure Swift logic with no UI or I/O: the pairing link parser, origin check, certificate pin and `/api/info` classifier. | Foundation, CryptoKit, Security | `Sources`, `Tests` |
 | [`Resources/`](Resources/) | `Info.plist` and the asset catalog with the 1024 px app icon. | `scripts/make_icon.py` for the icon | `project.yml` |
 | [`Sources/`](Sources/) | The app: entry point, screens, Keychain store, server probe, web view and QR scanner. | `Core`, SwiftUI, WebKit, AVFoundation, Security | `project.yml` |
 | [`Tests/`](Tests/) | XCTest unit tests for `Core`. | `Core`, XCTest | `project.yml` |

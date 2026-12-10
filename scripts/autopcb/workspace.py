@@ -7,11 +7,34 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from core.paths import ProjectStorage
 from core.project import ProjectPaths
+
+
+class UserData:
+    """The per-user AutoPCB folder for state that belongs to no one workspace."""
+
+    def __call__(self) -> Path:
+        """The folder ``AutoPCB`` under the platform's per-user data folder.
+
+        Outputs:
+            ``LOCALAPPDATA`` on Windows, ``~/Library/Application Support`` on macOS
+            and ``XDG_DATA_HOME`` (default ``~/.local/share``) elsewhere, joined with
+            ``AutoPCB``. The folder is not created.
+        """
+        home = Path.home()
+        if sys.platform == "win32":
+            data = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+        elif sys.platform == "darwin":
+            data = home / "Library" / "Application Support"
+        else:
+            data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
+        return data / "AutoPCB"
 
 
 @dataclass(frozen=True)

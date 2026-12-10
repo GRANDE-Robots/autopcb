@@ -1,5 +1,5 @@
 /*
- * PairingStore.kt: keeps the paired origin and token in encrypted storage.
+ * PairingStore.kt: keeps the paired origin, token and certificate pin in encrypted storage.
  *
  * Copyright: GRANDE Robots and Aaron John Sabu
  */
@@ -38,19 +38,25 @@ class PairingStore(context: Context) {
      */
     fun load(): PairingLink? {
         val saved = try {
-            preferences().run { getString(ORIGIN, null) to getString(TOKEN, null) }
+            preferences().run { Triple(getString(ORIGIN, null), getString(TOKEN, null), getString(PIN, null)) }
         } catch (_: GeneralSecurityException) {
             return null
         } catch (_: IOException) {
             return null
         }
         val origin = saved.first?.let { Origin.from(it) } ?: return null
-        return saved.second?.let { PairingLink(origin, it) }
+        val pin = saved.third?.let { CertificatePin.from(it) ?: return null }
+        if ((pin != null) != origin.secure) return null
+        return saved.second?.let { PairingLink(origin, it, pin) }
     }
 
     /** Stores [link], replacing any earlier pairing. */
     fun save(link: PairingLink) {
-        preferences().edit().putString(ORIGIN, link.origin.toString()).putString(TOKEN, link.token).apply()
+        preferences().edit()
+            .putString(ORIGIN, link.origin.toString())
+            .putString(TOKEN, link.token)
+            .putString(PIN, link.pin?.hex)
+            .apply()
     }
 
     /** Deletes the stored pairing. */
@@ -62,5 +68,6 @@ class PairingStore(context: Context) {
         const val FILE = "pairing"
         const val ORIGIN = "origin"
         const val TOKEN = "token"
+        const val PIN = "pin"
     }
 }

@@ -39,8 +39,18 @@ class OriginTest {
     }
 
     @Test
-    fun missingPortMeansPort80() {
+    fun missingPortMeansTheSchemeDefault() {
         assertEquals(Origin("http", "h", 80), Origin.from("http://h/x"))
-        assertNull(Origin.from("https://h/x"))
+        assertEquals(Origin("https", "h", 443), Origin.from("https://h/x"))
+        assertNull(Origin.from("ftp://h/x"))
+    }
+
+    @Test
+    fun httpsOriginIsSecureAndExcludesHttp() {
+        val secure = Origin("https", "pc.local", 8765)
+        assertTrue(secure.secure)
+        assertFalse(origin.secure)
+        assertTrue(secure.contains("https://pc.local:8765/api/info"))
+        assertFalse(secure.contains("http://pc.local:8765/"))
     }
 }

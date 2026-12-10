@@ -8,16 +8,29 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import importlib.util
+import hashlib
+import io
 import json
+import os
+import socket
+import ssl
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest import mock
 
-from autopcb.serve import JobRunner, PairingCode, Server, ServeApp, TokenLockout
+from autopcb.serve import (
+    JobRunner,
+    PairingCode,
+    ServeApp,
+    ServeCertificate,
+    Server,
+    TokenLockout,
+)
 from autopcb.workspace import Workspace
 
 
@@ -190,6 +203,66 @@ class ServeTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as refused:
             urllib.request.urlopen(base + "/api/jobs?token=wrong")
         self.assertEqual(refused.exception.code, 401)
+
+    def test_only_addresses_beyond_this_computer_need_tls(self):
+        for host in ("127.0.0.1", "127.4.5.6", "::1", "localhost"):
+            self.assertTrue(ServeCertificate.local(host), host)
+        for host in ("0.0.0.0", "192.168.1.20", "100.64.0.7", "laptop.tail.ts.net"):
+            self.assertFalse(ServeCertificate.local(host), host)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("cryptography"), "needs autopcb[phone]"
+    )
+    def test_certificate_is_kept_between_runs_with_a_private_key(self):
+        folder = Path(self.folder.name) / "serve"
+        certificate = ServeCertificate(folder)
+        self.assertTrue(certificate())
+        pin = certificate.pin()
+        self.assertRegex(pin, r"^[0-9a-f]{64}$")
+        self.assertTrue(ServeCertificate(folder)())
+        self.assertEqual(ServeCertificate(folder).pin(), pin)
+        if os.name == "posix":
+            self.assertEqual(certificate.key.stat().st_mode & 0o777, 0o600)
+        certificate.cert.write_text("damaged", encoding="ascii")
+        self.assertTrue(certificate())
+        self.assertNotEqual(certificate.pin(), pin)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("cryptography"), "needs autopcb[phone]"
+    )
+    def test_server_answers_over_tls_with_the_pinned_certificate(self):
+        certificate = ServeCertificate(Path(self.folder.name) / "serve")
+        certificate()
+        server = Server(self.app, "127.0.0.1", 0, certificate)
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        self.addCleanup(server.http.shutdown)
+        self.assertRegex(
+            server.url,
+            rf"^https://127\.0\.0\.1:\d+/#token=secret&pin={certificate.pin()}$",
+        )
+        base = server.url.split("/#")[0]
+        with self.assertRaises(urllib.error.URLError):
+            urllib.request.urlopen(base + "/api/info")
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        request = urllib.request.Request(base + "/api/jobs", headers=self.auth)
+        with urllib.request.urlopen(request, context=context) as response:
+            self.assertEqual(json.loads(response.read()), {"jobs": []})
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as log:
+            with socket.create_connection(server.http.server_address[:2]) as plain:
+                plain.sendall(b"GET / HTTP/1.1\r\n\r\n")
+                plain.recv(1)
+            for _ in range(50):
+                if log.getvalue():
+                    break
+                time.sleep(0.02)
+        self.assertRegex(log.getvalue(), r"^Dropped a connection from 127\.0\.0\.1: ")
+        self.assertNotIn("Traceback", log.getvalue())
+        presented = ssl.get_server_certificate(server.http.server_address[:2])
+        der = ssl.PEM_cert_to_DER_cert(presented)
+        self.assertEqual(hashlib.sha256(der).hexdigest(), certificate.pin())
 
 
 if __name__ == "__main__":

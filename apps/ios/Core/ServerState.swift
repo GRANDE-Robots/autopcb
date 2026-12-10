@@ -10,6 +10,8 @@ import Foundation
 enum ServerState: Equatable {
     /// The request failed or timed out.
     case unreachable
+    /// A TLS server presented a certificate other than the paired one.
+    case untrusted
     /// A server answered but is not an AutoPCB server speaking API level 1.
     case notAutoPCB
     /// An AutoPCB server answered and refused the token.
@@ -23,6 +25,11 @@ enum ServerState: Equatable {
         case .unreachable:
             return "Cannot reach the computer. Check that autopcb serve is running "
                 + "and that this phone is on the same network."
+        case .untrusted:
+            return "The computer presented a different certificate than when you "
+                + "paired. If you did not delete AutoPCB's saved certificate on that "
+                + "computer, someone may be intercepting the connection. Pair again "
+                + "only with a link from your own screen."
         case .notAutoPCB:
             return "That address is not an AutoPCB server this app supports."
         case .tokenRejected:

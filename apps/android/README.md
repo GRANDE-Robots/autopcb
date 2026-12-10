@@ -6,9 +6,9 @@ A phone cannot run KiCad, so this app is a thin shell that controls `autopcb ser
 
 ## Pairing
 
-1. On the computer run `autopcb serve --host ADDRESS`, where `ADDRESS` is the LAN or Tailscale address the phone can reach. The server prints a link `http://HOST:PORT/#token=TOKEN` and draws it as a QR code.
+1. On the computer run `autopcb serve --host ADDRESS`, where `ADDRESS` is the LAN or Tailscale address the phone can reach. The server prints a link `https://HOST:PORT/#token=TOKEN&pin=SHA256` and draws it as a QR code. Without the server's `phone` extra the link is `http://HOST:PORT/#token=TOKEN`.
 2. In the app tap Scan QR code, or paste the link into the text field and tap Pair.
-3. The app calls `/api/info` with the token. Only an AutoPCB API level 1 server that accepts the token is stored; every other answer shows a message (cannot reach the computer, not a supported AutoPCB server, token rejected).
+3. The app calls `/api/info` with the token. Only an AutoPCB API level 1 server that accepts the token is stored; every other answer shows a message (cannot reach the computer, different certificate, not a supported AutoPCB server, token rejected).
 
 The main screen checks the server whenever the app comes to the front. A lost connection or a rejected token covers the page with a message, Retry (lost connection only) and Pair again. The menu item Forget this computer deletes the pairing and returns to the pair screen.
 
@@ -22,14 +22,15 @@ Needs JDK 17 or newer and the Android SDK (`ANDROID_HOME`, platform `android-35`
 ./gradlew connectedDebugAndroidTest
 ```
 
-The first two build the debug APK (`app/build/outputs/apk/debug/app-debug.apk`), run the JVM unit tests (link parser, origin check, `/api/info` classifier) and compile the instrumented test. The third runs the Espresso pair-flow test against an in-process fake server on 127.0.0.1 and needs an emulator or device. It runs only in CI (`.github/workflows/android.yml`, API 34 emulator); it has not been run on a developer machine.
+The first two build the debug APK (`app/build/outputs/apk/debug/app-debug.apk`), run the JVM unit tests (link parser, origin check, certificate pin, `/api/info` classifier) and compile the instrumented test. The third runs the Espresso pair-flow test against an in-process fake server on 127.0.0.1 and needs an emulator or device. It runs only in CI (`.github/workflows/android.yml`, API 34 emulator); it has not been run on a developer machine.
 
 ## Security notes
 
-- The token and origin are stored with `EncryptedSharedPreferences` under a Keystore-backed master key. The token is never logged, never written to plain preferences, and `android:allowBackup` is off.
+- The token, origin and certificate pin are stored with `EncryptedSharedPreferences` under a Keystore-backed master key. The token is never logged, never written to plain preferences, and `android:allowBackup` is off.
 - The WebView loads `{origin}/#token=TOKEN`; the token travels in the URL fragment, so it never reaches a server log, and the page moves it into its own session storage.
 - The WebView refuses, without opening a browser, every navigation whose scheme, host or port differs from the paired origin. File and content access and remote debugging are off.
-- Cleartext limitation: `autopcb serve` speaks plain HTTP, so the app allows cleartext traffic through its network security config. The token and everything the page shows cross the network unencrypted. Use the link only over a network you trust, such as Tailscale or an isolated LAN.
+- An https pairing trusts exactly one certificate: the one whose SHA-256 the link carries (`CertificatePin`). `/api/info` calls use a trust manager that accepts only that certificate and only the paired host; the WebView proceeds past the self-signed warning only for the paired origin presenting it, and cancels every other TLS error. A different certificate shows a warning instead of the page.
+- Cleartext: an `http://` link, from a server without the `phone` extra, is still accepted, so the network security config allows cleartext traffic. Over such a link the token and everything the page shows cross the network unencrypted; use it only over a network you trust, such as Tailscale.
 
 ## File Structure
 

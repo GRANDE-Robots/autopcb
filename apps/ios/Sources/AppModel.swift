@@ -77,7 +77,7 @@ final class AppModel: ObservableObject {
             }
         case .tokenRejected:
             connection = .rejected
-        case .unreachable, .notAutoPCB:
+        case .unreachable, .untrusted, .notAutoPCB:
             connection = .lost(state.message)
         }
     }

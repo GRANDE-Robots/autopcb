@@ -11,6 +11,9 @@ enum class ServerStatus {
     /** No answer: the connection failed or timed out. */
     UNREACHABLE,
 
+    /** A TLS server whose certificate is not the paired one. */
+    UNTRUSTED,
+
     /** An answer that is not AutoPCB API level 1. */
     NOT_AUTOPCB,
 

@@ -26,5 +26,5 @@ The product: the installed `autopcb` command, the Qt desktop app, and a small se
 | [`qualification.py`](qualification.py) | Exercise the reference projects on the installed native toolchain. | `__init__`, `core/export_helpers`, `core/paths`, `core/project`, `design`, `jobs`, `layout`, `native`, `release`, `workspace` | `cli` |
 | [`research.py`](research.py) | Fetch source documents only through an explicit local job. | `jobs` | `cli` |
 | [`serve.html`](serve.html) | The page that `serve.py` serves to a phone or browser. | None | `serve` |
-| [`serve.py`](serve.py) | Serve AutoPCB to a phone or any browser that can reach this computer. | `__init__`, `core/toolchain`, `native`, `pcb`, `workspace` | `cli`, `verification/test_serve.py` |
-| [`workspace.py`](workspace.py) | Standard locations for AutoPCB inputs, policy and generated projects. | `core/paths`, `core/project` | `cli`, `desktop`, `qualification`, `serve` |
+| [`serve.py`](serve.py) | Serve AutoPCB to a phone or any browser that can reach this computer, over TLS with a kept self-signed certificate beyond this computer. | `__init__`, `core/toolchain`, `native`, `pcb`, `workspace`, optional `cryptography` and `segno` | `cli`, `verification/test_serve.py` |
+| [`workspace.py`](workspace.py) | Standard locations for AutoPCB inputs, policy and generated projects, and the per-user AutoPCB folder. | `core/paths`, `core/project` | `cli`, `desktop`, `qualification`, `serve` |

@@ -29,13 +29,16 @@ data class Origin(val scheme: String, val host: String, val port: Int) {
      */
     fun contains(url: String): Boolean = from(url) == this
 
+    /** Whether the server is reached over TLS. */
+    val secure: Boolean get() = scheme == "https"
+
     companion object {
         /**
-         * Reads the origin of an http URL.
+         * Reads the origin of an http or https URL.
          *
-         * Inputs: URL text. A missing port means port 80.
-         * Outputs: the origin, or null when the text is not a URL with an http scheme
-         * and a host.
+         * Inputs: URL text. A missing port means port 80 for http and 443 for https.
+         * Outputs: the origin, or null when the text is not a URL with an http or https
+         * scheme and a host.
          */
         fun from(url: String): Origin? {
             val uri = try {
@@ -43,10 +46,11 @@ data class Origin(val scheme: String, val host: String, val port: Int) {
             } catch (_: URISyntaxException) {
                 return null
             }
-            val scheme = uri.scheme?.lowercase()
+            val scheme = uri.scheme?.lowercase() ?: return null
             val host = uri.host?.lowercase()
-            if (scheme != "http" || host == null) return null
-            return Origin(scheme, host, if (uri.port == -1) 80 else uri.port)
+            if (scheme !in setOf("http", "https") || host == null) return null
+            val port = if (uri.port != -1) uri.port else if (scheme == "https") 443 else 80
+            return Origin(scheme, host, port)
         }
     }
 }

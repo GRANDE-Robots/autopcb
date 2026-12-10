@@ -19,7 +19,13 @@ import tempfile
 from pathlib import Path
 
 from core.pcb_io import net_classes
-from pcb.cut_certificate import Box, CutCertificate, CutFamily, CutProblem
+from pcb.cut_certificate import (
+    Box,
+    CutCertificate,
+    CutFamily,
+    CutProblem,
+    CutWeights,
+)
 from pcb.route_optimizer import Point, mm
 from pcb.routability import GridModel
 
@@ -325,7 +331,8 @@ class BoardCuts:
             The grid step and track spacing in millimetres, the judged nets, the
             best certificate or None, its region in board millimetres, whether the
             recount confirmed it, the family of regions whose bounds add up and its
-            recount, the parts whose absence would lower the single bound, and an
+            recount, the fractionally weighted regions when they prove more than the
+            family and their recount, the parts whose absence would lower the single bound, and an
             ``explanation`` of all this in plain sentences.
             No certificate does not show the board is routable. A board whose rule
             sets times grid cells exceed MAX_MASK_CELLS is not searched: the report
@@ -339,6 +346,8 @@ class BoardCuts:
                 "verified": False,
                 "family": None,
                 "family_verified": False,
+                "weighted": None,
+                "weighted_verified": False,
                 "relief": [],
                 "skipped": skipped,
                 "explanation": CutExplanation()({"skipped": skipped}),
@@ -348,6 +357,8 @@ class BoardCuts:
         positive = search.positive()
         found, family = search.best(positive), CutFamily(search)
         combined = family.best(positive)
+        weights = CutWeights(search)
+        weighted = weights.best(positive, combined)
         left, top = self.model.outline[:2]
         report = {
             "step_mm": problem.step_nm / 1e6,
@@ -362,6 +373,8 @@ class BoardCuts:
             "verified": bool(found) and search.verify(found),
             "family": combined,
             "family_verified": bool(combined) and family.verify(combined),
+            "weighted": weighted,
+            "weighted_verified": bool(weighted) and weights.verify(weighted),
             "relief": self.relief(found) if found else [],
         }
         report["explanation"] = CutExplanation()(report)
@@ -440,7 +453,8 @@ class CutExplanation:
 
         Outputs:
             Sentences naming the crowded area in board millimetres, the nets that
-            cannot all fit, the family total when it proves more, and the parts whose
+            cannot all fit, the family and weighted totals when they prove more, and
+            the parts whose
             move would help, or that no tested move did.
         """
         if report.get("skipped"):
@@ -465,6 +479,13 @@ class CutExplanation:
             lines.append(
                 f"Counting {len(family['regions'])} crowded areas together, at least "
                 f"{family['unroutable_at_least']} nets cannot be routed as placed."
+            )
+        weighted = report.get("weighted")
+        if weighted:
+            lines.append(
+                f"Weighting {len(weighted['regions'])} crowded areas that share nets, "
+                f"at least {weighted['unroutable_at_least']} nets cannot be routed as "
+                "placed."
             )
         if report.get("relief"):
             best = report["relief"][0]

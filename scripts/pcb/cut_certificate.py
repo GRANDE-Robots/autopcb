@@ -5,8 +5,9 @@ the rectangle's boundary. Tracks that cross the same free gap on one layer keep
 a centre spacing, so each gap holds a bounded number of them. When more nets must
 cross than the gaps hold, the difference is a lower bound on the nets no router
 can complete while the parts stay in place. Several regions add up: the nets that
-cross any of them, beyond the sum of their capacities, are unroutable too. The
-bound is a necessary condition: a board with no certificate may still be
+cross any of them, beyond the sum of their capacities, are unroutable too.
+Weighting the regions with fractions proves more where bottlenecks share nets.
+The bound is a necessary condition: a board with no certificate may still be
 unroutable.
 
 Copyright: GRANDE Robots and Aaron John Sabu
@@ -14,7 +15,9 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Callable
 
 
@@ -414,3 +417,179 @@ class CutFamily:
             return False
         certificates = [self.search.recount(region) for region in regions]
         return None not in certificates and self.family(certificates) == family
+
+
+class CutWeights:
+    """Weight regions with fractions to prove more than any family where they overlap.
+
+    Each region holds at most its capacity of routed crossing nets. For any
+    weights w >= 0 on the regions, a routed net n counts min(1, W_n) toward those
+    capacities, where W_n is the summed weight of the regions it crosses, so the
+    routed nets number at most the sum of w times capacity plus the nets' shortfall
+    max(0, 1 - W_n). The unroutable nets are therefore at least the ceiling of the
+    sum of min(1, W_n) over the nets less the sum of w times capacity. Weights of 1
+    on a family give the family's bound; three regions that pair up three nets
+    with one slot each give 1 as a family and 2 with weights of one half. The best
+    weights solve a linear program, here by a floating-point simplex; the bound is
+    then recomputed in exact fractions, so rounding never makes it unsound.
+    """
+
+    REGIONS = 30
+    NETS = 120
+    DENOMINATORS = (1, 2, 3, 4, 6, 12)
+    TOLERANCE = 1e-9
+
+    def __init__(self, search: CutCertificate):
+        """Remember the search whose regions are weighted."""
+        self.search = search
+
+    @staticmethod
+    def weighted(certificates: list[dict], weights: list[Fraction]) -> dict:
+        """State the bound of regions under the given weights.
+
+        Inputs:
+            certificates: Region certificates.
+            weights: One nonnegative fraction per certificate.
+        Outputs:
+            The regions with a positive weight, their weights as strings such as
+            "1/2", the nets crossing them, ``capacity``: the weighted capacity sum,
+            ``value``: the exact bound before rounding, and ``unroutable_at_least``:
+            its ceiling, never below zero.
+        """
+        kept = [(item, w) for item, w in zip(certificates, weights) if w > 0]
+        loads: dict[str, Fraction] = {}
+        for item, w in kept:
+            for net in item["crossing"]:
+                loads[net] = loads.get(net, Fraction(0)) + w
+        capacity = sum((w * item["capacity"] for item, w in kept), Fraction(0))
+        value = sum((min(Fraction(1), load) for load in loads.values()), Fraction(0))
+        value -= capacity
+        return {
+            "regions": [item["region"] for item, _ in kept],
+            "weights": [str(w) for _, w in kept],
+            "crossing": sorted(loads),
+            "capacity": str(capacity),
+            "value": str(value),
+            "unroutable_at_least": max(0, math.ceil(value)),
+        }
+
+    def prices(self, crossing: list[frozenset], capacities: list[int]) -> list[float]:
+        """The optimal region weights, as the dual prices of the routing count.
+
+        Maximises the routed share of the nets, each between 0 and 1, with each
+        region's crossing share at most its capacity, by a tableau simplex with
+        Bland's rule, which cannot cycle. The prices of the region rows are the
+        weights.
+        """
+        nets = sorted(set().union(*crossing))
+        index = {net: i for i, net in enumerate(nets)}
+        rows, count = len(crossing) + len(nets), len(nets)
+        width = count + rows + 1
+        tableau = []
+        for r, members in enumerate(crossing):
+            line = [0.0] * width
+            for net in members:
+                line[index[net]] = 1.0
+            line[count + r], line[-1] = 1.0, float(capacities[r])
+            tableau.append(line)
+        for n in range(count):
+            line = [0.0] * width
+            line[n] = line[count + len(crossing) + n] = line[-1] = 1.0
+            tableau.append(line)
+        objective = [-1.0] * count + [0.0] * (rows + 1)
+        basis = [count + r for r in range(rows)]
+        while True:
+            entering = next(
+                (j for j in range(width - 1) if objective[j] < -self.TOLERANCE), None
+            )
+            if entering is None:
+                break
+            candidates = [
+                (tableau[r][-1] / tableau[r][entering], basis[r], r)
+                for r in range(rows)
+                if tableau[r][entering] > self.TOLERANCE
+            ]
+            _, _, leaving = min(candidates)
+            pivot = tableau[leaving][entering]
+            tableau[leaving] = [value / pivot for value in tableau[leaving]]
+            for line in (*tableau[:leaving], *tableau[leaving + 1 :], objective):
+                factor = line[entering]
+                if abs(factor) > self.TOLERANCE:
+                    source = tableau[leaving]
+                    for j in range(width):
+                        line[j] -= factor * source[j]
+            basis[leaving] = entering
+        return [max(0.0, objective[count + r]) for r in range(len(crossing))]
+
+    def best(self, positive: list[dict], family: dict | None) -> dict | None:
+        """Weights that prove more than the family, when any do.
+
+        The REGIONS regions whose crossing nets most exceed their capacity are
+        weighted, fewer when their nets would number more than NETS. The linear
+        program's prices are rounded to each denominator in DENOMINATORS and the
+        best exact bound is kept.
+
+        Inputs:
+            positive: The output of ``CutCertificate.positive``.
+            family: The best family, or None.
+        Outputs:
+            The weighted certificate, or None when no weighting beats the family.
+        """
+        unique = {}
+        for item in positive:
+            key = frozenset(item["crossing"])
+            if key not in unique or item["capacity"] < unique[key]["capacity"]:
+                unique[key] = item
+        ranked = sorted(
+            unique.values(),
+            key=lambda item: (item["capacity"] - len(item["crossing"]), item["region"]),
+        )
+        chosen, nets = [], set()
+        for item in ranked[: self.REGIONS]:
+            if len(nets | set(item["crossing"])) > self.NETS:
+                break
+            chosen.append(item)
+            nets |= set(item["crossing"])
+        if len(chosen) < 2:
+            return None
+        prices = self.prices(
+            [frozenset(item["crossing"]) for item in chosen],
+            [item["capacity"] for item in chosen],
+        )
+        found = max(
+            (
+                self.weighted(
+                    chosen,
+                    [Fraction(p).limit_denominator(d) for p in prices],
+                )
+                for d in self.DENOMINATORS
+            ),
+            key=lambda item: Fraction(item["value"]),
+        )
+        floor = family["unroutable_at_least"] if family else 0
+        return found if found["unroutable_at_least"] > floor else None
+
+    def verify(self, weighted: dict) -> bool:
+        """Recount a weighted certificate from its regions and weights alone.
+
+        Outputs:
+            True when every region lies on the grid, every weight is a positive
+            fraction, and the recounted nets, capacity, value and bound equal the
+            stated ones.
+        """
+        regions, weights = weighted.get("regions"), weighted.get("weights")
+        if (
+            not isinstance(regions, list)
+            or not isinstance(weights, list)
+            or not regions
+            or len(regions) != len(weights)
+        ):
+            return False
+        try:
+            values = [Fraction(w) for w in weights]
+        except (TypeError, ValueError, ZeroDivisionError):
+            return False
+        certificates = [self.search.recount(region) for region in regions]
+        if None in certificates or any(w <= 0 for w in values):
+            return False
+        return self.weighted(certificates, values) == weighted

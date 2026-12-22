@@ -34,3 +34,6 @@ desktop.ini
 /build/
 /dist/
 *.egg-info/
+
+# Claude Code's local folder (session settings and worktrees): never committed.
+.claude/

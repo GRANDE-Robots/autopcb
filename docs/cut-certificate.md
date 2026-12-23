@@ -42,7 +42,6 @@ Every approximation makes the bound weaker, never stronger:
 | Exact family against greedy | On 1500 random grids with four nets (186 certified), branch and bound never found a better family than the greedy. A hand-built case of three rectangles shows the greedy can lose: it proves 5 where the best family proves 6. |
 | KiCad board, three pockets of through-hole pads, one track gap each, nets A, B, C paired across them, one layer | The best rectangle and the best family prove 1. Weights of one half on the three pockets prove 2, verified, 0.8 s. |
 | Brute force, weights | On the same 800 three-net grids, 1500 more three-net grids and 600 four-net grids, weights never proved more than the family, so these grids do not test the weighted bound. Its soundness rests on the argument above and the exact recomputation, and the pocket board is its only positive case. |
-| 44 crowded variants of the catalog boards, one and two layers | No certificate and no family on any of the 88 cases. Their 3 or 4 nets do not run out of room, so the catalog evidence for the certificate is still the hand-built boards. |
 
 These are software checks with KiCad 10.0.8 geometry. The generated temperature board is routable on one layer: the router connects it there with no vias, and KiCad 10.0.9 accepts the result.
 
@@ -102,4 +101,4 @@ On a one-layer board where two wall parts more than 3 mm from every pad leave a 
 
 ## Where it appears
 
-`placement-study --variants` records the certificate, family and relief of each packed board under `packing.cuts`. Its summary counts the boards with a certificate as `certified_congested` and adds up the family bounds as `certified_unroutable_nets`.
+`placement-study` reports the certificate, family, weights and relief of your board as placed under `limits.cuts`, before it routes the board with and without moves. The router uses the relief as described above.

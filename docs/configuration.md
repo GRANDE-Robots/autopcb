@@ -326,7 +326,7 @@ The assessment never sets `electrically_verified`, and `zone_stitch.py` accepts 
 | `include_nets` | Legacy for the board-wide router, which ignores it. Used by the checkpoint planner (`run.py pcb checkpoints`). |
 | `max_nets`, `max_checkpoints` | Used only by the checkpoint planner. |
 | `route.bounds_mm` | Used as a fixed window by the checkpoint planner. Replaced by the scheduled window in the board-wide router. |
-| `placement` | Accepted by `read_config`. It is read by the engine and by `CrowdedVariant`. |
+| `placement` | Accepted by `read_config`. It is read by the engine. |
 | `_ground_anchor_candidates`, `_protected_anchor_candidates` | Internal. `fast_rework.py` sets them on an in-memory copy of the policy for ground-island repair. `read_config` rejects them in a file. |
 | `schema` | A version marker. Only `1` is accepted. |
 

@@ -216,13 +216,6 @@ class CommandParser:
         )
         self._budget(study, rounds=10, seconds=30, memory_gib=3)
         study.add_argument(
-            "--variants",
-            type=int,
-            default=0,
-            help="study this many crowded packings of the board instead of the board itself",
-        )
-        study.add_argument("--seed", type=int, default=1, help="first packing seed")
-        study.add_argument(
             "--output", type=Path, help="also write the report to this file"
         )
         export = commands.add_parser(
@@ -463,14 +456,10 @@ class ActionRunner:
                 native, project, args.baseline, budget, storage
             ).run()
         if args.action == "placement-study":
-            from autopcb.placement_study import PlacementStudy, VariantStudy
+            from autopcb.placement_study import PlacementStudy
 
             budget = Budget(args.rounds, args.seconds, args.memory_gib)
-            if args.variants:
-                seeds = list(range(args.seed, args.seed + args.variants))
-                report = VariantStudy(native, project, budget, seeds, storage).run()
-            else:
-                report = PlacementStudy(native, project, budget, storage).run()
+            report = PlacementStudy(native, project, budget, storage).run()
             if args.output:
                 jobs.write_json(args.output, report)
             return report

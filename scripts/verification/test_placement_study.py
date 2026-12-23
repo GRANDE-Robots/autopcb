@@ -269,95 +269,59 @@ class ArmTests(unittest.TestCase):
         self.assertTrue(moves.passes)
 
 
-class VariantStudyTests(unittest.TestCase):
-    """Checks the per-seed private copies and verdict counts of the variant study."""
+class StudyTests(unittest.TestCase):
+    """Checks what a whole study reports."""
 
-    def test_each_seed_packs_a_private_copy_with_the_policy_and_is_counted(self):
-        requests = []
+    def test_the_limits_of_the_board_as_placed_are_judged_with_its_policy(self):
+        calls = []
 
         class Native:
-            """Stand in for the native worker of the variant study."""
+            """Stands in for the native worker."""
 
             @staticmethod
-            def worker(operation, board, record, request, output):
-                """Record the request and list one unroutable net for the first one."""
-                requests.append(
-                    (operation, json.loads(Path(request).read_text(encoding="utf-8")))
-                )
-                cut = ["/SCL"] if len(requests) == 1 else []
-                Path(record).write_text(
-                    json.dumps(
-                        {
-                            "moved": [],
-                            "routability": {"unroutable": cut},
-                            "cuts": {"certificate": None, "family": None},
-                        }
-                    )
-                )
+            def worker(operation, board, record, *policy, output):
+                """Record the request and report no certificate."""
+                calls.append((operation, *policy))
+                Path(record).write_text(json.dumps({"cuts": {"certificate": None}}))
 
             @staticmethod
             def status():
                 """Report an empty native status."""
                 return {}
 
-        verdicts = iter(
-            (
-                {
-                    "fixed_stalled": True,
-                    "moves_reached_zero_opens": True,
-                    "criterion_met": True,
-                },
-                {
-                    "fixed_stalled": False,
-                    "moves_reached_zero_opens": True,
-                    "criterion_met": False,
-                },
-            )
-        )
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / "autopcb.json").write_text(
-                json.dumps({"route": {"width_mm": 0.25}})
-            )
-            working = SimpleNamespace(root=root, board=root / "board.kicad_pcb")
-            inner = SimpleNamespace(config_file=lambda name: root / name)
-
-            @contextlib.contextmanager
-            def opened(_self):
-                """Yield the working copy and project in place of a private copy."""
-                yield working, inner
-
-            with (
-                patch.object(study.PrivateCopy, "__init__", lambda *a, **k: None),
-                patch.object(study.PrivateCopy, "open", opened),
-                patch.object(
-                    study.PlacementStudy,
-                    "run",
-                    lambda _self: {"verdict": next(verdicts)},
-                ),
-            ):
-                report = study.VariantStudy(
-                    Native(), None, study.Budget(3, 5, 1), [4, 5], storage=object()
-                ).run()
-        self.assertEqual(
-            requests,
-            [
-                ("crowd", {"seed": 4, "policy": {"route": {"width_mm": 0.25}}}),
-                ("crowd", {"seed": 5, "policy": {"route": {"width_mm": 0.25}}}),
-            ],
-        )
-        self.assertEqual(
-            report["summary"],
-            {
-                "variants": 2,
-                "unroutable_as_placed": 1,
-                "certified_congested": 0,
-                "certified_unroutable_nets": 0,
-                "fixed_stalled": 1,
-                "moves_reached_zero_opens": 2,
-                "criterion_met": 1,
-            },
-        )
+        for has_policy in (True, False):
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                policy = root / "autopcb.json"
+                if has_policy:
+                    policy.write_text("{}")
+                copy = SimpleNamespace(
+                    fingerprint={},
+                    open=lambda: contextlib.nullcontext(
+                        (
+                            SimpleNamespace(root=root, board=root / "b.kicad_pcb"),
+                            SimpleNamespace(config_file=lambda name: root / name),
+                        )
+                    ),
+                )
+                with (
+                    patch.object(study, "PrivateCopy", lambda *a: copy),
+                    patch.object(
+                        study.jobs, "inspect", lambda *a: {"geometry": geometry()}
+                    ),
+                    patch.object(
+                        study.StudyArm,
+                        "__call__",
+                        lambda self, original: arm(self.name, opens=0),
+                    ),
+                ):
+                    report = study.PlacementStudy(
+                        Native(), None, study.Budget(3, 5, 1), storage=object()
+                    ).run()
+                self.assertEqual(report["limits"], {"cuts": {"certificate": None}})
+                self.assertEqual(
+                    calls.pop(), ("limits", policy) if has_policy else ("limits",)
+                )
 
 
 if __name__ == "__main__":

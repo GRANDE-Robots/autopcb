@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
+import json
 import math
 import random
 import tempfile
@@ -16,6 +17,7 @@ from unittest import mock
 
 import pcbnew
 
+from autopcb.native_worker import PlacementLimits
 from pcb.board_cuts import BoardCuts, CutRelief
 from pcb.cut_certificate import (
     Box,
@@ -666,6 +668,20 @@ class BoardCutTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             found = BoardCuts(self.walled(folder, (3.3, 4.7))).report()["certificate"]
             self.assertEqual((found["capacity"], found["unroutable_at_least"]), (0, 3))
+
+    def test_the_native_worker_reports_both_proofs_with_the_policy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = Path(folder) / "walled.kicad_pcb"
+            pcbnew.SaveBoard(str(board), self.walled(folder, (3.2, 4.8)))
+            policy = Path(folder) / "autopcb.json"
+            for values, bound in (
+                ({"route": {"layers": ["F.Cu"]}}, 2),
+                ({"route": {"layers": ["F.Cu"]}, "exclude_nets": ["A"]}, 1),
+            ):
+                policy.write_text(json.dumps(values), encoding="utf-8")
+                report = PlacementLimits(board, str(policy)).run()
+                self.assertEqual(report["routability"]["unroutable"], [])
+                self.assertEqual(report["cuts"]["family"]["unroutable_at_least"], bound)
 
     def test_a_wide_gap_gives_no_certificate(self):
         with tempfile.TemporaryDirectory() as folder:

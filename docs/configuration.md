@@ -273,7 +273,7 @@ All keys are optional. Each is a finite number that is not negative. An unknown 
 
 ### working_scope
 
-`working_scope` limits a run to chosen KiCad net classes. Without it, [`protection.py`](../scripts/pcb/net_routing/protection.py) protects power, monitoring and actuator-safety nets that it recognizes by part and net names, and routes only nets in the `SIGNAL` class or a class ending in `_SIGNAL`. With a non-empty `working_scope`, every net whose class is not listed is protected, and so are nets named `unconnected-*` and nets in the `USB_DATA` and `ETH_DATA` classes. Class names are compared without regard to case. An empty object `{}` means no scope.
+`working_scope` limits a run to chosen KiCad net classes. Without it, [`protection.py`](../scripts/pcb/net_routing/protection.py) protects power, monitoring and actuator-safety nets that it recognizes by part and net names, and routes only nets in the `SIGNAL` class or a class ending in `_SIGNAL`. With a non-empty `working_scope`, every net whose class is not listed is protected, and so are nets named `unconnected-*` and nets in the `USB_DATA` and `ETH_DATA` classes. A part with a pad on a protected net may not move, except that an unused pin, whose net is named `unconnected-*`, does not hold its part in place. Class names are compared without regard to case. An empty object `{}` means no scope.
 
 When the object is not empty, all three keys are required and checked.
 

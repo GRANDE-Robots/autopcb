@@ -315,7 +315,7 @@ class TrackCapsuleTests(unittest.TestCase):
         backend = object.__new__(NativeBackend)
         current = types.SimpleNamespace(clearance=mm(0.2))
         backend.settings = {"OTHER": types.SimpleNamespace(clearance=mm(0.4))}
-        enlarged = backend._clearance_envelope(CapsuleGeometry.capsule(), current)
+        enlarged = backend.clearance_envelope(CapsuleGeometry.capsule(), current)
         self.assertEqual(enlarged.copper_radius, mm(0.3))
         self.assertEqual(enlarged.centerline, CapsuleGeometry.capsule().centerline)
         self.assertTrue(
@@ -339,7 +339,7 @@ class TrackCapsuleTests(unittest.TestCase):
             "pad",
             corner_radius=mm(0.25),
         )
-        enlarged = backend._clearance_envelope(pad, current)
+        enlarged = backend.clearance_envelope(pad, current)
         for x in range(-6, 28):
             for y in range(-6, 18):
                 at = CapsuleGeometry.point(x / 10, y / 10)

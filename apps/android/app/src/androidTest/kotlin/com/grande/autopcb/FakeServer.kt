@@ -43,7 +43,7 @@ class FakeServer(private val token: String) {
 
     private fun answer(client: Socket) {
         val reader = client.getInputStream().bufferedReader()
-        val path = reader.readLine().split(' ')[1]
+        val path = (reader.readLine() ?: return).split(' ')[1]
         val headers = generateSequence { reader.readLine() }
             .takeWhile { it.isNotEmpty() }
             .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }

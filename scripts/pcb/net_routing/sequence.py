@@ -24,7 +24,7 @@ from core.paths import results_path
 from pcb import checkpoints
 from pcb.net_routing.geometry import aggregate
 from pcb.net_routing.model import Site
-from pcb.net_routing.native import Snapshot, pad_core, sha
+from pcb.net_routing.native import Snapshot, pad_shapes, sha
 from pcb.route_optimizer import (
     COPPER_LAYERS,
     GridRouter,
@@ -198,10 +198,10 @@ class SequentialPreview:
                         pad_sites=pad_sites,
                         pad_copper=PadCopper(
                             tuple(
-                                box
+                                shape
                                 for p in board.GetPads()
                                 if p.GetNetname() == net
-                                for box in pad_core(
+                                for shape in pad_shapes(
                                     p,
                                     {
                                         layer: board.GetLayerID(layer)

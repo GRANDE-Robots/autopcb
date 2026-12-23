@@ -371,6 +371,49 @@ class AutoControllerTests(unittest.TestCase):
                 )
                 self.assertEqual(request["max_islands"], 3)
 
+    def test_the_first_request_plans_every_net_over_the_whole_board(self):
+        from pcb.net_routing.controller import make_work_plan
+
+        def opening(policy=None, count=3, **options):
+            """The opening of a plan for a 50 mm by 40 mm board.
+
+            Inputs:
+                policy: routing policy fields to add.
+                count: number of nets, of which the last is a high-speed net.
+                options: further arguments of the work plan.
+            """
+            preparation = {
+                "unqualified_nets": [],
+                "board_bounds_mm": [0.0, 0.0, 50.0, 40.0],
+                "work": {
+                    "items": [
+                        {
+                            "name": f"N{index}",
+                            "priority": index,
+                            "window": (12.0 * index, 0.0, 12.0 * index + 8, 8.0),
+                            "island_count": 2,
+                        }
+                        for index in range(count)
+                    ]
+                },
+                "reference_copper": {"high_speed_nets": [f"N{count - 1}"]},
+            }
+            return make_work_plan(
+                preparation,
+                {"route": {"layers": ["F.Cu"], "step_mm": 0.2}, **(policy or {})},
+                **options,
+            )["opening"]
+
+        ((request,),) = opening()
+        self.assertTrue(request["joint"])
+        self.assertEqual(request["shared"]["bounds_mm"], [0.0, 0.0, 50.0, 40.0])
+        self.assertEqual([net["name"] for net in request["nets"]], ["N0", "N1"])
+        self.assertNotIn("max_islands", request)
+        # One net, one net at a time, and a grid beyond the cell limit.
+        self.assertEqual(opening(count=2), [])
+        self.assertEqual(opening(max_batch_nets=1), [])
+        self.assertEqual(opening({"net_overrides": {"N1": {"max_cells": 9999}}}), [])
+
     def test_adaptive_step_respects_each_override_cell_limit(self):
         from pcb.net_routing.controller import bounded_step
 
@@ -572,7 +615,9 @@ class AutoControllerTests(unittest.TestCase):
                 return original_native(function, *args, **kwargs)
 
             with patch.object(runner, "run_native", side_effect=native):
-                first = runner.run_project(project, max_rounds=1, workers=1)
+                first = runner.run_project(
+                    project, max_rounds=1, workers=1, single_net_search=True
+                )
                 state_path = (
                     project / "results" / "autoroute" / (first["run_id"] + ".json")
                 )
@@ -644,7 +689,9 @@ class AutoControllerTests(unittest.TestCase):
                 return original_native(function, *args, **kwargs)
 
             with patch.object(runner, "run_native", side_effect=native):
-                first = runner.run_project(project, max_rounds=1, workers=1)
+                first = runner.run_project(
+                    project, max_rounds=1, workers=1, single_net_search=True
+                )
                 old_path = (
                     project / "results" / "autoroute" / (first["run_id"] + ".json")
                 )
@@ -708,7 +755,9 @@ class AutoControllerTests(unittest.TestCase):
                 return original_native(function, *args, **kwargs)
 
             with patch.object(runner, "run_native", side_effect=native):
-                first = runner.run_project(project, max_rounds=1, workers=1)
+                first = runner.run_project(
+                    project, max_rounds=1, workers=1, single_net_search=True
+                )
                 old_path = (
                     project / "results" / "autoroute" / (first["run_id"] + ".json")
                 )
@@ -1354,6 +1403,18 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(set(queue[0][0]["rip_up"]), {"A"})
         self.assertEqual(set(queue[1][0]["rip_up"]), {"B"})
 
+    def test_a_failed_plan_for_the_whole_board_is_not_retried(self):
+        from pcb.net_routing.runner import RoundQueue
+
+        ordinary = [{"nets": [{"name": "A"}]}]
+        queue = [ordinary]
+        RoundQueue.split_failed(
+            queue,
+            [{"nets": [{"name": "A"}, {"name": "B"}], "joint": True}],
+            {"A": 2, "B": 2},
+        )
+        self.assertEqual(queue, [ordinary])
+
     def test_failed_checkpoint_tries_distinct_island_combinations_then_stops(self):
         from pcb.net_routing.runner import RoundQueue
         from pcb.net_routing.recovery import RecoveryPolicy
@@ -1892,13 +1953,21 @@ class AutoControllerTests(unittest.TestCase):
                         "path_calls": 4,
                         "elapsed_seconds": 2,
                     },
+                    "trials": [
+                        {
+                            "joint_plan": {"status": "not_converged"},
+                            "cut_off": ["SIGNAL"],
+                        }
+                    ],
                     "unvalidated_campaign_changes": ["large private data"],
                 }
             ]
         }
         summary = summarize_attempts(result)
         self.assertEqual(summary[0]["limits_hit"], ["seconds"])
+        self.assertEqual(summary[0]["joint_plan"], {"status": "not_converged"})
         self.assertEqual(summary[0]["failures"], {"blocked": 5})
+        self.assertEqual(summary[0]["cut_off"], ["SIGNAL"])
         self.assertNotIn("unvalidated_campaign_changes", summary[0])
 
     def test_rejection_summary_preserves_broken_net_and_parity_details(self):

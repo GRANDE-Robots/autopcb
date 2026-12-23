@@ -1,4 +1,4 @@
-"""placement.py: slide parts together and fit a rectangular outline around them.
+"""placement.py: fit a rectangular outline around placed parts.
 
 This is pure geometry. Boxes and distances are integers in KiCad internal units
 (nm), and no KiCad object is touched.
@@ -26,102 +26,6 @@ class Envelope:
         return Envelope(
             (self.low[0] + dx, self.low[1] + dy), (self.high[0] + dx, self.high[1] + dy)
         )
-
-
-class Compactor:
-    """Slide parts toward a point until each meets another part or the point itself.
-
-    Boxes keep ``gap`` between them and stay ``margin`` inside the outline,
-    so packing a board this way never makes two courtyards overlap.
-    """
-
-    def __init__(
-        self,
-        parts: dict[str, Envelope],
-        movable: set[str],
-        outline: Envelope,
-        margin: int,
-        gap: int,
-    ):
-        """Set up packing for one board.
-
-        Inputs:
-            parts: Box of every part, by reference.
-            movable: References of the parts that may move.
-            outline: Board outline box.
-            margin: Closest a box may come to the outline, in nm.
-            gap: Closest two boxes may come to each other, in nm.
-        Outputs:
-            None. Raises ValueError when a movable reference is not a part or the margin or
-            gap is negative.
-        """
-        if not movable <= parts.keys() or margin < 0 or gap < 0:
-            raise ValueError(
-                "Compaction needs movable parts on the board and nonnegative spacing."
-            )
-        self.parts, self.movable, self.outline = parts, movable, outline
-        self.margin, self.gap = margin, gap
-
-    def slide(
-        self, boxes: dict[str, Envelope], ref: str, axis: int, target: int
-    ) -> int:
-        """Move one part along an axis toward a target until it meets the outline or a part.
-
-        Inputs:
-            boxes: Current boxes by reference; the moved part's box is replaced.
-            ref: Part to move.
-            axis: 0 for x, 1 for y.
-            target: Coordinate in nm that the part's centre should reach.
-        Outputs:
-            The signed distance moved in nm, 0 when the part cannot move.
-        """
-        across, box = 1 - axis, boxes[ref]
-        wanted = target - (box.low[axis] + box.high[axis]) // 2
-        if not wanted:
-            return 0
-        if wanted > 0:
-            limit = self.outline.high[axis] - self.margin - box.high[axis]
-        else:
-            limit = box.low[axis] - self.outline.low[axis] - self.margin
-        limit = max(0, limit)
-        for other, obstacle in boxes.items():
-            if (
-                other == ref
-                or obstacle.high[across] + self.gap <= box.low[across]
-                or box.high[across] + self.gap <= obstacle.low[across]
-            ):
-                continue
-            if wanted > 0 and obstacle.low[axis] >= box.high[axis]:
-                limit = min(limit, obstacle.low[axis] - box.high[axis] - self.gap)
-            elif wanted < 0 and obstacle.high[axis] <= box.low[axis]:
-                limit = min(limit, box.low[axis] - obstacle.high[axis] - self.gap)
-        travel = max(0, min(abs(wanted), limit)) * (1 if wanted > 0 else -1)
-        if travel:
-            boxes[ref] = box.shifted(axis, travel)
-        return travel
-
-    def toward(
-        self, point: tuple[int, int], order: list[str], passes: int = 6
-    ) -> dict[str, Envelope]:
-        """Slide the movable parts toward a point until no part moves.
-
-        Inputs:
-            point: Target (x, y) in nm.
-            order: References in the order they are slid on each pass.
-            passes: Most passes to make.
-        Outputs:
-            The box of every part after packing.
-        """
-        boxes = dict(self.parts)
-        for _ in range(passes):
-            moved = False
-            for ref in order:
-                if ref in self.movable:
-                    for axis in (0, 1):
-                        moved |= bool(self.slide(boxes, ref, axis, point[axis]))
-            if not moved:
-                break
-        return boxes
 
 
 class OutlineFitter:

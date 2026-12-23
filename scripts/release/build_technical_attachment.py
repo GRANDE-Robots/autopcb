@@ -262,7 +262,7 @@ class TechnicalAttachment:
         entries = self.entries(stack)
         validate_generated_files(M, source, entries)
         output_dir.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="jessie-attachment-") as work:
+        with tempfile.TemporaryDirectory(prefix="autopcb-attachment-") as work:
             scratch = Path(work)
             readme = scratch / "README.txt"
             readme.write_text(

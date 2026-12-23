@@ -34,25 +34,6 @@ class BoardUnits:
         return BoardUnits.mm(point.x), BoardUnits.mm(point.y)
 
 
-class PadContainment:
-    """Hit test of one pad against a board point."""
-
-    def __call__(self, pad: pcbnew.PAD, x: float, y: float) -> bool:
-        """Say whether the pad covers the point.
-
-        Inputs:
-            pad: pcbnew pad.
-            x: Point X in mm.
-            y: Point Y in mm.
-        Outputs:
-            True when the pad hit test passes at zero tolerance, drill openings included.
-        """
-        return bool(pad.HitTest(pcbnew.VECTOR2I(round(x * 1e6), round(y * 1e6)), 0))
-
-
-contains_pad = PadContainment()
-
-
 class NearbyTracks:
     """Find vias, tracks and arcs near a board point."""
 

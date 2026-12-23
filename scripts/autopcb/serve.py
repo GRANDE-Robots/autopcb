@@ -2,8 +2,9 @@
 
 KiCad runs only on desktop systems, so a phone drives the jobs here. Every
 request except the page and the version check needs the access token printed
-at startup, sent in the Authorization header and nowhere else. The default
-address is this computer only; pass --host to reach it over a LAN or Tailscale.
+at startup, sent in the Authorization header and nowhere else. The token is kept
+between runs until it is replaced with --new-token. The default address is this
+computer only; pass --host to reach it over a LAN or Tailscale.
 Off this computer the server speaks TLS with a self-signed certificate whose
 fingerprint the pairing link carries, so the apps trust that certificate alone.
 
@@ -18,6 +19,7 @@ import io
 import ipaddress
 import json
 import os
+import re
 import secrets
 import ssl
 import subprocess
@@ -26,13 +28,14 @@ import tempfile
 import threading
 import time
 import uuid
-from importlib import metadata
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from urllib.parse import parse_qs, urlsplit
 
 from autopcb.native import engine_path
+from autopcb.version import installed_version
 from autopcb.workspace import Workspace
 
 PAGE = Path(__file__).with_name("serve.html")
@@ -169,10 +172,11 @@ class JobRunner:
 
 
 class TokenLockout:
-    """Refuses an address for a while after too many requests with a wrong token.
+    """Stops counting and logging an address after too many wrong tokens.
 
-    The token is 128 bits, so guessing is already hopeless; the lockout stops a
-    misconfigured or hostile client from flooding the server and the log.
+    It limits the log, not guessing: every token is 128 random bits, so guessing is
+    already hopeless. It never refuses the right token, so a phone that still shows
+    a page with an old token can pair again at once.
     """
 
     ATTEMPTS = 10
@@ -240,15 +244,7 @@ class ServeApp:
             accepted, because URLs are logged and kept in browser history.
         """
         supplied = headers.get("Authorization", "").removeprefix("Bearer ")
-        return secrets.compare_digest(supplied, self.token)
-
-    @staticmethod
-    def version() -> str:
-        """The installed AutoPCB version, or ``unknown`` when it is not installed."""
-        try:
-            return metadata.version("autopcb")
-        except metadata.PackageNotFoundError:
-            return "unknown"
+        return secrets.compare_digest(supplied.encode(), self.token.encode())
 
     def projects(self) -> list[dict]:
         """The workspace's projects as name and path."""
@@ -314,35 +310,45 @@ class ServeApp:
             client: Address of the client, for the wrong-token lockout.
         Outputs:
             The status code, content type and body. The page and ``/api/info`` are served
-            without a token and every other path needs it (401). ``/api/info`` reports
-            the product, version and API level, and whether this request's token is
-            right. An address that sent ten wrong tokens within a minute, to
-            ``/api/info`` or any other path, gets 429 until the oldest is a minute
-            old; ``/api/info`` without a token is never refused. A missing project is 404, a busy
-            project 409 and a bad request 400.
+            without a token and every other path needs it (401). ``/api/info`` always
+            answers 200 with the product, version and API level, and whether this
+            request's token is right. Each wrong token is logged until an address has
+            sent ten within a minute, to ``/api/info`` or any other path; its further
+            wrong tokens get 429 and no log line until the oldest is a minute old. A
+            request with the right token is never refused. A missing project is 404,
+            a busy project 409 and a bad request 400.
         """
         parts = urlsplit(url)
         query = parse_qs(parts.query)
         if method == "GET" and parts.path == "/":
             return 200, "text/html; charset=utf-8", PAGE.read_bytes()
-        checking = parts.path != "/api/info" or "Authorization" in headers
-        if checking and self.lockout.locked(client):
-            return self.json(429, {"error": "Too many wrong tokens; wait a minute"})
+        info = method == "GET" and parts.path == "/api/info"
         authorized = self.authorized(headers)
-        if checking and not authorized:
-            self.lockout.failed(client)
-        if method == "GET" and parts.path == "/api/info":
+        silenced = False
+        if not authorized and (not info or "Authorization" in headers):
+            silenced = self.lockout.locked(client)
+            if not silenced:
+                self.lockout.failed(client)
+        if info:
             return self.json(
                 200,
                 {
                     "product": "AutoPCB",
-                    "version": self.version(),
+                    "version": installed_version(),
                     "api": 1,
                     "authorized": authorized,
                 },
             )
+        if silenced:
+            return self.json(429, {"error": "Too many wrong tokens; wait a minute"})
         if not authorized:
-            return self.json(401, {"error": "Missing or wrong access token"})
+            return self.json(
+                401,
+                {
+                    "error": "Missing or wrong access token. Open the newest link "
+                    "that autopcb serve prints."
+                },
+            )
         try:
             if method == "GET" and parts.path == "/api/projects":
                 return self.json(200, {"projects": self.projects()})
@@ -403,6 +409,76 @@ class PairingCode:
         buffer = io.StringIO()
         segno.make(link, error="m").terminal(out=buffer, compact=True)
         return buffer.getvalue()
+
+
+class PrivateFile:
+    """A file that only its owner can read: the TLS key or the access token."""
+
+    def __init__(self, path: Path):
+        """Inputs:
+        path: Where the file is kept; its folder is created when needed.
+        """
+        self.path = path
+
+    def write(self, data: bytes) -> None:
+        """Put a new owner-only file in place of any earlier one, in one step.
+
+        The data goes to a new file first, so an earlier file with wider permissions
+        never receives it and a reader sees the old content or the new, never a part.
+        """
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, name = tempfile.mkstemp(dir=self.path.parent, prefix=".new-")
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(data)
+            os.replace(name, self.path)
+        except OSError:
+            Path(name).unlink(missing_ok=True)
+            raise
+
+    def shared(self) -> bool:
+        """Whether other accounts have any permission on the file (POSIX only)."""
+        return os.name == "posix" and bool(self.path.stat().st_mode & 0o077)
+
+
+class ServeToken:
+    """The access token, kept between runs so a paired phone stays paired."""
+
+    SHAPE = re.compile(r"[A-Za-z0-9_-]{22}")
+
+    def __init__(self, folder: Path):
+        """Inputs:
+        folder: Folder that holds ``token``, beside the certificate.
+        """
+        self.file = PrivateFile(folder / "token")
+
+    @staticmethod
+    def make() -> str:
+        """A new random token: 128 bits as 22 URL-safe characters."""
+        return secrets.token_urlsafe(16)
+
+    def new(self) -> str:
+        """Replace the kept token, so every paired phone must pair again."""
+        token = self.make()
+        self.file.write(token.encode("ascii"))
+        return token
+
+    def __call__(self) -> str:
+        """The kept token; a new one is kept when the file holds no token.
+
+        An empty or damaged file never becomes the token, because an empty token
+        would match a request that carries none. A file other accounts can read is
+        made private again.
+        """
+        try:
+            kept = self.file.path.read_text(encoding="ascii").strip()
+        except (OSError, ValueError):
+            kept = ""
+        if not self.SHAPE.fullmatch(kept):
+            return self.new()
+        if self.file.shared():
+            self.file.write(kept.encode("ascii"))
+        return kept
 
 
 class ServeCertificate:
@@ -474,26 +550,32 @@ class ServeCertificate:
             .not_valid_after(now + datetime.timedelta(days=self.DAYS))
             .sign(key, hashes.SHA256())
         )
-        self.folder.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(self.key, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(
-                key.private_bytes(
-                    serialization.Encoding.PEM,
-                    serialization.PrivateFormat.PKCS8,
-                    serialization.NoEncryption(),
-                )
+        PrivateFile(self.key).write(
+            key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
             )
+        )
         self.cert.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
         return True
 
 
 class TlsHttpServer(ThreadingHTTPServer):
-    """A threading HTTP server that logs a dropped TLS handshake as one line.
+    """A threading HTTP server that needs no name server and logs dropped handshakes.
 
     Browsers drop the handshake while they show the self-signed certificate warning,
     and a client that speaks plain HTTP fails it; neither needs a traceback.
     """
+
+    def server_bind(self) -> None:
+        """Bind the address without the name lookup of ``HTTPServer``.
+
+        Nothing here uses the host name, and looking it up holds the start for as
+        long as the name server takes to answer.
+        """
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, client_address) -> None:
         """Log a failed TLS handshake or dropped connection; report anything else."""

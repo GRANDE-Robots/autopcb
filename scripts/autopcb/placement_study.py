@@ -297,12 +297,31 @@ class PlacementStudy:
         self.native, self.project, self.budget = native, project, budget
         self.storage = storage or ProjectStorage(project.root)
 
+    def limits(self, copy: PrivateCopy) -> dict:
+        """Prove which nets no route can complete while every part stays put.
+
+        Outputs:
+            The ``routability`` and ``cuts`` reports of the board as placed.
+        """
+        with copy.open() as (working, inner):
+            policy = inner.config_file("autopcb.json")
+            report = working.root / "limits.json"
+            self.native.worker(
+                "limits",
+                working.board,
+                report,
+                *([policy] if policy.is_file() else []),
+                output=report,
+            )
+            return json.loads(report.read_text(encoding="utf-8"))
+
     def run(self) -> dict:
         """Run both arms from the same inputs.
 
         Outputs:
             A placement_study report with the input hashes, the budget, the original
-            metrics, both arms, the verdict and the toolchain.
+            metrics, the limits of the board as placed, both arms, the verdict and the
+            toolchain.
         """
         copy = PrivateCopy(self.project, self.storage)
         original = BoardMetrics.from_geometry(
@@ -319,111 +338,8 @@ class PlacementStudy:
             "same_input_sha256": copy.fingerprint,
             "budget": self.budget.as_dict(),
             "original": original.as_dict(),
+            "limits": self.limits(copy),
             "arms": {"fixed": fixed.as_dict(), "moves": moves.as_dict()},
             "verdict": Verdict(fixed, moves, original).as_dict(),
-            "toolchain": self.native.status(),
-        }
-
-
-class VariantStudy:
-    """Run the study on seeded crowded packings of one board, then count the outcomes.
-
-    Each seed packs the parts the policy lets move toward a random point
-    until their courtyards touch. The routability proof says whether a net
-    is physically cut off as placed or only crowded.
-    """
-
-    def __init__(
-        self,
-        native: Native,
-        project: ProjectPaths,
-        budget: Budget,
-        seeds: list[int],
-        storage: ProjectStorage | None = None,
-    ):
-        """Inputs:
-        native: KiCad toolchain.
-        project: Project to study.
-        budget: Search budget used for every study.
-        seeds: Seed of each crowded packing.
-        storage: Storage holding the reviewed inputs; the project's own when None.
-        """
-        self.native, self.project, self.budget, self.seeds = (
-            native,
-            project,
-            budget,
-            seeds,
-        )
-        self.storage = storage or ProjectStorage(project.root)
-
-    def variant(self, seed: int) -> dict:
-        """Crowd a private copy with one seed and study it.
-
-        Inputs:
-            seed: Packing seed.
-        Outputs:
-            The seed, the packing record and the placement study of the packed copy.
-        """
-        with PrivateCopy(self.project, self.storage).open() as (working, inner):
-            policy = inner.config_file("autopcb.json")
-            request, record = (
-                working.root / "crowd-request.json",
-                working.root / "crowd.json",
-            )
-            jobs.write_json(
-                request,
-                {
-                    "seed": seed,
-                    "policy": json.loads(policy.read_text(encoding="utf-8-sig"))
-                    if policy.is_file()
-                    else {},
-                },
-            )
-            self.native.worker("crowd", working.board, record, request, output=record)
-            packing = json.loads(record.read_text(encoding="utf-8"))
-            request.unlink()
-            record.unlink()
-            study = PlacementStudy(self.native, working, self.budget, inner).run()
-        return {"seed": seed, "packing": packing, "study": study}
-
-    def run(self) -> dict:
-        """Study every seed and count the outcomes.
-
-        Outputs:
-            A placement_variant_study report with the budget, the seeds, counts of
-            variants, boards unroutable as placed, boards with a cut certificate, the
-            nets their cut families prove unroutable, stalled fixed arms, moving arms
-            that reached zero opens and met criteria, each variant and the toolchain.
-        """
-        variants = [self.variant(seed) for seed in self.seeds]
-        verdicts = [item["study"]["verdict"] for item in variants]
-        return {
-            "schema_version": 2,
-            "kind": "placement_variant_study",
-            "status": "measured",
-            "budget": self.budget.as_dict(),
-            "seeds": self.seeds,
-            "summary": {
-                "variants": len(variants),
-                "unroutable_as_placed": sum(
-                    bool(item["packing"]["routability"]["unroutable"])
-                    for item in variants
-                ),
-                "certified_congested": sum(
-                    bool(item["packing"]["cuts"]["certificate"]) for item in variants
-                ),
-                "certified_unroutable_nets": sum(
-                    (item["packing"]["cuts"]["family"] or {}).get(
-                        "unroutable_at_least", 0
-                    )
-                    for item in variants
-                ),
-                "fixed_stalled": sum(v["fixed_stalled"] for v in verdicts),
-                "moves_reached_zero_opens": sum(
-                    v["moves_reached_zero_opens"] for v in verdicts
-                ),
-                "criterion_met": sum(v["criterion_met"] for v in verdicts),
-            },
-            "variants": variants,
             "toolchain": self.native.status(),
         }

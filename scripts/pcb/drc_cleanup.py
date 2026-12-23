@@ -24,7 +24,7 @@ from pathlib import Path
 import time
 
 from core.kicad_campaign import CampaignPlanner
-from core.paths import asset_root
+from core.paths import asset_root, required_policy
 from core.toolchain import kicad_cli
 from core.pcb_io import BoardSaveGuard, copper_boundary, quiet_duplicate_image_handlers
 
@@ -851,6 +851,7 @@ class DrcCleanupCommand:
             help="Repair one local high-speed keepout crossing",
         )
         args = parser.parse_args(argv)
+        required_policy(parser, args.project, "branch_widths.json")
         with quiet_duplicate_image_handlers():
             result = DrcCleanup(
                 args.project.resolve(), apply=args.apply, keepouts=args.keepouts

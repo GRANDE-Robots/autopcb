@@ -3,7 +3,9 @@
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+import fnmatch
 import importlib.util
+import re
 import shutil
 import subprocess
 import tempfile
@@ -45,6 +47,16 @@ class DebianPackageTests(unittest.TestCase):
 
     def test_the_package_is_named_for_its_version_and_architecture(self):
         self.assertRegex(self.package.name, r"^autopcb_1\.2\.3_[a-z0-9]+\.deb$")
+
+    def test_the_install_commands_name_the_package_that_is_built(self):
+        name = self.package.name.replace("arm64", "amd64")
+        root = BUILDER.parents[1]
+        for guide in ("packaging/release-notes.md", "README.md"):
+            text = (root / guide).read_text(encoding="utf-8")
+            patterns = re.findall(r"apt install \./([^\s`]+\.deb)", text)
+            self.assertTrue(patterns, guide)
+            for pattern in patterns:
+                self.assertTrue(fnmatch.fnmatch(name, pattern), (guide, pattern))
 
     def test_the_package_depends_on_kicad_10(self):
         self.assertIn("Depends: kicad (>= 10.0)", self.dpkg("--info"))

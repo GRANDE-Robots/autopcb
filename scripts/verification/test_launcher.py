@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import importlib
 import importlib.util
 import io
 import json
@@ -124,6 +125,24 @@ class LauncherTests(unittest.TestCase):
             for name, action in actions.items():
                 with self.subTest(group=group, action=name):
                     self.assertIsNotNone(importlib.util.find_spec(action.module))
+
+    def test_tools_that_need_a_rules_file_name_the_missing_one(self):
+        for module, name in (
+            ("branch_widths", "branch_widths.json"),
+            ("width_repair", "branch_widths.json"),
+            ("drc_cleanup", "branch_widths.json"),
+            ("silkscreen", "silkscreen.json"),
+        ):
+            tool = importlib.import_module(f"pcb.{module}")
+            with (
+                self.subTest(module=module),
+                tempfile.TemporaryDirectory() as project,
+                contextlib.redirect_stderr(io.StringIO()) as messages,
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                tool.main(["--project", project])
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn(str(Path("config") / name), messages.getvalue())
 
     def test_invalid_action_spec_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unsupported action runtime"):

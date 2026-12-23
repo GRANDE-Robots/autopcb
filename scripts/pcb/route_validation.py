@@ -1065,7 +1065,7 @@ class RouteBatchValidation:
         if not cli.is_file():
             raise RuntimeError("KiCad CLI is required for route validation")
         with tempfile.TemporaryDirectory(
-            prefix="jessie-route-validation-"
+            prefix="autopcb-route-validation-"
         ) as directory:
             root = Path(directory)
             before, after = root / "before", root / "after"

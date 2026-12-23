@@ -1,10 +1,10 @@
 # AutoPCB results layout
 
-This page lists the folders and files AutoPCB writes under a workspace's `results/` directory, which command writes each, and where the output folders you choose end up. File names were observed by running the commands in a throwaway workspace with KiCad 10.0.8 on Linux. The exception is `lookup-sources`, which needs network access and is described from the code. The page describes where software output goes. It makes no claim about hardware or manufacturing.
+This page lists the folders and files AutoPCB writes under a workspace's `results/` directory, which command writes each, and where the output folders you choose end up. File names were observed by running the commands in a throwaway workspace with KiCad 10.0.8 on Linux. The exception is `lookup-sources`, whose files are checked by `scripts/verification/test_research.py` with the downloads answered from memory. The page describes where software output goes. It makes no claim about hardware or manufacturing.
 
 ## Workspace
 
-A workspace is one folder with `config/`, `data/` and `results/` beneath it. It is the folder given with `--workspace`, or the current folder. Commands never write outside it except to the paths you pass with `--output` ([`workspace.py`](../scripts/autopcb/workspace.py), [`paths.py`](../scripts/core/paths.py)).
+A workspace is one folder with `config/`, `data/` and `results/` beneath it. It is the folder given with `--workspace`, or the current folder. Commands keep their results inside it, except for the paths you pass with `--output` ([`workspace.py`](../scripts/autopcb/workspace.py), [`paths.py`](../scripts/core/paths.py)). Two other places are used: private working copies go in folders named `autopcb-*` in the system's temporary directory and are removed afterwards, and `serve` keeps its certificate and access token in the per-user AutoPCB folder.
 
 In this repository `.gitignore` lists `/results/` and `/config/campaigns/`. The patterns are anchored to the repository root, so they cover a workspace only when the workspace is the repository root. `config/projects/`, where the routing policies live, is not ignored.
 
@@ -110,6 +110,8 @@ The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, 
 | `stalled` | The queue is empty and opens remain. `route` exits with 2. |
 | `interrupted` | The record said `running` but no process holds the lock. The last saved checkpoint is kept. |
 
+`last_result` holds the last round's `nets`, `outcome` and `attempts`. In an attempt, `joint_plan` reports the plan made for all nets of the request together ([`joint_plan.py`](../scripts/pcb/net_routing/joint_plan.py)): its `status`, the net `order`, `routed_all_nets` when the detailed search followed it, and the contested nets and area when it did not settle. It is null when no plan was made. The first round of a new or renewed run plans the whole board this way. That round is left out when one net or fewer can be scheduled, when a net's grid over the whole board exceeds `max_cells`, and with `--single-net-search`. `cut_off` names the nets a first search failed on that parts, keepouts and their own copper leave no way through; they go straight to repairs.
+
 The `route` command exits with 0 for `paused` and `preview_zero_opens` and with 2 otherwise ([`autoroute_cli.py`](../scripts/pcb/net_routing/autoroute_cli.py)).
 
 #### Checkpoints
@@ -159,20 +161,18 @@ FOLDER/
 
 ### placement-study
 
-The study routes private copies of the board in a temporary folder and removes them afterwards. The report goes to standard output. `--output FILE` also writes it to a new JSON file and fails if the file exists or its folder does not. The report `kind` is `placement_study`, or `placement_variant_study` with `--variants`. `--seed` sets the first packing seed.
+The study routes private copies of the board in a temporary folder and removes them afterwards. The report goes to standard output. `--output FILE` also writes it to a new JSON file and fails if the file exists or its folder does not. The report `kind` is `placement_study`.
 
-A `placement_variant_study` report has `schema_version` 2. Version 1 had no cut family and named one part per relief entry. Each entry of `variants` has the `seed`, the `packing` record and the `study`, a `placement_study` report of the packed copy. `packing` holds:
+`limits` says what no route can do while every part stays where it is saved:
 
 | Key | Meaning |
 | --- | --- |
-| `seed`, `point_mm` | Packing seed and the point the parts were pushed towards, in mm. |
-| `moved` | Each moved part with its reference, `from_mm`, `to_mm` and `rotation_deg`. |
 | `routability` | Grid step in mm, the nets with no path as placed, and for each such net its groups of reachable pads and the blockers. |
-| `cuts` | The cut report described below. |
+| `cuts` | The bottlenecks too narrow for the nets that must cross them, described below. |
 
 `cuts` has the grid `step_mm` and track `pitch_mm` in mm and the judged `nets`. `certificate` is the rectangle with the largest bound, or null: its `region` in grid cells (left, top, right, bottom), the `crossing` nets, the `capacity` in tracks and `unroutable_at_least`, the number of nets that cannot all be routed. `region_mm` is the same rectangle in board mm and `verified` says the recount from the region alone agreed. `family` holds the `regions` whose bounds add up, the union of their `crossing` nets, the summed `capacity` and its own `unroutable_at_least`, never below the single certificate's; `family_verified` says every region recounted. `weighted`, or null, appears when weighting overlapping regions proves more than the family: the `regions`, their `weights` as exact fractions such as "1/2", the `crossing` nets, the weighted `capacity`, the exact `value` before rounding up and `unroutable_at_least`; `weighted_verified` says the recount and the exact recomputation agreed. `relief` lists the `parts` (one reference or a pair) whose absence lowers the single bound, with the recounted `unroutable_at_least`. A board whose masks would exceed the cell limit is searched on a coarser grid: `step_mm` is that grid and `coarsened_from_mm` the step asked for. `explanation` restates the result in plain sentences: any coarser grid, the crowded area in mm, the nets that cannot all fit, the family and weighted totals when larger, and the parts to move.
 
-`summary` counts the `variants`, those `unroutable_as_placed`, those with a certificate (`certified_congested`), the sum of family bounds (`certified_unroutable_nets`, a count of nets), the fixed arms that stalled, the moving arms that reached zero opens and those that met the study criterion. No certificate does not mean a board is routable.
+No certificate does not mean a board is routable.
 
 ### benchmark
 

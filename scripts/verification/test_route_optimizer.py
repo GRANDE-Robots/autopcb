@@ -10,6 +10,7 @@ import contextlib
 import collections
 import hashlib
 import io
+import itertools
 import json
 import math
 import tempfile
@@ -33,16 +34,18 @@ from pcb.route_validation import (
     verify_validation_evidence,
 )
 from pcb.route_optimizer import (
+    DIRECTIONS,
     GridRouter,
     NoGridRoute,
     Obstacle,
     PadCopper,
+    PadShape,
     Point,
     SearchBudgetExceeded,
     SearchLimitReached,
     Segment,
     Weights,
-    _advance_staircase_history,
+    staircase_history,
     mirror_points,
     mm,
 )
@@ -1150,11 +1153,9 @@ class RouteOptimizerTests(unittest.TestCase):
             (northeast, north),
             (north, northeast),
         ):
-            memory = _advance_staircase_history(memory, current, following)
-        self.assertIsNotNone(_advance_staircase_history(memory, northeast, east))
-        self.assertIsNone(
-            _advance_staircase_history(memory, northeast, east, anchored=True)
-        )
+            memory = staircase_history(memory, current, following)
+        self.assertIsNotNone(staircase_history(memory, northeast, east))
+        self.assertIsNone(staircase_history(memory, northeast, east, anchored=True))
         dogleg = [
             Segment(point(*a), point(*b), "F.Cu")
             for a, b in (
@@ -1167,13 +1168,110 @@ class RouteOptimizerTests(unittest.TestCase):
         ]
         model = router(
             gentle_turns=True,
-            pad_copper=PadCopper((("F.Cu", mm(2.9), mm(1.5), mm(4.5), mm(2.5)),)),
+            pad_copper=PadCopper(
+                (PadShape("F.Cu", mm(2.9), mm(1.5), mm(4.5), mm(2.5)),)
+            ),
         )
         self.assertTrue(model._staircase_off_pads(dogleg))
         self.assertFalse(router()._staircase_off_pads(dogleg))
         self.assertFalse(model._illegal_turn(2, point(3, 2), "F.Cu"))
         self.assertTrue(model._illegal_turn(4, point(3, 2), "F.Cu"))
         self.assertTrue(model._illegal_turn(3, point(2, 3), "F.Cu"))
+
+    @staticmethod
+    def chain_of(headings):
+        """Segments of 1 mm per axis that follow a series of headings.
+
+        Inputs:
+            headings: directions from 0 to 7.
+        """
+        at, segments = (0, 0), []
+        for heading in headings:
+            dx, dy = DIRECTIONS[heading]
+            following = at[0] + dx, at[1] + dy
+            segments.append(Segment(point(*at), point(*following), "F.Cu"))
+            at = following
+        return segments
+
+    @staticmethod
+    def gentle_chains(length):
+        """Every series of headings that starts at 0 or 1 and turns 45 degrees a time."""
+        for first, *turns in itertools.product((0, 1), *((-1, 1),) * (length - 1)):
+            yield tuple(
+                heading % 8 for heading in itertools.accumulate((first, *turns))
+            )
+
+    def test_relaxed_bound_guides_a_one_layer_detour(self):
+        wall = Obstacle(point(4.9, 1), point(5.1, 10), ("F.Cu",), "OTHER")
+        expanded = []
+        for guided in (False, True):
+            model = router(
+                obstacles=(wall,), layers=("F.Cu",), topology_heuristic=guided
+            )
+            route = model.route(point(2, 8), "F.Cu", point(8, 8), "F.Cu")
+            expanded.append(route.expanded)
+        self.assertLess(expanded[1] * 2, expanded[0])
+
+    def test_closed_chain_memory_agrees_with_the_count_on_the_finished_chain(self):
+        for length in range(1, 8):
+            for runs in self.gentle_chains(length):
+                memory, current = staircase_history.CLOSED, -1
+                for following in runs:
+                    memory = staircase_history(memory, current, following)
+                    if memory is None:
+                        break
+                    current = following
+                accepted = memory is not None and not (
+                    staircase_history.ends_in_staircase(memory, current)
+                )
+                self.assertEqual(
+                    accepted,
+                    GridRouter.staircase_count(self.chain_of(runs)) == 0,
+                    runs,
+                )
+
+    def test_open_chain_memory_refuses_only_what_no_earlier_run_could_excuse(self):
+        for runs in self.gentle_chains(5):
+            memory, current = staircase_history.OPEN, -1
+            for following in runs:
+                memory = staircase_history(memory, current, following)
+                if memory is None:
+                    break
+                current = following
+            if memory is None:
+                for turn in (-1, 1):
+                    longer = ((runs[0] + turn) % 8, *runs)
+                    self.assertGreater(
+                        GridRouter.staircase_count(self.chain_of(longer)), 0, longer
+                    )
+
+    def test_a_turn_back_onto_the_last_run_is_refused(self):
+        for memory in (staircase_history.CLOSED, staircase_history.OPEN):
+            self.assertIsNone(staircase_history(memory, 0, 4))
+            self.assertIsNone(staircase_history(memory, 0, 4, anchored=True))
+
+    def test_a_route_continues_the_chain_that_reaches_its_start(self):
+        northeast, east = 7, 0
+        before = self.chain_of((northeast, east))
+        # The first turn of a free route northeast would complete a staircase.
+        corner = before[-1].end
+        shift = Point(corner.x - mm(2), corner.y - mm(5))
+        before = [
+            Segment(
+                Point(s.start.x - shift.x, s.start.y - shift.y),
+                Point(s.end.x - shift.x, s.end.y - shift.y),
+                "B.Cu",
+            )
+            for s in before
+        ]
+        counts = []
+        for chain in (None, staircase_history.follow((northeast, east), True)):
+            model = router(layers=("B.Cu",), gentle_turns=True, forbid_staircase=True)
+            model.initial_chain = chain
+            route = model.route(point(2, 5), "B.Cu", point(8, 2), "B.Cu")
+            counts.append(GridRouter.staircase_count([*before, *route.segments]))
+        self.assertGreater(counts[0], 0)
+        self.assertEqual(counts[1], 0)
 
     def test_staircase_count_distinguishes_chamfers_and_overlapping_windows(self):
         def chain(points):
@@ -1204,7 +1302,7 @@ class RouteOptimizerTests(unittest.TestCase):
 
     def test_standard_two_chamfer_dogleg_is_allowed_in_search_and_audit(self):
         from pcb.net_routing.geometry import on_segment
-        from pcb.route_optimizer import _advance_staircase_history
+        from pcb.route_optimizer import staircase_history
 
         points = [point(*p) for p in ((1, 1), (2, 1), (3, 2), (3, 4), (4, 5), (5, 5))]
         segments = [Segment(a, b, "B.Cu") for a, b in zip(points, points[1:])]
@@ -1217,7 +1315,7 @@ class RouteOptimizerTests(unittest.TestCase):
         )
         memory, current = -1, -1
         for direction in (0, 1, 2, 1, 0):
-            memory = _advance_staircase_history(memory, current, direction)
+            memory = staircase_history(memory, current, direction)
             self.assertIsNotNone(memory)
             current = direction
         model = router(layers=("B.Cu",), forbid_staircase=True, gentle_turns=True)

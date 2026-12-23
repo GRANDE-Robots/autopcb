@@ -140,7 +140,7 @@ The defaults below are those of [`backend.py`](../scripts/pcb/net_routing/backen
 | `final_directions` | array of headings | none | none, any heading | The same for the last segment. |
 | `enforce_endpoint_spacing` | boolean | none | `false` | Applies `min_segment_length_mm` to the first and last segment too. |
 | `first_feasible` | boolean | none | `false` | Prefers a feasible route found quickly over the cheapest one. |
-| `topology_heuristic` | boolean | none | `false` | Guides the search with a relaxed multilayer cost bound. Escalated recovery stages turn it on. |
+| `topology_heuristic` | boolean | none | `false` | Guides the search with a relaxed cost bound on the allowed layers. Escalated recovery stages turn it on. |
 | `heuristic_weight` | number, 1 or more | none | `1.0` | Factor on the search estimate. Finite and at least 1. Escalated recovery stages raise it to at least `recovery.heuristic_weight`. |
 
 Readers: [`backend.py`](../scripts/pcb/net_routing/backend.py) for all keys, [`route_optimizer.py`](../scripts/pcb/route_optimizer.py) `GridRouter` for the value checks, [`workflow.py`](../scripts/pcb/net_routing/workflow.py) for `assume_zone_refill`, and [`route_batch.py`](../scripts/pcb/route_batch.py) for the list of accepted names (`SHARED_FIELDS`, plus `current_model`).
@@ -238,7 +238,7 @@ All keys are optional. An unknown key, a boolean where a number is needed, a non
 
 | Key | Type | Unit | Default | Allowed | What it does | Read by |
 | --- | --- | --- | --- | --- | --- | --- |
-| `early_rework` | boolean | none | `false` | `true` or `false` | After a net's first failed stage-0 search, also queues a copper and part-move repair for that net, so the repair does not wait for the widening stages to finish. Also keeps early rework requests when a saved queue is renewed. | [`runner.py`](../scripts/pcb/net_routing/runner.py), [`recovery.py`](../scripts/pcb/net_routing/recovery.py) |
+| `early_rework` | boolean | none | `false` | `true` or `false` | After a net's first failed stage-0 search, also queues a copper and part-move repair for that net, so the repair does not wait for the widening stages to finish. A net proved to have no way through goes straight to repairs whatever this says. Also keeps early rework requests when a saved queue is renewed. | [`runner.py`](../scripts/pcb/net_routing/runner.py), [`recovery.py`](../scripts/pcb/net_routing/recovery.py) |
 | `stages` | integer | stages | `3` | 0 to 3 | Widening stages before copper repair, in order: wider pairs, finer pairs, board detour. | [`recovery.py`](../scripts/pcb/net_routing/recovery.py), [`runner.py`](../scripts/pcb/net_routing/runner.py) |
 | `alternatives_per_stage` | integer | endpoint pairs | `3` | 1 to 64 | Checkpoint choices tried per stage. | [`runner.py`](../scripts/pcb/net_routing/runner.py) |
 | `defer_rounds` | integer | rounds | `2` | 0 or more | How far down the queue a failed net is deferred. | [`runner.py`](../scripts/pcb/net_routing/runner.py) |
@@ -307,7 +307,7 @@ Each entry of `proofs` has these keys. All are required except `island_items` an
 
 A quantity is `{"value", "unit", "evidence"}` with a finite value that is not negative. The unit is `A` for `capacity` and for loads, `ohm` for `resistance` and `V` for `max_drop`. `evidence` has `source` (a file path relative to the project folder), `sha256` of that file, `location` and `status`, which is `verified` or `design_target`. A capacity or resistance needs status `verified` ([`electrical.py`](../scripts/pcb/net_routing/electrical.py)).
 
-In this checkout the assessment never sets `electrically_verified`, and `zone_stitch.py` accepts a proof only when it is set. A proof is therefore read, validated and hashed, but it does not yet produce a stitch allowance. A ground pad in a `working_scope` that includes the net class of `GND` gets a fixed allowance of 2.4 mm without a proof.
+The assessment never sets `electrically_verified`, and `zone_stitch.py` accepts a proof only when it is set. A proof is therefore read, validated and hashed, but it does not yet produce a stitch allowance. A ground pad in a `working_scope` that includes the net class of `GND` gets a fixed allowance of 2.4 mm without a proof.
 
 ### placement
 
@@ -319,11 +319,6 @@ In this checkout the assessment never sets `electrically_verified`, and `zone_st
 | `through_hole` | boolean | none | `true` | When `false`, parts with through-hole pads stay fixed. |
 | `locked` | boolean | none | `true` | When `false`, parts locked in KiCad stay fixed. The default lets locked parts move. |
 
-Limits in this checkout:
-
-- `read_config` accepts `placement` as a top-level key and validates it with `MoveScope.from_config`. Earlier versions left it out of the accepted keys, so a policy that set it was rejected as "Invalid AutoPCB configuration or unexpected fields".
-- `autopcb route` keeps every part fixed unless `--allow-placement` is given. It passes `--keep-placement` and sets `recovery.placement_candidates` to 0.
-
 ## Keys for compatibility or internal use
 
 | Key | Status |
@@ -331,7 +326,7 @@ Limits in this checkout:
 | `include_nets` | Legacy for the board-wide router, which ignores it. Used by the checkpoint planner (`run.py pcb checkpoints`). |
 | `max_nets`, `max_checkpoints` | Used only by the checkpoint planner. |
 | `route.bounds_mm` | Used as a fixed window by the checkpoint planner. Replaced by the scheduled window in the board-wide router. |
-| `placement` | Accepted by `read_config`. It is read by the engine and by `CrowdedVariant`. |
+| `placement` | Accepted by `read_config`. It is read by the engine. |
 | `_ground_anchor_candidates`, `_protected_anchor_candidates` | Internal. `fast_rework.py` sets them on an in-memory copy of the policy for ground-island repair. `read_config` rejects them in a file. |
 | `schema` | A version marker. Only `1` is accepted. |
 
@@ -361,7 +356,7 @@ The two policy examples pass `read_config`. They were also run through the work-
 
 ### Narrowing which parts may move
 
-`autopcb route` keeps every part fixed. The router may move parts only with `--allow-placement`, and then `placement` narrows the choice. The first example puts the key in a net-planner configuration, which runs with `run.py pcb plan-nets --config FILE`. The same `placement` object is also accepted in the project policy. It lets only unlocked, bottom-side, surface-mount parts move, and lists the explicit poses to try for one part.
+`autopcb route` keeps every part fixed: it passes `--keep-placement` and sets `recovery.placement_candidates` to 0. The router may move parts only with `--allow-placement`, and then `placement` narrows the choice. The first example puts the key in a net-planner configuration, which runs with `run.py pcb plan-nets --config FILE`. The same `placement` object is also accepted in the project policy. It lets only unlocked, bottom-side, surface-mount parts move, and lists the explicit poses to try for one part.
 
 ```json
 {

@@ -25,12 +25,23 @@ AutoPCB does not replace editing in KiCad or engineering review. Production appr
   | Check | KiCad |
   | --- | --- |
   | CI on Linux, macOS and Windows | The current KiCad 10 release at the time of the run, not pinned. Each job logs `kicad-cli version` in its install step. |
-  | Local Linux runs behind this README | 10.0.8 |
-  | Manual Windows installer check (`packaging/check_windows_release.ps1`) | 10.0.6, the version that check was written for. Any KiCad 10 release that `doctor` accepts should pass. |
-- Optional extras in `pyproject.toml`: `desktop` (PySide6), `benchmark` (psutil), `review` (Pillow, pypdfium2, markdown-it-py) and `desktop-build` (PySide6, PyInstaller).
-- Building the Windows installer also needs Inno Setup 6.
+  | Local Linux runs behind this README | 10.0.9 for the full test suite, the worked example and both reference boards; 10.0.8 for the low-budget routing comparison |
+  | Manual Windows installer check (`packaging/check_windows_release.ps1`) | Any KiCad 10 release; the check records the version it found. |
+
+  On Linux, set `KICAD10_FOOTPRINT_DIR` if the footprint libraries are not in KiCad's standard location.
+- Optional extras in `pyproject.toml`: `desktop` (PySide6), `phone` (segno, cryptography), `benchmark` (psutil), `review` (Pillow, pypdfium2, markdown-it-py) and `desktop-build` (PySide6, PyInstaller, segno, cryptography).
+- Building an installer needs Python 3.11 or newer, and Inno Setup 6 on Windows.
 
 ## Installation
+
+Installers for Windows, Linux and macOS come with each [release](https://github.com/GRANDE-Robots/autopcb/releases). Install KiCad 10 first. On Ubuntu 24.04 the package takes KiCad 10 from its own archive:
+
+```bash
+sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt update
+sudo apt install ./autopcb_*_amd64.deb
+```
+
+To run from this source tree, install it in a virtual environment, because the wheel also installs top-level packages named `core`, `utils`, `release` and `review`:
 
 ```bash
 python -m pip install ".[desktop,benchmark]"
@@ -93,18 +104,17 @@ autopcb --project "path/to/board.kicad_pro" route --rounds 10
 autopcb --project "path/to/board.kicad_pro" compare RUN_ID
 autopcb --project "path/to/board.kicad_pro" apply RUN_ID
 autopcb --project "path/to/board.kicad_pro" placement-study --rounds 20 --seconds 20
-autopcb --project "path/to/board.kicad_pro" placement-study --variants 8 --seed 1 --rounds 20 --seconds 20
 autopcb --project "path/to/board.kicad_pro" verify
 autopcb --project "path/to/board.kicad_pro" export --draft
 ```
 
 Use `configure-layout` to create or copy a reviewed policy into `config/projects/<project>/autopcb.json`. AutoPCB combines workspace defaults with native limits when it creates a policy. It can read an existing project-local policy for compatibility. Use `autopcb campaign new --name "Layout review"` to start an edit campaign. Use `--resume RUN_ID` for matching sources or `--renew RUN_ID` to recheck after tool changes. Preview runs against a private copy. Apply checks the files, protected geometry, and editor state before saving a validated improvement. For runs that allow placement, Apply checks each moved footprint against the rigid translation and rotation produced by KiCad and the project’s placement policy.
 
-By default routing may move any footprint, on either side, with any pad type and even if it is locked in KiCad. A moved part takes its silkscreen with it. Board silkscreen, the outline, the stackup and the schematic stay fixed. Narrow the policy to keep parts in place: `"placement": {"locked": false}` leaves KiCad-locked parts where they are, and `"placement": {"sides": ["bottom"], "through_hole": false}` moves only bottom-side SMD parts and leaves the front silkscreen unchanged. `placement-study` routes two private copies of the saved design under the same rounds, time and memory, one with fixed placement and one with permitted moves. It applies each result to its copy, verifies it with KiCad, keeps the smallest verified board and reports opens, trace length, vias and moved parts. To decide whether fixed placement stalled, the study uses the saved board’s verified open count when available and the preview count otherwise. With `--variants`, it first packs the movable parts of each copy toward a seeded random point until their courtyards touch, then counts how often fixed placement stalls and moves finish. Each packing reports which nets no route could complete as placed, and which parts block them. A slow escalation can spend the whole budget before recovery reaches placement; `"recovery": {"early_rework": true}` in the policy tries copper and placement repairs after a net's first failure.
+`route` keeps every part where it is. With `--allow-placement`, or the desktop's move-parts box, the `placement` policy decides which parts may move; by default that is any footprint, on either side, with any pad type and even if it is locked in KiCad. A moved part takes its silkscreen with it. Board silkscreen, the outline, the stackup and the schematic stay fixed. Narrow the [policy](docs/configuration.md) to keep parts in place: `"placement": {"locked": false}` leaves KiCad-locked parts where they are, and `"placement": {"sides": ["bottom"], "through_hole": false}` moves only bottom-side SMD parts and leaves the front silkscreen unchanged. `placement-study` routes two private copies of the saved design under the same rounds, time and memory, one with fixed placement and one with permitted moves. It applies each result to its copy, verifies it with KiCad, keeps the smallest verified board and reports opens, trace length, vias and moved parts. To decide whether fixed placement stalled, the study uses the saved board’s verified open count when available and the preview count otherwise. It also reports which nets no route can complete with the parts as placed, and which parts are in the way; the [cut certificate](docs/cut-certificate.md) explains the proof. A slow escalation can spend the whole budget before recovery reaches placement; `"recovery": {"early_rework": true}` in the policy tries copper and placement repairs after a net's first failure.
 
 The ordinary router preserves declared differential copper. Pair seeding currently covers a single two-terminal pair on a new catalog board with parallel pad rows. Existing boards can be routed and reviewed with their saved pair geometry.
 
-On a machine with 2 cores or 4 GB of memory, add `--budget low` to `route`: the search runs one worker process instead of two and gives each batch twice the `--seconds`. On the temperature board of the [worked example](docs/worked-example.md), pinned to 2 cores with `--rounds 3 --memory-gib 3`, both budgets went from 13 to 9 opens. Standard took 90 s with a peak resident memory of 811 MiB across the process tree; low took 94 s and 720 MiB. A machine with only 4 GB of memory has not been tested.
+On a machine with 2 cores, add `--budget low` to `route`: the search runs one worker process instead of two and gives each batch twice the `--seconds`. A machine with 4 GB of memory needs `--budget low --memory-gib 2`, because the automatic budget is half of the available memory and routing needs at least 2 GiB. On the temperature board of the [worked example](docs/worked-example.md), pinned to 2 cores with `--rounds 3 --memory-gib 3`, both budgets went from 13 to 9 opens. Standard took 90 s with a peak resident memory of 811 MiB across the process tree; low took 94 s and 720 MiB. A machine with only 4 GB of memory has not been tested.
 
 A preview with zero measured opens and no queued work has the status `preview_zero_opens`. Pending work can be resumed. An exhausted search with opens reports `stalled` and exits with code 2. Apply saves a validated improvement, and Verify independently checks the saved board. Checked manufacturing export also requires a source-bound electrical review.
 
@@ -118,7 +128,11 @@ KiCad runs on Windows, macOS and Linux, so phones drive a computer that has it. 
 
 The token travels in the link's fragment, which a browser never sends to the server, and in the `Authorization` header of every API call. The server rejects a token in the URL. `GET /api/info` needs no token and reports the product, version, API level and whether the request's token is right, so an app can check a server before it stores anything. Anyone holding the link can run jobs, so show it only on your own screen.
 
-The server signs its own TLS certificate (EC P-256) on first use and keeps it, with a key only you can read, in the per-user AutoPCB folder (`%LOCALAPPDATA%\AutoPCB\serve`, `~/Library/Application Support/AutoPCB/serve` or `~/.local/share/AutoPCB/serve`), so a paired phone keeps trusting it across restarts. `pin` is the certificate's SHA-256 fingerprint. The Android and iOS apps trust that certificate and no other; a server that presents a different one is reported as untrusted, not opened. A browser warns about the self-signed certificate; compare the fingerprint `autopcb serve` prints before accepting it. Without the `phone` extra an address beyond this computer is served over plain HTTP with a warning, and the token crosses the network unencrypted. Addresses of this computer (`127.0.0.1`, `::1`, `localhost`) always stay on plain HTTP, since the traffic never leaves it. An address that sends ten wrong tokens within a minute, including tokens checked through `/api/info`, gets 429 until the oldest is a minute old, and each wrong token is logged to standard error. Restarting `autopcb serve` makes a new token.
+The server signs its own TLS certificate (EC P-256) on first use and keeps it, with a key only you can read, in the per-user AutoPCB folder (`%LOCALAPPDATA%\AutoPCB\serve`, `~/Library/Application Support/AutoPCB/serve` or `~/.local/share/AutoPCB/serve`), so a paired phone keeps trusting it across restarts. `pin` is the certificate's SHA-256 fingerprint. The Android and iOS apps trust that certificate and no other; a server that presents a different one is reported as untrusted, not opened. A browser warns about the self-signed certificate; compare the fingerprint `autopcb serve` prints before accepting it. Without the `phone` extra an address beyond this computer is served over plain HTTP with a warning, and the token crosses the network unencrypted. Addresses of this computer (`127.0.0.1`, `::1`, `localhost`) always stay on plain HTTP, since the traffic never leaves it.
+
+The access token is 128 random bits, kept in the file `token` beside the certificate, so paired phones stay paired when the server restarts. One token opens every `autopcb serve` you run. The file is readable only by you; on Windows that rests on the permissions of your per-user folder. `autopcb serve --new-token` replaces the token and leaves the certificate alone: every phone must then pair again, and a server that is already running keeps its old token until it is restarted. The link and the QR code stay valid until then, so use `--new-token` if someone else may have seen them, and remember that output redirected to a file holds the link. Over plain HTTP beyond this computer, or when the per-user folder cannot be written, each run makes a token of its own and leaves the kept one alone.
+
+Each wrong token is logged to standard error. After ten from one address within a minute, that address's further wrong tokens get 429 and no log line until the oldest is a minute old. This limits the log, not guessing, which 128 random bits already rule out. A request with the right token is never refused, and `GET /api/info` always answers.
 
 [`apps/android`](apps/android/README.md) and [`apps/ios`](apps/ios/README.md) hold native shells that pair by scanning the code, keep the token in encrypted storage or the Keychain, and open the page in a view locked to the paired address.
 
@@ -134,21 +148,21 @@ Software checks, KiCad verification and hardware evidence are reported separatel
 
 | Evidence | What it covers | Where it comes from |
 | --- | --- | --- |
-| Software checks | The unit and integration suite, the code-rules audit, `ruff format` and `ruff check`. | `python scripts/run.py --project . test` and `check code`. CI runs the suite on Linux, macOS and Windows for each pull request that changes code. |
+| Software checks | The unit and integration suite, the code-rules audit, `ruff format` and `ruff check`. | `python scripts/run.py --project . test` and `check code`. CI runs the audit for every pull request, and the suite on Linux, macOS and Windows for each one that changes code. The desktop app's tests run on Linux only. |
 | KiCad verification | ERC, DRC, schematic agreement and reference-copper sampling on a saved board. | `autopcb verify`, and `autopcb qualify` on the reference designs. Each run records its own results under `results/`, which Git ignores. |
-| Hardware evidence | Behavior of a built board. | Pending. The bench bring-up procedure for the USB reference design is in the [USB breakout review](docs/usb-breakout-review.md). |
+| Hardware evidence | Behavior of a built board. | Pending. The bench bring-up procedure for the USB reference design is in the [USB breakout review](docs/usb-breakout-review.md); the [temperature sensor review](docs/temperature-sensor-review.md) covers the other design. |
 
 ### Release 1.0.0
 
-The manual [Release workflow](.github/workflows/release.yml) builds the installers and the Android APK, then drafts the GitHub release with a `SHA256SUMS` file. It is a draft so that a person decides when to publish. The release notes are in [`packaging/release-notes.md`](packaging/release-notes.md).
+The manual [Release workflow](.github/workflows/release.yml) runs the rules, tests and app checks on `master`, builds the installers and the Android APK, then drafts the GitHub release with a `SHA256SUMS` file. A second run updates the draft. It is a draft so that a person decides when to publish. The release notes are in [`packaging/release-notes.md`](packaging/release-notes.md).
 
 | Artifact | Checked in CI | Not checked |
 | --- | --- | --- |
 | Windows installer | Built on `windows-2022`. | Installing and qualifying it on a clean Windows 11 VM, which is the manual check below. Not code-signed. |
-| Linux package | Built, then installed, qualified on both reference designs and removed on a clean runner. | Other distributions than Ubuntu 24.04. |
+| Linux package | Built, then installed, qualified on both reference designs and removed on a clean runner. | Other distributions than Ubuntu 24.04, and opening the installed desktop app. |
 | macOS disk image | Built on `macos-15`. | Installing and qualifying it on a clean Mac. Not code-signed. |
-| Android APK | Unit tests, and an emulator test of the pair flow. Signed with a debug key. | A device, the camera QR scan, and a store signing key. |
-| iOS app | Unit and UI tests on a simulator. No build is released. | A real iPhone, which needs an Apple Developer account. |
+| Android APK | Unit tests, and pairing over HTTP and HTTPS on an emulator. Signed with a debug key. | A device, the camera QR scan, and a store signing key. |
+| iOS app | Unit tests, and pairing over HTTPS on a simulator. No build is released. | A real iPhone, which needs an Apple Developer account. |
 
 Hardware evidence stays pending until the bench bring-up of the reference boards is run.
 
@@ -163,7 +177,7 @@ python packaging/build_desktop.py --output results/distribution --bundle-only
 autopcb qualify --output results/host-qualification
 ```
 
-Pull requests that change code run the full suite with KiCad 10 on Windows, macOS and Linux, in two parallel shards per system (`.github/workflows/tests.yml`). `--shard K/N` runs every N-th test module by file name, starting at the K-th. The manual [Installers workflow](.github/workflows/installers.yml) builds the Windows installer, a Debian package and a macOS disk image from the selected commit and uploads each with its SHA-256. The installer build uses Inno Setup on Windows, a disk image on macOS, and a Debian package on Linux. The Linux job also installs the package and runs [the Linux check](packaging/check_linux_release.sh): `install` checks the files, desktop entry and `doctor`, `qualify` runs both reference projects, and `remove` checks that nothing is left behind. Set `CHECK_KICAD_PYTHON` when the system `python3` is not the interpreter that imports `pcbnew`. Run `qualify` from a fresh install on each target system. It creates both reference designs, verifies every guarded Apply against the saved PCB, and starts another preview when opens fall and rounds remain. A preview with no improvement ends that case's routing search. The report records the host, outline, toolchain, per-pass budget, saved opens and release blockers. The output directory retains the native projects, checks and draft packages. An incomplete qualification exits with status 2. Use `autopcb benchmark --baseline PATH` for a measured comparison under equal rule and resource budgets. The `--refinement` benchmark compares greedy routing with negotiated recovery under equal budgets. The original `scripts/run.py` commands remain available for existing KiCad projects.
+Pull requests that change code run the full suite with KiCad 10 on Windows, macOS and Linux, in two parallel shards per system (`.github/workflows/tests.yml`). `--shard K/N` runs every N-th test module by file name, starting at the K-th. The manual [Installers workflow](.github/workflows/installers.yml) builds the Windows installer, a Debian package and a macOS disk image from the selected commit and uploads each with its SHA-256. The installer build uses Inno Setup on Windows, a disk image on macOS, and a Debian package on Linux. The Linux job also installs the package and runs [the Linux check](packaging/check_linux_release.sh): `install` checks the files, desktop entry and `doctor`, `qualify` runs both reference projects, and `remove` checks that nothing is left behind. Set `CHECK_KICAD_PYTHON` when the system `python3` is not the interpreter that imports `pcbnew`. Run `qualify` from a fresh install on each target system. It creates both reference designs, verifies every guarded Apply against the saved PCB, and starts another preview when opens fall and rounds remain. A preview with no improvement ends that case's routing search. The report records the host, outline, toolchain, per-pass budget, saved opens and release blockers. The output directory retains the native projects, checks and draft packages. An incomplete qualification exits with status 2. Use `autopcb benchmark --baseline PATH` for a measured comparison under equal rule and resource budgets. The `--refinement` benchmark compares greedy routing with negotiated recovery under equal budgets. The original `scripts/run.py` commands remain available for existing KiCad projects, also as `autopcb legacy`; some of them were written for one earlier board and stop on others.
 
 `python scripts/run.py --project . check code` audits the class, header, docstring and README rules, including that each folder README's File Structure table lists the files Git tracks in that folder and that this README has the sections above in order. Its baseline of older breaches, `scripts/verification/code_rules_baseline.json`, may only shrink.
 
@@ -178,10 +192,17 @@ autopcb qualify --output results/nominal-control --fixed-outlines --rounds 65 --
 
 ### Windows installer qualification
 
-Copy the installer and [the validation script](packaging/check_windows_release.ps1) to a clean Windows 11 x64 VM. Use a non-elevated PowerShell session that permits local scripts, with the same standard user and evidence directory for both phases. Phase Install requires a VM with AutoPCB and KiCad absent. It checks setup, the Start menu entry, the installed CLI, and the missing KiCad diagnostic. Then install KiCad 10.0.6 in its standard location in the VM and run Phase Qualify.
+Copy the installer and [the validation script](packaging/check_windows_release.ps1) to a clean Windows 11 x64 VM. Use a non-elevated PowerShell session that permits local scripts, with the same standard user and evidence directory for both phases. Phase Install requires a VM with AutoPCB and KiCad absent. It checks setup, the Start menu entry, the installed CLI, and the missing KiCad diagnostic. Then install KiCad 10 in its standard location in the VM and run Phase Qualify.
 
 ```powershell
 .\check_windows_release.ps1 -Phase Install -Installer .\AutoPCB-1.0.0-windows.exe -EvidenceDir '..\AutoPCB QA'
+# Install KiCad 10 in the VM between these commands.
+.\check_windows_release.ps1 -Phase Qualify -Installer .\AutoPCB-1.0.0-windows.exe -EvidenceDir '..\AutoPCB QA'
+```
+
+Phase Qualify runs both reference projects from the installed executable, guides the desktop test, and checks uninstall and workspace retention. The expected checked-export refusal is the missing source-bound electrical review on the disposable boards. Copy back the evidence directory before resetting the VM. If Windows blocks an executable, the report identifies the file and failing step so the build can be reviewed under the VM's normal policy.
+
+Before building an installer, run the desktop tests from the source tree on a machine with PySide6 and KiCad 10: `python -B -m unittest discover -s scripts -p test_desktop.py`.
 
 ## File Structure
 
@@ -189,7 +210,7 @@ Copy the installer and [the validation script](packaging/check_windows_release.p
 | --- | --- | --- | --- |
 | [`.git-blame-ignore-revs`](.git-blame-ignore-revs) | The formatting-only commits that `git blame` skips. | None | Git |
 | [`.gitattributes`](.gitattributes) | Keeps the controlled release inputs byte-exact. | None | Git |
-| [`.github/`](.github/workflows/README.md) | GitHub Actions workflows for tests, installers and the phone apps. | GitHub Actions | GitHub pull requests |
+| [`.github/`](.github/workflows/README.md) | GitHub Actions workflows for the rules audit, tests, installers, the release and the phone apps. | GitHub Actions | GitHub pull requests |
 | [`.gitignore`](.gitignore) | Keeps KiCad editor state, Python caches, `results/`, `config/campaigns/` and local snapshots out of Git. | None | Git |
 | [`AGENTS.md`](AGENTS.md) | The working rules for code, documentation, checks and Git. | None | Contributors and coding assistants |
 | [`LICENSE`](LICENSE) | The proprietary license. | None | Everyone who uses the repository |
@@ -197,7 +218,7 @@ Copy the installer and [the validation script](packaging/check_windows_release.p
 | [`config/`](config/README.md) | Routing defaults and the PDF build list. | None | `scripts/autopcb`, `scripts/utils` |
 | [`data/`](data/README.md) | Project inputs: requirements, catalog and engineering evidence. | None | `scripts/autopcb`, `scripts/core` |
 | [`docs/`](docs/README.md) | Product documentation, including the algorithm guide and its PDF. | `scripts/utils` builds the PDF | Readers |
-| [`packaging/`](packaging/README.md) | The desktop bundle and installer build, and the Windows release check. | `scripts/` packages | `.github/workflows/installers.yml` |
+| [`packaging/`](packaging/README.md) | The desktop bundle and installer build, the Linux and Windows release checks and the release notes. | `scripts/` packages | `.github/workflows/installers.yml`, `.github/workflows/release.yml` |
 | [`pyproject.toml`](pyproject.toml) | Package metadata, the `autopcb` and `autopcb-desktop` commands, optional dependency groups and package data. | setuptools | `pip`, the installer build |
 | [`ruff.toml`](ruff.toml) | Formatter and linter settings: 88 columns, Python 3.9 target. | `ruff` | `ruff format`, `ruff check`, CI |
 | [`scripts/`](scripts/README.md) | All AutoPCB code and its tests, one package per job. | KiCad 10 and its Python | Every command above |

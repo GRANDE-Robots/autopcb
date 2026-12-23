@@ -23,7 +23,7 @@ from pathlib import Path
 import tempfile
 
 from core.compat import file_sha256
-from core.paths import asset_root
+from core.paths import required_policy
 from core.toolchain import kicad_cli
 from core.pcb_io import (
     BoardSaveGuard,
@@ -1000,7 +1000,7 @@ class BranchWidthsCommand:
         parser.add_argument("--apply", action="store_true")
         args = parser.parse_args(argv)
         project = args.project.resolve()
-        policy = asset_root(project) / "config" / "branch_widths.json"
+        policy = required_policy(parser, project, "branch_widths.json")
         policy_hash = file_sha256(policy)
         config = json.loads(policy.read_text(encoding="utf-8"))
         target = native_path(project, ".kicad_dru")

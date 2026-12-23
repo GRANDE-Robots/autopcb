@@ -1,4 +1,6 @@
 <!doctype html>
+<!-- workflow.html: how board area, routing cost and evidence drive each decision.
+     Copyright: GRANDE Robots and Aaron John Sabu -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -130,7 +132,7 @@
       <article><h3>Circuit and mechanical constraints</h3><p>A new design starts with an approved catalog pin-and-net map, footprints and size limits. A fixed size sets the outline directly. A maximum size lets the fitter test smaller rectangles. Imported projects start from their saved outline, copper and placement permissions.</p></article>
       <article><h3>Area and placement</h3><p>The compact fitter tests the original poses and translations of permitted groups in two axis orders. It ranks candidates by compliance with the size limits, then area, then total movement. Bodies, pads, drills, courtyards and visible markings contribute to the envelope. The catalog floor bounds how small a successful board can get.</p></article>
       <article><h3>Routes and differential pairs</h3><p>Heading-aware A* searches position and layer. Default local cost counts 1 unit per millimetre, an extra unit per diagonal millimetre, 10 per via and 1 per bend. Policy can add guide or layer costs. The catalog USB generator tries both members of a two-terminal pair together and checks launch geometry, spacing and length difference.</p></article>
-      <article><h3>Repairs and protected geometry</h3><p>Routing can try another checkpoint order, replace eligible copper or try an authorized bottom-side move within a private candidate. Connectivity runs require fewer opens. Dedicated cleanup modes can instead prove an angle correction, via reduction or dangling-copper repair at equal opens. Apply checks protected items, concurrent edits and editor locks.</p></article>
+      <article><h3>Repairs and protected geometry</h3><p>Routing can try another checkpoint order, replace eligible copper or, when moves are allowed, try another position for a part the policy permits, all within a private candidate. Connectivity runs require fewer opens. Dedicated cleanup modes can instead prove an angle correction, via reduction or dangling-copper repair at equal opens. Apply checks protected items, concurrent edits and editor locks.</p></article>
       <article><h3>Board score and electrical evidence</h3><p>The board-level score orders eligible candidates by opens, symmetry and cost. Corresponding channels can be compared by route displacement, via alignment, bends and branching. The live connectivity loop publishes by verified open reduction. A tree model sums downstream currents and estimates voltage drop from supplied values. Ampacity, USB impedance and return-path exceptions need design-specific evidence.</p></article>
       <article><h3>Verification and handoff</h3><p>Independent verification runs KiCad DRC, ERC and schematic parity and samples reference copper for declared differential pairs. Drafts include Gerbers, drills, BOM, placements, PDFs and findings. A checked package needs clean native checks and a source-bound electrical review that addresses the reference findings.</p></article>
     </div>
@@ -143,18 +145,18 @@
     </div>
     <div class="measurements">
       <table>
-        <caption>Matched KiCad 10.0.6 runs on 18 November 2026. Each outline received up to 65 rounds at 24 seconds per batch and a 2 GiB search budget.</caption>
+        <caption>Matched KiCad 10.0.9 runs on 23 December 2026. Each outline was allowed 65 rounds at 24 seconds per batch and a 2 GiB search budget, and every board finished in its first round.</caption>
         <thead><tr><th scope="col">Circuit</th><th scope="col">Nominal → compact</th><th scope="col">Area saved</th><th scope="col">Track length at either size</th><th scope="col">Vias at either size</th><th scope="col">Saved opens</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Temperature sensor</th><td>35 × 25 → 28 × 20 mm</td><td>36.0%</td><td>97.132 mm</td><td>4</td><td>0</td></tr>
+          <tr><th scope="row">Temperature sensor</th><td>35 × 25 → 28 × 20 mm</td><td>36.0%</td><td>94.152 mm</td><td>0</td><td>0</td></tr>
           <tr><th scope="row">USB breakout</th><td>35 × 28 → 30 × 25 mm</td><td>23.5%</td><td>47.556 mm</td><td>0</td><td>0</td></tr>
         </tbody>
       </table>
     </div>
   </section>
   <section class="next" aria-labelledby="next-heading">
-    <h2 id="next-heading">Where to take placement next</h2>
-    <p>Both compact designs reach their catalog size floor with the original component positions. A separate KiCad placement test starts the sensor and its three passives 11 mm farther right. AutoPCB translates the four together, keeps the header fixed and fits the 28 × 20 mm outline. The next case should require moving a group to open a routing corridor. Compare several permitted placements and keep the smallest fully routed candidate that passes the same checks.</p>
+    <h2 id="next-heading">How placement and routing work together</h2>
+    <p>Both compact designs reach their catalog size floor with the original component positions. A separate KiCad placement test starts the sensor and its three passives 11 mm farther right. AutoPCB translates the four together, keeps the header fixed and fits the 28 × 20 mm outline. When a net has no route as placed, AutoPCB names the parts that block it and, with <code>--allow-placement</code>, tries positions that open a corridor. <code>placement-study</code> routes the same board with fixed parts and with moves under one budget, and reports whether the moves helped.</p>
   </section>
   <nav class="sources" aria-label="Project references">
     <a href="algorithm.pdf">Mathematical formulation (PDF)</a>

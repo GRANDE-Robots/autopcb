@@ -2319,46 +2319,6 @@ class FreerouteDeltaTests(unittest.TestCase):
                     check((Trace("A", layer, 200_000, (0, 0), (1_000_000, 0)),))
                 )
 
-    def test_search_limit_retries_on_a_larger_real_grid_budget(self):
-        from pcb import freeroute_delta as delta
-        from pcb.route_optimizer import GridRouter, Point, mm
-
-        self.assertTrue(
-            callable(getattr(delta.LocalRepair, "retry_limited_search", None))
-        )
-        calls = []
-
-        def search(limit):
-            """Record the limit and route (0, 0) mm to (9, 9) mm under that limit.
-
-            Inputs:
-                limit: maximum number of node expansions.
-            Outputs:
-                The route the grid router returns with that limit.
-            """
-            calls.append(limit)
-            model = GridRouter(
-                Point.from_mm([-2, -2]),
-                Point.from_mm([12, 12]),
-                mm(1),
-                ("F.Cu", "B.Cu"),
-                "SIGNAL",
-                mm(0.2),
-                mm(0.2),
-                mm(0.6),
-                mm(0.3),
-                max_expansions=limit,
-            )
-            return model.route(
-                Point.from_mm([0, 0]), "F.Cu", Point.from_mm([9, 9]), "F.Cu"
-            )
-
-        result = delta.LocalRepair.retry_limited_search(
-            search, first_limit=1, retry_limit=500
-        )
-        self.assertTrue(result.segments)
-        self.assertEqual(calls, [1, 500])
-
     def test_local_repair_tries_finer_grids_when_coarse_access_is_blocked(self):
         from pcb.freeroute_delta import LocalRepair
         from pcb.route_optimizer import NoGridRoute
@@ -2450,67 +2410,6 @@ class FreerouteDeltaTests(unittest.TestCase):
         self.assertEqual(sum(step != 0.2 for step, _ in calls), 2)
         with self.assertRaises(ValueError):
             LocalRepair.retry_local_grids(search, expansion_limits=(150_000, 15_000))
-
-    def test_exhausted_cleanup_budget_does_not_trigger_larger_search(self):
-        from pcb import freeroute_delta as delta
-        from pcb.route_optimizer import GridRouter, Point, SearchLimitReached, mm
-
-        self.assertTrue(
-            callable(getattr(delta.LocalRepair, "retry_limited_search", None))
-        )
-        calls = []
-
-        def search(limit):
-            """Record the limit and route (0, 0) mm to (9, 9) mm under that limit.
-
-            Inputs:
-                limit: maximum number of node expansions.
-            Outputs:
-                The route the grid router returns with that limit.
-            """
-            calls.append(limit)
-            model = GridRouter(
-                Point.from_mm([-2, -2]),
-                Point.from_mm([12, 12]),
-                mm(1),
-                ("F.Cu", "B.Cu"),
-                "SIGNAL",
-                mm(0.2),
-                mm(0.2),
-                mm(0.6),
-                mm(0.3),
-                max_expansions=limit,
-            )
-            return model.route(
-                Point.from_mm([0, 0]), "F.Cu", Point.from_mm([9, 9]), "F.Cu"
-            )
-
-        with self.assertRaises(SearchLimitReached):
-            delta.LocalRepair.retry_limited_search(
-                search, first_limit=1, retry_limit=500, may_retry=lambda: False
-            )
-        self.assertEqual(calls, [1])
-
-    def test_no_route_result_is_not_retried_as_a_search_limit(self):
-        from pcb import freeroute_delta as delta
-        from pcb.route_optimizer import NoGridRoute
-
-        calls = []
-
-        def search(limit):
-            """Record the limit and raise NoGridRoute.
-
-            Inputs:
-                limit: maximum number of node expansions.
-            """
-            calls.append(limit)
-            raise NoGridRoute("no path in this grid")
-
-        with self.assertRaises(NoGridRoute):
-            delta.LocalRepair.retry_limited_search(
-                search, first_limit=10, retry_limit=100
-            )
-        self.assertEqual(calls, [10])
 
     def test_repair_keeps_unrelated_proposals_in_the_same_batch(self):
         from pcb import freeroute_delta as delta

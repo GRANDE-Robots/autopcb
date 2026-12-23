@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import itertools
 import json
 import subprocess
 import sys
@@ -38,7 +39,13 @@ from pcb.net_routing.model import (
     NetPlan,
     Site,
 )
-from pcb.net_routing.native import NativeNet, Snapshot, discover, load_board
+from pcb.net_routing.native import (
+    NativeNet,
+    Snapshot,
+    discover,
+    load_board,
+    pad_shapes,
+)
 from pcb.net_routing.schedule import net_orders, search_orders
 from pcb.net_routing.topology import EMPTY_ROUTE, whole_net
 from pcb.net_routing.workflow import (
@@ -46,7 +53,16 @@ from pcb.net_routing.workflow import (
     configurations,
     plan_nets,
 )
-from pcb.route_optimizer import COPPER_LAYERS, Point, Route, Segment, Via, Weights, mm
+from pcb.route_optimizer import (
+    COPPER_LAYERS,
+    Point,
+    Route,
+    Segment,
+    Via,
+    Weights,
+    mm,
+    staircase_history,
+)
 from pcb.route_cli import campaign_changes
 from pcb.route_validation import RouteContract, _drc, validate_routes
 from verification import test_route_optimizer as route_tests
@@ -621,7 +637,7 @@ class NetGeometryTests(unittest.TestCase):
 
     def test_a_dogleg_whose_exit_lies_inside_pad_copper_is_a_staircase(self):
         from pcb.net_routing.geometry import StaircaseGeometryError
-        from pcb.route_optimizer import PadCopper
+        from pcb.route_optimizer import PadCopper, PadShape
 
         added = route(
             segment((0, 6), (1, 6)),
@@ -632,7 +648,7 @@ class NetGeometryTests(unittest.TestCase):
         )
         pads = frozenset((site(0, 6), site(4, 2)))
         self.assertTrue(combine(added, pad_sites=pads).segments)
-        copper = PadCopper((("F.Cu", mm(2.9), mm(1.5), mm(4.5), mm(2.5)),))
+        copper = PadCopper((PadShape("F.Cu", mm(2.9), mm(1.5), mm(4.5), mm(2.5)),))
         with self.assertRaises(StaircaseGeometryError):
             combine(added, pad_sites=pads, pad_copper=copper)
 
@@ -2252,6 +2268,70 @@ class NativeNetRoutingTests(unittest.TestCase):
                 found = discover(loaded, "SIGNAL", ("F.Cu",), Budget(Limits()))
                 self.assertEqual(len(found.net.islands), 2)
             self.assertEqual(source.read_bytes(), before)
+
+    def test_islands_keep_their_order_when_a_board_is_built_again(self):
+        orders = set()
+        for _ in range(8):
+            with tempfile.TemporaryDirectory() as folder:
+                source = route_tests.RouteOptimizerTests.make_board(Path(folder))
+                found = discover(
+                    load_board(source), "SIGNAL", ("F.Cu",), Budget(Limits())
+                )
+                orders.add(tuple(island.sites for island in found.net.islands))
+        self.assertEqual(len(orders), 1)
+
+    def test_pad_shapes_agree_with_the_native_hit_test(self):
+        board = pcbnew.BOARD()
+        layers = {"F.Cu": pcbnew.F_Cu}
+        for shape, angle in itertools.product(
+            (
+                pcbnew.PAD_SHAPE_RECT,
+                pcbnew.PAD_SHAPE_ROUNDRECT,
+                pcbnew.PAD_SHAPE_OVAL,
+                pcbnew.PAD_SHAPE_CIRCLE,
+            ),
+            (0, 90),
+        ):
+            footprint = pcbnew.FOOTPRINT(board)
+            pad = pcbnew.PAD(footprint)
+            pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+            pad.SetLayerSet(pcbnew.PAD.SMDMask())
+            pad.SetShape(shape)
+            width = 1.0 if shape == pcbnew.PAD_SHAPE_CIRCLE else 1.6
+            pad.SetSize(pcbnew.VECTOR2I(mm(width), mm(1)))
+            if shape == pcbnew.PAD_SHAPE_ROUNDRECT:
+                pad.SetRoundRectRadiusRatio(0.25)
+            pad.SetPosition(pcbnew.VECTOR2I(mm(5), mm(5)))
+            pad.SetOrientationDegrees(angle)
+            footprint.Add(pad)
+            board.Add(footprint)
+            (copper,) = pad_shapes(pad, layers)
+            for x, y in itertools.product(range(4100, 5901, 47), repeat=2):
+                x, y = mm(x / 1000), mm(y / 1000)
+                # KiCad approximates arcs by lines up to 5 um inside them.
+                near = [
+                    copper.holds(x + dx, y + dy)
+                    for dx, dy in itertools.product((-mm(0.01), 0, mm(0.01)), repeat=2)
+                ]
+                if all(near) or not any(near):
+                    self.assertEqual(
+                        copper.holds(x, y),
+                        pad.HitTest(pcbnew.VECTOR2I(x, y)),
+                        (shape, angle, x, y),
+                    )
+
+    def test_a_start_knows_the_runs_of_the_tree_that_reach_it(self):
+        net = make_net("SIGNAL", [(0, 3), (5, 1), (9, 5)])
+        backend = synthetic_backend(net, Budget(Limits()))
+        tree = route(segment((0, 3), (2, 1)), segment((2, 1), (5, 1)))
+        northeast, east = 7, 0
+        self.assertEqual(
+            backend.start_chain(net, tree, site(5, 1)),
+            staircase_history.follow((northeast, east), True),
+        )
+        # Within a run, and without copper, no earlier run binds the new one.
+        self.assertIsNone(backend.start_chain(net, tree, site(3, 1)))
+        self.assertIsNone(backend.start_chain(net, tree, site(9, 5)))
 
     def test_temporary_native_refill_credits_zone_connectivity_without_saving(self):
         with tempfile.TemporaryDirectory() as folder:

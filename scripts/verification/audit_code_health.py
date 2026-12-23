@@ -22,10 +22,25 @@ from core.paths import asset_root, default_project
 
 
 class RuleFindings:
-    """Files and folders that break a documentation or class rule in AGENTS.md."""
+    """Files and folders that break a documentation or class rule in AGENTS.md.
+
+    The Android and iOS source trees follow their platform's layout, so the folders
+    below ``src`` and beside the iOS ``project.yml`` have no README of their own.
+    """
 
     COPYRIGHT = "Copyright: GRANDE Robots and Aaron John Sabu"
-    FOLDERS = ("packaging", "config", "data", "docs", ".github/workflows")
+    FOLDERS = (
+        "packaging",
+        "config",
+        "data",
+        "docs",
+        ".github/workflows",
+        "apps",
+        "apps/android",
+        "apps/android/app",
+        "apps/ios",
+    )
+    COMMENTED = {".html", ".kt", ".kts", ".ps1", ".sh", ".swift", ".yml"}
     ROOT_SECTIONS = (
         "Overview",
         "Responsibilities",
@@ -75,16 +90,15 @@ class RuleFindings:
             for node in ast.walk(tree)
         )
 
-    def tracked_entries(self, folder: Path) -> set[str] | None:
-        """Name what Git tracks directly inside a folder, apart from its README.
+    def tracked(self, relative: PurePosixPath) -> list[PurePosixPath] | None:
+        """List the files Git tracks under a folder, relative to the support folder.
 
         Outputs:
-            The entry names, or None when the support folder is not a Git
-            checkout or Git cannot list the folder.
+            The paths, or None when the support folder is not a Git checkout or
+            Git cannot list the folder.
         """
         if not (self.support / ".git").exists():
             return None
-        relative = PurePosixPath(folder.relative_to(self.support).as_posix())
         try:
             listing = subprocess.run(
                 ["git", "-C", str(self.support), "ls-files", "--", relative.as_posix()],
@@ -94,25 +108,57 @@ class RuleFindings:
             ).stdout
         except (OSError, subprocess.CalledProcessError):
             return None
-        names = {
-            PurePosixPath(line).relative_to(relative).parts[0]
-            for line in listing.splitlines()
-            if line
-        }
+        return [PurePosixPath(line) for line in listing.splitlines() if line]
+
+    def tracked_entries(self, folder: Path) -> set[str] | None:
+        """Name what Git tracks directly inside a folder, apart from its README.
+
+        Outputs:
+            The entry names, or None when Git cannot list the folder.
+        """
+        relative = PurePosixPath(folder.relative_to(self.support).as_posix())
+        files = self.tracked(relative)
+        if files is None:
+            return None
+        names = {path.relative_to(relative).parts[0] for path in files}
         names.discard("README.md")
         return names
 
+    def headerless_sources(self) -> list[str]:
+        """Name the tracked sources in other languages without the header comment.
+
+        The header names the file and carries the copyright in the first 15 lines.
+        """
+        missing = []
+        for path in self.tracked(PurePosixPath(".")) or ():
+            if path.suffix not in self.COMMENTED:
+                continue
+            text = (self.support / path).read_text(encoding="utf-8-sig")
+            top = "\n".join(text.splitlines()[:15])
+            if path.name not in top or self.COPYRIGHT not in top:
+                missing.append(path.as_posix())
+        return missing
+
     @staticmethod
-    def listed_entries(readme: Path) -> set[str] | None:
+    def prose(readme: Path) -> str:
+        """A guide's text outside fenced code; an unclosed fence hides all below it."""
+        kept, fenced = [], False
+        for line in readme.read_text(encoding="utf-8").splitlines():
+            if line.lstrip().startswith("```"):
+                fenced = not fenced
+            elif not fenced:
+                kept.append(line)
+        return "\n".join(kept)
+
+    @classmethod
+    def listed_entries(cls, readme: Path) -> set[str] | None:
         """Read the entry names in the first column of the File Structure table.
 
         Outputs:
             The names without a trailing slash, or None when the README has no
             File Structure section.
         """
-        _, found, section = readme.read_text(encoding="utf-8").partition(
-            "\n## File Structure"
-        )
+        _, found, section = cls.prose(readme).partition("\n## File Structure")
         if not found:
             return None
         return {
@@ -135,9 +181,7 @@ class RuleFindings:
         readme = self.support / "README.md"
         if not readme.is_file():
             return True
-        sections = re.findall(
-            r"^## (.+?)\s*$", readme.read_text(encoding="utf-8"), re.MULTILINE
-        )
+        sections = re.findall(r"^## (.+?)\s*$", self.prose(readme), re.MULTILINE)
         return tuple(sections) != self.ROOT_SECTIONS
 
     def collect(self) -> dict[str, list[str]]:
@@ -145,7 +189,8 @@ class RuleFindings:
 
         Outputs:
             Paths relative to the support folder, sorted, under six rules:
-            ``module_functions``, ``missing_header``, ``missing_docstrings``,
+            ``module_functions``, ``missing_header`` (Python files, and the
+            tracked sources in other languages), ``missing_docstrings``,
             ``missing_readme``, ``readme_structure`` (a folder README whose File
             Structure table does not match the entries Git tracks in the folder)
             and ``root_readme_sections``. Files that do not parse are left to the
@@ -173,6 +218,9 @@ class RuleFindings:
                 found["missing_header"].append(name)
             if self.undocumented(path, tree):
                 found["missing_docstrings"].append(name)
+        found["missing_header"] = sorted(
+            {*found["missing_header"], *self.headerless_sources()}
+        )
         folders = {path.parent for path in sources}
         folders |= {self.support / folder for folder in ("scripts", *self.FOLDERS)}
         found["missing_readme"] = sorted(

@@ -105,6 +105,30 @@ class ReadmeStructureTests(unittest.TestCase):
         self.write("# Name\n\n## Overview\n\ntext\n")
         self.assertTrue(self.findings.root_sections_wrong())
 
+    def test_sections_below_an_unclosed_code_fence_do_not_count(self):
+        text = "# Name\n\n```bash\n# a comment\n```\n\n" + "".join(
+            f"## {name}\n\ntext\n\n" for name in RuleFindings.ROOT_SECTIONS
+        )
+        self.write(text)
+        self.assertFalse(self.findings.root_sections_wrong())
+        self.write(text.replace("## Validation", "```bash\nrun\n\n## Validation"))
+        self.assertTrue(self.findings.root_sections_wrong())
+        self.assertIsNone(
+            RuleFindings.listed_entries(self.write("# a\n\n```\n" + TABLE))
+        )
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_tracked_sources_in_other_languages_need_the_header_comment(self):
+        header = "# {}: do one thing.\n#\n# " + RuleFindings.COPYRIGHT + "\n"
+        for name in ("good.sh", "moved.yml"):
+            text = header.format("good.sh")
+            (self.support / name).write_text(text, encoding="utf-8")
+        (self.support / "bare.kt").write_text("class A\n", encoding="utf-8")
+        (self.support / "notes.txt").write_text("text\n", encoding="utf-8")
+        for command in (["init", "-q"], ["add", "."]):
+            subprocess.run(["git", "-C", str(self.support), *command], check=True)
+        self.assertEqual(self.findings.headerless_sources(), ["bare.kt", "moved.yml"])
+
     def test_a_missing_root_readme_is_reported(self):
         self.assertTrue(self.findings.root_sections_wrong())
 
@@ -115,6 +139,7 @@ class RepositoryReadmeTests(unittest.TestCase):
     def test_folder_tables_and_root_sections_have_no_finding(self):
         found = RuleFindings(Path(__file__).resolve().parents[2]).collect()
         self.assertEqual(found["readme_structure"], [])
+        self.assertEqual(found["missing_header"], [])
         self.assertEqual(found["root_readme_sections"], [])
 
 

@@ -345,7 +345,7 @@ class SavedBoardCheck:
             "kicad-cli.exe" if os.name == "nt" else "kicad-cli"
         )
         cli = kicad_cli(adjacent if adjacent.is_file() else None)
-        with tempfile.TemporaryDirectory(prefix="jessie-progress-drc-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-progress-drc-") as directory:
             scratch = Path(directory)
             _copy_inputs(
                 [path for path in files if path.suffix != ".kicad_sch"], board, scratch
@@ -1230,7 +1230,9 @@ class ProgressRecorder:
         if publication.originals[CSV_NAME] is None:
             raise ValueError("No routing progress history is available")
         points = read_history(review / CSV_NAME)
-        with tempfile.TemporaryDirectory(prefix="jessie-progress-redraw-") as directory:
+        with tempfile.TemporaryDirectory(
+            prefix="autopcb-progress-redraw-"
+        ) as directory:
             staged = Path(directory)
             (staged / CSV_NAME).write_bytes(publication.originals[CSV_NAME])
             PreviewSeries.draw_review_chart(points, review, staged / PNG_NAME)
@@ -1426,7 +1428,7 @@ class ProgressRecorder:
                 "snapshots_matched": 0,
             }
         with tempfile.TemporaryDirectory(
-            prefix="jessie-progress-backfill-"
+            prefix="autopcb-progress-backfill-"
         ) as directory:
             staged = Path(directory)
             (staged / CSV_NAME).write_bytes(encode_history(history))
@@ -1555,7 +1557,9 @@ class ProgressRecorder:
             }
         if not same:
             history.append(point)
-        with tempfile.TemporaryDirectory(prefix="jessie-progress-output-") as directory:
+        with tempfile.TemporaryDirectory(
+            prefix="autopcb-progress-output-"
+        ) as directory:
             staged = Path(directory)
             (staged / CSV_NAME).write_bytes(encode_history(history))
             PreviewSeries.draw_review_chart(history, review, staged / PNG_NAME)

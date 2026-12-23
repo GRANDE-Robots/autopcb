@@ -73,7 +73,7 @@ class ErcRunner:
             name for name, severity in severities.items() if severity == "ignore"
         )
 
-        with tempfile.TemporaryDirectory(prefix="jessie-erc-") as work:
+        with tempfile.TemporaryDirectory(prefix="autopcb-erc-") as work:
             report_path = Path(work) / "erc.json"
             command = [
                 str(cli),

@@ -195,7 +195,7 @@ class MoveGuide:
         policy,
         recovery,
         anchors,
-        critical_nets,
+        reference_nets,
         options,
         nearby,
         records=(),
@@ -251,7 +251,7 @@ class MoveGuide:
             records,
             settings,
             recovery,
-            critical_nets,
+            reference_nets,
             weights,
             movable=movable,
             first_feasible=True,
@@ -345,16 +345,38 @@ class PlacementRequests:
     """Builds repair requests that move parts out of a blocked net's way."""
 
     def __call__(
-        self, board, request, policy, recovery, anchors, critical_nets, records=()
+        self,
+        board,
+        request,
+        policy,
+        recovery,
+        anchors,
+        protected_nets,
+        records=(),
+        *,
+        reference_nets=(),
     ):
-        """Sample independent single/package-pair poses; repair all affected nets."""
+        """Sample independent single/package-pair poses; repair all affected nets.
+
+        Inputs:
+            board: Loaded KiCad board.
+            request: Stage-four request for one unresolved net.
+            policy: Routing policy.
+            recovery: Recovery policy.
+            anchors: The two sites to join.
+            protected_nets: Nets whose parts and copper stay.
+            records: Copper a repair may remove.
+            reference_nets: The protected nets that also reserve reference copper.
+        Outputs:
+            Requests and their descriptions, in the same order.
+        """
         if not recovery.placement_candidates or not board.GetFileName():
             return [], []
         target = request["nets"][0]["name"]
         options = self._eligible(
             board,
             anchors,
-            set(critical_nets) | set(policy.get("exclude_nets", [])),
+            set(protected_nets) | set(policy.get("exclude_nets", [])),
             MoveScope.from_config(policy.get("placement")),
         )
         nearby = [
@@ -366,7 +388,7 @@ class PlacementRequests:
             policy,
             recovery,
             anchors,
-            critical_nets,
+            reference_nets,
             options,
             nearby,
             records,
@@ -446,7 +468,7 @@ class PlacementRequests:
                         selected_ids,
                         removed_ids,
                         policy,
-                        set(critical_nets) | set(policy.get("exclude_nets", [])),
+                        set(protected_nets) | set(policy.get("exclude_nets", [])),
                         request,
                     )
                     PlacementRepair.include_obstructions(
@@ -1220,11 +1242,18 @@ class AnchorRequests:
 
 
 class PoseLegality:
-    """Whether detached copies of parts keep courtyards and the copper edge rule legal."""
+    """Whether detached copies of parts keep courtyards and both board-edge rules legal."""
 
     def __init__(self, board):
-        """Cache every footprint's courtyard on ``board``."""
+        """Cache every footprint's courtyard and the outline segments of ``board``."""
+        import pcbnew
+
         self.board = board
+        self.edges = [
+            item.GetEffectiveShape(pcbnew.Edge_Cuts)
+            for item in board.GetDrawings()
+            if item.GetLayer() == pcbnew.Edge_Cuts
+        ]
         self.geometry = {
             part.m_Uuid.AsString(): _courtyard_geometry(part)
             for part in board.GetFootprints()
@@ -1245,27 +1274,41 @@ class PoseLegality:
         )
         if _courtyard_conflicts(moved, self.geometry) - before:
             return False
-        # A pad pushed past the copper edge rule cannot pass native DRC.
-        return not (
-            self._beyond_edge_clearance(
-                self.board, (pad for copy in copies for pad in copy.Pads())
-            )
-            and not self._beyond_edge_clearance(
-                self.board, (pad for item in selected for pad in item[2].Pads())
-            )
+        # A pad or silkscreen pushed past its edge rule cannot pass native DRC.
+        parts = [item[2] for item in selected]
+        return not any(
+            breaks(copies) and not breaks(parts)
+            for breaks in (self._pads_beyond_edge, self._silk_on_edge)
         )
 
-    @staticmethod
-    def _beyond_edge_clearance(board, pads) -> bool:
-        """Whether any pad sits closer to the outline box than the copper edge rule."""
+    def _silk_on_edge(self, parts) -> bool:
+        """Whether the visible silkscreen of any part breaks the silk rule at the outline."""
+        import pcbnew
+
+        gap = self.board.GetDesignSettings().m_SilkClearance
+        return any(
+            item.GetEffectiveShape(layer).Collide(edge, gap)
+            for part in parts
+            for item in (
+                *part.GraphicalItems(),
+                *(field for field in part.GetFields() if field.IsVisible()),
+            )
+            for layer in (pcbnew.F_SilkS, pcbnew.B_SilkS)
+            if item.IsOnLayer(layer)
+            for edge in self.edges
+        )
+
+    def _pads_beyond_edge(self, parts) -> bool:
+        """Whether any part has a pad closer to the outline box than the copper edge rule."""
         box, gap = (
-            board.GetBoardEdgesBoundingBox(),
-            board.GetDesignSettings().m_CopperEdgeClearance,
+            self.board.GetBoardEdgesBoundingBox(),
+            self.board.GetDesignSettings().m_CopperEdgeClearance,
         )
         return any(
             pad.GetBoundingBox().GetLeft() < box.GetLeft() + gap
             or pad.GetBoundingBox().GetRight() > box.GetRight() - gap
             or pad.GetBoundingBox().GetTop() < box.GetTop() + gap
             or pad.GetBoundingBox().GetBottom() > box.GetBottom() - gap
-            for pad in pads
+            for part in parts
+            for pad in part.Pads()
         )

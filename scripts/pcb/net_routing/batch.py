@@ -299,6 +299,7 @@ class PreviewRound:
                             "status",
                             "reason",
                             "search",
+                            "trials",
                             "checkpoints",
                             "rejected_candidates",
                             "routing_cost",

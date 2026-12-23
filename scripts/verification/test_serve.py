@@ -13,8 +13,11 @@ import hashlib
 import io
 import json
 import os
+import re
+import shutil
 import socket
 import ssl
+import subprocess
 import tempfile
 import threading
 import time
@@ -24,15 +27,19 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
+from autopcb import cli
 from autopcb.serve import (
+    PAGE,
     JobRunner,
     PairingCode,
     ServeApp,
     ServeCertificate,
+    ServeToken,
     Server,
     TokenLockout,
 )
-from autopcb.workspace import Workspace
+from autopcb.version import installed_version
+from autopcb.workspace import UserData, Workspace
 
 
 class HeldRunner(JobRunner):
@@ -97,28 +104,61 @@ class ServeTests(unittest.TestCase):
             (status, json.loads(payload)["projects"][0]["path"]), (200, self.entry)
         )
 
-    def test_wrong_tokens_lock_the_address_out_for_a_minute(self):
+    def test_ten_wrong_tokens_quiet_an_address_but_the_right_token_still_works(self):
         now = [0.0]
         self.app.lockout = TokenLockout(clock=lambda: now[0])
         wrong = {"Authorization": "Bearer wrong"}
-        with mock.patch("sys.stderr"):
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as log:
             for _ in range(TokenLockout.ATTEMPTS):
                 status, _, _ = self.app.handle("GET", "/api/projects", wrong, b"", "a")
                 self.assertEqual(status, 401)
-        locked = self.app.handle("GET", "/api/projects", self.auth, b"", "a")[0]
-        other = self.app.handle("GET", "/api/projects", self.auth, b"", "b")[0]
-        now[0] = TokenLockout.WINDOW_S
-        later = self.app.handle("GET", "/api/projects", self.auth, b"", "a")[0]
-        self.assertEqual((locked, other, later), (429, 200, 200))
+            quiet = self.app.handle("GET", "/api/projects", wrong, b"", "a")[0]
+            right = self.app.handle("GET", "/api/projects", self.auth, b"", "a")[0]
+            other = self.app.handle("GET", "/api/projects", wrong, b"", "b")[0]
+            now[0] = TokenLockout.WINDOW_S
+            later = self.app.handle("GET", "/api/projects", wrong, b"", "a")[0]
+        self.assertEqual((quiet, right, other, later), (429, 200, 401, 401))
+        self.assertEqual(
+            log.getvalue().count("wrong access token from a\n"),
+            TokenLockout.ATTEMPTS + 1,
+        )
 
-    def test_wrong_tokens_checked_through_info_count_toward_the_lockout(self):
+    def test_info_always_answers_and_its_wrong_tokens_count(self):
         wrong = {"Authorization": "Bearer wrong"}
-        with mock.patch("sys.stderr"):
-            for _ in range(TokenLockout.ATTEMPTS):
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as log:
+            for _ in range(TokenLockout.ATTEMPTS + 5):
                 status, _, body = self.app.handle("GET", "/api/info", wrong, b"", "a")
                 self.assertEqual((status, json.loads(body)["authorized"]), (200, False))
-        self.assertEqual(self.app.handle("GET", "/api/info", wrong, b"", "a")[0], 429)
+            self.assertEqual(
+                self.app.handle("GET", "/api/projects", wrong, b"", "a")[0], 429
+            )
+        self.assertEqual(log.getvalue().count("\n"), TokenLockout.ATTEMPTS)
         self.assertEqual(self.app.handle("GET", "/api/info", {}, b"", "a")[0], 200)
+        status, _, body = self.app.handle("GET", "/api/info", self.auth, b"", "a")
+        self.assertEqual((status, json.loads(body)["authorized"]), (200, True))
+
+    def test_page_left_open_with_an_old_token_never_blocks_pairing_again(self):
+        now = [0.0]
+        self.app.lockout = TokenLockout(clock=lambda: now[0])
+        stale = {"Authorization": "Bearer old"}
+        refused = 0
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as log:
+            for poll in range(100):
+                now[0] = 3.0 * poll
+                self.app.handle("GET", "/api/jobs", stale, b"", "phone")
+                now[0] += 1.5
+                status, _, body = self.app.handle(
+                    "GET", "/api/info", self.auth, b"", "phone"
+                )
+                refused += status != 200 or not json.loads(body)["authorized"]
+        self.assertEqual(refused, 0)
+        self.assertLessEqual(log.getvalue().count("\n"), 5 * TokenLockout.ATTEMPTS)
+
+    def test_token_with_other_characters_is_wrong_not_an_error(self):
+        odd = {"Authorization": "Bearer \xe9\u20ac"}
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as log:
+            status, _, _ = self.app.handle("GET", "/api/projects", odd, b"", "a")
+        self.assertEqual((status, log.getvalue().count("\n")), (401, 1))
 
     def test_page_announces_changes_and_shows_keyboard_focus(self):
         page = self.call("GET", "/", headers={})[1].decode()
@@ -139,7 +179,7 @@ class ServeTests(unittest.TestCase):
         status, payload = self.call("GET", "/api/info", headers={})
         info = json.loads(payload)
         self.assertEqual((status, info["product"], info["api"]), (200, "AutoPCB", 1))
-        self.assertEqual(info["version"], ServeApp.version())
+        self.assertEqual(info["version"], installed_version())
         self.assertFalse(info["authorized"])
         self.assertTrue(json.loads(self.call("GET", "/api/info")[1])["authorized"])
         wrong = {"Authorization": "Bearer wrong"}
@@ -205,6 +245,13 @@ class ServeTests(unittest.TestCase):
             urllib.request.urlopen(base + "/api/jobs?token=wrong")
         self.assertEqual(refused.exception.code, 401)
 
+    def test_server_starts_without_looking_up_a_host_name(self):
+        with mock.patch("socket.getfqdn") as lookup:
+            server = Server(self.app, "127.0.0.1", 0)
+        self.addCleanup(server.http.server_close)
+        lookup.assert_not_called()
+        self.assertEqual(server.http.server_port, server.http.server_address[1])
+
     def test_only_addresses_beyond_this_computer_need_tls(self):
         for host in ("127.0.0.1", "127.4.5.6", "::1", "localhost"):
             self.assertTrue(ServeCertificate.local(host), host)
@@ -225,8 +272,134 @@ class ServeTests(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(certificate.key.stat().st_mode & 0o777, 0o600)
         certificate.cert.write_text("damaged", encoding="ascii")
+        certificate.key.chmod(0o644)
         self.assertTrue(certificate())
         self.assertNotEqual(certificate.pin(), pin)
+        if os.name == "posix":
+            self.assertEqual(certificate.key.stat().st_mode & 0o777, 0o600)
+
+    def test_token_is_kept_between_runs_in_a_file_only_its_owner_reads(self):
+        folder = Path(self.folder.name) / "serve"
+        token = ServeToken(folder)()
+        self.assertRegex(token, r"^[A-Za-z0-9_-]{22}$")
+        self.assertEqual(ServeToken(folder)(), token)
+        kept = folder / "token"
+        self.assertEqual(kept.read_text(encoding="ascii"), token)
+        kept.chmod(0o644)
+        self.assertEqual(ServeToken(folder)(), token)
+        if os.name == "posix":
+            self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
+        replaced = ServeToken(folder).new()
+        self.assertNotEqual(replaced, token)
+        self.assertEqual(ServeToken(folder)(), replaced)
+        if os.name == "posix":
+            self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
+        for damaged in ("", "short", "\xff" * 22):
+            kept.write_bytes(damaged.encode("latin-1"))
+            self.assertRegex(ServeToken(folder)(), r"^[A-Za-z0-9_-]{22}$")
+        self.assertEqual([path.name for path in folder.iterdir()], ["token"])
+
+    def serve(self, *arguments):
+        """Run ``autopcb serve`` up to the point where it would start serving.
+
+        Inputs:
+            arguments: Extra command-line arguments.
+        Outputs:
+            The token in the printed link.
+        """
+        status, printed = self.start(*arguments)
+        self.assertEqual(status, 0)
+        return re.search(r"#token=([^&\s]+)", printed).group(1)
+
+    def refused(self, *arguments):
+        """The error of a ``serve`` command that must not start."""
+        status, printed = self.start(*arguments)
+        report = json.loads(printed)
+        self.assertEqual((status, report["status"]), (2, "blocked"))
+        return report["error"]
+
+    def start(self, *arguments):
+        """Run ``serve`` once and return its exit status and what it printed.
+
+        The per-user folder is ``user`` in the temporary folder and the socket is
+        closed without serving a request.
+        """
+        user = Path(self.folder.name) / "user"
+        with (
+            mock.patch.object(UserData, "__call__", return_value=user),
+            mock.patch.object(Server, "run", lambda server: server.http.server_close()),
+            mock.patch("signal.signal"),
+            contextlib.redirect_stdout(io.StringIO()) as printed,
+        ):
+            status = cli.main(
+                ["--workspace", self.folder.name, "serve", "--port", "0", *arguments]
+            )
+        return status, printed.getvalue()
+
+    def test_serve_keeps_its_token_across_restarts_until_a_new_one_is_asked_for(self):
+        first = self.serve()
+        kept = Path(self.folder.name) / "user" / "serve" / "token"
+        self.assertEqual(kept.read_text(encoding="ascii"), first)
+        self.assertEqual(self.serve(), first)
+        replaced = self.serve("--new-token")
+        self.assertNotEqual(replaced, first)
+        self.assertEqual(self.serve(), replaced)
+
+    def test_serve_never_sends_the_kept_token_over_plain_http_beyond_this_computer(
+        self,
+    ):
+        kept = self.serve()
+        with mock.patch.object(ServeCertificate, "__call__", return_value=False):
+            exposed = self.serve("--host", "0.0.0.0")
+            self.assertNotEqual(exposed, kept)
+            self.assertNotEqual(self.serve("--host", "0.0.0.0", "--new-token"), exposed)
+        self.assertEqual(self.serve(), kept)
+
+    def test_a_server_that_cannot_start_does_not_replace_the_token(self):
+        kept = self.serve()
+        with mock.patch.object(Server, "__init__", side_effect=OSError("in use")):
+            self.assertEqual(self.refused("--new-token"), "in use")
+        self.assertEqual(self.serve(), kept)
+
+    def test_serve_works_with_a_token_of_its_own_when_none_can_be_kept(self):
+        with mock.patch.object(ServeToken, "new", side_effect=OSError("read-only")):
+            self.assertRegex(self.serve(), r"^[A-Za-z0-9_-]{22}$")
+            self.assertEqual(self.refused("--new-token"), "read-only")
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_stops_asking_once_its_token_is_refused(self):
+        script = re.search(r"<script>(.*)</script>", PAGE.read_text("utf-8"), re.S)
+        harness = """
+const box = () => ({ replaceChildren() {}, append() {}, setAttribute() {} });
+globalThis.document = { getElementById: box, createElement: box, querySelectorAll: () => [] };
+globalThis.location = { hash: "#token=old", pathname: "/" };
+globalThis.history = { replaceState() {} };
+globalThis.sessionStorage = { setItem() {}, getItem: () => "" };
+let asked = 0;
+globalThis.fetch = async () => {
+  asked += 1;
+  return { ok: false, status: Number(process.argv.at(-1)), json: async () => ({ error: "refused" }) };
+};
+const timers = [];
+globalThis.setInterval = (callback) => timers.push(callback);
+globalThis.clearInterval = (id) => { timers[id - 1] = null; };
+"""
+        tail = """
+setTimeout(async () => {
+  for (let tick = 0; tick < 5; tick += 1) { for (const timer of timers) if (timer) await timer(); }
+  console.log(asked);
+}, 0);
+"""
+        asked = {}
+        for status in ("401", "429", "500"):
+            asked[status] = subprocess.run(
+                ["node", "-e", harness + script.group(1) + tail, status],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=60,
+            ).stdout.strip()
+        self.assertEqual(asked, {"401": "2", "429": "2", "500": "7"})
 
     @unittest.skipUnless(
         importlib.util.find_spec("cryptography"), "needs autopcb[phone]"

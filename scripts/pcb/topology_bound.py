@@ -121,6 +121,64 @@ class MinimumVias:
 minimum_vias = MinimumVias()
 
 
+class EnclosedCells:
+    """Counts the grid cells around a start that is cut off from every goal."""
+
+    def __call__(
+        self,
+        router: GridRouter,
+        start: tuple[int, int, int],
+        goal: tuple[int, int, int],
+        more_goals: tuple[tuple[int, int, int], ...] = (),
+        *,
+        max_cells: int,
+    ) -> int:
+        """Prove that no chain of free grid cells joins the start to a goal.
+
+        Two cells are joined whenever the router could ever step between them, so
+        headings, bends, swept edges and via costs are ignored.
+
+        Inputs:
+            start, goal, more_goals: grid states as (x, y, layer index).
+            max_cells: cells to visit before the fill gives up.
+        Outputs:
+            The number of cells joined to the start when none of them is a goal, or 0
+            when a goal was met or the limit stopped the fill.
+        """
+        goals = {goal, *more_goals}
+        gx, gy, _ = goal
+        blocked = [router.blocked[layer] for layer in router.layers]
+        xmin, ymin, xmax, ymax = grid_bounds(
+            router, router.clearance + math.ceil(router.width / 2)
+        )
+        seen = {start}
+        frontier = [(0, start)]
+        visited = 0
+        while frontier:
+            state = heapq.heappop(frontier)[1]
+            visited += 1
+            if state in goals or visited > max_cells:
+                return 0
+            if visited % 128 == 0:
+                router.check_budget()
+            x, y, layer = state
+            neighbours = [
+                (x + dx, y + dy, layer)
+                for dx, dy in DIRECTIONS
+                if xmin <= x + dx <= xmax and ymin <= y + dy <= ymax
+            ]
+            neighbours.extend((x, y, other) for other in range(len(blocked)))
+            for cell in neighbours:
+                if cell not in seen and cell[:2] not in blocked[cell[2]]:
+                    seen.add(cell)
+                    distance = max(abs(gx - cell[0]), abs(gy - cell[1]))
+                    heapq.heappush(frontier, (distance, cell))
+        return visited
+
+
+enclosed_cells = EnclosedCells()
+
+
 class RelaxedCosts:
     """Computes, for every grid state, an optimistic cost to reach a goal."""
 

@@ -54,7 +54,7 @@ class NativePoseChange:
         footprint = board.FindFootprintByReference(reference)
         footprint.SetPosition(position)
         footprint.SetOrientationDegrees(float(rotation_deg))
-        with tempfile.TemporaryDirectory(prefix="jessie-native-pose-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-native-pose-") as directory:
             candidate = Path(directory) / "candidate.kicad_pcb"
             if not pcbnew.SaveBoard(str(candidate), board):
                 raise RuntimeError(

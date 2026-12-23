@@ -85,11 +85,11 @@ class LibraryValidator:
         cli = kicad_cli(cli)
         temp_root = Path(tempfile.gettempdir()).resolve()
         with tempfile.TemporaryDirectory(
-            prefix="jessie-library-validate-", dir=temp_root
+            prefix="autopcb-library-validate-", dir=temp_root
         ) as work:
             root = Path(work).resolve()
             if root.parent != temp_root or not root.name.startswith(
-                "jessie-library-validate-"
+                "autopcb-library-validate-"
             ):
                 raise RuntimeError("Unexpected library validation directory")
             environment = os.environ.copy()

@@ -1,8 +1,12 @@
+# android.yml: builds the Android app and runs its unit and emulator tests.
+#
+# Copyright: GRANDE Robots and Aaron John Sabu
+
 name: Android
 
 on:
   pull_request:
-    paths: ["apps/android/**", ".github/workflows/android.yml"]
+    paths: ["apps/android/**", "apps/pairing_servers.sh", "scripts/autopcb/serve.py", "scripts/autopcb/serve.html", "scripts/autopcb/cli.py", ".github/workflows/android.yml"]
   workflow_dispatch:
   workflow_call:
 
@@ -15,7 +19,7 @@ env:
     -Dorg.gradle.internal.repository.initial.backoff=2000
 
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -24,7 +28,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -46,11 +50,18 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Start the pairing servers
+        run: |
+          python -m pip install cryptography
+          bash apps/pairing_servers.sh "$RUNNER_TEMP/pairing" >> "$GITHUB_ENV"
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -61,4 +72,14 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
-          script: cd apps/android && ./gradlew connectedDebugAndroidTest
+          script: >-
+            cd apps/android && ./gradlew connectedDebugAndroidTest
+            -Pandroid.testInstrumentationRunnerArguments.autopcbPortA=$AUTOPCB_PORT_A
+            -Pandroid.testInstrumentationRunnerArguments.autopcbTokenA=$AUTOPCB_TOKEN_A
+            -Pandroid.testInstrumentationRunnerArguments.autopcbPinA=$AUTOPCB_PIN_A
+            -Pandroid.testInstrumentationRunnerArguments.autopcbPortB=$AUTOPCB_PORT_B
+      - name: Print the test counts and the server logs
+        if: always()
+        run: |
+          grep -rh "<testsuite " apps/android/app/build/outputs/androidTest-results || true
+          tail -n 40 "$RUNNER_TEMP"/pairing/*.err

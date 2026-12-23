@@ -1,4 +1,6 @@
 <!doctype html>
+<!-- serve.html: the page autopcb serve shows on a phone or in a browser.
+     Copyright: GRANDE Robots and Aaron John Sabu -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -58,10 +60,12 @@ try { token = token || sessionStorage.getItem(tokenKey) || ""; } catch (error) {
 const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
 let selected = null;
 let boardUrl = null;
+let poll = null;
 
 async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers });
   const body = await response.json();
+  if (response.status === 401 || response.status === 429) clearInterval(poll);
   if (!response.ok) throw new Error(body.error || response.statusText);
   return body;
 }
@@ -152,7 +156,7 @@ async function loadJobs() {
 document.querySelectorAll(".actions .act").forEach((button) => button.onclick = () => start(button.dataset.action));
 loadProjects();
 loadJobs();
-setInterval(loadJobs, 3000);
+poll = setInterval(loadJobs, 3000);
 </script>
 </body>
 </html>

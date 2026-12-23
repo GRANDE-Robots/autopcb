@@ -1,3 +1,7 @@
+# project.yml: XcodeGen definition of the AutoPCB app and its tests.
+#
+# Copyright: GRANDE Robots and Aaron John Sabu
+
 name: AutoPCB
 options:
   bundleIdPrefix: com.grande

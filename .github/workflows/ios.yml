@@ -1,15 +1,20 @@
+# ios.yml: builds the iOS app and runs its unit and UI tests on a simulator.
+#
+# Copyright: GRANDE Robots and Aaron John Sabu
+
 name: iOS
 
 on:
   pull_request:
-    paths: ["apps/ios/**", ".github/workflows/ios.yml"]
+    paths: ["apps/ios/**", "apps/pairing_servers.sh", "scripts/autopcb/serve.py", "scripts/autopcb/serve.html", "scripts/autopcb/cli.py", ".github/workflows/ios.yml"]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}
+  group: ios-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -26,6 +31,14 @@ jobs:
         run: brew install xcodegen
       - name: Generate project
         run: cd apps/ios && xcodegen generate
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Start the pairing servers
+        shell: bash
+        run: |
+          python -m pip install cryptography
+          bash apps/pairing_servers.sh "$RUNNER_TEMP/pairing" | sed 's/^/TEST_RUNNER_/' >> "$GITHUB_ENV"
       - name: Test
         run: |
           cd apps/ios
@@ -34,3 +47,6 @@ jobs:
           echo "Using simulator: $device"
           xcodebuild test -project AutoPCB.xcodeproj -scheme AutoPCB \
             -destination "platform=iOS Simulator,name=$device"
+      - name: Print the server logs
+        if: always()
+        run: tail -n 40 "$RUNNER_TEMP"/pairing/*.err

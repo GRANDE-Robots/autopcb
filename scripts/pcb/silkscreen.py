@@ -27,7 +27,7 @@ import tempfile
 
 from core.kicad_campaign import CampaignPlanner
 from core.kicad_sexpr import Form, parse, quote
-from core.paths import asset_root
+from core.paths import asset_root, required_policy
 from core.toolchain import kicad_cli
 from core.pcb_io import BoardSaveGuard, quiet_duplicate_image_handlers
 from pcb.route_validation import _canonical, _drc
@@ -1353,6 +1353,7 @@ class SilkscreenCommand:
             help="Align only front connector label text",
         )
         args = parser.parse_args(argv)
+        required_policy(parser, args.project, "silkscreen.json")
         with quiet_duplicate_image_handlers():
             result = SilkscreenCleanup(
                 args.project.resolve(),

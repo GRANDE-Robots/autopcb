@@ -9,11 +9,14 @@ from __future__ import annotations
 import math
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import pcbnew
 
-from pcb.route_optimizer import mm
+from pcb.net_routing.model import Island, Site
+from pcb.net_routing.workflow import plan_nets
+from pcb.route_optimizer import Point, mm
 from pcb.routability import GridModel, Routability
 from verification import test_route_optimizer as boards
 
@@ -96,6 +99,29 @@ class RoutabilityTests(unittest.TestCase):
             opened = GridModel(board, footprints={walls[0].m_Uuid.AsString(): None})
             self.assertEqual(opened.groups("SIGNAL"), [("J1.1", "J2.1")])
 
+    def test_a_first_search_names_a_net_that_no_search_can_join(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.board(folder)
+            ring(board)
+            (source,) = Path(folder).glob("*.kicad_pcb")
+            pcbnew.SaveBoard(str(source), board)
+            request = {
+                "shared": {
+                    "bounds_mm": [0, 0, 10, 8],
+                    "step_mm": 0.25,
+                    "layers": ["F.Cu", "B.Cu"],
+                },
+                "nets": [{"name": "SIGNAL"}],
+                "search": {"seconds": 5},
+                "max_islands": 2,
+            }
+            for stage, cut_off in ((0, ["SIGNAL"]), (1, [])):
+                result = plan_nets({**request, "recovery_stage": stage}, Path(folder))
+                self.assertEqual(result["status"], "no_complete_candidate_found")
+                self.assertEqual(
+                    [trial["cut_off"] for trial in result["trials"]], [cut_off]
+                )
+
     def test_a_track_that_could_be_rerouted_does_not_count_as_a_block(self):
         with tempfile.TemporaryDirectory() as folder:
             board = self.board(folder)
@@ -119,6 +145,24 @@ class RoutabilityTests(unittest.TestCase):
                 ),
                 2,
             )
+
+    def test_islands_are_apart_only_when_no_pad_or_track_of_one_reaches_another(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.board(folder)
+            walls = ring(board)
+            inner, outer = (
+                Island(reference, (), tuple(p.m_Uuid.AsString() for p in part.Pads()))
+                for reference in ("J1", "J2")
+                for part in [board.FindFootprintByReference(reference)]
+            )
+            model = GridModel(board, saved_copper=True)
+            self.assertTrue(model.apart("SIGNAL", (inner, outer)))
+            self.assertTrue(model.apart("SIGNAL", (outer, inner)))
+            opened = GridModel(board, footprints={walls[0].m_Uuid.AsString(): None})
+            self.assertFalse(opened.apart("SIGNAL", (inner, outer)))
+            # A track from the ringed pad to outside the ring gives a route a start there.
+            escaped = replace(inner, sites=(Site(Point.from_mm((5, 4)), "F.Cu"),))
+            self.assertFalse(model.apart("SIGNAL", (escaped, outer)))
 
     def test_the_proof_uses_the_wider_of_the_policy_and_net_class(self):
         with tempfile.TemporaryDirectory() as folder:

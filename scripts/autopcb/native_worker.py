@@ -708,6 +708,36 @@ class PreviewComparison:
         return {"before": before, "after": after}
 
 
+class PlacementLimits:
+    """Proves what no route can do while every part of a board stays put."""
+
+    def __init__(self, board: Path, policy: str | None):
+        """``policy`` is the routing policy file, or None for the engine's defaults."""
+        self.board = board
+        self.policy = (
+            json.loads(Path(policy).read_text(encoding="utf-8-sig")) if policy else {}
+        )
+
+    def run(self) -> dict:
+        """Judge each net alone, then the nets that share a bottleneck.
+
+        Outputs:
+            ``routability``, the nets with no path as placed, and ``cuts``, the
+            bottlenecks too narrow for the nets that must cross them.
+        """
+        from pcb.board_cuts import BoardCuts
+        from pcb.routability import Routability
+
+        return {
+            name: proof(
+                pcb.LoadBoard(str(self.board)),
+                policy=self.policy,
+                critical_nets=self.policy.get("exclude_nets", ()),
+            ).report()
+            for name, proof in (("routability", Routability), ("cuts", BoardCuts))
+        }
+
+
 class NativeWorker:
     """Run one native operation on files a product job selected."""
 
@@ -718,7 +748,7 @@ class NativeWorker:
         "reference",
         "apply",
         "pair-seed",
-        "crowd",
+        "limits",
     )
 
     def __init__(self, argv: list[str] | None = None):
@@ -751,13 +781,8 @@ class NativeWorker:
             return PairSeed.run(
                 args.board, json.loads(Path(args.argument).read_text(encoding="utf-8"))
             )
-        if args.operation == "crowd":
-            from autopcb.crowding import CrowdedVariant
-
-            request = json.loads(Path(args.argument).read_text(encoding="utf-8"))
-            return CrowdedVariant(
-                args.board, request["seed"], request["policy"]
-            ).write()
+        if args.operation == "limits":
+            return PlacementLimits(args.board, args.argument).run()
         if args.operation == "compare":
             return PreviewComparison(args.board, args.argument).run()
         if args.operation == "apply":

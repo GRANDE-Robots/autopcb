@@ -250,6 +250,49 @@ class GridModel:
         except ValueError:
             return False
 
+    def apart(self, net: str, islands) -> bool:
+        """Whether no path joins any two of the net's copper islands.
+
+        A route may leave an island at any of its pads and access sites. A net
+        without a net class cannot be judged and counts as connected.
+        """
+        try:
+            router = self.router(net)
+        except ValueError:
+            return False
+        area, step = router.nx * router.ny, router.step
+        pads = {pad.m_Uuid.AsString(): pad for pad in self.pads(net)}
+        starts = []
+        for island in islands:
+            states = {
+                state
+                for uid in island.pad_ids
+                if uid in pads
+                for state in self.terminal(router, pads[uid]).states
+            }
+            for site in island.sites:
+                x, y = (site.point.x - router.lower.x), (site.point.y - router.lower.y)
+                states.update(
+                    router.layers.index(site.layer) * area + row * router.nx + column
+                    for column in {x // step, -(-x // step)}
+                    for row in {y // step, -(-y // step)}
+                    if site.layer in router.layers
+                    and 0 <= column < router.nx
+                    and 0 <= row < router.ny
+                    and (column, row) not in router.blocked[site.layer]
+                )
+            if states:
+                starts.append(states)
+        while len(starts) > 1:
+            seeds = [
+                (s % area % router.nx, s % area // router.nx, s // area)
+                for s in starts.pop()
+            ]
+            distance = minimum_vias(router, seeds[0], tuple(seeds[1:]))
+            if any(distance[s] != UNREACHABLE for other in starts for s in other):
+                return False
+        return True
+
     def groups(self, net: str) -> list[tuple[str, ...]]:
         """The net's pads, grouped by whether any path joins them."""
         router = self.router(net)

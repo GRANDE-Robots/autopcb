@@ -20,6 +20,7 @@ import sys
 from autopcb import design, jobs
 from autopcb.layout import Budget, Layout, MachineBudget
 from autopcb.native import Native
+from autopcb.version import installed_version
 from autopcb.workspace import UserData, Workspace
 from core.project import ProjectPaths
 
@@ -54,6 +55,16 @@ class DesktopWorkspace:
         return workspace
 
 
+class TcpPort:
+    """Reads a TCP port from the command line."""
+
+    def __call__(self, text: str) -> int:
+        """The port number; raises ArgumentTypeError outside 0 to 65535."""
+        if not text.isdecimal() or int(text) > 65535:
+            raise argparse.ArgumentTypeError("the port is a number from 0 to 65535")
+        return int(text)
+
+
 class CommandParser:
     """Builds the command line of the ``autopcb`` command."""
 
@@ -68,12 +79,19 @@ class CommandParser:
         root.add_argument(
             "--project", type=Path, help="KiCad file or project directory"
         )
-        root.add_argument("--kicad-cli", type=Path)
-        root.add_argument("--kicad-python", type=Path)
+        root.add_argument(
+            "--version", action="version", version=f"AutoPCB {installed_version()}"
+        )
+        root.add_argument(
+            "--kicad-cli", type=Path, help="KiCad command-line tool to use"
+        )
+        root.add_argument(
+            "--kicad-python", type=Path, help="Python that can import KiCad's pcbnew"
+        )
         commands = root.add_subparsers(dest="action", required=True)
         commands.add_parser(
             "doctor", help="verify a matched KiCad CLI and native worker"
-        ).add_argument("--output", type=Path)
+        ).add_argument("--output", type=Path, help="also write the report to this file")
         qualification = commands.add_parser(
             "qualify", help="exercise both reference boards on this installation"
         )
@@ -83,9 +101,7 @@ class CommandParser:
             required=True,
             help="new folder for cases and evidence",
         )
-        qualification.add_argument("--rounds", type=int, default=20)
-        qualification.add_argument("--seconds", type=int, default=10)
-        qualification.add_argument("--memory-gib", type=float)
+        self._budget(qualification, rounds=20, seconds=10)
         qualification.add_argument(
             "--fixed-outlines",
             action="store_true",
@@ -101,25 +117,35 @@ class CommandParser:
             nargs="?",
             help="defaults to data/requirements.txt",
         )
-        propose.add_argument("--catalog", type=Path)
-        propose.add_argument("--output", type=Path)
-        propose.add_argument("--schematic-draft", type=Path)
+        propose.add_argument(
+            "--catalog",
+            type=Path,
+            help="component catalog; defaults to data/catalog.json, then the bundled one",
+        )
+        propose.add_argument(
+            "--output", type=Path, help="defaults to results/proposals/PROPOSAL_ID.json"
+        )
+        propose.add_argument(
+            "--schematic-draft", type=Path, help="also write a draft schematic here"
+        )
         lookup = commands.add_parser(
             "lookup-sources", help="download only the public URLs in a proposal"
         )
-        lookup.add_argument("proposal", type=Path)
+        lookup.add_argument("proposal", type=Path, help="proposal file")
         lookup.add_argument(
             "--output", type=Path, help="defaults to results/sources/PROPOSAL_ID"
         )
         build = commands.add_parser(
             "create", help="create editable native files from an approved proposal"
         )
-        build.add_argument("proposal", type=Path)
+        build.add_argument("proposal", type=Path, help="proposal file")
         build.add_argument(
             "--approve", required=True, help="exact proposal ID from review"
         )
         destination = build.add_mutually_exclusive_group()
-        destination.add_argument("--output", type=Path)
+        destination.add_argument(
+            "--output", type=Path, help="new project folder outside results/projects"
+        )
         destination.add_argument("--name", help="project name under results/projects")
         commands.add_parser("inspect", help="read board layout geometry")
         commands.add_parser(
@@ -138,25 +164,37 @@ class CommandParser:
             "configure-layout", help="write a starter routing policy for review"
         )
         route = commands.add_parser("route", help="run a bounded layout preview")
-        route.add_argument("--rounds", type=int, default=10)
-        route.add_argument("--seconds", type=int, default=30)
-        route.add_argument("--memory-gib", type=float)
+        self._budget(route, rounds=10, seconds=30)
         reuse = route.add_mutually_exclusive_group()
-        reuse.add_argument("--resume")
-        reuse.add_argument("--renew")
-        route.add_argument("--allow-placement", action="store_true")
+        reuse.add_argument(
+            "--resume",
+            metavar="RUN_ID",
+            help="continue this run with its remaining rounds",
+        )
+        reuse.add_argument(
+            "--renew",
+            metavar="RUN_ID",
+            help="recheck this run's preview and continue it as a new run",
+        )
+        route.add_argument(
+            "--allow-placement",
+            action="store_true",
+            help="let the search move the parts that the placement policy permits",
+        )
         route.add_argument(
             "--budget",
             choices=tuple(MachineBudget.PROFILES),
             default="standard",
             help="low: one search worker and twice the seconds per batch, "
-            "for machines with 2 cores or 4 GB of memory",
+            "for machines with 2 cores; with 4 GB of memory also give --memory-gib 2",
         )
         for name, description in (
             ("compare", "inspect the saved and previewed board"),
             ("apply", "explicitly save a validated routing improvement"),
         ):
-            commands.add_parser(name, help=description).add_argument("run_id")
+            commands.add_parser(name, help=description).add_argument(
+                "run_id", help="run ID from the route report"
+            )
         compare_bench = commands.add_parser(
             "benchmark", help="measure two routing arms on identical copies"
         )
@@ -171,24 +209,15 @@ class CommandParser:
             action="store_true",
             help="compare greedy routing with recovery and rework",
         )
-        compare_bench.add_argument("--rounds", type=int, default=3)
-        compare_bench.add_argument("--seconds", type=int, default=30)
-        compare_bench.add_argument("--memory-gib", type=float, default=3)
+        self._budget(compare_bench, rounds=3, seconds=30, memory_gib=3)
         study = commands.add_parser(
             "placement-study",
             help="compare fixed placement with permitted moves under one budget",
         )
-        study.add_argument("--rounds", type=int, default=10)
-        study.add_argument("--seconds", type=int, default=30)
-        study.add_argument("--memory-gib", type=float, default=3)
+        self._budget(study, rounds=10, seconds=30, memory_gib=3)
         study.add_argument(
-            "--variants",
-            type=int,
-            default=0,
-            help="study this many crowded packings of the board instead of the board itself",
+            "--output", type=Path, help="also write the report to this file"
         )
-        study.add_argument("--seed", type=int, default=1, help="first packing seed")
-        study.add_argument("--output", type=Path)
         export = commands.add_parser(
             "export", help="generate a local manufacturing package"
         )
@@ -207,19 +236,58 @@ class CommandParser:
             default="127.0.0.1",
             help="address to listen on; use a LAN or Tailscale address for a phone",
         )
-        serve.add_argument("--port", type=int, default=8765)
         serve.add_argument(
-            "--token", help="access token; a random one is generated when omitted"
+            "--port",
+            type=TcpPort(),
+            default=8765,
+            help="port to listen on; 0 picks a free one",
+        )
+        serve.add_argument(
+            "--new-token",
+            action="store_true",
+            help="replace the kept access token, so every paired phone must pair again",
         )
         campaign = commands.add_parser(
             "campaign", help="run a campaign in the workspace"
         )
-        campaign.add_argument("args", nargs=argparse.REMAINDER)
+        campaign.add_argument(
+            "args", nargs=argparse.REMAINDER, help="campaign action and its arguments"
+        )
         legacy = commands.add_parser(
             "legacy", help="delegate to the existing run.py actions"
         )
-        legacy.add_argument("args", nargs=argparse.REMAINDER)
+        legacy.add_argument(
+            "args", nargs=argparse.REMAINDER, help="run.py group, action and arguments"
+        )
         return root
+
+    @staticmethod
+    def _budget(
+        command: argparse.ArgumentParser,
+        rounds: int,
+        seconds: int,
+        memory_gib: float | None = None,
+    ) -> None:
+        """Add the search budget options, with this command's defaults, to a parser."""
+        command.add_argument(
+            "--rounds",
+            type=int,
+            default=rounds,
+            help="most routing rounds to run (default: %(default)s)",
+        )
+        command.add_argument(
+            "--seconds",
+            type=int,
+            default=seconds,
+            help="search seconds per batch of nets (default: %(default)s)",
+        )
+        command.add_argument(
+            "--memory-gib",
+            type=float,
+            default=memory_gib,
+            help="memory limit in GiB, from 2 to 6 (default: "
+            + ("%(default)s)" if memory_gib else "half of the available memory)"),
+        )
 
 
 parser = CommandParser()
@@ -227,6 +295,14 @@ parser = CommandParser()
 
 class ActionRunner:
     """Runs one action that reports a JSON record."""
+
+    @staticmethod
+    def _proposal(path: Path) -> dict:
+        """Read a proposal file; raises ValueError when it is not a JSON object."""
+        proposal = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(proposal, dict):
+            raise ValueError(f"{path} is not a proposal: it holds no JSON object")
+        return proposal
 
     def __call__(self, args) -> dict:
         """Run one action and return its JSON report.
@@ -302,7 +378,7 @@ class ActionRunner:
         if args.action == "lookup-sources":
             from autopcb.research import SourceLookup
 
-            proposal = json.loads(args.proposal.read_text(encoding="utf-8-sig"))
+            proposal = self._proposal(args.proposal)
             design.validated(proposal, proposal.get("proposal_id"))
             output = args.output
             if output is None:
@@ -332,7 +408,7 @@ class ActionRunner:
             return report
         defaults = workspace.config / "routing.defaults.json"
         if args.action == "create":
-            proposal = json.loads(args.proposal.read_text(encoding="utf-8-sig"))
+            proposal = self._proposal(args.proposal)
             body = design.validated(proposal, args.approve)
             target = args.output or workspace.project_output(
                 args.name or body["design"]
@@ -380,14 +456,10 @@ class ActionRunner:
                 native, project, args.baseline, budget, storage
             ).run()
         if args.action == "placement-study":
-            from autopcb.placement_study import PlacementStudy, VariantStudy
+            from autopcb.placement_study import PlacementStudy
 
             budget = Budget(args.rounds, args.seconds, args.memory_gib)
-            if args.variants:
-                seeds = list(range(args.seed, args.seed + args.variants))
-                report = VariantStudy(native, project, budget, seeds, storage).run()
-            else:
-                report = PlacementStudy(native, project, budget, storage).run()
+            report = PlacementStudy(native, project, budget, storage).run()
             if args.output:
                 jobs.write_json(args.output, report)
             return report
@@ -426,10 +498,15 @@ class AutoPcbCommand:
             command: Parser that reports a workspace that cannot be created.
             args: Parsed command line.
         Outputs:
-            The desktop application's exit status.
+            The desktop application's exit status. Raises ValueError when PySide6
+            cannot be loaded.
         """
-        from autopcb.desktop import main as launch
-
+        try:
+            from autopcb.desktop import main as launch
+        except ImportError as error:
+            raise ValueError(
+                f'The desktop application needs "autopcb[desktop]": {error}'
+            ) from error
         try:
             workspace = DesktopWorkspace.select(args.workspace)
         except ValueError as error:
@@ -494,18 +571,22 @@ class AutoPcbCommand:
         """Serve the phone page until interrupted, printing its link first.
 
         Inputs:
-            args: Parsed command line with the host, port and optional token.
+            args: Parsed command line with the host, port and new-token switch.
         Outputs:
             0 after the server stops. An address beyond this computer is served over
-            TLS with the certificate kept in the per-user AutoPCB folder.
+            TLS with the certificate kept in the per-user AutoPCB folder. The access
+            token is kept there too, and replaced only once the port is bound. Over
+            plain HTTP beyond this computer, or when the folder cannot be written,
+            the run uses a token of its own and leaves any kept one alone. Raises
+            ValueError without a workspace, and OSError when the port cannot be bound
+            or a new token was asked for and cannot be kept.
         """
-        import secrets
-
         from autopcb.serve import (
             JobRunner,
             PairingCode,
             ServeApp,
             ServeCertificate,
+            ServeToken,
             Server,
         )
 
@@ -519,19 +600,28 @@ class AutoPcbCommand:
             if value
             for item in (flag, str(value))
         )
-        certificate = ServeCertificate(UserData()() / "serve")
-        secure = not certificate.local(args.host) and certificate()
-        server = Server(
-            ServeApp(
-                workspace,
-                args.token or secrets.token_urlsafe(16),
-                JobRunner(workspace, extra),
-                args.kicad_cli,
-            ),
-            args.host,
-            args.port,
-            certificate if secure else None,
+        folder = UserData()() / "serve"
+        certificate, kept = ServeCertificate(folder), ServeToken(folder)
+        local = certificate.local(args.host)
+        secure = not local and certificate()
+        app = ServeApp(
+            workspace, kept.make(), JobRunner(workspace, extra), args.kicad_cli
         )
+        server = Server(app, args.host, args.port, certificate if secure else None)
+        lifetime = "The link stops working when this server stops."
+        if local or secure:
+            try:
+                app.token = kept.new() if args.new_token else kept()
+                lifetime = (
+                    "The link works until you run autopcb serve --new-token, which "
+                    "makes every paired phone pair again. A server that is already "
+                    "running keeps its old token until it is restarted."
+                )
+            except OSError as error:
+                if args.new_token:
+                    server.http.server_close()
+                    raise
+                lifetime += f" Its access token could not be kept: {error}"
         print(
             f"AutoPCB is serving {workspace.root}. Open this link on your phone:\n{server.url}",
             flush=True,
@@ -542,12 +632,14 @@ class AutoPcbCommand:
                 f"trust only its fingerprint {server.pin}.",
                 flush=True,
             )
-        elif not certificate.local(args.host):
+        elif not local:
             print(
                 'Install "autopcb[phone]" to serve this address over TLS; until then '
-                "the access token crosses the network in plain text.",
+                "the access token crosses the network in plain text, so this run "
+                "uses a token that is not kept.",
                 flush=True,
             )
+        print(lifetime, flush=True)
         code = PairingCode.draw(server.url)
         print(
             code or 'Install "autopcb[phone]" to also print this link as a QR code.',
@@ -572,14 +664,23 @@ class AutoPcbCommand:
         try:
             report = run_action(args)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
-            report = {
-                "schema_version": 1,
-                "kind": args.action,
-                "status": "blocked",
-                "error": str(error),
-            }
+            report = self._blocked(args.action, error)
         except KeyboardInterrupt:
             report = {"schema_version": 1, "kind": args.action, "status": "cancelled"}
+        return self._print(report)
+
+    @staticmethod
+    def _blocked(action: str, error: Exception) -> dict:
+        """The report of an action that an error stopped."""
+        return {
+            "schema_version": 1,
+            "kind": action,
+            "status": "blocked",
+            "error": str(error),
+        }
+
+    def _print(self, report: dict) -> int:
+        """Print a report and return the exit status that belongs to it."""
         print(json.dumps(report, ensure_ascii=True, indent=2, allow_nan=False))
         return self.EXIT_CODES.get(report["status"], 0)
 
@@ -595,7 +696,10 @@ class AutoPcbCommand:
         command = parser()
         args = command.parse_args(argv)
         if args.action == "desktop":
-            return self._desktop(command, args)
+            try:
+                return self._desktop(command, args)
+            except ValueError as error:
+                return self._print(self._blocked("desktop", error))
         try:
             Native.prepare_windows_cli()
         except OSError as error:
@@ -606,7 +710,10 @@ class AutoPcbCommand:
         if args.action == "legacy":
             return self._legacy(args)
         if args.action == "serve":
-            return self._serve(args)
+            try:
+                return self._serve(args)
+            except (OSError, ValueError) as error:
+                return self._print(self._blocked("serve", error))
         return self._report(args)
 
 

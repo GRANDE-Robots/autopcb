@@ -30,7 +30,7 @@ class ResourcePlanTests(unittest.TestCase):
         )
 
     def test_low_automatic_budget_does_not_launch_or_silently_increase(self):
-        with self.assertRaisesRegex(MemoryError, "1.00 GiB.*below"):
+        with self.assertRaisesRegex(MemoryError, "1.00 GiB.*below.*--memory-gib 2"):
             MemoryBudget.plan(AvailableMemory(2 * GIB, 10 * GIB))
 
     def test_explicit_budget_can_use_available_commit_without_disabling_the_cap(self):
@@ -39,7 +39,7 @@ class ResourcePlanTests(unittest.TestCase):
         self.assertEqual(plan["budget_mode"], "explicit")
 
     def test_commit_headroom_and_native_launch_minimum_are_required(self):
-        with self.assertRaisesRegex(MemoryError, "commit capacity"):
+        with self.assertRaisesRegex(MemoryError, "This machine has 3.00 GiB"):
             MemoryBudget.plan(AvailableMemory(8 * GIB, 3 * GIB), memory_gib=3)
         with self.assertRaisesRegex(MemoryError, "below"):
             MemoryBudget.plan(AvailableMemory(8 * GIB, 10 * GIB), memory_gib=1)

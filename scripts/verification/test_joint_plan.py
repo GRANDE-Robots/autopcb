@@ -1,0 +1,290 @@
+"""test_joint_plan.py: check that a request's nets are routed along their joint plan.
+
+Copyright: GRANDE Robots and Aaron John Sabu
+"""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import DEFAULT, patch
+
+import pcbnew
+
+from autopcb import design, jobs
+from autopcb.native import Native
+from pcb.net_routing.backend import NativeBackend, Settings
+from pcb.net_routing.joint_plan import JointPlan, PlannedTreeSearch
+from pcb.net_routing.model import Budget, Limits, NetPlan
+from pcb.net_routing.native import NativeNet
+from pcb.net_routing.schedule import search_orders
+from pcb.net_routing.workflow import plan_nets
+from pcb.route_optimizer import COPPER_LAYERS, Obstacle, mm
+from verification import test_cut_certificate as cuts
+from verification.test_net_routing import make_net, site
+
+
+class PlannedRequest:
+    """Nets, a backend and a budget on a 14 mm by 14 mm grid with a 0.5 mm step."""
+
+    def __init__(self, nets, obstacles=(), layers=("F.Cu",), **settings):
+        """Set up a request.
+
+        Inputs:
+            nets: positions in mm of each net's pads, by net name.
+            obstacles: copper that every net keeps clear of.
+            layers: copper layers of the search.
+            settings: route settings by net name that replace the defaults.
+        """
+        self.nets = tuple(make_net(name, places) for name, places in nets.items())
+        self.budget = Budget(Limits(seconds=30))
+        self.backend = NativeBackend(
+            {
+                net.name: Settings(
+                    dict(
+                        bounds_mm=[-2, -2, 12, 12],
+                        step_mm=0.5,
+                        layers=list(layers),
+                        width_mm=0.2,
+                        clearance_mm=0.2,
+                        layer_penalties={},
+                        max_expansions=5000,
+                    )
+                    | settings.get(net.name, {}),
+                    NativeNet(net, (), (), False),
+                    {layer: mm(0.035) for layer in COPPER_LAYERS},
+                )
+                for net in self.nets
+            },
+            tuple(obstacles),
+            self.budget,
+        )
+        self.plan = JointPlan(self.nets, self.backend, self.budget)
+
+    def route(self) -> dict[str, NetPlan]:
+        """Route the nets in the plan's order, each around the ones before it."""
+        nets = {net.name: net for net in self.nets}
+        routed: dict[str, NetPlan] = {}
+        for name in self.plan.order:
+            for plan in self.plan.search(
+                nets[name], tuple(routed.values()), self.plan.backend, self.budget
+            ):
+                routed[name] = plan
+        return routed
+
+
+class JointPlanTests(unittest.TestCase):
+    """Tests of the planned search on synthetic nets."""
+
+    @staticmethod
+    def wall(*gaps):
+        """A wall at x = 5 mm with openings.
+
+        Inputs:
+            gaps: lower and upper edge of each opening in mm, from low to high.
+        """
+        edges = [-2, *(edge for gap in gaps for edge in gap), 12]
+        return [
+            Obstacle(site(4.9, low).point, site(5.1, high).point, ("F.Cu",), "WALL")
+            for low, high in zip(edges[::2], edges[1::2])
+        ]
+
+    def test_nets_take_separate_gaps_with_one_path_search_each(self):
+        request = PlannedRequest(
+            {"A": [(0, 5), (10, 5)], "B": [(0, 4), (10, 4)]},
+            self.wall((0, 1.2), (4.4, 5.6)),
+        )
+        self.assertEqual(request.plan.report["status"], "converged")
+        self.assertEqual(sorted(request.route()), ["A", "B"])
+        self.assertEqual(request.budget.calls, 2)
+
+    def test_a_plan_that_fails_names_the_place_and_offers_no_order(self):
+        request = PlannedRequest(
+            {name: [(0, y), (10, y)] for name, y in (("A", 3), ("B", 5), ("C", 7))},
+            self.wall((4.4, 5.6)),
+        )
+        report = request.plan.report
+        self.assertEqual((report["status"], request.plan.order), ("not_converged", ()))
+        self.assertGreaterEqual(len(report["contested_nets"]), 2)
+        left, top, right, bottom = report["contested_bounds_mm"]
+        self.assertTrue(left <= 5 <= right and top <= 5 <= bottom, report)
+
+    def test_a_net_without_any_path_is_named(self):
+        request = PlannedRequest(
+            {"A": [(0, 5), (10, 5)], "B": [(0, 3), (3, 3)]}, self.wall()
+        )
+        self.assertEqual(request.plan.report["unreachable_net"], "A")
+
+    def test_one_open_net_needs_no_plan(self):
+        request = PlannedRequest({"A": [(0, 5), (10, 5)], "B": [(0, 3)]})
+        self.assertEqual(request.plan.report["status"], "skipped")
+        self.assertEqual(request.plan.order, ())
+
+    def test_a_plan_no_other_search_follows_gets_half_of_the_time(self):
+        nets = {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}
+        request = PlannedRequest(nets)
+        for alone, share in ((False, 4), (True, 2)):
+            with patch.object(
+                Budget, "net_slice", autospec=True, side_effect=Budget.net_slice
+            ) as slices:
+                JointPlan(request.nets, request.backend, request.budget, alone=alone)
+            self.assertEqual(slices.call_args_list[0].args[1], share)
+
+    def test_nets_on_different_grids_are_not_planned(self):
+        request = PlannedRequest(
+            {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}, B={"step_mm": 1}
+        )
+        self.assertEqual(request.plan.report["reason"], "nets use different grids")
+
+    def test_connected_nets_come_first_in_the_order(self):
+        request = PlannedRequest(
+            {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)], "C": [(0, 9)]}
+        )
+        self.assertEqual(request.plan.order[0], "C")
+        self.assertEqual(sorted(request.route()), ["A", "B", "C"])
+
+    def test_the_search_keeps_to_the_layers_of_the_plan(self):
+        request = PlannedRequest(
+            {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}, layers=("F.Cu", "B.Cu")
+        )
+        self.assertEqual(request.plan.backend.settings["A"].layers, ("F.Cu",))
+        self.assertEqual(request.backend.settings["A"].layers, ("F.Cu", "B.Cu"))
+
+
+class JointPlanBoardTests(unittest.TestCase):
+    """Tests of whole requests on KiCad boards, checked by KiCad's rules."""
+
+    def request(self, folder, gap, *, joint=False, seconds=20, **shared):
+        """Route SIGNAL, A and B through the gap of a walled board.
+
+        Inputs:
+            folder: folder that receives the board.
+            gap: y positions in mm of the two wall pads beside the gap.
+            joint: whether only the plan for all nets may be tried.
+            seconds: search time of the request.
+            shared: route settings that replace the defaults.
+        Outputs:
+            The result of the request.
+        """
+        board = cuts.BoardCutTests().walled(folder, gap)
+        (source,) = Path(folder).glob("*.kicad_pcb")
+        pcbnew.SaveBoard(str(source), board)
+        return plan_nets(
+            {
+                "shared": {
+                    "bounds_mm": [0, 0, 10, 8],
+                    "step_mm": 0.25,
+                    "layers": ["F.Cu"],
+                    "width_mm": 0.2,
+                    "clearance_mm": 0.2,
+                    **shared,
+                },
+                "nets": [{"name": name} for name in ("SIGNAL", "A", "B")],
+                "search": {"seconds": seconds},
+                "joint": joint,
+            },
+            folder,
+            validate=True,
+        )
+
+    def test_three_nets_share_a_gap_that_holds_just_three(self):
+        for step in (0.25, 0.1):
+            with self.subTest(step=step), tempfile.TemporaryDirectory() as folder:
+                result = self.request(folder, (2.5, 5.5), step_mm=step)
+                self.assertEqual(result["status"], "validated_sampled_candidate")
+                (trial,) = result["trials"]
+                self.assertTrue(trial["joint_plan"]["routed_all_nets"])
+                self.assertLessEqual(result["search"]["path_calls"], 12)
+                self.assertLessEqual(result["search"]["expanded_states"], 10_000)
+
+    def test_a_net_is_searched_freely_when_its_planned_connections_fail(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch(
+                "pcb.net_routing.joint_plan.PlannedTreeSearch._connect",
+                return_value=None,
+            ):
+                result = self.request(folder, (2.5, 5.5))
+            self.assertEqual(result["status"], "validated_sampled_candidate")
+            (trial,) = result["trials"]
+            self.assertTrue(trial["joint_plan"]["routed_all_nets"])
+            self.assertEqual(len(trial["orders"]), 1)
+
+    def test_other_orders_get_time_when_the_plan_s_order_uses_all_of_its_own(self):
+        connect = PlannedTreeSearch._connect
+
+        def stall(search, net, prior, reserved, backend, budget, tree, connection):
+            """Connect every net but the last, whose search never ends."""
+            while len(prior) == 2:
+                budget.check()
+            return connect(
+                search, net, prior, reserved, backend, budget, tree, connection
+            )
+
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(PlannedTreeSearch, "_connect", stall):
+                result = self.request(folder, (2.5, 5.5), seconds=6)
+        (trial,) = result["trials"]
+        planned, *others = trial["orders"]
+        self.assertEqual(planned["nets_reached"], 2)
+        self.assertTrue(any(order["nets_reached"] for order in others), others)
+
+    def test_other_orders_are_tried_when_the_plan_s_order_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch(
+                "pcb.net_routing.workflow.search_orders",
+                side_effect=[((), ()), DEFAULT],
+                wraps=search_orders,
+            ):
+                result = self.request(folder, (2.5, 5.5))
+            self.assertEqual(result["status"], "validated_sampled_candidate")
+            (trial,) = result["trials"]
+            self.assertFalse(trial["joint_plan"]["routed_all_nets"])
+            self.assertGreater(len(trial["orders"]), 1)
+
+    def test_a_request_for_the_plan_alone_ends_when_the_plan_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.request(folder, (3.2, 4.8), joint=True)
+        self.assertEqual(result["status"], "no_complete_candidate_found")
+        (trial,) = result["trials"]
+        self.assertEqual(trial["joint_plan"]["status"], "not_converged")
+        self.assertEqual((trial["orders"], result["search"]["path_calls"]), ([], 0))
+
+    def test_a_catalog_board_is_routed_whole_on_one_layer(self):
+        try:
+            native = Native.discover()
+            native.footprints()
+        except (ValueError, RuntimeError, OSError) as error:
+            self.skipTest(f"Matched native toolchain unavailable: {error}")
+        with tempfile.TemporaryDirectory() as folder:
+            proposal = design.propose("Two-layer I2C temperature sensor at 3.3 V")
+            built = jobs.build(
+                native, proposal, proposal["proposal_id"], Path(folder) / "Sensor"
+            )
+            project = Path(built["project"]).parent
+            policy = json.loads((project / "config" / "autopcb.json").read_text())
+            result = plan_nets(
+                {
+                    "shared": {
+                        **policy["route"],
+                        "layers": ["F.Cu"],
+                        "bounds_mm": [20, 20, 48, 40],
+                    },
+                    "nets": [{"name": n} for n in ("/VDD", "/GND", "/SDA", "/SCL")],
+                    "search": {"seconds": 60},
+                },
+                project,
+                validate=True,
+            )
+            self.assertEqual(result["status"], "validated_sampled_candidate")
+            check = result["validation"]
+            self.assertEqual(
+                (check["candidate_unconnected"], check["candidate_violations"]), (0, 0)
+            )
+            self.assertEqual(check["new_style_issues"], [])
+            self.assertLessEqual(result["search"]["path_calls"], 40)
+
+
+if __name__ == "__main__":
+    unittest.main()

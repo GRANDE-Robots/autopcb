@@ -329,6 +329,35 @@ class RecoveryTests(unittest.TestCase):
         )
         self.assertFalse(queue)
 
+    def test_a_net_proved_cut_off_goes_straight_to_a_repair(self):
+        result = {
+            "attempts": [
+                {
+                    "checkpoints": [{"net": "SIGNAL", "count": 3}],
+                    "trials": [{"cut_off": ["SIGNAL"]}],
+                }
+            ]
+        }
+        for early in (False, True):
+            queue = []
+            RoundQueue.split_failed(
+                queue,
+                [request()],
+                {"SIGNAL": 3},
+                result,
+                RecoveryPolicy(early_rework=early),
+            )
+            self.assertEqual([batch[0]["recovery_stage"] for batch in queue], [4])
+        queue = []
+        RoundQueue.split_failed(
+            queue,
+            [request()],
+            {"SIGNAL": 3},
+            result,
+            RecoveryPolicy(rip_up_candidates=0, placement_candidates=0),
+        )
+        self.assertEqual(queue, [])
+
     def test_recovery_does_not_wait_behind_the_entire_board(self):
         queue = [[{"pending": index}] for index in range(20)]
         result = {"attempts": [{"checkpoints": [{"net": "SIGNAL", "count": 1}]}]}

@@ -19,12 +19,13 @@ import android.webkit.WebViewClient
  * A WebViewClient that never leaves [origin] and, over TLS, trusts only [pin].
  *
  * Inputs: the paired [origin], its certificate [pin] (null for http), and
- * [onMainFrameError], called when the page itself fails to load.
+ * [onFailure], called with UNREACHABLE when the page itself fails to load and with
+ * UNTRUSTED when a connection presents a certificate other than the pinned one.
  */
 class OriginLockedClient(
     private val origin: Origin,
     private val pin: CertificatePin?,
-    private val onMainFrameError: () -> Unit,
+    private val onFailure: (ServerStatus) -> Unit,
 ) : WebViewClient() {
 
     /** Refuses, without opening anything else, every navigation to another origin. */
@@ -33,7 +34,7 @@ class OriginLockedClient(
 
     /** Reports a failed load of the main frame; failed sub-resources are ignored. */
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-        if (request.isForMainFrame) onMainFrameError()
+        if (request.isForMainFrame) onFailure(ServerStatus.UNREACHABLE)
     }
 
     /**
@@ -47,7 +48,7 @@ class OriginLockedClient(
             handler.proceed()
         } else {
             handler.cancel()
-            onMainFrameError()
+            onFailure(ServerStatus.UNTRUSTED)
         }
     }
 

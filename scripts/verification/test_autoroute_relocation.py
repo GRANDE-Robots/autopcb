@@ -18,7 +18,8 @@ from pcb.net_routing.batch import preview_round
 from pcb.net_routing.model import Site
 from pcb.net_routing.obstructions import ObstructionScan, diagnose
 from pcb.net_routing.recovery import RecoveryPolicy
-from pcb.net_routing.relocation import placement_requests
+from pcb.net_routing.pose_sampler import PoseSampler
+from pcb.net_routing.relocation import PoseLegality, placement_requests
 from pcb.net_routing.reroute import Obstruction
 from pcb.net_routing.rework import ReworkWeights, placement_cost
 from pcb.route_optimizer import (
@@ -853,6 +854,37 @@ class RelocationTests(unittest.TestCase):
                 placement_cost(board, {"R50": (4, 3, 90)}, ReworkWeights()), 2
             )
 
+    def test_a_pose_that_prints_silkscreen_over_the_edge_is_not_proposed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = pcbnew.LoadBoard(
+                str(boards.RouteOptimizerTests.make_board(Path(folder)))
+            )
+            part = fixture.NativeNetRoutingTests.add_pad(
+                board, "R50", (3, 3), net_name="SIGNAL"
+            )
+            for field in part.GetFields():
+                field.SetVisible(False)
+            line = pcbnew.PCB_SHAPE(part, pcbnew.SHAPE_T_SEGMENT)
+            line.SetLayer(pcbnew.F_SilkS)
+            line.SetWidth(mm(0.12))
+            line.SetStart(pcbnew.VECTOR2I(mm(3), mm(3)))
+            line.SetEnd(pcbnew.VECTOR2I(mm(6.5), mm(3)))
+            part.Add(line)
+            legal, selected = PoseLegality(board), [(0, "R50", part, {"SIGNAL"})]
+
+            def turned(angle, x=3.0):
+                """Whether the part may stand at ``x`` mm turned to ``angle`` degrees."""
+                moves = (("R50", x, 3.0, angle),)
+                return legal(selected, PoseSampler.copies(selected, moves))
+
+            self.assertTrue(turned(0))
+            self.assertTrue(turned(270))
+            # Turned up, the 3.5 mm line crosses the edge 3 mm above the part.
+            self.assertFalse(turned(90))
+            line.SetEnd(pcbnew.VECTOR2I(mm(3), mm(-1)))
+            # A part that already prints over the edge may still move along it.
+            self.assertTrue(turned(0, x=4.0))
+
     def test_routing_diagnosis_moves_the_part_that_blocks_the_only_corridor(self):
         # Locked walls close the top layer and leave one bottom-layer gap,
         # which R50 fills. Two nearer bottom parts block nothing.
@@ -921,6 +953,22 @@ class RelocationTests(unittest.TestCase):
             )
             self.assertEqual(descriptions[0]["references"], ["R50"])
             self.assertTrue(descriptions[0]["clears_corridor"])
+            # A protected net keeps its part and copper; only a reference net also
+            # reserves the copper on the next layer, which here closes the gap.
+            for reference_nets, selection in (
+                ((), "path_obstruction_move"),
+                (("WALL",), "placement_hypothesis"),
+            ):
+                _, protected = placement_requests(
+                    pcbnew.LoadBoard(str(source)),
+                    request,
+                    policy,
+                    RecoveryPolicy(),
+                    anchors,
+                    ("WALL",),
+                    reference_nets=reference_nets,
+                )
+                self.assertEqual(protected[0]["selection"], selection)
             before = source.read_bytes()
             fixed = dict(request, search={**request["search"], "seconds": 20})
             self.assertNotEqual(
@@ -1547,7 +1595,8 @@ class RelocationTests(unittest.TestCase):
                 repair_max_islands=6,
                 movable=[
                     {"reference": "R50", "positions_mm": [[4, 4]]},
-                    {"reference": "R51", "positions_mm": [[6, 4]]},
+                    # Away from the old track's end, which is left dangling if kept.
+                    {"reference": "R51", "positions_mm": [[5, 6]]},
                 ],
             )
             request["search"].update(

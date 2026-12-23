@@ -28,6 +28,7 @@ from pcb.route_optimizer import (
     Segment,
     Via,
     mm,
+    staircase_history,
     to_mm,
 )
 from pcb.net_routing.geometry import (
@@ -36,6 +37,7 @@ from pcb.net_routing.geometry import (
     SegmentLine,
     StaircaseGeometryError,
     aggregate,
+    arriving_runs,
     on_segment,
     unique_segments,
 )
@@ -456,6 +458,8 @@ class NativeBackend:
         settings: dict[str, Settings],
         obstacles: tuple[Obstacle, ...],
         budget: Budget,
+        *,
+        path_candidates: int | None = None,
     ):
         """Create the backend for one batch of nets.
 
@@ -463,8 +467,11 @@ class NativeBackend:
             settings: Settings by net name.
             obstacles: board obstacles shared by every net.
             budget: the search budget.
+            path_candidates: routes to find between two access sites; the budget's
+                limit when omitted.
         """
         self.settings, self.obstacles, self.budget = settings, obstacles, budget
+        self.path_candidates = path_candidates or budget.limits.path_candidates
         self.cache: OrderedDict[tuple, tuple[Route, ...]] = OrderedDict()
         self.routers: OrderedDict[tuple, GridRouter] = OrderedDict()
 
@@ -546,7 +553,7 @@ class NativeBackend:
         }
         obstacles = (
             *(
-                self._clearance_envelope(obstacle, setting)
+                self.clearance_envelope(obstacle, setting)
                 for obstacle in self.obstacles
             ),
             *self.envelopes(prior, setting),
@@ -825,7 +832,7 @@ class NativeBackend:
                 return reject("the original copper failed electrical screening")
             obstacles = (
                 *(
-                    (self._clearance_envelope(obstacle, setting), True)
+                    (self.clearance_envelope(obstacle, setting), True)
                     for obstacle in self.obstacles
                     if not source_unchanged or repaired
                 ),
@@ -985,6 +992,31 @@ class NativeBackend:
             if ((heading + (4 if arriving else 0)) - existing) % 8 not in {2, 6}
         )
 
+    def start_chain(self, net: Net, tree: Route, site: Site) -> tuple[int, int] | None:
+        """The staircase chain that a route from a site continues.
+
+        Outputs:
+            Memory and heading for ``GridRouter.initial_chain``, or None when no copper
+            of the net leads to the site.
+        """
+        settings = self.settings[net.name]
+        vias = {
+            via.at for via in (*tree.vias, *tree.reused_vias, *settings.native.vias)
+        }
+        if site.point in vias:
+            return None
+
+        def anchored(place: Site) -> bool:
+            """Whether a chain of runs ends at a place."""
+            return (
+                place in net.pad_sites
+                or place.point in vias
+                or net.pad_copper.holds(place.point, place.layer)
+            )
+
+        runs, closed = arriving_runs((*tree.segments, *net.existing), site, anchored)
+        return staircase_history.follow(runs, closed) if runs else None
+
     def _path(
         self,
         router: GridRouter,
@@ -1011,6 +1043,7 @@ class NativeBackend:
             )
         try:
             router.initial_directions, router.final_directions = allowed
+            router.initial_chain = self.start_chain(net, tree, start)
             if context_check is not None:
                 route = router.route(
                     start.point,
@@ -1050,6 +1083,7 @@ class NativeBackend:
             return route, limited
         finally:
             router.initial_directions, router.final_directions = original
+            router.initial_chain = None
 
     def _path_with_context(
         self, router: GridRouter, net: Net, tree: Route, start: Site, end: Site
@@ -1290,7 +1324,7 @@ class NativeBackend:
             return route
         settings = self.settings[net.name]
         obstacles = (
-            *tuple(self._clearance_envelope(o, settings) for o in self.obstacles),
+            *tuple(self.clearance_envelope(o, settings) for o in self.obstacles),
             *self.envelopes(prior, settings),
         )
         try:
@@ -1320,7 +1354,7 @@ class NativeBackend:
         except BudgetExhausted:
             return route
 
-    def _clearance_envelope(self, obstacle: Obstacle, current: Settings) -> Obstacle:
+    def clearance_envelope(self, obstacle: Obstacle, current: Settings) -> Obstacle:
         """Respect both nets' supplied clearances, independent of routing order."""
         other = self.settings.get(obstacle.net)
         extra = (
@@ -1359,7 +1393,7 @@ class NativeBackend:
         for plan in plans:
             s = self.settings[plan.net]
             result.extend(
-                self._clearance_envelope(_obstacle(o), current)
+                self.clearance_envelope(_obstacle(o), current)
                 for o in _previous_obstacles(
                     route_payload(
                         plan.route,
@@ -1426,7 +1460,7 @@ class NativeBackend:
         ):
             return frozenset()
         obstacles = (
-            *tuple(self._clearance_envelope(o, setting) for o in self.obstacles),
+            *tuple(self.clearance_envelope(o, setting) for o in self.obstacles),
             *self.envelopes((*prior, NetPlan(net.name, tree)), setting),
             *setting.extra,
         )
@@ -1514,7 +1548,7 @@ class NativeBackend:
             tree: the net's copper routed so far.
             start, end: access sites to join.
         Outputs:
-            Up to path_candidates routes sorted by cost; empty when an endpoint is on a
+            Up to ``path_candidates`` routes sorted by cost; empty when an endpoint is on a
             layer the net may not use. Results are cached only when no search limit was
             hit.
         """
@@ -1534,7 +1568,7 @@ class NativeBackend:
             return self.cache[key]
         extra = self.envelopes((*prior, NetPlan(net.name, tree)), settings)
         obstacles = (
-            *tuple(self._clearance_envelope(o, settings) for o in self.obstacles),
+            *tuple(self.clearance_envelope(o, settings) for o in self.obstacles),
             *extra,
         )
         if context not in self.routers:
@@ -1553,10 +1587,7 @@ class NativeBackend:
         exclusions: list[Obstacle | None] = [None]
         limited = False
         index = 0
-        while (
-            index < len(exclusions)
-            and len(results) < self.budget.limits.path_candidates
-        ):
+        while index < len(exclusions) and len(results) < self.path_candidates:
             exclusion = exclusions[index]
             index += 1
             try:
@@ -1608,7 +1639,7 @@ class NativeBackend:
                                 "keepout",
                             )
                         )
-                        if len(exclusions) >= self.budget.limits.path_candidates * 2:
+                        if len(exclusions) >= self.path_candidates * 2:
                             break
             except NoGridRoute as error:
                 self.budget.expanded += error.expanded

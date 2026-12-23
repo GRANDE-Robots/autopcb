@@ -260,7 +260,6 @@ ACTIONS = {
         ),
         "zone-stitch": ActionSpec("pcb.net_routing.zone_stitch", "kicad", "project"),
         "via-prune": ActionSpec("pcb.net_routing.via_prune", "kicad", "project"),
-        "copper-prune": ActionSpec("pcb.net_routing.via_prune", "kicad", "project"),
     },
     "docs": {
         "build-pdf": ActionSpec("utils.build_pdf", "python", "project"),

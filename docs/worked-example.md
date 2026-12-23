@@ -1,6 +1,6 @@
 # Worked example: temperature sensor from requirements to a verified board
 
-This page follows one run of the catalog temperature sensor through every command, from a line of requirements to a board that KiCad verifies with no findings. Every number below was measured on 9 December 2026 with KiCad 10.0.8 on Linux, in a fresh workspace. Routing times depend on the computer, and the router's search can take a different path on another run, so treat the round counts and times as one example, not a promise.
+This page follows one run of the catalog temperature sensor through every command, from a line of requirements to a board that KiCad verifies with no findings. Every number below was measured on 23 December 2026 with KiCad 10.0.9 on Linux, in a fresh workspace. Times depend on the computer.
 
 The commands run in the workspace folder. `--project` names the board created in step 2.
 
@@ -39,43 +39,24 @@ autopcb --project "$P" route --rounds 10
 
 | Measure | Value |
 | --- | --- |
-| Status | `paused`: the round limit was reached with work still queued |
-| Rounds | 10 |
-| Open connections, saved board | 13 |
-| Open connections, best preview | 3 |
-| Accepted preview batches | 7 |
-| Time | 289 s |
-
-The preview is a private copy. The saved board does not change until Apply checks the result and saves it:
-
-```bash
-autopcb --project "$P" apply ae96044fd9b54430872eabc0dbc34bf8
-autopcb --project "$P" verify
-```
-
-Apply reports `saved_work_in_progress`, from 13 opens to 3. Verify runs KiCad's own checks on a copy and reports `blocked` with two blockers. KiCad finds three missing connections: J1 pin 2 to the GND track, J1 pin 1 to the VDD track, and U1 pin 8 to the VDD track. The second blocker is the electrical review, which step 5 covers.
-
-## 4. Route again
-
-A paused run can continue with `route --resume RUN_ID` while the saved board is unchanged. Here Apply has changed it, so a new run starts from the applied board:
-
-```bash
-autopcb --project "$P" route --rounds 15
-autopcb --project "$P" apply 48f2f146694045c99c592ee7d45d5c9f
-autopcb --project "$P" verify
-```
-
-| Measure | Value |
-| --- | --- |
 | Status | `preview_zero_opens` |
-| Rounds used | 5 of 15 |
-| Open connections, saved board | 3 |
+| Rounds used | 1 of 10 |
+| Open connections, saved board | 13 |
 | Open connections, best preview | 0 |
-| Time | 142 s |
+| Time | 8 s |
 
-Apply saves the board, from 3 opens to 0. Verify then reports `native_passed`: KiCad's DRC, ERC and schematic parity have no findings and no connection is open. The design checks still do not pass, because one blocker remains: "A source-bound electrical review report is required." The [temperature sensor review](temperature-sensor-review.md) records the copper, supply, bus and thermal figures of a board routed this way.
+The first round plans all four nets together over the whole board, and here that plan is enough. The preview is a private copy. The saved board does not change until Apply checks the result and saves it:
 
-## 5. Electrical review
+```bash
+autopcb --project "$P" apply 8bcb33264f674cedb127a523a3db0d7d
+autopcb --project "$P" verify
+```
+
+Apply saves the board, from 13 opens to 0. Verify runs KiCad's own checks on a copy and reports `native_passed`: DRC, ERC and schematic parity have no findings and no connection is open. The design checks still do not pass, because one blocker remains: "A source-bound electrical review report is required." The [temperature sensor review](temperature-sensor-review.md) records the copper, supply, bus and thermal figures of this board.
+
+A harder board can stop with the status `paused` when its rounds run out. Continue it with `route --resume RUN_ID` while the saved board is unchanged, or apply the partial result and start a new run from there.
+
+## 4. Electrical review
 
 A checked export needs a person's electrical review, bound to the exact files that were verified. Start the report from the last verification:
 
@@ -94,9 +75,9 @@ autopcb --project "$P" verify
 
 `review attach` records the report's file name and SHA-256 in `autopcb.project.json`. When the report was attached unfilled, Verify blocked it with "The electrical report lacks passing measurements for these exact sources and policy." Any later change to the board, schematic, rules or policy invalidates the review in the same way, and a change to the report after `attach` is refused because its SHA-256 no longer matches.
 
-On a copy of this workspace, a report filled with placeholder values took Verify to `design_checks_passed: true` with no blockers. That check only confirms that the files fit together. A placeholder is not a review, and no review of this board has been done.
+On a copy of an earlier run's workspace, with KiCad 10.0.8, a report filled with placeholder values took Verify to `design_checks_passed: true` with no blockers. That check only confirms that the files fit together. A placeholder is not a review, and no review of this board has been done.
 
-## 6. Export
+## 5. Export
 
 ```bash
 autopcb --project "$P" export --draft
@@ -109,7 +90,7 @@ The draft package is allowed with blockers and lists them. The checked package r
 
 | Kind | Result |
 | --- | --- |
-| Software checks | Proposal, creation, two route runs, two applies and three verifications ran without error, plus one verification of the placeholder copy. |
-| KiCad verification | 13 open connections at creation, 3 after the first run, 0 after the second, with no DRC, ERC or parity findings. |
+| Software checks | Proposal, creation, one route run, one apply, two verifications and a draft export ran without error. |
+| KiCad verification | 13 open connections at creation and 0 after one run, with no DRC, ERC or parity findings. |
 | Electrical review | Not done. The tooling binds a review to the verified sources and refuses an unfilled one. |
 | Hardware evidence | None. Bring-up is pending. |

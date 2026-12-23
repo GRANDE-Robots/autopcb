@@ -1,6 +1,6 @@
 # Temperature sensor review and bring-up
 
-This review covers the catalog `temperature` design: an MCP9808 I²C temperature sensor (U1, MSOP-8) with 4.7 kΩ pull-ups (R1 on SDA, R2 on SCL), a 100 nF decoupling capacitor (C1) and a 4-pin header (J1: VDD, GND, SDA, SCL), on two layers in a 35 x 25 mm outline. The figures below come from a board generated from the example requirements and routed by AutoPCB with KiCad 10.0.8 on Linux. A 10-round route preview left 3 open connections and resuming it to 15 rounds reached 0. Re-measure a saved board with `verify` before reusing any figure. Datasheet values come from Microchip DS20005095B, the source the catalog names for this part.
+This review covers the catalog `temperature` design: an MCP9808 I²C temperature sensor (U1, MSOP-8) with 4.7 kΩ pull-ups (R1 on SDA, R2 on SCL), a 100 nF decoupling capacitor (C1) and a 4-pin header (J1: VDD, GND, SDA, SCL), on two layers in a 35 x 25 mm outline. The figures below come from a board generated from the example requirements and routed by AutoPCB in one round with KiCad 10.0.9 on Linux, as in the [worked example](worked-example.md). Re-measure a saved board with `verify` before reusing any figure. Datasheet values come from Microchip DS20005095B, the source the catalog names for this part.
 
 This page records software checks, KiCad measurements and calculations. It is not hardware evidence, and it does not replace the source-bound electrical review that a checked export requires.
 
@@ -21,12 +21,12 @@ Every track is 0.25 mm wide, the generated default. The board declares 1.6 mm to
 
 | Net | Length | Layers | Vias | Resistance |
 | --- | --- | --- | --- | --- |
-| GND | 31.80 mm | F.Cu | 0 | 62.5 mΩ |
-| SCL | 23.81 mm | F.Cu | 0 | 46.8 mΩ |
-| SDA | 21.49 mm | F.Cu | 0 | 42.3 mΩ |
-| VDD | 25.27 mm (13.88 mm F.Cu, 11.39 mm B.Cu) | F.Cu and B.Cu | 3 | 49.7 mΩ |
+| GND | 33.07 mm | F.Cu | 0 | 65.0 mΩ |
+| SCL | 20.33 mm | F.Cu | 0 | 40.0 mΩ |
+| SDA | 16.99 mm | F.Cu | 0 | 33.4 mΩ |
+| VDD | 23.76 mm | F.Cu | 0 | 46.7 mΩ |
 
-The board has no copper zone. GND is a track on the front layer, and the back layer carries only 11.39 mm of VDD.
+The board has no copper zone. Every track is on the front layer and the back layer is empty.
 
 ## Supply and decoupling
 
@@ -45,7 +45,7 @@ Rise time between the 30 % and 70 % levels is about 0.8473·R·C. With R = 4.7 k
 | 400 kHz | 300 ns, the MCP9808 interface table | about 75 pF |
 | 100 kHz | 1000 ns, I²C-bus specification UM10204 | about 250 pF |
 
-The bus capacitance is the sum of the host, any cable on J1 and the board. The board's tracks are about 22 to 24 mm and add little, but the capacitance has not been measured. Check it on the bench, especially with a cable. With the line held low, a 4.7 kΩ pull-up from 3.3 V carries about 0.70 mA, well under the 3 mA at which the datasheet specifies VOL of 0.4 V.
+The bus capacitance is the sum of the host, any cable on J1 and the board. The board's bus tracks are 17 and 20 mm long and add little, but the capacitance has not been measured. Check it on the bench, especially with a cable. With the line held low, a 4.7 kΩ pull-up from 3.3 V carries about 0.70 mA, well under the 3 mA at which the datasheet specifies VOL of 0.4 V.
 
 ## Thermal
 

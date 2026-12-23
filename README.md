@@ -25,7 +25,7 @@ AutoPCB does not replace editing in KiCad or engineering review. Production appr
   | Check | KiCad |
   | --- | --- |
   | CI on Linux, macOS and Windows | The current KiCad 10 release at the time of the run, not pinned. Each job logs `kicad-cli version` in its install step. |
-  | Local Linux runs behind this README | 10.0.8 |
+  | Local Linux runs behind this README | 10.0.9 for the full test suite, the worked example and both reference boards; 10.0.8 for the low-budget routing comparison |
   | Manual Windows installer check (`packaging/check_windows_release.ps1`) | Any KiCad 10 release; the check records the version it found. |
 
   On Linux, set `KICAD10_FOOTPRINT_DIR` if the footprint libraries are not in KiCad's standard location.

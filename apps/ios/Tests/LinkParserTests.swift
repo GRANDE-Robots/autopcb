@@ -35,9 +35,10 @@ final class LinkParserTests: XCTestCase {
         XCTAssertEqual(link?.origin.port, 9)
     }
 
-    func testLoginURLCarriesTokenInFragmentOnly() {
+    func testLoginURLCarriesTokenAndLanguageInFragmentOnly() {
         let link = LinkParser()("http://h.test:9/#token=abc")
-        XCTAssertEqual(link?.loginURL.absoluteString, "http://h.test:9/#token=abc")
+        XCTAssertEqual(
+            link?.loginURL(language: "hi").absoluteString, "http://h.test:9/#token=abc&lang=hi")
     }
 
     func testHttpsLinkCarriesTheCertificatePin() {

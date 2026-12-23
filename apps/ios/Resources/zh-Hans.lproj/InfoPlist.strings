@@ -1,0 +1,6 @@
+/* InfoPlist.strings: texts of the iOS app (zh-Hans).
+   Generated from apps/texts.json by scripts/utils/app_texts.py; edit the catalogue.
+
+   Copyright: GRANDE Robots and Aaron John Sabu */
+"NSCameraUsageDescription" = "AutoPCB 仅使用相机扫描 autopcb serve 显示的配对二维码。";
+"NSLocalNetworkUsageDescription" = "AutoPCB 通过本地网络连接到您电脑上的 autopcb serve。";

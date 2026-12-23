@@ -19,24 +19,14 @@ enum ServerState: Equatable {
     /// An AutoPCB server answered and accepted the token.
     case ready
 
-    /// The plain message shown to the user for this state; empty for `ready`.
-    var message: String {
+    /// The Localizable.strings key of the message for this state; empty for `ready`.
+    var messageKey: String {
         switch self {
-        case .unreachable:
-            return "Cannot reach the computer. Check that autopcb serve is running "
-                + "and that this phone is on the same network."
-        case .untrusted:
-            return "The computer presented a different certificate than when you "
-                + "paired. If you did not delete AutoPCB's saved certificate on that "
-                + "computer, someone may be intercepting the connection. Pair again "
-                + "only with a link from your own screen."
-        case .notAutoPCB:
-            return "That address is not an AutoPCB server this app supports."
-        case .tokenRejected:
-            return "The computer rejected the access token. Pair again with the "
-                + "current link."
-        case .ready:
-            return ""
+        case .unreachable: return "status_unreachable"
+        case .untrusted: return "status_untrusted"
+        case .notAutoPCB: return "status_not_autopcb"
+        case .tokenRejected: return "status_token_rejected"
+        case .ready: return ""
         }
     }
 }

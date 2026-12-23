@@ -1,0 +1,233 @@
+"""test_serve_texts.py: tests of the phone page's texts and language choice.
+
+Every language holds every text with the same placeholders, the errors the page
+translates are the sentences the server sends, and a browser that prefers Spanish,
+Hindi or Simplified Chinese is shown the page in that language.
+
+Copyright: GRANDE Robots and Aaron John Sabu
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from autopcb.serve import PAGE, Job, JobRunner, ServeApp, Server, TokenLockout
+from autopcb.workspace import Workspace
+from utils.build_pdf import RenderTools
+
+
+class PageTexts:
+    """The texts the phone page carries, read from its source."""
+
+    def __init__(self) -> None:
+        """Read the page and the JSON block that holds its texts."""
+        self.source = PAGE.read_text(encoding="utf-8")
+        block = re.search(
+            r'<script id="texts" type="application/json">(.*?)</script>',
+            self.source,
+            re.DOTALL,
+        )
+        self.by_language: dict[str, dict[str, str]] = json.loads(block.group(1))
+
+    @staticmethod
+    def placeholders(text: str) -> list[str]:
+        """The sorted ``{name}`` placeholders of one text."""
+        return sorted(re.findall(r"\{(\w+)\}", text))
+
+
+class ServeTextTests(unittest.TestCase):
+    """Tests that the page's texts are complete in every language."""
+
+    def setUp(self):
+        """Read the page texts."""
+        self.texts = PageTexts()
+        self.english = self.texts.by_language["en"]
+
+    def test_page_offers_english_spanish_hindi_and_simplified_chinese(self):
+        self.assertEqual(list(self.texts.by_language), ["en", "es", "hi", "zh-Hans"])
+
+    def test_every_language_has_every_text_with_the_same_placeholders(self):
+        for language, texts in self.texts.by_language.items():
+            self.assertEqual(list(texts), list(self.english), language)
+            for key, text in texts.items():
+                self.assertTrue(text.strip(), (language, key))
+                self.assertEqual(
+                    PageTexts.placeholders(text),
+                    PageTexts.placeholders(self.english[key]),
+                    (language, key),
+                )
+
+    def test_every_text_the_page_asks_for_exists_and_none_is_unused(self):
+        asked = set(re.findall(r'\bt\("(\w+)"', self.texts.source))
+        asked |= set(re.findall(r'data-text="(\w+)"', self.texts.source))
+        asked |= set(re.findall(r'\? "(\w+)" : "(\w+)"', self.texts.source)[0])
+        asked |= set(JobRunner.ACTIONS)
+        coded = {key for key in self.english if key.startswith(("status_", "error_"))}
+        self.assertEqual(asked | coded, set(self.english))
+        self.assertIn('texts["status_" + job.status] || job.status', self.texts.source)
+        self.assertIn('name.startsWith("error_")', self.texts.source)
+
+
+class ServedBoardCase(unittest.TestCase):
+    """A workspace with one board, a blocked check and a finished routing preview."""
+
+    @classmethod
+    def setUpClass(cls):
+        """Create the workspace and an app that serves it with the token ``secret``."""
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        root = Path(cls.folder.name)
+        board = root / "results" / "projects" / "Board"
+        board.mkdir(parents=True)
+        for suffix in (".kicad_pro", ".kicad_pcb", ".kicad_sch"):
+            (board / f"Board{suffix}").write_text("", encoding="utf-8")
+        cls.entry = str((board / "Board.kicad_pro").resolve())
+        workspace = Workspace(root)
+        cls.runner = JobRunner(workspace)
+        checks = {"native": {"open_connections": 3, "passed": False}}
+        for job in (
+            Job("verify", cls.entry, status="blocked", finished=1.0, report=checks),
+            Job("route", cls.entry, status="preview_zero_opens", finished=2.0),
+        ):
+            cls.runner.jobs[job.id] = job
+        cls.app = ServeApp(workspace, "secret", cls.runner)
+        cls.texts = PageTexts().by_language
+
+    def setUp(self):
+        """Forget wrong tokens counted by an earlier test."""
+        self.app.lockout = TokenLockout()
+
+
+class ServeErrorTextTests(ServedBoardCase):
+    """Tests that the errors the page translates are the ones the server sends."""
+
+    def error(self, method: str, url: str, token: str, body: bytes = b"") -> str:
+        """The ``error`` sentence the server answers one request with."""
+        headers = {"Authorization": f"Bearer {token}"}
+        with mock.patch("sys.stderr"):
+            return json.loads(self.app.handle(method, url, headers, body, "a")[2])[
+                "error"
+            ]
+
+    def test_translated_errors_are_the_sentences_the_server_sends(self):
+        running = Job("verify", self.entry)
+        self.runner.jobs[running.id] = running
+        self.addCleanup(self.runner.jobs.pop, running.id)
+        start = json.dumps({"action": "route", "project": self.entry}).encode()
+        sent = {
+            "error_unknown_project": self.error(
+                "GET", "/api/board.svg?project=elsewhere.kicad_pro", "secret"
+            ),
+            "error_job_running": self.error("POST", "/api/jobs", "secret", start),
+            "error_wrong_token": self.error("GET", "/api/projects", "wrong"),
+        }
+        for _ in range(TokenLockout.ATTEMPTS):
+            self.error("GET", "/api/projects", "wrong")
+        sent["error_locked_out"] = self.error("GET", "/api/projects", "wrong")
+        english = self.texts["en"]
+        self.assertEqual(
+            sent, {key: english[key] for key in english if key.startswith("error_")}
+        )
+
+
+@unittest.skipUnless(
+    any(map(shutil.which, RenderTools.CHROMIUM_NAMES)),
+    "needs a Chromium browser",
+)
+class ServeLanguageTests(ServedBoardCase):
+    """Tests that a browser is shown the page in the language it prefers."""
+
+    @classmethod
+    def setUpClass(cls):
+        """Serve the workspace over HTTP on this computer."""
+        super().setUpClass()
+        cls.server = Server(cls.app, "127.0.0.1", 0)
+        threading.Thread(target=cls.server.run, daemon=True).start()
+        cls.addClassCleanup(cls.server.http.shutdown)
+
+    def page(self, accept: str, token: str = "secret", hint: str = "") -> str:
+        """The page's document after its script ran in a browser.
+
+        Inputs:
+            accept: The browser's preferred languages, most preferred first.
+            token: Access token placed in the link.
+            hint: Language an app adds to the link as ``lang``; empty for none.
+        Outputs:
+            The serialized document without the block that holds the texts of every
+            language, read 5 s of page time after loading.
+        """
+        with tempfile.TemporaryDirectory() as profile:
+            done = RenderTools.run(
+                [
+                    RenderTools.chrome(),
+                    "--headless=new",
+                    "--no-sandbox",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    f"--user-data-dir={profile}",
+                    f"--accept-lang={accept}",
+                    "--virtual-time-budget=5000",
+                    "--dump-dom",
+                    self.server.url.replace("secret", token)
+                    + (f"&lang={hint}" if hint else ""),
+                ]
+            )
+        return re.sub(
+            r'<script id="texts".*?</script>', "", done.stdout, flags=re.DOTALL
+        )
+
+    def test_preferred_language_chooses_the_texts(self):
+        for accept, language in (
+            ("es-MX", "es"),
+            ("hi-IN", "hi"),
+            ("zh-CN", "zh-Hans"),
+            ("zh-Hans-SG", "zh-Hans"),
+            ("zh", "zh-Hans"),
+            ("fr,es", "es"),
+            ("en-GB,es", "en"),
+            ("zh-TW", "en"),
+            ("zh-HK", "en"),
+            ("fr", "en"),
+        ):
+            with self.subTest(accept=accept):
+                page = self.page(accept)
+                texts = self.texts[language]
+                self.assertIn(f'<html lang="{language}">', page)
+                for key in ("projects", "jobs", "verify", "route", "export"):
+                    self.assertIn(f">{texts[key]}<", page)
+                self.assertIn(f'"pill bad">{texts["status_blocked"]}<', page)
+                self.assertIn(f'"pill ok">{texts["status_preview_zero_opens"]}<', page)
+                self.assertIn(texts["native_blocked"].replace("{open}", "3"), page)
+                self.assertIn(f"{texts['route']} · Board<", page)
+
+    def test_the_language_an_app_puts_in_the_link_comes_before_the_browser_languages(
+        self,
+    ):
+        for accept, hint, language in (
+            ("fr", "hi", "hi"),
+            ("es", "zh-Hans", "zh-Hans"),
+            ("es", "en", "en"),
+            ("es", "fr", "es"),
+        ):
+            with self.subTest(accept=accept, hint=hint):
+                page = self.page(accept, hint=hint)
+                self.assertIn(f'<html lang="{language}">', page)
+                self.assertIn(f"{self.texts[language]['route']} · Board<", page)
+
+    def test_a_wrong_token_is_explained_in_the_preferred_language(self):
+        for accept, language in (("es", "es"), ("hi", "hi"), ("zh-CN", "zh-Hans")):
+            with self.subTest(accept=accept):
+                with mock.patch("sys.stderr"):
+                    page = self.page(accept, token="wrong")
+                self.assertIn(self.texts[language]["error_wrong_token"], page)
+
+
+if __name__ == "__main__":
+    unittest.main()

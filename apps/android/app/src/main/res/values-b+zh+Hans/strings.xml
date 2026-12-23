@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  strings.xml: every text the app shows (zh-Hans).
+  Generated from apps/texts.json by scripts/utils/app_texts.py; edit the catalogue.
+
+  Copyright: GRANDE Robots and Aaron John Sabu
+-->
+<resources>
+    <string name="pair_intro">在电脑上运行 autopcb serve，然后扫描它显示的二维码，或粘贴它输出的链接。请仅在您信任的网络上使用。</string>
+    <string name="scan_button">扫描二维码</string>
+    <string name="pair_button">配对</string>
+    <string name="retry">重试</string>
+    <string name="pair_again">重新配对</string>
+    <string name="forget">忘记这台电脑</string>
+    <string name="status_bad_link">这不是 AutoPCB 配对链接。</string>
+    <string name="status_unreachable">无法连接到电脑。请确认 autopcb serve 正在运行，并且这部手机与电脑在同一网络或 Tailscale 上。</string>
+    <string name="status_untrusted">电脑出示的证书与配对时不同。如果您没有删除那台电脑上 AutoPCB 保存的证书，则可能有人正在拦截连接。请仅使用您自己屏幕上显示的链接重新配对。</string>
+    <string name="status_not_autopcb">该地址不是受支持的 AutoPCB 服务器。</string>
+    <string name="status_token_rejected">电脑拒绝了访问令牌。请使用最新的链接重新配对。</string>
+    <string name="scan_prompt">扫描 autopcb serve 显示的二维码</string>
+    <string name="status_checking">正在检查电脑…</string>
+    <string name="status_ready">已配对。</string>
+</resources>

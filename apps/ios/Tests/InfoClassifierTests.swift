@@ -48,9 +48,9 @@ final class InfoClassifierTests: XCTestCase {
         XCTAssertEqual(InfoClassifier()(data: nil, error: nil), .unreachable)
     }
 
-    func testEveryFailureStateHasAMessage() {
-        for state in [ServerState.unreachable, .notAutoPCB, .tokenRejected] {
-            XCTAssertFalse(state.message.isEmpty)
+    func testEveryFailureStateHasAMessageKey() {
+        for state in [ServerState.unreachable, .untrusted, .notAutoPCB, .tokenRejected] {
+            XCTAssertFalse(state.messageKey.isEmpty)
         }
     }
 }

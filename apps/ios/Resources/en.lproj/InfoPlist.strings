@@ -1,0 +1,6 @@
+/* InfoPlist.strings: texts of the iOS app (en).
+   Generated from apps/texts.json by scripts/utils/app_texts.py; edit the catalogue.
+
+   Copyright: GRANDE Robots and Aaron John Sabu */
+"NSCameraUsageDescription" = "AutoPCB uses the camera only to scan the pairing QR code shown by autopcb serve.";
+"NSLocalNetworkUsageDescription" = "AutoPCB connects to autopcb serve on your computer over your local network.";

@@ -1,0 +1,19 @@
+/* Localizable.strings: texts of the iOS app (hi).
+   Generated from apps/texts.json by scripts/utils/app_texts.py; edit the catalogue.
+
+   Copyright: GRANDE Robots and Aaron John Sabu */
+"pair_intro" = "अपने कंप्यूटर पर autopcb serve चलाएँ, फिर उसका दिखाया हुआ QR कोड स्कैन करें या उसका दिया हुआ लिंक चिपकाएँ। इसका उपयोग केवल भरोसेमंद नेटवर्क पर करें।";
+"scan_button" = "QR कोड स्कैन करें";
+"pair_button" = "पेयर करें";
+"retry" = "पुनः प्रयास करें";
+"pair_again" = "फिर से पेयर करें";
+"forget" = "इस कंप्यूटर को भूल जाएँ";
+"status_bad_link" = "यह AutoPCB का पेयरिंग लिंक नहीं है।";
+"status_unreachable" = "कंप्यूटर तक पहुँचा नहीं जा सका। जाँचें कि autopcb serve चल रहा है और यह फ़ोन उसी नेटवर्क या Tailscale पर है।";
+"status_untrusted" = "कंप्यूटर ने पेयरिंग के समय से अलग प्रमाणपत्र दिखाया। यदि आपने उस कंप्यूटर पर AutoPCB का सहेजा हुआ प्रमाणपत्र नहीं हटाया है, तो हो सकता है कि कोई बीच में से आपके कनेक्शन को पढ़ या बदल रहा हो। केवल अपनी स्क्रीन पर दिखे लिंक से ही फिर से पेयर करें।";
+"status_not_autopcb" = "वह पता समर्थित AutoPCB सर्वर नहीं है।";
+"status_token_rejected" = "कंप्यूटर ने एक्सेस टोकन अस्वीकार कर दिया। सबसे नए लिंक से फिर से पेयर करें।";
+"pair_title" = "अपने कंप्यूटर से पेयर करें";
+"link_field" = "पेयरिंग लिंक";
+"camera_unavailable" = "कैमरा उपलब्ध नहीं है। इसके बजाय लिंक चिपकाएँ।";
+"keychain_failed" = "पेयरिंग को कीचेन में सहेजा नहीं जा सका।";

@@ -264,6 +264,9 @@ ACTIONS = {
     "docs": {
         "build-pdf": ActionSpec("utils.build_pdf", "python", "project"),
     },
+    "apps": {
+        "texts": ActionSpec("utils.app_texts", "python", "none"),
+    },
     "release": {
         "build": ActionSpec("release.generate_factory_review", "kicad", "project"),
         "stage-inputs": ActionSpec("release.stage_release_inputs", "python", "project"),

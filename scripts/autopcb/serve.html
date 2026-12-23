@@ -6,6 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>AutoPCB</title>
+<link rel="icon" href="data:,">
 <style>
 :root { --bg: #f6f7f9; --card: #fff; --ink: #1d2330; --muted: #5d6675; --line: #dde1e7; --accent: #1f6feb; --ok: #1a7f37; --bad: #cf222e; }
 @media (prefers-color-scheme: dark) { :root { --bg: #0f1218; --card: #181c24; --ink: #e6e9ef; --muted: #9aa3b2; --line: #2a303b; --accent: #4c8dff; --ok: #3fb950; --bad: #f85149; } }
@@ -36,26 +37,180 @@ header h1 { margin: 0; font-size: 17px; }
 <body>
 <header><h1>AutoPCB</h1></header>
 <main>
-  <section aria-labelledby="projects-title"><h2 id="projects-title">Projects</h2><div id="projects" class="empty" aria-live="polite">Loading…</div></section>
+  <section aria-labelledby="projects-title"><h2 id="projects-title" data-text="projects"></h2><div id="projects" class="empty" aria-live="polite" data-text="loading"></div></section>
   <section id="selected" aria-labelledby="name" hidden>
     <h2 id="name"></h2>
     <img id="board" class="board" alt="">
-    <div class="actions" role="group" aria-label="Run on this project">
-      <button class="act" data-action="verify">Verify</button>
-      <button class="act" data-action="route">Route</button>
-      <button class="act" data-action="export">Export</button>
+    <div class="actions" role="group">
+      <button class="act" data-action="verify"></button>
+      <button class="act" data-action="route"></button>
+      <button class="act" data-action="export"></button>
     </div>
   </section>
-  <section aria-labelledby="jobs-title"><h2 id="jobs-title">Jobs</h2><div id="jobs" class="empty" role="status" aria-live="polite">No jobs yet.</div></section>
+  <section aria-labelledby="jobs-title"><h2 id="jobs-title" data-text="jobs"></h2><div id="jobs" class="empty" role="status" aria-live="polite" data-text="no_jobs"></div></section>
 </main>
+<!-- Every text the page shows. es, hi and zh-Hans are machine translations that no native speaker has reviewed. -->
+<script id="texts" type="application/json">
+{
+ "en": {
+  "projects": "Projects",
+  "loading": "Loading…",
+  "no_projects": "No KiCad projects in this workspace.",
+  "run_group": "Run on this project",
+  "verify": "Verify",
+  "route": "Route",
+  "export": "Export",
+  "apply": "Apply",
+  "jobs": "Jobs",
+  "no_jobs": "No jobs yet.",
+  "native_pass": "{open} open, checks pass",
+  "native_blocked": "{open} open, checks blocked",
+  "preview_open": "preview {open} open",
+  "board_alt": "Board preview of {name}",
+  "apply_preview": "Apply this preview",
+  "status_running": "Running",
+  "status_failed": "Failed",
+  "status_native_passed": "Checks passed",
+  "status_blocked": "Blocked",
+  "status_paused": "Paused",
+  "status_preview_zero_opens": "Preview: 0 open",
+  "status_stalled": "Stalled",
+  "status_interrupted": "Interrupted",
+  "status_cancelled": "Cancelled",
+  "status_saved_work_in_progress": "Saved, work in progress",
+  "status_draft": "Draft",
+  "error_wrong_token": "Missing or wrong access token. Open the newest link that autopcb serve prints.",
+  "error_unknown_project": "That project is not in this workspace",
+  "error_job_running": "A job is already running for this project",
+  "error_locked_out": "Too many wrong tokens; wait a minute"
+ },
+ "es": {
+  "projects": "Proyectos",
+  "loading": "Cargando…",
+  "no_projects": "No hay proyectos de KiCad en este espacio de trabajo.",
+  "run_group": "Ejecutar en este proyecto",
+  "verify": "Verificar",
+  "route": "Enrutar",
+  "export": "Exportar",
+  "apply": "Aplicar",
+  "jobs": "Tareas",
+  "no_jobs": "Aún no hay tareas.",
+  "native_pass": "Conexiones sin enrutar: {open}; comprobaciones superadas",
+  "native_blocked": "Conexiones sin enrutar: {open}; comprobaciones bloqueadas",
+  "preview_open": "Vista previa: {open} sin enrutar",
+  "board_alt": "Vista previa de la placa de {name}",
+  "apply_preview": "Aplicar esta vista previa",
+  "status_running": "En curso",
+  "status_failed": "Falló",
+  "status_native_passed": "Comprobaciones superadas",
+  "status_blocked": "Bloqueado",
+  "status_paused": "En pausa",
+  "status_preview_zero_opens": "Vista previa: 0 sin enrutar",
+  "status_stalled": "Sin avance",
+  "status_interrupted": "Interrumpido",
+  "status_cancelled": "Cancelado",
+  "status_saved_work_in_progress": "Guardado, trabajo en curso",
+  "status_draft": "Borrador",
+  "error_wrong_token": "Falta el token de acceso o es incorrecto. Abra el enlace más reciente que imprime autopcb serve.",
+  "error_unknown_project": "Ese proyecto no está en este espacio de trabajo",
+  "error_job_running": "Ya hay una tarea en curso para este proyecto",
+  "error_locked_out": "Demasiados tokens incorrectos; espere un minuto"
+ },
+ "hi": {
+  "projects": "प्रोजेक्ट",
+  "loading": "लोड हो रहा है…",
+  "no_projects": "इस कार्यक्षेत्र में कोई KiCad प्रोजेक्ट नहीं है।",
+  "run_group": "इस प्रोजेक्ट पर चलाएँ",
+  "verify": "जाँचें",
+  "route": "रूट करें",
+  "export": "निर्यात करें",
+  "apply": "लागू करें",
+  "jobs": "जॉब",
+  "no_jobs": "अभी कोई जॉब नहीं है।",
+  "native_pass": "अनरूटेड कनेक्शन: {open}; जाँचें सफल",
+  "native_blocked": "अनरूटेड कनेक्शन: {open}; जाँचें अवरुद्ध",
+  "preview_open": "पूर्वावलोकन: {open} अनरूटेड",
+  "board_alt": "{name} के बोर्ड का पूर्वावलोकन",
+  "apply_preview": "यह पूर्वावलोकन लागू करें",
+  "status_running": "चल रहा है",
+  "status_failed": "विफल",
+  "status_native_passed": "जाँचें सफल",
+  "status_blocked": "अवरुद्ध",
+  "status_paused": "रुका हुआ",
+  "status_preview_zero_opens": "पूर्वावलोकन: 0 अनरूटेड",
+  "status_stalled": "प्रगति रुकी",
+  "status_interrupted": "बाधित",
+  "status_cancelled": "रद्द किया गया",
+  "status_saved_work_in_progress": "सहेजा गया, काम जारी",
+  "status_draft": "ड्राफ़्ट",
+  "error_wrong_token": "एक्सेस टोकन नहीं है या गलत है। autopcb serve का दिया हुआ सबसे नया लिंक खोलें।",
+  "error_unknown_project": "वह प्रोजेक्ट इस कार्यक्षेत्र में नहीं है",
+  "error_job_running": "इस प्रोजेक्ट के लिए एक जॉब पहले से चल रहा है",
+  "error_locked_out": "बहुत अधिक गलत टोकन; एक मिनट प्रतीक्षा करें"
+ },
+ "zh-Hans": {
+  "projects": "工程",
+  "loading": "加载中…",
+  "no_projects": "此工作区中没有 KiCad 工程。",
+  "run_group": "在此工程上运行",
+  "verify": "验证",
+  "route": "布线",
+  "export": "导出",
+  "apply": "应用",
+  "jobs": "作业",
+  "no_jobs": "暂无作业。",
+  "native_pass": "未布线连接：{open}；检查通过",
+  "native_blocked": "未布线连接：{open}；检查未通过",
+  "preview_open": "预览：{open} 未布线",
+  "board_alt": "{name} 的电路板预览",
+  "apply_preview": "应用此预览",
+  "status_running": "运行中",
+  "status_failed": "失败",
+  "status_native_passed": "检查通过",
+  "status_blocked": "受阻",
+  "status_paused": "已暂停",
+  "status_preview_zero_opens": "预览：0 未布线",
+  "status_stalled": "无进展",
+  "status_interrupted": "已中断",
+  "status_cancelled": "已取消",
+  "status_saved_work_in_progress": "已保存，仍在进行",
+  "status_draft": "草稿",
+  "error_wrong_token": "访问令牌缺失或错误。请打开 autopcb serve 输出的最新链接。",
+  "error_unknown_project": "该工程不在此工作区中",
+  "error_job_running": "此工程已有作业在运行",
+  "error_locked_out": "错误令牌过多；请等待一分钟"
+ }
+}
+</script>
 <script>
+const catalogue = JSON.parse(document.getElementById("texts").textContent);
+const fragment = new URLSearchParams(location.hash.slice(1));
+function preferred() {
+  for (const tag of [fragment.get("lang"), ...navigator.languages]) {
+    let locale;
+    try { locale = new Intl.Locale(tag).maximize(); } catch (error) { continue; }
+    const name = [`${locale.language}-${locale.script}`, locale.language].find((key) => key in catalogue);
+    if (name) return name;
+  }
+  return "en";
+}
+const language = preferred();
+const texts = catalogue[language];
+const t = (key, values = {}) => texts[key].replace(/\{(\w+)\}/g, (match, name) => values[name]);
+document.documentElement.lang = language;
+document.querySelectorAll("[data-text]").forEach((node) => node.textContent = t(node.dataset.text));
+document.querySelector(".actions").setAttribute("aria-label", t("run_group"));
+const explain = (message) => {
+  const key = Object.keys(catalogue.en).find((name) => name.startsWith("error_") && catalogue.en[name] === message);
+  return key ? texts[key] : message;
+};
 const tokenKey = "autopcb-token";
-const fragment = new URLSearchParams(location.hash.slice(1)).get("token");
-if (fragment) {
-  try { sessionStorage.setItem(tokenKey, fragment); } catch (error) { /* private mode */ }
+const linkToken = fragment.get("token");
+if (linkToken) {
+  try { sessionStorage.setItem(tokenKey, linkToken); } catch (error) { /* private mode */ }
   history.replaceState(null, "", location.pathname);
 }
-let token = fragment || "";
+let token = linkToken || "";
 try { token = token || sessionStorage.getItem(tokenKey) || ""; } catch (error) { /* private mode */ }
 const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
 let selected = null;
@@ -66,14 +221,14 @@ async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers });
   const body = await response.json();
   if (response.status === 401 || response.status === 429) clearInterval(poll);
-  if (!response.ok) throw new Error(body.error || response.statusText);
+  if (!response.ok) throw new Error(explain(body.error || response.statusText));
   return body;
 }
 
 async function showBoard(project) {
   const query = new URLSearchParams({ project: project.path, t: Date.now() });
   const response = await fetch("/api/board.svg?" + query, { headers });
-  if (!response.ok) throw new Error((await response.json()).error || response.statusText);
+  if (!response.ok) throw new Error(explain((await response.json()).error || response.statusText));
   if (boardUrl) URL.revokeObjectURL(boardUrl);
   boardUrl = URL.createObjectURL(await response.blob());
   document.getElementById("board").src = boardUrl;
@@ -90,8 +245,8 @@ function summary(job) {
   const r = job.report || {};
   if (r.error) return r.error;
   const parts = [];
-  if (r.native) parts.push(`${r.native.open_connections} open, ${r.native.passed ? "checks pass" : "checks blocked"}`);
-  if (r.best_preview_opens !== undefined) parts.push(`preview ${r.best_preview_opens} open`);
+  if (r.native) parts.push(t(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
+  if (r.best_preview_opens !== undefined) parts.push(t("preview_open", { open: r.best_preview_opens }));
   if (r.package) parts.push(r.package);
   return parts.join(" · ");
 }
@@ -101,7 +256,7 @@ async function loadProjects() {
   try {
     const { projects } = await api("/api/projects");
     box.replaceChildren();
-    if (!projects.length) box.append(text("div", "No KiCad projects in this workspace.", "empty"));
+    if (!projects.length) box.append(text("div", t("no_projects"), "empty"));
     for (const project of projects) {
       const button = text("button", project.name, "project");
       button.setAttribute("aria-pressed", "false");
@@ -116,7 +271,7 @@ function choose(project, button) {
   document.querySelectorAll(".project").forEach((node) => node.setAttribute("aria-pressed", String(node === button)));
   document.getElementById("selected").hidden = false;
   document.getElementById("name").textContent = project.name;
-  document.getElementById("board").alt = "Board preview of " + project.name;
+  document.getElementById("board").alt = t("board_alt", { name: project.name });
   showBoard(project).catch((error) => alert(error.message));
 }
 
@@ -138,13 +293,13 @@ async function loadJobs() {
       item.className = "job";
       const row = document.createElement("div");
       row.className = "row";
-      row.append(text("strong", `${job.action} · ${job.project.split(/[\\/]/).pop().replace(/\.kicad_pro$/, "")}`));
-      const ok = ["native_passed", "created", "draft", "saved_work_in_progress", "measured"].includes(job.status);
-      row.append(text("span", job.status, "pill " + (job.status === "running" ? "" : ok ? "ok" : "bad")));
+      row.append(text("strong", `${texts[job.action] || job.action} · ${job.project.split(/[\\/]/).pop().replace(/\.kicad_pro$/, "")}`));
+      const ok = ["native_passed", "preview_zero_opens", "created", "draft", "saved_work_in_progress", "measured"].includes(job.status);
+      row.append(text("span", texts["status_" + job.status] || job.status, "pill " + (["running", "paused"].includes(job.status) ? "" : ok ? "ok" : "bad")));
       item.append(row, text("div", summary(job), "detail"));
       const runId = job.report && job.report.run_id;
       if (job.action === "route" && runId && job.finished) {
-        const apply = text("button", "Apply this preview", "act");
+        const apply = text("button", t("apply_preview"), "act");
         apply.onclick = () => start("apply", { run_id: runId }, job.project);
         item.append(apply);
       }
@@ -153,7 +308,10 @@ async function loadJobs() {
   } catch (error) { box.replaceChildren(text("div", error.message, "error")); }
 }
 
-document.querySelectorAll(".actions .act").forEach((button) => button.onclick = () => start(button.dataset.action));
+document.querySelectorAll(".actions .act").forEach((button) => {
+  button.textContent = t(button.dataset.action);
+  button.onclick = () => start(button.dataset.action);
+});
 loadProjects();
 loadJobs();
 poll = setInterval(loadJobs, 3000);

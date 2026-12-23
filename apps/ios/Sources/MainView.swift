@@ -25,7 +25,7 @@ struct MainView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Forget this computer", role: .destructive) { model.forget() }
+                    Button("forget", role: .destructive) { model.forget() }
                 }
             }
         }
@@ -48,10 +48,10 @@ struct MainView: View {
         VStack(spacing: 12) {
             Text(text).multilineTextAlignment(.center)
             if retry {
-                Button("Retry") { Task { await model.recheck() } }
+                Button("retry") { Task { await model.recheck() } }
                     .buttonStyle(.borderedProminent)
             }
-            Button("Pair again") { model.forget() }
+            Button("pair_again") { model.forget() }
                 .buttonStyle(.bordered)
         }
         .padding()

@@ -14,20 +14,20 @@ struct PairView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Text("Pair with your computer")
+            Text("pair_title")
                 .font(.title2).bold()
-            Text("Run autopcb serve on your computer, then scan its QR code or paste its link.")
+            Text("pair_intro")
                 .multilineTextAlignment(.center)
-            Button("Scan QR code") { isScanning = true }
+            Button("scan_button") { isScanning = true }
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("scanButton")
-            TextField("Pairing link", text: $linkText)
+            TextField("link_field", text: $linkText)
                 .textFieldStyle(.roundedBorder)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
                 .accessibilityIdentifier("linkField")
-            Button("Pair") { Task { await model.pair(from: linkText) } }
+            Button("pair_button") { Task { await model.pair(from: linkText) } }
                 .buttonStyle(.bordered)
                 .disabled(model.isBusy)
                 .accessibilityIdentifier("pairButton")
@@ -51,7 +51,7 @@ struct PairView: View {
                 },
                 onUnavailable: {
                     isScanning = false
-                    model.message = "The camera is not available. Paste the link instead."
+                    model.message = String(localized: "camera_unavailable")
                 })
         }
     }

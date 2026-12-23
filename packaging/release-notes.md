@@ -12,12 +12,13 @@ Installers for Windows, Linux and macOS, and a debug-signed Android APK. `SHA256
 - Software: the full test suite, the code-rules audit, `ruff format` and `ruff check` pass in CI on Linux, macOS and Windows.
 - Linux package: installed, qualified on both reference designs and removed on a clean runner.
 - Desktop app: its tests ran in CI on Linux.
-- Android: unit tests, and pairing over HTTP and HTTPS on an emulator in CI.
-- iOS: unit tests, and pairing over HTTPS on a simulator, pass in CI. No iOS build is attached, because installing on an iPhone needs an Apple Developer account.
+- Android: unit tests, and pairing over HTTP and HTTPS and the choice of language on an emulator in CI.
+- iOS: unit tests, and pairing over HTTPS and the choice of language on a simulator, pass in CI. No iOS build is attached, because installing on an iPhone needs an Apple Developer account.
 
 **Not checked**
 
 - The Windows installer and the macOS disk image were built but not installed and qualified on a clean machine. The Windows check is manual: `packaging/check_windows_release.ps1`.
 - The desktop app on Windows and macOS, beyond starting its command line on macOS during the build.
+- The Spanish, Hindi and Simplified Chinese texts of the phone page and apps are machine translations that no native speaker has reviewed.
 - The builds are not code-signed, so Windows and macOS will warn on first run.
 - No hardware evidence. Bench bring-up of the reference boards is pending.

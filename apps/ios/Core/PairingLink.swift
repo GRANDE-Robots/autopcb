@@ -48,11 +48,12 @@ struct PairingLink: Codable, Equatable {
     /// The certificate fingerprint; present exactly when the origin is https.
     var pin: CertificatePin? = nil
 
-    /// The URL that logs the AutoPCB web page in: `{origin}/#token=TOKEN`.
-    var loginURL: URL {
+    /// The URL that logs the AutoPCB web page in and names the language the app is
+    /// shown in: `{origin}/#token=TOKEN&lang=LANGUAGE`.
+    func loginURL(language: String) -> URL {
         var components = URLComponents(url: origin.url, resolvingAgainstBaseURL: false)
         components?.path = "/"
-        components?.fragment = "token=\(token)"
+        components?.fragment = "token=\(token)&lang=\(language)"
         return components?.url ?? origin.url
     }
 }

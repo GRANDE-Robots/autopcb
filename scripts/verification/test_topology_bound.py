@@ -13,7 +13,12 @@ from array import array
 from unittest import mock
 
 from pcb.route_optimizer import GridRouter, NoGridRoute, Obstacle, Point, Weights, mm
-from pcb.topology_bound import UNREACHABLE, minimum_vias, relaxed_costs
+from pcb.topology_bound import (
+    UNREACHABLE,
+    enclosed_cells,
+    minimum_vias,
+    relaxed_costs,
+)
 from pcb.net_routing.model import Budget, BudgetExhausted, Limits
 from core.compat import strict_zip
 
@@ -67,6 +72,24 @@ class GridFixtures:
 
 class TopologyBoundTests(unittest.TestCase):
     """Tests that the topology bound stays optimistic and agrees with the exact router."""
+
+    def test_a_walled_in_start_is_proved_by_visiting_only_its_own_cells(self):
+        def count(top, max_cells=10_000):
+            """Cells enclosed at (1, 1) mm by a wall at x = 3 mm up to a height in mm."""
+            wall = Obstacle(
+                GridFixtures.point(2.9, 0),
+                GridFixtures.point(3.1, top),
+                ("F.Cu", "B.Cu"),
+                "OTHER",
+            )
+            return enclosed_cells(
+                GridFixtures.model((wall,)), (4, 4, 0), (32, 4, 1), max_cells=max_cells
+            )
+
+        enclosed = count(10)
+        self.assertTrue(100 < enclosed < 41 * 41)
+        self.assertEqual(count(8), 0)
+        self.assertEqual(count(10, enclosed - 1), 0)
 
     def test_grid_bounds_are_exact_without_constructing_points(self):
         router = GridRouter(

@@ -106,7 +106,7 @@ class TreeSearch:
                             tree_call_limit = max(
                                 1, math.ceil(remaining_calls / trees_left)
                             )
-                            sites = self._sites(net, tree, budget)
+                            sites = self.sites(net, tree, budget)
                             virtual = {
                                 s
                                 for island in net.islands
@@ -260,7 +260,7 @@ class TreeSearch:
         )
 
     @staticmethod
-    def _sites(net: Net, tree: Tree, budget: Budget) -> tuple[Site, ...]:
+    def sites(net: Net, tree: Tree, budget: Budget) -> tuple[Site, ...]:
         """Sites a new connection may start from.
 
         Outputs:
@@ -288,7 +288,7 @@ class TreeSearch:
             its sites to the tree's start sites; the largest of these, or 0.0 when
             every island is connected.
         """
-        sites = TreeSearch._sites(net, tree, budget)
+        sites = TreeSearch.sites(net, tree, budget)
         return max(
             (
                 min(

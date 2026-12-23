@@ -1,0 +1,405 @@
+"""joint_plan.py: route a request's nets along one plan made for all of them.
+
+The plan comes from ``negotiation.py`` on the grid masks of the detailed router. The
+detailed router then makes each planned connection with one or a few path searches and
+checks it like any other route.
+
+Copyright: GRANDE Robots and Aaron John Sabu
+"""
+
+from __future__ import annotations
+
+from itertools import product
+import math
+import time
+
+from pcb.net_routing.backend import NativeBackend, Settings
+from pcb.net_routing.geometry import RouteGeometryError, touches
+from pcb.net_routing.model import Budget, BudgetExhausted, Net, NetPlan, Site
+from pcb.net_routing.negotiation import (
+    Connection,
+    GridShape,
+    NegotiatedPlan,
+    Negotiation,
+    PlanningNet,
+)
+from pcb.net_routing.topology import EMPTY_ROUTE, Tree, TreeSearch
+from pcb.route_optimizer import GridRouter, Point, Route, Segment, Via
+from pcb.topology_bound import grid_bounds
+
+
+class PlanningGrid:
+    """The planning view of the detailed router's grid for a set of nets."""
+
+    def __init__(self, nets: tuple[Net, ...], backend: NativeBackend):
+        """Build the masks of every net.
+
+        Inputs:
+            nets: the nets to plan.
+            backend: the detailed search the plan is for.
+        """
+        settings = [backend.settings[net.name] for net in nets]
+        first = settings[0]
+        self.lower, self.step, self.layers = first.lower, first.step, first.layers
+        self.columns = (first.upper.x - first.lower.x) // first.step + 1
+        width = max(s.width for s in settings)
+        clearance = max(s.clearance for s in settings)
+        via = max(s.size for s in settings)
+        self.shape = GridShape(
+            self.columns,
+            (first.upper.y - first.lower.y) // first.step + 1,
+            len(first.layers),
+            (width + clearance) / first.step,
+            ((width + via) / 2 + clearance) / first.step,
+            (via + clearance) / first.step,
+        )
+        self.nets = tuple(self._net(net, backend) for net in nets)
+
+    @staticmethod
+    def shared(nets: tuple[Net, ...], backend: NativeBackend) -> bool:
+        """Whether the nets are searched on one common grid."""
+        return (
+            len(
+                {
+                    (s.lower, s.upper, s.step, s.layers)
+                    for s in (backend.settings[net.name] for net in nets)
+                }
+            )
+            == 1
+        )
+
+    def _net(self, net: Net, backend: NativeBackend) -> PlanningNet:
+        """Copy one net's router masks and mark the cells of its islands."""
+        settings, shape = backend.settings[net.name], self.shape
+        router = settings.router(
+            tuple(backend.clearance_envelope(o, settings) for o in backend.obstacles)
+        )
+        blocked = bytearray(b"\1" * (shape.area * shape.layers))
+        via_blocked = bytearray(b"\1" * shape.area)
+        for index, layer in enumerate(self.layers):
+            self._open(blocked, router, index, router.width, router.blocked[layer])
+        if router.allow_new_vias:
+            self._open(via_blocked, router, 0, router.via_size, router.via_blocked)
+        weights = settings.weights
+        return PlanningNet(
+            net.name,
+            blocked,
+            via_blocked,
+            tuple(self._island(net, island.sites) for island in net.islands),
+            tuple(
+                weights.length + settings.penalties.get(layer, 0)
+                for layer in self.layers
+            ),
+            weights.via / (self.step / 1e6),
+        )
+
+    def _open(self, mask: bytearray, router, layer: int, size: int, blocked) -> None:
+        """Clear the cells of one layer where copper of a given size may be centred."""
+        columns, base = self.columns, layer * self.shape.area
+        left, top, right, bottom = grid_bounds(
+            router, router.clearance + math.ceil(size / 2)
+        )
+        for row in range(top, bottom + 1):
+            start = base + row * columns
+            mask[start + left : start + right + 1] = bytes(right + 1 - left)
+        for x, y in blocked:
+            mask[base + y * columns + x] = 1
+
+    def _island(self, net: Net, sites: tuple[Site, ...]) -> frozenset[int]:
+        """States from which a track is already on an island.
+
+        Outputs:
+            The vertices of the grid cell around each site and those on the copper of a
+            pad that holds a site.
+        """
+        states = set()
+        for site in sites:
+            if site.layer not in self.layers:
+                continue
+            x, y = site.point.x - self.lower.x, site.point.y - self.lower.y
+            vertices = {
+                (column, row)
+                for column in (x // self.step, -(-x // self.step))
+                for row in (y // self.step, -(-y // self.step))
+                if 0 <= column < self.columns and 0 <= row < self.shape.rows
+            }
+            for shape in net.pad_copper.shapes:
+                if shape.layer == site.layer and shape.holds(
+                    site.point.x, site.point.y
+                ):
+                    vertices.update(
+                        shape.cells(
+                            self.lower, self.step, self.columns, self.shape.rows
+                        )
+                    )
+            base = self.layers.index(site.layer) * self.shape.area
+            states.update(
+                base + row * self.columns + column for column, row in vertices
+            )
+        return frozenset(states)
+
+    def site(self, state: int) -> Site:
+        """The board position and layer of a state."""
+        layer, cell = divmod(state, self.shape.area)
+        row, column = divmod(cell, self.columns)
+        return Site(
+            Point(self.lower.x + column * self.step, self.lower.y + row * self.step),
+            self.layers[layer],
+        )
+
+    def copper(self, connections: tuple[Connection, ...]) -> Route:
+        """The tracks and vias of planned connections as a route without cost."""
+        segments, vias = [], []
+        for connection in connections:
+            path = [self.site(state) for state in connection.states]
+            for first, last in zip(path, path[1:]):
+                if first.layer != last.layer:
+                    vias.append(Via(first.point, first.layer, last.layer))
+                    continue
+                segment = Segment(first.point, last.point, first.layer)
+                before = segments[-1] if segments else None
+                if (
+                    before
+                    and (before.end, before.layer) == (segment.start, segment.layer)
+                    and GridRouter._direction(before.start, before.end)
+                    == GridRouter._direction(segment.start, segment.end)
+                ):
+                    segments[-1] = Segment(before.start, segment.end, segment.layer)
+                else:
+                    segments.append(segment)
+        return Route(tuple(segments), tuple(vias), (), 0.0, 0, 0.0, 0)
+
+
+class PlannedTreeSearch:
+    """Joins a net's islands in the plan's order; callable like ``whole_net``."""
+
+    STARTS = 3
+    ENDS = 2
+
+    def __init__(
+        self, grid: PlanningGrid, connections: dict[str, tuple[Connection, ...]]
+    ):
+        """Follow a plan.
+
+        Inputs:
+            grid: the grid the plan was made on.
+            connections: planned connections by net.
+        """
+        self.grid, self.connections = grid, connections
+        self.planned = {
+            name: NetPlan(name, grid.copper(links))
+            for name, links in connections.items()
+        }
+
+    def __call__(
+        self,
+        net: Net,
+        prior: tuple[NetPlan, ...],
+        backend: NativeBackend,
+        budget: Budget,
+        *,
+        rework_cost=None,
+    ) -> tuple[NetPlan, ...]:
+        """Route every planned connection of a net.
+
+        The planned copper of the nets still to come is kept clear, so that each of them
+        finds its own path free when its turn comes. A connection that fails that way is
+        tried once more without it.
+
+        Outputs:
+            One complete plan, or none when a connection finds no accepted route.
+        """
+        done = {net.name, *(plan.net for plan in prior)}
+        reserved = tuple(
+            plan
+            for name, plan in self.planned.items()
+            if name not in done and self.connections[name]
+        )
+        tree = Tree(frozenset({0}), EMPTY_ROUTE)
+        for connection in self.connections[net.name]:
+            if connection.island in tree.connected:
+                continue
+            route = self._connect(
+                net, prior, reserved, backend, budget, tree, connection
+            )
+            if route is None:
+                return ()
+            tree = Tree(
+                tree.connected
+                | {connection.island}
+                | {
+                    index
+                    for index, island in enumerate(net.islands)
+                    if any(touches(site, route) for site in island.sites)
+                },
+                route,
+            )
+        if not backend.accept(net, tree.route):
+            return ()
+        return (
+            NetPlan(
+                net.name, tree.route, rework_cost(tree.route) if rework_cost else 0.0
+            ),
+        )
+
+    def _connect(self, net, prior, reserved, backend, budget, tree: Tree, connection):
+        """Extend a tree by one planned connection.
+
+        Outputs:
+            The enlarged tree's route, or None when no pair of access sites near the
+            planned ends gives a route that joins it.
+        """
+        starts = self._nearest(
+            TreeSearch.sites(net, tree, budget), connection.states[0], self.STARTS
+        )
+        ends = self._nearest(
+            net.islands[connection.island].sites, connection.states[-1], self.ENDS
+        )
+        obstacles = ((*prior, *reserved), prior) if reserved else (prior,)
+        trials = tuple(product(obstacles, starts, ends))
+        for index, (others, start, end) in enumerate(trials):
+            routes = ()
+            try:
+                with budget.endpoint_slice(len(trials) - index):
+                    routes = backend.paths(net, others, tree.route, start, end)
+            except BudgetExhausted:
+                # Only this trial's share is used up unless the whole time is.
+                budget.check()
+            for route in routes:
+                try:
+                    return backend.combine(net, (tree.route, route))
+                except RouteGeometryError as error:
+                    budget.failure("combined_geometry", f"{net.name}: {error}")
+        return None
+
+    def _nearest(self, sites, state: int, count: int) -> list[Site]:
+        """The sites nearest a planned state, those on its layer first."""
+        planned = self.grid.site(state)
+        return sorted(
+            sites,
+            key=lambda site: (
+                site.layer != planned.layer,
+                math.hypot(
+                    site.point.x - planned.point.x, site.point.y - planned.point.y
+                ),
+                site.key,
+            ),
+        )[:count]
+
+
+class JointPlan:
+    """A plan for all nets of a request and the search that follows it.
+
+    ``order`` is empty when there is nothing to follow; ``report`` says why.
+    """
+
+    TIME_SHARE = 4
+    EXPANSIONS_PER_STATE = 4
+
+    def __init__(self, nets: tuple[Net, ...], backend: NativeBackend, budget: Budget):
+        """Plan the nets together within a share of the remaining time.
+
+        Inputs:
+            nets: the request's nets.
+            backend: the detailed search, which supplies the grid masks.
+            budget: the request's budget.
+        """
+        self.order: tuple[str, ...] = ()
+        open_nets = tuple(net for net in nets if len(net.islands) > 1)
+        if len(open_nets) < 2:
+            self.report = {"status": "skipped", "reason": "fewer than two open nets"}
+            return
+        if not PlanningGrid.shared(open_nets, backend):
+            self.report = {"status": "skipped", "reason": "nets use different grids"}
+            return
+        with budget.net_slice(self.TIME_SHARE):
+            deadline = budget.slice_deadline
+            grid = PlanningGrid(open_nets, backend)
+            result = NegotiatedPlan(grid.shape)(
+                grid.nets, lambda: time.monotonic() >= deadline
+            )
+        self.report = self._report(result, grid)
+        if not result.converged:
+            return
+        connected = tuple(net.name for net in nets if len(net.islands) <= 1)
+        self.order = (*connected, *result.order)
+        self.search = PlannedTreeSearch(
+            grid, {**dict.fromkeys(connected, ()), **result.connections}
+        )
+        self.backend = NativeBackend(
+            {
+                name: self._directed(setting, grid, result.connections.get(name))
+                for name, setting in backend.settings.items()
+            },
+            backend.obstacles,
+            budget,
+            path_candidates=1,
+        )
+
+    def _directed(
+        self,
+        setting: Settings,
+        grid: PlanningGrid,
+        connections: tuple[Connection, ...] | None,
+    ) -> Settings:
+        """Settings for a search that already knows which way round to go.
+
+        The search keeps to the layers of the net's plan. The bound that sees walls
+        steers it, and the first legal route is enough because the plan has chosen the
+        corridor.
+        """
+        if not connections:
+            return setting
+        used = {
+            state // grid.shape.area
+            for connection in connections
+            for state in connection.states
+        }
+        return Settings(
+            {
+                **setting.raw,
+                "layers": [grid.layers[index] for index in sorted(used)],
+                "first_feasible": True,
+                "topology_heuristic": True,
+                "heuristic_weight": 2.0,
+                "max_expansions": self.EXPANSIONS_PER_STATE
+                * grid.shape.area
+                * len(used),
+            },
+            setting.native,
+            setting.copper,
+            setting.board_bounds,
+            setting.edge_clearance,
+            setting.saved_rules,
+        )
+
+    @staticmethod
+    def _report(result: Negotiation, grid: PlanningGrid) -> dict:
+        """Describe a negotiation for the result file, with places in mm."""
+        report = {
+            "status": "converged" if result.converged else "not_converged",
+            "rounds": len(result.shared_states),
+        }
+        if result.converged:
+            report["order"] = list(result.order)
+        if result.out_of_time:
+            report["reason"] = "the plan's share of the time was used up"
+        if result.unreachable is not None:
+            report["unreachable_net"] = result.unreachable
+        if result.contested:
+            points = [
+                grid.site(state).point
+                for states in result.contested.values()
+                for state in states
+            ]
+            report["contested_nets"] = sorted(result.contested)
+            report["contested_bounds_mm"] = [
+                bound / 1e6
+                for bound in (
+                    min(point.x for point in points),
+                    min(point.y for point in points),
+                    max(point.x for point in points),
+                    max(point.y for point in points),
+                )
+            ]
+        return report

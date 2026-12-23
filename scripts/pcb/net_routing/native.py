@@ -21,7 +21,7 @@ from pcb.footprint_pose import native_pose_change
 from pcb.move_scope import MoveScope
 from pcb.route_constraints import ExistingVia
 from pcb.route_native import read_native_obstacles
-from pcb.route_optimizer import PadCopper, Point, Segment, mm
+from pcb.route_optimizer import PadCopper, PadShape, Point, Segment, mm
 from pcb.route_validation import (
     RouteContract,
     _copy_inputs,
@@ -351,25 +351,19 @@ class ZoneAccessSites:
 zone_access_sites = ZoneAccessSites()
 
 
-class PadCore:
-    """Rectangles that lie inside a pad's copper, one per routing layer.
+class PadShapes:
+    """Reads the copper of a pad as rounded rectangles, one per routing layer."""
 
-    A track end inside one is anchored on the pad, as the saved-board style
-    check treats it. Rotated, offset or custom pads give none.
-    """
-
-    def __call__(
-        self, pad, layers: dict[str, int]
-    ) -> tuple[tuple[str, int, int, int, int], ...]:
-        """Rectangles inside a pad's copper.
+    def __call__(self, pad, layers: dict[str, int]) -> tuple[PadShape, ...]:
+        """Describe a pad's copper.
 
         Inputs:
             pad: native pad.
             layers: native layer identifiers by copper layer name.
         Outputs:
-            (layer name, x0, y0, x1, y1) in nm for each layer on which the pad is a
-            plain rectangle, rounded rectangle, oval or circle without offset; empty
-            when the pad is rotated off 0 or 90 degrees.
+            One shape for each layer on which the pad is a rectangle, rounded
+            rectangle, oval or circle without offset; empty when the pad is rotated off
+            0 or 90 degrees.
         """
         import pcbnew
 
@@ -385,38 +379,23 @@ class PadCore:
             )
             if not pad.IsOnLayer(layer) or offset.x or offset.y:
                 continue
-            width, height = (
-                (int(size.y), int(size.x)) if angle else (int(size.x), int(size.y))
-            )
+            dx, dy = int(size.x) // 2, int(size.y) // 2
+            if angle:
+                dx, dy = dy, dx
             if shape == pcbnew.PAD_SHAPE_RECT:
-                dx, dy = width // 2, height // 2
+                radius = 0
             elif shape == pcbnew.PAD_SHAPE_ROUNDRECT:
                 radius = int(pad.GetRoundRectCornerRadius(layer))
-                dx, dy = width // 2 - radius, height // 2 - radius
-            elif shape == pcbnew.PAD_SHAPE_OVAL:
-                dx, dy = (
-                    ((width - height) // 2, height // 2)
-                    if width >= height
-                    else (width // 2, (height - width) // 2)
-                )
-            elif shape == pcbnew.PAD_SHAPE_CIRCLE:
-                dx = dy = int(width / 2 / math.sqrt(2))
+            elif shape in (pcbnew.PAD_SHAPE_OVAL, pcbnew.PAD_SHAPE_CIRCLE):
+                radius = min(dx, dy)
             else:
                 continue
-            if dx >= 0 and dy >= 0:
-                result.append(
-                    (
-                        name,
-                        int(at.x) - dx,
-                        int(at.y) - dy,
-                        int(at.x) + dx,
-                        int(at.y) + dy,
-                    )
-                )
+            x, y = int(at.x), int(at.y)
+            result.append(PadShape(name, x - dx, y - dy, x + dx, y + dy, radius))
         return tuple(result)
 
 
-pad_core = PadCore()
+pad_shapes = PadShapes()
 
 
 class NativeNetDiscovery:
@@ -540,6 +519,8 @@ class NativeNetDiscovery:
             islands.append(
                 Island(uid, tuple(ordered[: budget.limits.sites_per_island]), members)
             )
+        # Item identifiers are random, so a rebuilt board would route differently.
+        islands.sort(key=lambda island: island.sites[0].key)
         tracks, vias, unsupported = [], [], False
         for item in board.GetTracks():
             if item.GetNetname() != name:
@@ -581,7 +562,7 @@ class NativeNetDiscovery:
             )
         routing = {layer: layer_ids[layer] for layer in layers}
         copper = PadCopper(
-            tuple(box for pad in pads.values() for box in pad_core(pad, routing))
+            tuple(shape for pad in pads.values() for shape in pad_shapes(pad, routing))
         )
         net = Net(name, tuple(islands), tuple(s for s, _ in tracks), pad_sites, copper)
         return NativeNet(net, tuple(tracks), tuple(vias), unsupported)

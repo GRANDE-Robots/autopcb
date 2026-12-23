@@ -33,6 +33,7 @@ from pcb.net_routing.backend import (
     plan_dimensions,
     route_payload,
 )
+from pcb.net_routing.joint_plan import JointPlan
 from pcb.net_routing.model import Budget, BudgetExhausted, Limits
 from pcb.net_routing.native import (
     Snapshot,
@@ -97,8 +98,13 @@ class TerminalRefinement:
         weights=None,
         *,
         source_unchanged=False,
+        joint=None,
     ):
-        """Keep a greedy tree when local cleanup cannot improve or validate it."""
+        """Keep a greedy tree when local cleanup cannot improve or validate it.
+
+        With a joint plan the net follows it; only a net whose planned tree fails is
+        searched freely.
+        """
         variants = []
         setting = backend.settings[net.name]
         copper = removed or RemovedCopper()
@@ -131,10 +137,10 @@ class TerminalRefinement:
                 restored = replace(restored, rework_cost=score.cost)
             variants.append(restored)
 
-        def collect(candidate_net, engine):
+        def collect(candidate_net, engine, search=whole_net):
             """Add each whole-net candidate from an engine to the variants, with its
             refined form when that is cheaper and accepted."""
-            for candidate in whole_net(
+            for candidate in search(
                 candidate_net, prior, engine, budget, rework_cost=rework_cost
             ):
                 refined = engine.refine_complete(candidate_net, prior, candidate.route)
@@ -150,6 +156,10 @@ class TerminalRefinement:
                     )
                 variants.append(candidate)
 
+        if joint is not None:
+            collect(net, joint.backend, joint.search)
+            if variants:
+                return tuple(variants)
         # After earlier nets have been placed, try a tighter window around this
         # net's islands. Use a separate cache and retain the wider search as a
         # fallback; neither bounded search establishes infeasibility.
@@ -600,10 +610,11 @@ class NetPlanner:
                     for setting in settings.values():
                         setting.router(())
                     backend = NativeBackend(settings, baseline.obstacles, budget)
-                    solved, order_trials = search_orders(
-                        tuple(item.net for item in native.values()),
-                        budget,
-                        lambda net, prior: _solve_with_terminal_refinement(
+                    nets = tuple(item.net for item in native.values())
+
+                    def solve(net, prior, joint=None):
+                        """Plan one net around the nets already planned."""
+                        return _solve_with_terminal_refinement(
                             net,
                             prior,
                             backend,
@@ -611,14 +622,36 @@ class NetPlanner:
                             removed_copper.get(net.name),
                             rework_weights,
                             source_unchanged=not poses,
-                        ),
-                        data.get("orders"),
-                        preferred_first=frozenset(removed_copper)
-                        - {next(iter(requests))},
-                    )
+                            joint=joint,
+                        )
+
+                    solved, order_trials, joint_report = (), (), None
+                    # A requested order or a rip-up already says how to proceed.
+                    if data.get("orders") is None and not removed_copper:
+                        joint = JointPlan(nets, backend, budget)
+                        joint_report = joint.report
+                        if joint.order:
+                            solved, order_trials = search_orders(
+                                nets,
+                                budget,
+                                lambda net, prior: solve(net, prior, joint),
+                                [list(joint.order)],
+                            )
+                            joint_report["routed_all_nets"] = bool(solved)
+                    if not solved:
+                        solved, free_trials = search_orders(
+                            nets,
+                            budget,
+                            solve,
+                            data.get("orders"),
+                            preferred_first=frozenset(removed_copper)
+                            - {next(iter(requests))},
+                        )
+                        order_trials = (*order_trials, *free_trials)
                     trials.append(
                         {
                             "placement": poses,
+                            "joint_plan": joint_report,
                             "orders": list(order_trials),
                             "island_counts": {
                                 n: len(v.net.islands) for n, v in native.items()

@@ -14,7 +14,7 @@ import math
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Iterator
 from core.compat import strict_zip
 
 NM_PER_MM = 1_000_000
@@ -57,47 +57,131 @@ is_standard_dogleg = StandardDogleg()
 
 
 class StaircaseHistory:
-    """Tracks the last three runs of a search path to spot a staircase as it forms."""
+    """Tracks the earlier runs of a search path to refuse a staircase as it forms.
 
-    def __call__(
-        self, memory: int, current: int, following: int, anchored: bool = False
-    ) -> int | None:
-        """Keep three prior runs; resolve a diagonal/cardinal/diagonal after its exit.
+    A chain is closed when its first run is known: it began on same-net pad or via
+    copper and has touched no other same-net copper since. Its runs are then the whole
+    chain that the check of the finished route sees. A memory of -1 or a nonnegative
+    code is a closed chain; a memory of -2 or less is an open one.
+    """
 
-        A pending final triplet is checked on the complete candidate, where pad
-        access and existing-copper context are available. No unsafe path is accepted
-        merely because this bounded search history has not seen its ending yet.
-        A turn inside same-net pad copper ends the chain there, so a staircase
-        ending at it has no dogleg exit and the next run starts a new chain.
-        """
-        if current < 0 or current == following:
-            return memory
+    CLOSED = -1
+    OPEN = -2
+
+    @staticmethod
+    def _runs(memory: int) -> tuple[bool, list[int]]:
+        """Split a memory into its open flag and its run headings, oldest first."""
+        opened = memory <= -2
+        value = -memory - 2 if opened else max(0, memory)
         history = []
-        value = max(0, memory)
         while value:
             history.append(value % 9 - 1)
             value //= 9
         history.reverse()
+        return opened, history
+
+    @staticmethod
+    def _code(runs, opened: bool) -> int:
+        """Pack run headings, oldest first, into a memory."""
+        result = 0
+        for direction in runs:
+            result = result * 9 + direction + 1
+        return -result - 2 if opened else result
+
+    def opened(self, memory: int, current: int) -> int:
+        """The same chain once it touches same-net copper of unknown extent.
+
+        A closed chain keeps two runs because a staircase in it always has its dogleg
+        entry; opening restores that entry so the exit is still checked.
+        """
+        opened, history = self._runs(memory)
+        if opened:
+            return memory
+        if len(history) == 2 and is_staircase_triplet(*history, current):
+            history = [(2 * current - history[-1]) % 8, *history]
+        return self._code(history, True)
+
+    def ends_in_staircase(self, memory: int, current: int) -> bool:
+        """Whether a closed chain that stops now ends in a staircase with no exit."""
+        opened, history = self._runs(memory)
+        return (
+            not opened
+            and current >= 0
+            and len(history) >= 2
+            and is_staircase_triplet(*history[-2:], current)
+        )
+
+    def follow(self, runs: Iterable[int], closed: bool) -> tuple[int, int]:
+        """The memory and heading of a chain after a series of legal runs."""
+        memory, current = self.CLOSED if closed else self.OPEN, -1
+        for heading in runs:
+            memory = self(memory, current, heading)
+            if memory is None:
+                return self.OPEN, -1
+            current = heading
+        return memory, current
+
+    def __call__(
+        self, memory: int, current: int, following: int, anchored: bool = False
+    ) -> int | None:
+        """Record a turn, or refuse one that commits the path to a staircase.
+
+        On a closed chain a diagonal/cardinal/diagonal is refused as its last run
+        starts unless the run before it makes a standard dogleg possible; its exit must
+        then complete that dogleg. On an open chain only a staircase whose entry and
+        exit are both known is refused, and the check of the finished route decides the
+        rest. A turn inside same-net pad copper ends the chain there. A reversal is
+        always refused, because it retraces the copper just laid.
+
+        Inputs:
+            memory: the chain before the turn.
+            current: heading of the run that ends, or -1 at the start of a chain.
+            following: heading of the run that starts.
+            anchored: whether the turn lies on same-net pad copper.
+        Outputs:
+            The memory after the turn, or None when the turn is refused.
+        """
+        if current < 0 or current == following:
+            return memory
+        if (following - current) % 8 == 4:
+            return None
+        opened, history = self._runs(memory)
         if anchored:
             return (
                 None
                 if len(history) >= 2 and is_staircase_triplet(*history[-2:], current)
-                else -1
+                else self.CLOSED
             )
-        context = [*history, current, following]
+        if opened:
+            context = [*history, current, following]
+            if (
+                len(context) == 5
+                and is_staircase_triplet(*context[1:4])
+                and not is_standard_dogleg(context)
+            ):
+                return None
+            return self._code((*history, current)[-3:], True)
         if (
-            len(context) == 5
-            and is_staircase_triplet(*context[1:4])
-            and not is_standard_dogleg(context)
+            len(history) == 2
+            and is_staircase_triplet(*history, current)
+            and following != (2 * current - history[-1]) % 8
         ):
             return None
-        result = 0
-        for direction in (*history, current)[-3:]:
-            result = result * 9 + direction + 1
-        return result
+        if (
+            history
+            and is_staircase_triplet(history[-1], current, following)
+            and (
+                len(history) == 1
+                or not is_standard_dogleg(
+                    (history[-2], history[-1], current, following, history[-2])
+                )
+            )
+        ):
+            return None
+        return self._code((*history, current)[-2:], False)
 
 
-_advance_staircase_history = StaircaseHistory()
+staircase_history = StaircaseHistory()
 
 
 class Millimetres:
@@ -406,20 +490,68 @@ class Via:
 
 
 @dataclass(frozen=True)
-class PadCopper:
-    """Boxes (layer, x0, y0, x1, y1) that lie inside one net's pad copper.
+class PadShape:
+    """The copper of an upright pad on one layer: a rectangle with rounded corners.
 
-    A track vertex inside one is anchored on the pad, as in the saved-board
-    style check: no bend or staircase rule applies at it.
+    Inputs:
+        layer: copper layer.
+        x0, y0, x1, y1: edges in nm.
+        radius: corner radius in nm; half the width for a circle or an oval.
     """
 
-    boxes: tuple[tuple[str, int, int, int, int], ...] = ()
+    layer: str
+    x0: int
+    y0: int
+    x1: int
+    y1: int
+    radius: int = 0
+
+    def holds(self, x: int, y: int) -> bool:
+        """Whether a position in nm lies on the copper or its edge."""
+        if not (self.x0 <= x <= self.x1 and self.y0 <= y <= self.y1):
+            return False
+        radius = self.radius
+        dx = max(self.x0 + radius - x, x - self.x1 + radius, 0)
+        dy = max(self.y0 + radius - y, y - self.y1 + radius, 0)
+        return dx * dx + dy * dy <= radius * radius or not (dx and dy)
+
+    def cells(
+        self, lower: Point, step: int, columns: int, rows: int
+    ) -> Iterator[tuple[int, int]]:
+        """Yield the grid vertices on the copper.
+
+        Inputs:
+            lower: position of vertex (0, 0).
+            step: grid step in nm.
+            columns, rows: vertices along each axis.
+        """
+        for x in range(
+            max(0, -((lower.x - self.x0) // step)),
+            min(columns - 1, (self.x1 - lower.x) // step) + 1,
+        ):
+            for y in range(
+                max(0, -((lower.y - self.y0) // step)),
+                min(rows - 1, (self.y1 - lower.y) // step) + 1,
+            ):
+                if self.holds(lower.x + x * step, lower.y + y * step):
+                    yield x, y
+
+
+@dataclass(frozen=True)
+class PadCopper:
+    """The pad copper of one net.
+
+    A track vertex on it is anchored on the pad, as in the saved-board style check: no
+    bend or staircase rule applies at it.
+    """
+
+    shapes: tuple[PadShape, ...] = ()
 
     def holds(self, point: Point, layer: str) -> bool:
-        """Whether the point lies inside one of the boxes on the layer."""
+        """Whether the point lies on pad copper of the layer."""
         return any(
-            name == layer and x0 <= point.x <= x1 and y0 <= point.y <= y1
-            for name, x0, y0, x1, y1 in self.boxes
+            shape.layer == layer and shape.holds(point.x, point.y)
+            for shape in self.shapes
         )
 
     def covers(self, segment: Segment) -> bool:
@@ -695,6 +827,8 @@ class GridRouter:
                 )
         self.initial_directions = initial_directions
         self.final_directions = final_directions
+        # Memory and heading of the chain that reaches the start, when it is known.
+        self.initial_chain: tuple[int, int] | None = None
         if not isinstance(enforce_endpoint_spacing, bool):
             raise ValueError("enforce_endpoint_spacing must be true or false")
         self.enforce_endpoint_spacing = enforce_endpoint_spacing
@@ -729,18 +863,13 @@ class GridRouter:
             layer: set() for layer in layers
         }
         self._pad_cells = {
-            (layers.index(name), x, y)
-            for name, x0, y0, x1, y1 in pad_copper.boxes
-            if name in layers
-            for x in range(
-                max(0, -((lower.x - x0) // step)),
-                min(self.nx - 1, (x1 - lower.x) // step) + 1,
-            )
-            for y in range(
-                max(0, -((lower.y - y0) // step)),
-                min(self.ny - 1, (y1 - lower.y) // step) + 1,
-            )
+            (layers.index(shape.layer), x, y)
+            for shape in pad_copper.shapes
+            if shape.layer in layers
+            for x, y in shape.cells(lower, step, self.nx, self.ny)
         }
+        # Cells on this net's tracks and vias, where a chain may go on unseen.
+        self._net_copper_cells: set[tuple[int, int, int]] = set()
         self.via_blocked: set[tuple[int, int]] = set()
         self.existing_vias: dict[tuple[int, int], set[str]] = {}
         self.foreign_obstacles: dict[str, list[Obstacle]] = {
@@ -774,6 +903,11 @@ class GridRouter:
                 and obstacle.kind != "keepout"
             )
             affected = set(obstacle.layers).intersection(layers)
+            if same_net and obstacle.kind != "pad":
+                cells = self._covered(obstacle, 0)
+                self._net_copper_cells.update(
+                    (layers.index(layer), x, y) for layer in affected for x, y in cells
+                )
             if same_net and obstacle.kind == "via":
                 cx2 = obstacle.lower.x + obstacle.upper.x
                 cy2 = obstacle.lower.y + obstacle.upper.y
@@ -1951,6 +2085,36 @@ class GridRouter:
             base.expanded,
         )
 
+    def _chain_at_start(self, start: Point, layer: str) -> tuple[int, int]:
+        """Memory and heading of the staircase chain that a route from a point joins."""
+        if not self.forbid_staircase:
+            return staircase_history.CLOSED, -1
+        if self.initial_chain is not None:
+            return self.initial_chain
+        if self.pad_copper.holds(start, layer):
+            return staircase_history.CLOSED, -1
+        return staircase_history.OPEN, -1
+
+    def _chain_after(self, escape: list[Point], layer: str) -> tuple[int, int] | None:
+        """The chain at the end of an endpoint's escape to the grid.
+
+        Inputs:
+            escape: points of the escape, from the endpoint to a grid vertex.
+            layer: the endpoint's layer.
+        Outputs:
+            Memory and heading, or None when the escape itself completes a staircase.
+        """
+        memory, heading = self._chain_at_start(escape[0], layer)
+        for first, last in zip(escape, escape[1:]) if self.forbid_staircase else ():
+            following = self._direction(first, last)
+            memory = staircase_history(
+                memory, heading, following, self.pad_copper.holds(first, layer)
+            )
+            if memory is None:
+                return None
+            heading = following
+        return memory, heading
+
     def _route_off_grid(
         self,
         start: Point,
@@ -2171,8 +2335,12 @@ class GridRouter:
                     else allowed_turns
                 )
                 final = frozenset(d for d in range(8) if (outgoing - d) % 8 in turns)
+            chain = self._chain_after(first, start_layer)
+            if chain is None:
+                context_rejected = True
+                continue
             spacing = self.enforce_endpoint_spacing and len(first) == len(last) == 1
-            key = grid_start, grid_end, initial, final, spacing
+            key = grid_start, grid_end, initial, final, spacing, chain
             if candidate_check is not None:
                 # The same grid route may join one escape legally and another
                 # illegally; context-sensitive results cannot share that cache.
@@ -2191,6 +2359,7 @@ class GridRouter:
                             self.final_directions,
                             self.enforce_endpoint_spacing,
                             self._goal_seeds,
+                            self.initial_chain,
                         )
                         accepted = []
 
@@ -2225,6 +2394,7 @@ class GridRouter:
                             self.enforce_endpoint_spacing = spacing
                             # One reverse map per endpoint serves every access pair.
                             self._goal_seeds = goal_seeds()
+                            self.initial_chain = chain
                             base = self.route(
                                 grid_start,
                                 start_layer,
@@ -2245,6 +2415,7 @@ class GridRouter:
                                 self.final_directions,
                                 self.enforce_endpoint_spacing,
                                 self._goal_seeds,
+                                self.initial_chain,
                             ) = saved
                 except SearchLimitReached as exc:
                     unresolved.add(key)
@@ -2304,6 +2475,7 @@ class GridRouter:
                     self.final_directions,
                     self.enforce_endpoint_spacing,
                     self._goal_seeds,
+                    self.initial_chain,
                 )
                 alternatives = []
 
@@ -2333,6 +2505,7 @@ class GridRouter:
                     self.initial_directions, self.final_directions = initial, final
                     self.enforce_endpoint_spacing = spacing
                     self._goal_seeds = goal_seeds()
+                    self.initial_chain = chain
                     alternative = self.route(
                         grid_start,
                         start_layer,
@@ -2365,6 +2538,7 @@ class GridRouter:
                         self.final_directions,
                         self.enforce_endpoint_spacing,
                         self._goal_seeds,
+                        self.initial_chain,
                     ) = saved
                 remaining -= alternative.expanded
                 result = alternatives[-1] if alternatives else None
@@ -2587,7 +2761,22 @@ class GridRouter:
                     )
                     if candidate_check is None or candidate_check(direct):
                         return direct
-        start_state = (sx, sy, self.layers.index(start_layer), -1, -1, 0)
+        start_layer_index = self.layers.index(start_layer)
+        goal_layer = self.layers.index(end_layer)
+        chain_memory, chain_heading = self._chain_at_start(start, start_layer)
+        start_state = (sx, sy, start_layer_index, -1, chain_memory, 0)
+        goal = (ex, ey, goal_layer)
+        seeds = self._goal_seeds if goal in self._goal_seeds else frozenset({goal})
+        more_goals = tuple(sorted(seeds - {goal}))
+        from pcb.topology_bound import enclosed_cells, relaxed_costs
+
+        enclosed = enclosed_cells(
+            self, start_state[:3], goal, more_goals, max_cells=self.max_expansions
+        )
+        if enclosed:
+            raise NoGridRoute(
+                "No chain of free grid cells joins the endpoints", expanded=enclosed
+            )
         max_run = math.ceil(self.min_segment_length / self.step)
 
         def long_enough(direction: int, steps: int) -> bool:
@@ -2604,25 +2793,20 @@ class GridRouter:
             distance = steps * self.step * (math.sqrt(2) if direction % 2 else 1)
             return distance + 1e-6 >= self.min_segment_length
 
-        goal_layer = self.layers.index(end_layer)
         serial = itertools.count()
         step_mm = to_mm(self.step)
         minimum_layer_penalty = min(
             self.layer_penalties.get(name, 0) for name in self.layers
         )
         topology = None
-        if self.topology_heuristic and len(self.layers) > 1:
-            from pcb.topology_bound import relaxed_costs
-
-            goal = (ex, ey, goal_layer)
-            seeds = self._goal_seeds if goal in self._goal_seeds else frozenset({goal})
+        if self.topology_heuristic:
             if seeds not in self._topology_cache:
                 self._topology_cache[seeds] = relaxed_costs(
                     self,
                     goal,
                     stop_at=(sx, sy, start_state[2]),
                     max_expansions=min(50_000, max(1, self.max_expansions // 4)),
-                    more_goals=tuple(sorted(seeds - {goal})),
+                    more_goals=more_goals,
                 )
                 if len(self._topology_cache) > 2:
                     self._topology_cache.popitem(last=False)
@@ -2683,6 +2867,14 @@ class GridRouter:
                     or long_enough(old_direction, run_steps)
                 )
             ):
+                if (
+                    self.forbid_staircase
+                    and (goal_layer, ex, ey) in self._pad_cells
+                    and staircase_history.ends_in_staircase(
+                        previous_direction, old_direction
+                    )
+                ):
+                    continue
                 if candidate_check is not None or self.forbid_staircase:
                     self.check_budget()
                     candidate = self._materialize_grid_route(
@@ -2720,9 +2912,9 @@ class GridRouter:
                 if turn in {2, 4, 6} or (self.gentle_turns and turn in {3, 5}):
                     continue
                 next_previous = (
-                    _advance_staircase_history(
+                    staircase_history(
                         previous_direction,
-                        old_direction,
+                        chain_heading if state == start_state else old_direction,
                         direction,
                         (layer_index, x, y) in self._pad_cells,
                     )
@@ -2760,6 +2952,12 @@ class GridRouter:
                     * _guide_distance(self._point(nx, ny), self.guide)
                 )
                 next_run = min(max_run, (1 if turn else run_steps + 1))
+                if (
+                    self.forbid_staircase
+                    and (layer_index, nx, ny) in self._net_copper_cells
+                    and (layer_index, nx, ny) not in self._pad_cells
+                ):
+                    next_previous = staircase_history.opened(next_previous, direction)
                 nxt = (nx, ny, layer_index, direction, next_previous, next_run)
                 self._offer(
                     queue,
@@ -2779,6 +2977,12 @@ class GridRouter:
                 # cross twice without copper between the transitions to reset
                 # a same-layer heading and evade the bend rule.
                 and (old_direction != -1 or state == start_state)
+                and not (
+                    self.forbid_staircase
+                    and staircase_history.ends_in_staircase(
+                        previous_direction, old_direction
+                    )
+                )
             ):
                 for other, other_layer in enumerate(self.layers):
                     if other != layer_index and (x, y) not in self.blocked[other_layer]:

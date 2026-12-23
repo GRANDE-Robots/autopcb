@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_right
 from collections import defaultdict
+from collections.abc import Callable
 from functools import lru_cache
 from fractions import Fraction
 from itertools import combinations
@@ -557,6 +558,59 @@ class RouteAggregator:
 
 
 aggregate = RouteAggregator()
+
+
+class ArrivingRuns:
+    """Follows a net's copper back from the point where a new route starts."""
+
+    def __call__(
+        self,
+        segments: tuple[Segment, ...],
+        site: Site,
+        anchored: Callable[[Site], bool],
+    ) -> tuple[tuple[int, ...], bool]:
+        """Find the runs that a route continues when it leaves a site straight on.
+
+        Inputs:
+            segments: the net's tracks.
+            site: where the new route starts.
+            anchored: whether a site lies on a pad or via, where a chain of runs ends.
+        Outputs:
+            Headings toward the site, oldest first, and whether the first of them is
+            known to start the chain. Four runs settle every staircase question, so
+            older ones are left out.
+        """
+        headings: list[int] = []
+        current = None
+        while len(headings) < 4:
+            meeting = [
+                segment
+                for segment in segments
+                if segment != current
+                and segment.layer == site.layer
+                and on_segment(site.point, segment)
+            ]
+            if not meeting:
+                return tuple(reversed(headings)), True
+            if len(meeting) > 1 or site.point not in (
+                meeting[0].start,
+                meeting[0].end,
+            ):
+                return tuple(reversed(headings)), False
+            current = meeting[0]
+            if not SegmentLine.supported(current):
+                return tuple(reversed(headings)), False
+            before = current.end if current.start == site.point else current.start
+            heading = GridRouter._direction(before, site.point)
+            if not headings or headings[-1] != heading:
+                headings.append(heading)
+            site = Site(before, site.layer)
+            if anchored(site):
+                return tuple(reversed(headings)), True
+        return tuple(reversed(headings)), True
+
+
+arriving_runs = ArrivingRuns()
 
 
 class BranchSites:

@@ -1547,7 +1547,8 @@ class RelocationTests(unittest.TestCase):
                 repair_max_islands=6,
                 movable=[
                     {"reference": "R50", "positions_mm": [[4, 4]]},
-                    {"reference": "R51", "positions_mm": [[6, 4]]},
+                    # Away from the old track's end, which is left dangling if kept.
+                    {"reference": "R51", "positions_mm": [[5, 6]]},
                 ],
             )
             request["search"].update(

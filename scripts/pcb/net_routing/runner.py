@@ -1347,6 +1347,27 @@ class RoundQueue:
         queue[:] = result
 
     @staticmethod
+    def drop_connected(queue: list, open_nets) -> None:
+        """Remove connected nets, and work left without a net, from the queue.
+
+        Inputs:
+            queue: Queued rounds without compiled repairs, changed in place.
+            open_nets: Names of the nets that still have an open connection.
+        """
+        result = []
+        for batch in queue:
+            remaining = [
+                {
+                    **request,
+                    "nets": [n for n in request["nets"] if n["name"] in open_nets],
+                }
+                for request in batch
+            ]
+            if remaining := [request for request in remaining if request["nets"]]:
+                result.append(remaining)
+        queue[:] = result
+
+    @staticmethod
     def unfinished_combined(requests: list[dict], result: dict) -> list[dict]:
         """Retain failed work when another independent batch was accepted."""
         attempts = result.get("attempts")
@@ -3078,7 +3099,6 @@ class SearchRound:
                 [request],
             )
         RoundQueue.invalidate_compiled(state["queue"])
-        # Queued work for nets this improvement connected is done.
         plan = _replan(
             run.snapshot,
             run.policy,
@@ -3086,11 +3106,7 @@ class SearchRound:
             workers=run.workers,
             single=state.get("single_net_search", False),
         )
-        state["queue"] = [
-            batch
-            for batch in state["queue"]
-            if set(plan["island_counts"]).intersection(RoundQueue.targets(batch))
-        ]
+        RoundQueue.drop_connected(state["queue"], plan["island_counts"])
         state["island_counts"] = plan["island_counts"]
         state["attempted_board_sha256"] = sha(run.snapshot.board_path)
 

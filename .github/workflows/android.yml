@@ -80,12 +80,12 @@ jobs:
             -Pandroid.testInstrumentationRunnerArguments.autopcbTokenA=$AUTOPCB_TOKEN_A
             -Pandroid.testInstrumentationRunnerArguments.autopcbPinA=$AUTOPCB_PIN_A
             -Pandroid.testInstrumentationRunnerArguments.autopcbPortB=$AUTOPCB_PORT_B
-            || { adb logcat -b crash -d; exit 1; }
+            || { adb logcat -b crash -d; adb logcat -b all -d | grep -i -E "grande|lowmemorykiller|lmkd|am_kill|am_proc_died|am_low_memory|am_crash|am_proc_start|chromium|cr_|killing|has died|SIGKILL" | tail -n 500; exit 1; }
             && ./gradlew installDebug installDebugAndroidTest
             && for i in $(seq 1 60); do
             adb shell am instrument -w -r -e class com.grande.autopcb.PairFlowTest com.grande.autopcb.test/androidx.test.runner.AndroidJUnitRunner > run.txt;
             if grep -q "^OK (" run.txt; then echo "round $i passed";
-            else echo "round $i failed"; grep -v "^INSTRUMENTATION_STATUS: \(id\|current\|numtests\)" run.txt; adb logcat -b crash -d; adb logcat -d -t 600; exit 1; fi; done
+            else echo "round $i failed"; grep -v "^INSTRUMENTATION_STATUS: \(id\|current\|numtests\)" run.txt; adb logcat -b crash -d; adb logcat -b all -d | grep -i -E "grande|lowmemorykiller|lmkd|am_kill|am_proc_died|am_low_memory|am_crash|am_proc_start|chromium|cr_|killing|has died|SIGKILL" | tail -n 500; exit 1; fi; done
       - name: Print the test counts and the server logs
         if: always()
         run: |

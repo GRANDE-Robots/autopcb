@@ -73,10 +73,11 @@ install)
     help_text=$(autopcb --help) || fail "The installed CLI could not show help."
     grep -q qualify <<<"$help_text" || fail "The installed help does not list qualify."
     autopcb doctor > "$evidence/doctor.json" || fail "doctor failed. See $evidence/doctor.json."
-    python3 - "$evidence/doctor.json" <<'PY' || fail "doctor did not find a KiCad 10 toolchain."
+    python3 - "$evidence/doctor.json" <<'PY' || fail "doctor did not report a KiCad 10 toolchain and the pairing QR code."
 import json, sys
 report = json.load(open(sys.argv[1]))
 assert report["status"] == "ok" and report["kicad_version"].startswith("10."), report
+assert report["pairing_qr"], "the package cannot draw the pairing QR code"
 PY
     record "installed_program_sha256=$(sha256sum "$program" | cut -d' ' -f1)" "status=awaiting_qualify"
     echo "Install passed. Run the qualify phase next."

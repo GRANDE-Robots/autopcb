@@ -1,15 +1,20 @@
+# ios.yml: builds the iOS app and runs its unit and UI tests on a simulator.
+#
+# Copyright: GRANDE Robots and Aaron John Sabu
+
 name: iOS
 
 on:
   pull_request:
     paths: ["apps/ios/**", "apps/pairing_servers.sh", "scripts/autopcb/serve.py", "scripts/autopcb/serve.html", "scripts/autopcb/cli.py", ".github/workflows/ios.yml"]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}
+  group: ios-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

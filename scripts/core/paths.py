@@ -294,6 +294,27 @@ class DefaultProject:
 
 long_path = LongPath()
 asset_root = AssetRoot()
+
+
+class RequiredPolicy:
+    """Finds a policy file that a tool cannot run without."""
+
+    def __call__(self, parser, project: Path, name: str) -> Path:
+        """The file ``config/<name>`` of a project; ends the command without it.
+
+        Inputs:
+            parser: The tool's argument parser, which reports the missing file and
+                exits with status 2.
+            project: Folder that holds the KiCad project files.
+            name: File name under the project's ``config`` folder.
+        """
+        path = asset_root(project) / "config" / name
+        if not path.is_file():
+            parser.error(f"this project has no {path}, which holds this tool's rules")
+        return path
+
+
+required_policy = RequiredPolicy()
 data_path = DataPath()
 data_reference = DataReference()
 config_path = ConfigPath()

@@ -1,3 +1,7 @@
+# release.yml: runs every check, builds every artifact and drafts the GitHub release.
+#
+# Copyright: GRANDE Robots and Aaron John Sabu
+
 name: Release
 
 on:
@@ -7,6 +11,15 @@ permissions:
   contents: read
 
 jobs:
+  rules:
+    uses: ./.github/workflows/rules.yml
+
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  ios:
+    uses: ./.github/workflows/ios.yml
+
   installers:
     uses: ./.github/workflows/installers.yml
 
@@ -14,14 +27,15 @@ jobs:
     uses: ./.github/workflows/android.yml
 
   publish:
-    needs: [installers, android]
+    if: github.ref == 'refs/heads/master'
+    needs: [rules, tests, ios, installers, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@v7
         with:
           path: artifacts
           merge-multiple: true
@@ -35,5 +49,11 @@ jobs:
           cp artifacts/app-debug.apk "release/AutoPCB-$version-android-debug.apk"
           (cd release && sha256sum * > SHA256SUMS)
           cat release/SHA256SUMS
-          gh release create "v$version" release/* --draft --target "$GITHUB_SHA" \
-            --title "AutoPCB $version" --notes-file packaging/release-notes.md
+          if draft=$(gh release view "v$version" --json isDraft --jq .isDraft 2>/dev/null); then
+            [ "$draft" = true ] || { echo "v$version is already published." >&2; exit 1; }
+            gh release edit "v$version" --draft --target "$GITHUB_SHA" --notes-file packaging/release-notes.md
+            gh release upload "v$version" release/* --clobber
+          else
+            gh release create "v$version" release/* --draft --target "$GITHUB_SHA" \
+              --title "AutoPCB $version" --notes-file packaging/release-notes.md
+          fi

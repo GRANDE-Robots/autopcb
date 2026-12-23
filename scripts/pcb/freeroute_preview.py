@@ -1147,7 +1147,7 @@ class Preview:
             or len(set(ignore_nets)) != len(ignore_nets)
         ):
             raise ValueError("Deferred nets must be distinct, nonempty net names")
-        trial = Path(tempfile.mkdtemp(prefix="jessie-freeroute-", dir=trial_root))
+        trial = Path(tempfile.mkdtemp(prefix="autopcb-freeroute-", dir=trial_root))
         inputs = _snapshot(board, trial)
         trial_board = trial / board.name
         native = pcbnew.LoadBoard(str(trial_board))

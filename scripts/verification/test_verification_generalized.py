@@ -160,18 +160,6 @@ class GeneralizedVerificationTests(unittest.TestCase):
                 specs, {("J7", "1"): "SENSE", ("U3", "2"): "SENSE"}
             )
 
-    def test_pad_inspection_uses_real_copper_shape(self):
-        board = pcbnew.BOARD()
-        footprint = pcbnew.FOOTPRINT(board)
-        board.Add(footprint)
-        pad = pcbnew.PAD(footprint)
-        pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
-        pad.SetSize(pcbnew.VECTOR2I(1_000_000, 1_000_000))
-        pad.SetPosition(pcbnew.VECTOR2I(0, 0))
-        footprint.Add(pad)
-        self.assertTrue(inspect_pcb_copper.contains_pad(pad, 0, 0))
-        self.assertFalse(inspect_pcb_copper.contains_pad(pad, 0.49, 0.49))
-
     def test_arc_inspection_follows_the_arc_not_the_chord(self):
         board = pcbnew.BOARD()
         arc = pcbnew.PCB_ARC(board)

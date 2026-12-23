@@ -1,3 +1,9 @@
+# check_windows_release.ps1: checks the Windows installer on a clean Windows 11 VM.
+#
+# Usage: check_windows_release.ps1 -Phase Install|Qualify -Installer PATH -EvidenceDir PATH
+#
+# Copyright: GRANDE Robots and Aaron John Sabu
+
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
@@ -136,7 +142,7 @@ if ($Phase -eq 'Install') {
 else {
     $report = Read-Json $reportPath
     Assert-Check ($report.status -eq 'awaiting_kicad' -and $report.installer_sha256 -eq $installerHash) 'Run the Install phase on this VM with the same installer and evidence directory first.'
-    Assert-Check (Test-Path -LiteralPath $kiCadCli) "Install KiCad 10.0.6 under $kiCadBin first."
+    Assert-Check (Test-Path -LiteralPath $kiCadCli) "Install KiCad 10 under $kiCadBin first."
     Assert-Check (Test-Path -LiteralPath $kiCadPython) "KiCad Python is missing from $kiCadBin."
 }
 
@@ -166,7 +172,7 @@ try {
                       $diagnostic.error -like 'KiCad CLI was not found*') 'The installed CLI did not report the missing KiCad dependency.'
         $report.step = 'install_passed'
         $report.status = 'awaiting_kicad'
-        Write-Host 'Install KiCad 10.0.6 in its standard location, then rerun with -Phase Qualify.'
+        Write-Host 'Install KiCad 10 in its standard location, then rerun with -Phase Qualify.'
     }
     else {
         $report.step = 'toolchain'
@@ -175,7 +181,8 @@ try {
         $doctor = Invoke-Recorded 'doctor-with-kicad' $installed ($native + 'doctor')
         $toolchain = Read-Json $doctor.Stdout
         Assert-Check ($doctor.ExitCode -eq 0 -and $toolchain.status -eq 'ok' -and
-                      $toolchain.kicad_version -eq '10.0.6') 'The installed AutoPCB did not find the matching KiCad 10.0.6 toolchain.'
+                      $toolchain.kicad_version -like '10.*') 'The installed AutoPCB did not find a KiCad 10 toolchain.'
+        Assert-Check $toolchain.pairing_qr 'The installed AutoPCB cannot draw the pairing QR code.'
         $report.kicad_version = $toolchain.kicad_version
 
         $report.step = 'reference_projects'

@@ -44,8 +44,8 @@ class MachineBudget:
     """Router settings for the machine a preview runs on.
 
     ``standard`` searches with two worker processes. ``low`` searches with one,
-    which roughly halves the peak memory and the cores in use, and doubles each
-    batch's search time to make up for it.
+    and gives each batch twice the seconds to make up for it. On the temperature
+    sensor design its peak memory was 720 MiB, against 811 MiB with two.
     """
 
     PROFILES = {"standard": (2, 1), "low": (1, 2)}

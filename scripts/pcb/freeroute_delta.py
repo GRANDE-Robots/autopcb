@@ -2896,40 +2896,6 @@ class LocalRepair:
     """
 
     @staticmethod
-    def retry_limited_search(
-        search,
-        *,
-        first_limit: int = 15_000,
-        retry_limit: int = 150_000,
-        may_retry=None,
-        on_retry=None,
-    ):
-        """Retry a search-limit result once; do not reinterpret it as no path."""
-        if not callable(search) or (may_retry is not None and not callable(may_retry)):
-            raise ValueError("Search and retry-budget checks must be callable")
-        if on_retry is not None and not callable(on_retry):
-            raise ValueError("Retry progress callback must be callable")
-        if (
-            isinstance(first_limit, bool)
-            or not isinstance(first_limit, int)
-            or first_limit < 1
-            or isinstance(retry_limit, bool)
-            or not isinstance(retry_limit, int)
-            or retry_limit < first_limit
-        ):
-            raise ValueError("Search limits must be positive ordered integers")
-        try:
-            return search(first_limit)
-        except SearchLimitReached:
-            if retry_limit == first_limit or (
-                may_retry is not None and not may_retry()
-            ):
-                raise
-            if on_retry is not None:
-                on_retry(retry_limit)
-            return search(retry_limit)
-
-    @staticmethod
     def retry_local_grids(
         search,
         *,

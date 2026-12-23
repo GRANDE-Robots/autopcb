@@ -221,7 +221,7 @@ class CampaignApplier:
         Outputs: None. Raises RuntimeError, with KiCad's message, when it cannot.
         """
         cli = kicad_cli()
-        with tempfile.TemporaryDirectory(prefix="jessie-campaign-sch-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-campaign-sch-") as directory:
             temporary = Path(directory)
             source = temporary / plan.source.name
             source.write_bytes(plan.after)
@@ -343,7 +343,7 @@ class CampaignApplier:
         # Keep a recoverable exact preimage outside the project, not an extra PCB
         # snapshot next to the user's design files.
         checkpoint = (
-            Path(tempfile.mkdtemp(prefix="jessie-campaign-before-")) / plan.source.name
+            Path(tempfile.mkdtemp(prefix="autopcb-campaign-before-")) / plan.source.name
         )
         checkpoint.write_bytes(plan.before)
         if plan.source.suffix.lower() == ".kicad_pcb":

@@ -1,3 +1,7 @@
+# android.yml: builds the Android app and runs its unit and emulator tests.
+#
+# Copyright: GRANDE Robots and Aaron John Sabu
+
 name: Android
 
 on:
@@ -15,7 +19,7 @@ env:
     -Dorg.gradle.internal.repository.initial.backoff=2000
 
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -24,7 +28,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -46,7 +50,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"

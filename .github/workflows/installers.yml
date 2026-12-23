@@ -1,3 +1,7 @@
+# installers.yml: builds the Windows, Linux and macOS installers and checks the Linux package.
+#
+# Copyright: GRANDE Robots and Aaron John Sabu
+
 name: Installers
 
 on:

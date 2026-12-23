@@ -307,7 +307,7 @@ Each entry of `proofs` has these keys. All are required except `island_items` an
 
 A quantity is `{"value", "unit", "evidence"}` with a finite value that is not negative. The unit is `A` for `capacity` and for loads, `ohm` for `resistance` and `V` for `max_drop`. `evidence` has `source` (a file path relative to the project folder), `sha256` of that file, `location` and `status`, which is `verified` or `design_target`. A capacity or resistance needs status `verified` ([`electrical.py`](../scripts/pcb/net_routing/electrical.py)).
 
-In this checkout the assessment never sets `electrically_verified`, and `zone_stitch.py` accepts a proof only when it is set. A proof is therefore read, validated and hashed, but it does not yet produce a stitch allowance. A ground pad in a `working_scope` that includes the net class of `GND` gets a fixed allowance of 2.4 mm without a proof.
+The assessment never sets `electrically_verified`, and `zone_stitch.py` accepts a proof only when it is set. A proof is therefore read, validated and hashed, but it does not yet produce a stitch allowance. A ground pad in a `working_scope` that includes the net class of `GND` gets a fixed allowance of 2.4 mm without a proof.
 
 ### placement
 
@@ -318,11 +318,6 @@ In this checkout the assessment never sets `electrically_verified`, and `zone_st
 | `sides` | array of `"top"` and `"bottom"`, no repeats | none | `["bottom", "top"]` | Sides whose parts may move. |
 | `through_hole` | boolean | none | `true` | When `false`, parts with through-hole pads stay fixed. |
 | `locked` | boolean | none | `true` | When `false`, parts locked in KiCad stay fixed. The default lets locked parts move. |
-
-Limits in this checkout:
-
-- `read_config` accepts `placement` as a top-level key and validates it with `MoveScope.from_config`. Earlier versions left it out of the accepted keys, so a policy that set it was rejected as "Invalid AutoPCB configuration or unexpected fields".
-- `autopcb route` keeps every part fixed unless `--allow-placement` is given. It passes `--keep-placement` and sets `recovery.placement_candidates` to 0.
 
 ## Keys for compatibility or internal use
 
@@ -361,7 +356,7 @@ The two policy examples pass `read_config`. They were also run through the work-
 
 ### Narrowing which parts may move
 
-`autopcb route` keeps every part fixed. The router may move parts only with `--allow-placement`, and then `placement` narrows the choice. The first example puts the key in a net-planner configuration, which runs with `run.py pcb plan-nets --config FILE`. The same `placement` object is also accepted in the project policy. It lets only unlocked, bottom-side, surface-mount parts move, and lists the explicit poses to try for one part.
+`autopcb route` keeps every part fixed: it passes `--keep-placement` and sets `recovery.placement_candidates` to 0. The router may move parts only with `--allow-placement`, and then `placement` narrows the choice. The first example puts the key in a net-planner configuration, which runs with `run.py pcb plan-nets --config FILE`. The same `placement` object is also accepted in the project policy. It lets only unlocked, bottom-side, surface-mount parts move, and lists the explicit poses to try for one part.
 
 ```json
 {

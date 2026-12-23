@@ -55,4 +55,3 @@ The app is verified only by the CI simulator run; there is no hardware evidence.
 | [`UITests/`](UITests/) | XCUITest checks of the pair screen and of pairing over HTTPS. | The `AutoPCB` app, XCTest, `../pairing_servers.sh` | `project.yml` |
 | [`scripts/`](scripts/) | `make_icon.py`, which redraws the app icon with Pillow: `python3 scripts/make_icon.py Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png`. | Pillow | Maintainers |
 | [`project.yml`](project.yml) | XcodeGen definition of the app, unit-test and UI-test targets; `Core` is compiled into the app and the unit tests. | XcodeGen | `.github/workflows/ios.yml` |
-| [`README.md`](README.md) | This guide. | None | Maintainers |

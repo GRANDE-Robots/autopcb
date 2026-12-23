@@ -158,12 +158,12 @@ class MemoryBudget:
         if limit < MIN_NATIVE_BYTES:
             raise MemoryError(
                 f"The selected {limit / GIB:.2f} GiB budget is below the 2 GiB native-check "
-                "launch budget. No routing started. Retry when more RAM is available, "
-                "use --wait-for-memory 60, or explicitly allow --memory-gib 3."
+                "launch budget. No routing started. Close other programs, or give the "
+                "smallest budget yourself with --memory-gib 2."
             )
         if available.commit < limit + COMMIT_RESERVE_BYTES:
             raise MemoryError(
-                f"Windows has {available.commit / GIB:.2f} GiB of commit capacity available; "
+                f"This machine has {available.commit / GIB:.2f} GiB of memory left to reserve; "
                 f"the {limit / GIB:.2f} GiB routing budget needs another 0.25 GiB of headroom. "
                 "No routing started. Retry after memory becomes available."
             )

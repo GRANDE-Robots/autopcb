@@ -496,7 +496,7 @@ class NativeObstacleReader:
         rules_path = source.with_suffix(".kicad_pro")
         rules_bytes = rules_path.read_bytes() if rules_path.is_file() else None
         copper_thicknesses = _configured_copper_thicknesses(original)
-        with tempfile.TemporaryDirectory(prefix="jessie-route-read-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-route-read-") as directory:
             snapshot = Path(directory) / source.name
             snapshot.write_bytes(original)
             board = pcbnew.LoadBoard(str(snapshot))

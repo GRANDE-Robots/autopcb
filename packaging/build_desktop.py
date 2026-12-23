@@ -238,7 +238,11 @@ class DesktopBuildCommand:
         parser.add_argument(
             "--output", type=Path, required=True, help="new output directory"
         )
-        parser.add_argument("--bundle-only", action="store_true")
+        parser.add_argument(
+            "--bundle-only",
+            action="store_true",
+            help="stop after the bundle, without an installer",
+        )
         parser.add_argument(
             "--iscc", type=Path, help="path to Inno Setup's Windows compiler"
         )
@@ -267,7 +271,9 @@ class DesktopBuildCommand:
             shutil.copytree(
                 ROOT / "scripts",
                 engine,
-                ignore=shutil.ignore_patterns("__pycache__", "desktop.ini", "*.pyc"),
+                ignore=shutil.ignore_patterns(
+                    "__pycache__", "desktop.ini", "*.pyc", "*.egg-info"
+                ),
             )
             InstallerBuilder.run(
                 sys.executable,

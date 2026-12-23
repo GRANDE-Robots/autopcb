@@ -1675,16 +1675,6 @@ class GridRouter:
             for corner in (Point(x0, y0), Point(x0, y1), Point(x1, y0), Point(x1, y1))
         )
 
-    def _endpoint_options(
-        self, endpoint: Point, layer: str, *, reverse: bool
-    ) -> list[tuple[Point, ...]]:
-        """The nearest group of clear grid escapes from an endpoint.
-
-        Outputs:
-            The stubs of the first group, or an empty list when the endpoint has none.
-        """
-        return next(self._endpoint_option_groups(endpoint, layer, reverse=reverse), [])
-
     def _endpoint_inside_minimum_foreign_clearance(
         self, endpoint: Point, layer: str
     ) -> bool:

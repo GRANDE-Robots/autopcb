@@ -188,8 +188,8 @@ class ToolchainInspector:
         pcb_ok, pcb_help = (
             self.run(candidate, ["pcb", "drc", "--help"]) if version_ok else (False, "")
         )
-        sch_ok, sch_help = (
-            self.run(candidate, ["sch", "erc", "--help"]) if version_ok else (False, "")
+        sch_ok = (
+            self.run(candidate, ["sch", "erc", "--help"])[0] if version_ok else False
         )
         jar = (
             freerouting_jar.resolve()

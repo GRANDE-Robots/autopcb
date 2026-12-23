@@ -124,6 +124,9 @@ class DuplicateImageHandlerFilter:
 
             wx.Log
         except (ImportError, AttributeError):
+            wx = None
+        # Outside the handler, so that an error in the block is not chained to it.
+        if wx is None:
             yield
             return
 
@@ -289,10 +292,10 @@ class BoardSaveGuard:
         # PCB bytes on the destination volume for the atomic replacement.
         temp_root = Path(tempfile.gettempdir()).resolve()
         temporary_dir = Path(
-            tempfile.mkdtemp(prefix="jessie-pcb-save-", dir=temp_root)
+            tempfile.mkdtemp(prefix="autopcb-pcb-save-", dir=temp_root)
         ).resolve()
         if temporary_dir.parent != temp_root or not temporary_dir.name.startswith(
-            "jessie-pcb-save-"
+            "autopcb-pcb-save-"
         ):
             raise RuntimeError(f"Unexpected PCB temporary directory: {temporary_dir}")
         temporary = temporary_dir / "candidate.kicad_pcb"

@@ -65,7 +65,7 @@ class SilkTextMove:
         ):
             raise ValueError("The field would extend outside the board's bounding box")
         identity = field.m_Uuid.AsString()
-        with tempfile.TemporaryDirectory(prefix="jessie-text-position-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-text-position-") as directory:
             temporary = Path(directory)
             serialized = temporary / "serialized.kicad_pcb"
             if not pcbnew.SaveBoard(str(serialized), board):

@@ -42,7 +42,6 @@ They run only in CI (`.github/workflows/android.yml`, API 34 emulator); they hav
 | File | Relevance | Dependencies | Used by |
 | --- | --- | --- | --- |
 | [`.gitignore`](.gitignore) | Keeps Gradle caches, build output and `local.properties` out of git. | None | git |
-| [`README.md`](README.md) | This guide. | None | Readers, `../../README.md` |
 | [`app`](app) | The application module: sources, resources, manifest, unit and instrumented tests. | `build.gradle.kts`, Android SDK 35 | `settings.gradle.kts` |
 | [`build.gradle.kts`](build.gradle.kts) | Pins the Android Gradle Plugin and Kotlin versions. | Gradle | `app` |
 | [`gradle`](gradle) | The Gradle wrapper files that fix the Gradle version. | Network on first use | `gradlew`, `gradlew.bat` |

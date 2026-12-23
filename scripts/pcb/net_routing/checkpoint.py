@@ -233,16 +233,6 @@ class CheckpointChooser:
                 return Site(type(site.point)(old.x, old.y), site.layer)
         return site
 
-    @staticmethod
-    def select_repair(
-        original_board, net: Net, *, maximum: int = 3, offset: int = 0
-    ) -> tuple[Net, tuple[Site, ...]]:
-        """Return the net restricted to the surviving fragments and the anchor sites."""
-        selected = CheckpointChooser.choose_repair(
-            original_board, net, maximum=maximum, offset=offset
-        )
-        return selected.net, selected.anchors
-
 
 choose_checkpoint = CheckpointChooser()
 

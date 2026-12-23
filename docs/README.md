@@ -3,6 +3,8 @@
 - [Placement, routing and verification map](workflow.html)
 - [Configuration reference](configuration.md)
 - [Results layout](results-layout.md)
+- [Cut certificate: proving that nets cannot all be routed](cut-certificate.md)
+- [Impedance geometry review](impedance-geometry.md)
 - [Algorithm guide](algorithm.pdf)
 - [Editable Markdown source](algorithm.md)
 - [Worked example: temperature sensor from requirements to a verified board](worked-example.md)

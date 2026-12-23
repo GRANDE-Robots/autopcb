@@ -1,10 +1,10 @@
 # AutoPCB results layout
 
-This page lists the folders and files AutoPCB writes under a workspace's `results/` directory, which command writes each, and where the output folders you choose end up. File names were observed by running the commands in a throwaway workspace with KiCad 10.0.8 on Linux. The exception is `lookup-sources`, which needs network access and is described from the code. The page describes where software output goes. It makes no claim about hardware or manufacturing.
+This page lists the folders and files AutoPCB writes under a workspace's `results/` directory, which command writes each, and where the output folders you choose end up. File names were observed by running the commands in a throwaway workspace with KiCad 10.0.8 on Linux. The exception is `lookup-sources`, whose files are checked by `scripts/verification/test_research.py` with the downloads answered from memory. The page describes where software output goes. It makes no claim about hardware or manufacturing.
 
 ## Workspace
 
-A workspace is one folder with `config/`, `data/` and `results/` beneath it. It is the folder given with `--workspace`, or the current folder. Commands never write outside it except to the paths you pass with `--output` ([`workspace.py`](../scripts/autopcb/workspace.py), [`paths.py`](../scripts/core/paths.py)).
+A workspace is one folder with `config/`, `data/` and `results/` beneath it. It is the folder given with `--workspace`, or the current folder. Commands keep their results inside it, except for the paths you pass with `--output` ([`workspace.py`](../scripts/autopcb/workspace.py), [`paths.py`](../scripts/core/paths.py)). Two other places are used: private working copies go in folders named `autopcb-*` in the system's temporary directory and are removed afterwards, and `serve` keeps its certificate and access token in the per-user AutoPCB folder.
 
 In this repository `.gitignore` lists `/results/` and `/config/campaigns/`. The patterns are anchored to the repository root, so they cover a workspace only when the workspace is the repository root. `config/projects/`, where the routing policies live, is not ignored.
 

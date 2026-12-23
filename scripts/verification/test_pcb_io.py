@@ -65,6 +65,15 @@ class BoardSaveGuardTests(unittest.TestCase):
                 ran.append(True)
         self.assertEqual(ran, [True, True])
 
+    def test_an_error_in_the_block_is_not_blamed_on_a_missing_wx(self):
+        from unittest import mock
+
+        with mock.patch.dict("sys.modules", {"wx": None}):
+            with self.assertRaises(ValueError) as caught:
+                with pcb_io.quiet_duplicate_image_handlers():
+                    raise ValueError("board")
+        self.assertIsNone(caught.exception.__context__)
+
     def test_kicad_image_handler_filter_preserves_other_warnings(self):
         try:
             import wx

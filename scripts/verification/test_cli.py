@@ -1,0 +1,126 @@
+"""test_cli.py: check the autopcb command line, its reports and its version.
+
+Copyright: GRANDE Robots and Aaron John Sabu
+"""
+
+import argparse
+import contextlib
+import io
+import json
+import plistlib
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from autopcb import cli
+from autopcb.native import Native
+from autopcb.version import installed_version
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class CommandLineTests(unittest.TestCase):
+    """Tests for the options, one-line failures and doctor report of ``autopcb``."""
+
+    def setUp(self):
+        """Work in an empty temporary workspace."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def run_command(self, *arguments):
+        """Run ``autopcb`` in the workspace; returns its exit status and report."""
+        with (
+            mock.patch("signal.signal"),
+            contextlib.redirect_stdout(io.StringIO()) as printed,
+        ):
+            status = cli.main(["--workspace", str(self.folder), *arguments])
+        return status, json.loads(printed.getvalue())
+
+    def assert_blocked(self, message, *arguments):
+        """Assert that a command exits with 2 and one report that names the cause."""
+        status, report = self.run_command(*arguments)
+        self.assertEqual((status, report["status"]), (2, "blocked"), report)
+        self.assertRegex(report["error"], message)
+
+    def test_every_option_has_help(self):
+        def undocumented(command):
+            """Names of the arguments without help in a parser and its subcommands."""
+            for action in command._actions:
+                if isinstance(action, argparse._SubParsersAction):
+                    for child in action.choices.values():
+                        yield from undocumented(child)
+                elif not action.help:
+                    yield f"{command.prog} {action.option_strings or action.dest}"
+
+        self.assertEqual(list(undocumented(cli.parser())), [])
+
+    def test_version_is_printed(self):
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            with self.assertRaises(SystemExit) as stopped:
+                cli.parser().parse_args(["--version"])
+        self.assertEqual(stopped.exception.code, 0)
+        self.assertEqual(printed.getvalue(), f"AutoPCB {installed_version()}\n")
+
+    def test_the_package_and_both_phone_apps_have_one_version(self):
+        def recorded(path, pattern):
+            """The version that a pattern finds in a repository file."""
+            text = (ROOT / path).read_text(encoding="utf-8")
+            return re.search(pattern, text, re.MULTILINE).group(1)
+
+        package = recorded("pyproject.toml", r'^version = "(.+)"')
+        gradle = recorded("apps/android/app/build.gradle.kts", r'versionName = "(.+)"')
+        plist = plistlib.loads((ROOT / "apps/ios/Resources/Info.plist").read_bytes())
+        self.assertEqual((gradle, plist["CFBundleShortVersionString"]), (package,) * 2)
+
+    def test_a_proposal_that_is_not_an_object_is_reported(self):
+        proposal = self.folder / "proposal.json"
+        proposal.write_text("[]", encoding="utf-8")
+        self.assert_blocked("no JSON object", "lookup-sources", str(proposal))
+        with mock.patch.object(Native, "discover"):
+            self.assert_blocked(
+                "no JSON object", "create", str(proposal), "--approve", "id"
+            )
+
+    def test_a_missing_workspace_or_file_is_reported(self):
+        self.assert_blocked("missing.json", "lookup-sources", "missing.json")
+        self.folder = self.folder / "none"
+        self.assert_blocked("existing AutoPCB workspace", "serve")
+        self.assert_blocked("existing AutoPCB workspace", "discover")
+
+    def test_the_desktop_without_pyside_is_reported(self):
+        with mock.patch.dict(sys.modules, {"autopcb.desktop": None}):
+            self.assert_blocked(r"autopcb\[desktop\]", "desktop")
+
+    def test_a_port_outside_the_range_is_refused(self):
+        for port in ("-1", "65536", "http"):
+            with (
+                self.subTest(port=port),
+                contextlib.redirect_stderr(io.StringIO()) as printed,
+                self.assertRaises(SystemExit),
+            ):
+                cli.parser().parse_args(["serve", "--port", port])
+            self.assertIn("from 0 to 65535", printed.getvalue())
+
+    def test_doctor_reports_the_toolchain_and_the_pairing_code(self):
+        native = mock.Mock()
+        native.status.return_value = {"kicad_version": "10.0.9"}
+        output = self.folder / "doctor.json"
+        for found in (object(), None):
+            with (
+                self.subTest(segno=found is not None),
+                mock.patch.object(Native, "discover", return_value=native),
+                mock.patch.object(cli.importlib.util, "find_spec", return_value=found),
+            ):
+                output.unlink(missing_ok=True)
+                status, report = self.run_command("doctor", "--output", str(output))
+            self.assertEqual((status, report["kicad_version"]), (0, "10.0.9"))
+            self.assertEqual(report["pairing_qr"], found is not None)
+            self.assertEqual(json.loads(output.read_text(encoding="utf-8")), report)
+
+
+if __name__ == "__main__":
+    unittest.main()

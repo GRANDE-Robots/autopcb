@@ -242,7 +242,7 @@ class JointOptimizer:
         )
         candidates = []
         failures: list[dict[str, Any]] = []
-        with tempfile.TemporaryDirectory(prefix="jessie-joint-opt-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-joint-opt-") as directory:
             trial = Path(directory)
             _copy_inputs(list(inputs), source, trial)
             trial_board = native_path(trial, ".kicad_pcb")

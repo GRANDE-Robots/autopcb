@@ -38,6 +38,7 @@ from autopcb.serve import (
     Server,
     TokenLockout,
 )
+from autopcb.version import installed_version
 from autopcb.workspace import UserData, Workspace
 
 
@@ -178,7 +179,7 @@ class ServeTests(unittest.TestCase):
         status, payload = self.call("GET", "/api/info", headers={})
         info = json.loads(payload)
         self.assertEqual((status, info["product"], info["api"]), (200, "AutoPCB", 1))
-        self.assertEqual(info["version"], ServeApp.version())
+        self.assertEqual(info["version"], installed_version())
         self.assertFalse(info["authorized"])
         self.assertTrue(json.loads(self.call("GET", "/api/info")[1])["authorized"])
         wrong = {"Authorization": "Bearer wrong"}
@@ -297,8 +298,24 @@ class ServeTests(unittest.TestCase):
         Inputs:
             arguments: Extra command-line arguments.
         Outputs:
-            The token in the printed link. The per-user folder is ``user`` in the
-            temporary folder and the socket is closed without serving a request.
+            The token in the printed link.
+        """
+        status, printed = self.start(*arguments)
+        self.assertEqual(status, 0)
+        return re.search(r"#token=([^&\s]+)", printed).group(1)
+
+    def refused(self, *arguments):
+        """The error of a ``serve`` command that must not start."""
+        status, printed = self.start(*arguments)
+        report = json.loads(printed)
+        self.assertEqual((status, report["status"]), (2, "blocked"))
+        return report["error"]
+
+    def start(self, *arguments):
+        """Run ``serve`` once and return its exit status and what it printed.
+
+        The per-user folder is ``user`` in the temporary folder and the socket is
+        closed without serving a request.
         """
         user = Path(self.folder.name) / "user"
         with (
@@ -310,8 +327,7 @@ class ServeTests(unittest.TestCase):
             status = cli.main(
                 ["--workspace", self.folder.name, "serve", "--port", "0", *arguments]
             )
-        self.assertEqual(status, 0)
-        return re.search(r"#token=([^&\s]+)", printed.getvalue()).group(1)
+        return status, printed.getvalue()
 
     def test_serve_keeps_its_token_across_restarts_until_a_new_one_is_asked_for(self):
         first = self.serve()
@@ -335,15 +351,13 @@ class ServeTests(unittest.TestCase):
     def test_a_server_that_cannot_start_does_not_replace_the_token(self):
         kept = self.serve()
         with mock.patch.object(Server, "__init__", side_effect=OSError("in use")):
-            with self.assertRaises(OSError):
-                self.serve("--new-token")
+            self.assertEqual(self.refused("--new-token"), "in use")
         self.assertEqual(self.serve(), kept)
 
     def test_serve_works_with_a_token_of_its_own_when_none_can_be_kept(self):
         with mock.patch.object(ServeToken, "new", side_effect=OSError("read-only")):
             self.assertRegex(self.serve(), r"^[A-Za-z0-9_-]{22}$")
-            with self.assertRaises(OSError):
-                self.serve("--new-token")
+            self.assertEqual(self.refused("--new-token"), "read-only")
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_stops_asking_once_its_token_is_refused(self):

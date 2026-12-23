@@ -28,13 +28,13 @@ import tempfile
 import threading
 import time
 import uuid
-from importlib import metadata
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from autopcb.native import engine_path
+from autopcb.version import installed_version
 from autopcb.workspace import Workspace
 
 PAGE = Path(__file__).with_name("serve.html")
@@ -245,14 +245,6 @@ class ServeApp:
         supplied = headers.get("Authorization", "").removeprefix("Bearer ")
         return secrets.compare_digest(supplied.encode(), self.token.encode())
 
-    @staticmethod
-    def version() -> str:
-        """The installed AutoPCB version, or ``unknown`` when it is not installed."""
-        try:
-            return metadata.version("autopcb")
-        except metadata.PackageNotFoundError:
-            return "unknown"
-
     def projects(self) -> list[dict]:
         """The workspace's projects as name and path."""
         return [
@@ -341,7 +333,7 @@ class ServeApp:
                 200,
                 {
                     "product": "AutoPCB",
-                    "version": self.version(),
+                    "version": installed_version(),
                     "api": 1,
                     "authorized": authorized,
                 },

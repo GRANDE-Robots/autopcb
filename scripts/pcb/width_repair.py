@@ -30,7 +30,7 @@ import time
 from core.kicad_campaign import CampaignPlanner
 from core.compat import file_sha256
 from core.kicad_sexpr import parse
-from core.paths import asset_root, data_path
+from core.paths import asset_root, data_path, required_policy
 from core.toolchain import kicad_cli
 from core.pcb_io import (
     BoardSaveGuard,
@@ -3264,6 +3264,7 @@ class WidthRepairCommand:
         )
         parser.add_argument("--seconds-per-route", type=float, default=5)
         args = parser.parse_args(argv)
+        required_policy(parser, args.project, "branch_widths.json")
         with quiet_duplicate_image_handlers():
             result = WidthRepair(
                 args.project,

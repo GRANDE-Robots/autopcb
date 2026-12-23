@@ -68,7 +68,7 @@ $$
 
 **Joint plan.** The nets of a request are first planned together on grid cells. A step of base cost $c$ into place $x$ costs $c\,(1+H_x)(1+\pi n_x)$, where $n_x$ counts other nets too close to share $x$ and $H_x$ grows each round $x$ is contested. The price $\pi$ starts at 0 and rises every round until no nets conflict. The plan sets net order and connections; the grid search below routes each one. The plan may use a quarter of the request's time.
 
-**Opening.** A run opens with plans for the whole board, which may use half of their time: one on a grid of two steps to the track pitch, then one on the finest grid allowed for the nets still open. These plans leave out what does not fit: a net without a path, and the net that contested the most places when eight rounds bring no new low. The nets that fit are routed and kept. Ordinary rounds follow for the rest.
+**Opening.** A run opens with plans for the whole board, which may use half of their time: one on a grid of two steps to the track pitch, then one on the finest grid allowed for the nets still open. These plans leave out what does not fit: a net without a path, and the net that contested the most places when eight rounds bring no new low. The nets that fit are routed and kept. Ordinary rounds follow for the rest: a net that an accepted round connects leaves the queue.
 
 **Look-ahead.** In legal route set $\mathcal R_t$, route $r$ changes cost by $\Delta C_t(r)$ and leaves estimated work $\widehat C_{\mathrm{remain}}(r)$. The model favors $r_t^\star$.
 

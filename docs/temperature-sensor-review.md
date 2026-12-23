@@ -21,10 +21,10 @@ Every track is 0.25 mm wide, the generated default. The board declares 1.6 mm to
 
 | Net | Length | Layers | Vias | Resistance |
 | --- | --- | --- | --- | --- |
-| GND | 33.07 mm | F.Cu | 0 | 65.0 mΩ |
-| SCL | 20.33 mm | F.Cu | 0 | 40.0 mΩ |
+| GND | 32.43 mm | F.Cu | 0 | 63.7 mΩ |
+| SCL | 20.55 mm | F.Cu | 0 | 40.4 mΩ |
 | SDA | 16.99 mm | F.Cu | 0 | 33.4 mΩ |
-| VDD | 23.76 mm | F.Cu | 0 | 46.7 mΩ |
+| VDD | 24.35 mm | F.Cu | 0 | 47.9 mΩ |
 
 The board has no copper zone. Every track is on the front layer and the back layer is empty.
 
@@ -45,7 +45,7 @@ Rise time between the 30 % and 70 % levels is about 0.8473·R·C. With R = 4.7 k
 | 400 kHz | 300 ns, the MCP9808 interface table | about 75 pF |
 | 100 kHz | 1000 ns, I²C-bus specification UM10204 | about 250 pF |
 
-The bus capacitance is the sum of the host, any cable on J1 and the board. The board's bus tracks are 17 and 20 mm long and add little, but the capacitance has not been measured. Check it on the bench, especially with a cable. With the line held low, a 4.7 kΩ pull-up from 3.3 V carries about 0.70 mA, well under the 3 mA at which the datasheet specifies VOL of 0.4 V.
+The bus capacitance is the sum of the host, any cable on J1 and the board. The board's bus tracks are 17 and 21 mm long and add little, but the capacitance has not been measured. Check it on the bench, especially with a cable. With the line held low, a 4.7 kΩ pull-up from 3.3 V carries about 0.70 mA, well under the 3 mA at which the datasheet specifies VOL of 0.4 V.
 
 ## Thermal
 

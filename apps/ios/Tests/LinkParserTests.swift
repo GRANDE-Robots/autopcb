@@ -5,6 +5,7 @@
 
 import XCTest
 
+/// Checks of what the parser reads from a pairing link and which URLs match its origin.
 final class LinkParserTests: XCTestCase {
     private let pin = "df4c0c347bd9e1e47e797307db1e87dd635b2e6b42fbccb1dfda7ffaab8b155e"
 

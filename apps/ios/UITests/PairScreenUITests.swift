@@ -7,6 +7,7 @@
 
 import XCTest
 
+/// The pair screen on a phone that has no server to reach.
 final class PairScreenUITests: XCTestCase {
     private let screen = PairScreen()
 

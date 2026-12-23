@@ -183,27 +183,50 @@ header h1 { margin: 0; font-size: 17px; }
 }
 </script>
 <script>
-const catalogue = JSON.parse(document.getElementById("texts").textContent);
-const fragment = new URLSearchParams(location.hash.slice(1));
-function preferred() {
-  for (const tag of [fragment.get("lang"), ...navigator.languages]) {
-    let locale;
-    try { locale = new Intl.Locale(tag).maximize(); } catch (error) { continue; }
-    const name = [`${locale.language}-${locale.script}`, locale.language].find((key) => key in catalogue);
-    if (name) return name;
+/** The page's texts in the most preferred language that it offers. */
+class Localization {
+  /**
+   * Inputs: catalogue: texts by key for each language name, with English as "en";
+   * tags: language tags, most preferred first. Invalid tags are skipped.
+   */
+  constructor(catalogue, tags) {
+    this.catalogue = catalogue;
+    this.language = tags.map((tag) => this.offered(tag)).find(Boolean) || "en";
+    this.texts = catalogue[this.language];
   }
-  return "en";
+  /** The catalogue's name for a language tag, or undefined when it is not offered. */
+  offered(tag) {
+    let locale;
+    try { locale = new Intl.Locale(tag).maximize(); } catch (error) { return undefined; }
+    return [`${locale.language}-${locale.script}`, locale.language].find((key) => key in this.catalogue);
+  }
+  /** The text of a key, with each {name} replaced by its value. */
+  text(key, values = {}) {
+    return this.texts[key].replace(/\{(\w+)\}/g, (match, name) => values[name]);
+  }
+  /** The text of a key that the catalogue may not hold, else the fallback. */
+  textOr(key, fallback) {
+    return this.texts[key] || fallback;
+  }
+  /** A server error in the page's language; an error without a translation is unchanged. */
+  explain(message) {
+    const english = this.catalogue.en;
+    const key = Object.keys(english).find((name) => name.startsWith("error_") && english[name] === message);
+    return key ? this.texts[key] : message;
+  }
+  /** Fill the page's fixed texts and set its language. */
+  show() {
+    document.documentElement.lang = this.language;
+    document.querySelectorAll("[data-text]").forEach((node) => node.textContent = this.text(node.dataset.text));
+    document.querySelector(".actions").setAttribute("aria-label", this.text("run_group"));
+  }
 }
-const language = preferred();
-const texts = catalogue[language];
-const t = (key, values = {}) => texts[key].replace(/\{(\w+)\}/g, (match, name) => values[name]);
-document.documentElement.lang = language;
-document.querySelectorAll("[data-text]").forEach((node) => node.textContent = t(node.dataset.text));
-document.querySelector(".actions").setAttribute("aria-label", t("run_group"));
-const explain = (message) => {
-  const key = Object.keys(catalogue.en).find((name) => name.startsWith("error_") && catalogue.en[name] === message);
-  return key ? texts[key] : message;
-};
+const fragment = new URLSearchParams(location.hash.slice(1));
+const local = new Localization(
+  JSON.parse(document.getElementById("texts").textContent),
+  [fragment.get("lang"), ...navigator.languages],
+);
+local.show();
 const tokenKey = "autopcb-token";
 const linkToken = fragment.get("token");
 if (linkToken) {
@@ -221,14 +244,14 @@ async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers });
   const body = await response.json();
   if (response.status === 401 || response.status === 429) clearInterval(poll);
-  if (!response.ok) throw new Error(explain(body.error || response.statusText));
+  if (!response.ok) throw new Error(local.explain(body.error || response.statusText));
   return body;
 }
 
 async function showBoard(project) {
   const query = new URLSearchParams({ project: project.path, t: Date.now() });
   const response = await fetch("/api/board.svg?" + query, { headers });
-  if (!response.ok) throw new Error(explain((await response.json()).error || response.statusText));
+  if (!response.ok) throw new Error(local.explain((await response.json()).error || response.statusText));
   if (boardUrl) URL.revokeObjectURL(boardUrl);
   boardUrl = URL.createObjectURL(await response.blob());
   document.getElementById("board").src = boardUrl;
@@ -245,8 +268,8 @@ function summary(job) {
   const r = job.report || {};
   if (r.error) return r.error;
   const parts = [];
-  if (r.native) parts.push(t(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
-  if (r.best_preview_opens !== undefined) parts.push(t("preview_open", { open: r.best_preview_opens }));
+  if (r.native) parts.push(local.text(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
+  if (r.best_preview_opens !== undefined) parts.push(local.text("preview_open", { open: r.best_preview_opens }));
   if (r.package) parts.push(r.package);
   return parts.join(" · ");
 }
@@ -256,7 +279,7 @@ async function loadProjects() {
   try {
     const { projects } = await api("/api/projects");
     box.replaceChildren();
-    if (!projects.length) box.append(text("div", t("no_projects"), "empty"));
+    if (!projects.length) box.append(text("div", local.text("no_projects"), "empty"));
     for (const project of projects) {
       const button = text("button", project.name, "project");
       button.setAttribute("aria-pressed", "false");
@@ -271,7 +294,7 @@ function choose(project, button) {
   document.querySelectorAll(".project").forEach((node) => node.setAttribute("aria-pressed", String(node === button)));
   document.getElementById("selected").hidden = false;
   document.getElementById("name").textContent = project.name;
-  document.getElementById("board").alt = t("board_alt", { name: project.name });
+  document.getElementById("board").alt = local.text("board_alt", { name: project.name });
   showBoard(project).catch((error) => alert(error.message));
 }
 
@@ -293,13 +316,13 @@ async function loadJobs() {
       item.className = "job";
       const row = document.createElement("div");
       row.className = "row";
-      row.append(text("strong", `${texts[job.action] || job.action} · ${job.project.split(/[\\/]/).pop().replace(/\.kicad_pro$/, "")}`));
+      row.append(text("strong", `${local.textOr(job.action, job.action)} · ${job.project.split(/[\\/]/).pop().replace(/\.kicad_pro$/, "")}`));
       const ok = ["native_passed", "preview_zero_opens", "created", "draft", "saved_work_in_progress", "measured"].includes(job.status);
-      row.append(text("span", texts["status_" + job.status] || job.status, "pill " + (["running", "paused"].includes(job.status) ? "" : ok ? "ok" : "bad")));
+      row.append(text("span", local.textOr("status_" + job.status, job.status), "pill " + (["running", "paused"].includes(job.status) ? "" : ok ? "ok" : "bad")));
       item.append(row, text("div", summary(job), "detail"));
       const runId = job.report && job.report.run_id;
       if (job.action === "route" && runId && job.finished) {
-        const apply = text("button", t("apply_preview"), "act");
+        const apply = text("button", local.text("apply_preview"), "act");
         apply.onclick = () => start("apply", { run_id: runId }, job.project);
         item.append(apply);
       }
@@ -309,7 +332,7 @@ async function loadJobs() {
 }
 
 document.querySelectorAll(".actions .act").forEach((button) => {
-  button.textContent = t(button.dataset.action);
+  button.textContent = local.text(button.dataset.action);
   button.onclick = () => start(button.dataset.action);
 });
 loadProjects();

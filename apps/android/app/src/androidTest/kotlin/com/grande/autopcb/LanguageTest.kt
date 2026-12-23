@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+/** Checks of which language's app texts a phone's list of preferred languages selects. */
 class LanguageTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext

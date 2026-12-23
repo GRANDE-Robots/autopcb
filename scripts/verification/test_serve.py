@@ -164,7 +164,7 @@ class ServeTests(unittest.TestCase):
         page = self.call("GET", "/", headers={})[1].decode()
         self.assertIn('id="jobs" class="empty" role="status" aria-live="polite"', page)
         self.assertIn(":focus-visible", page)
-        self.assertIn('alt = t("board_alt", { name: project.name })', page)
+        self.assertIn('alt = local.text("board_alt", { name: project.name })', page)
         self.assertIn("<h1>AutoPCB</h1>", page)
 
     def test_token_in_the_url_is_never_accepted(self):

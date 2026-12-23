@@ -10,6 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
+/** Checks of what the parser reads from a pairing link and which links it rejects. */
 class PairingLinkParserTest {
 
     private companion object {

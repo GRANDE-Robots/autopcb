@@ -91,7 +91,7 @@ class CheckpointRoutingTests(unittest.TestCase):
         self.assertNotEqual(first.islands, second.islands)
         self.assertEqual(len(net.islands), 5)
 
-    def test_checkpoint_window_is_local_and_keeps_original_grid_when_possible(self):
+    def test_checkpoint_window_is_local_and_fits_the_grid_to_the_track_pitch(self):
         from pcb.net_routing.checkpoint import search_window
 
         window, step = search_window(
@@ -101,9 +101,10 @@ class CheckpointRoutingTests(unittest.TestCase):
             0.1,
             4,
             250000,
+            pitch=0.5,
         )
         self.assertEqual(window, (6.0, 6.0, 16.0, 14.0))
-        self.assertEqual(step, 0.1)
+        self.assertEqual(step, 0.100001)
         self.assertLess((window[2] - window[0]) * (window[3] - window[1]), 100 * 100)
 
     def test_checkpoint_window_reserves_room_for_physical_access(self):
@@ -124,6 +125,7 @@ class CheckpointRoutingTests(unittest.TestCase):
             0.5,
             4,
             250000,
+            pitch=0.45,
             access_inset=inset,
         )
         self.assertEqual(window, (1.0, 1.0, 9.0, 6.0))
@@ -135,6 +137,7 @@ class CheckpointRoutingTests(unittest.TestCase):
             0.01,
             4,
             10000,
+            pitch=0.45,
             access_inset=inset,
         )
         self.assertGreater(coarse_step, 0.01)
@@ -149,6 +152,7 @@ class CheckpointRoutingTests(unittest.TestCase):
                     0.5,
                     4,
                     250000,
+                    pitch=0.45,
                     access_inset=invalid,
                 )
 

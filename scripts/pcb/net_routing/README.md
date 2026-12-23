@@ -14,7 +14,7 @@ The autoroute engine behind `autopcb route` and `placement-study`. The controlle
 | [`checkpoint.py`](checkpoint.py) | Choose small, automatically selected subsets of native copper islands. | `controller`, `core/compat`, `model`, `pcb/route_optimizer` | `batch`, `isolation`, `obstructions`, `reroute`, `workflow` |
 | [`cli.py`](cli.py) | Plan whole nets with alternate trees, order trials and bounded backtracking. | `native`, `pcb`, `pcb/route_cli`, `workflow` | `core` (1) |
 | [`completion.py`](completion.py) | Classify board-verification evidence; an unknown is never a pass. | None | `prepare` |
-| [`controller.py`](controller.py) | Turn a full-board inventory into bounded automated search requests. | `scheduler` | 13 modules here, `autopcb` (1), `pcb` (5), `review` (1) |
+| [`controller.py`](controller.py) | Turn a full-board inventory into bounded automated search requests. | `checkpoint`, `scheduler` | 13 modules here, `autopcb` (1), `pcb` (5), `review` (1) |
 | [`electrical.py`](electrical.py) | Source-bound arithmetic for radial branch-current and voltage-drop models. | `core/compat` | `zone_stitch` |
 | [`export_reservations.py`](export_reservations.py) | Supply return-copper obstacles to disposable searches. | `core/kicad_sexpr`, `native`, `pcb/route_validation`, `reference`, `pcbnew` | `krt_adapter`, `pcb` (1), `verification/test_export_reservations.py` |
 | [`external.py`](external.py) | Independently verify and retain an external router's private candidate. | `controller`, `core/paths`, `core/pcb_io`, `core/project`, `core/toolchain`, `geometry`, `isolation`, `krt_adapter`, `native`, `pcb/checkpoints`, 10 more | `fast`, `fast_rework`, `via_prune`, `working_save`, `zone_stitch`, `core` (1) |

@@ -248,8 +248,20 @@ class JointPlanBoardTests(unittest.TestCase):
             result = self.request(folder, (3.2, 4.8), joint=True)
         self.assertEqual(result["status"], "no_complete_candidate_found")
         (trial,) = result["trials"]
-        self.assertEqual(trial["joint_plan"]["status"], "not_converged")
+        plan = trial["joint_plan"]
+        self.assertEqual(plan["status"], "not_converged")
+        self.assertEqual(sorted(plan["left_out"]), ["A", "B", "SIGNAL"])
         self.assertEqual((trial["orders"], result["search"]["path_calls"]), ([], 0))
+
+    def test_a_request_for_the_plan_alone_keeps_the_nets_that_fit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.request(folder, (2.9, 5.1), joint=True)
+        self.assertEqual(result["status"], "validated_sampled_candidate")
+        (trial,) = result["trials"]
+        plan = trial["joint_plan"]
+        self.assertEqual((plan["status"], len(plan["left_out"])), ("partial", 1))
+        self.assertFalse(plan["routed_all_nets"])
+        self.assertEqual(trial["orders"][0]["nets_reached"], 2)
 
     def test_a_catalog_board_is_routed_whole_on_one_layer(self):
         try:

@@ -66,7 +66,9 @@ $$
 
 **Order.** For order $s$, $\widehat C(s)$ estimates final cost, $\widehat T(s)$ estimates runtime, and $\lambda_T$ weights time. The model ranks $\widehat C(s)+\lambda_T\widehat T(s)$. The scheduler uses net priority, islands, compatible windows, and bounded backtracking.
 
-**Joint plan.** The nets of a request are first planned together on grid cells. A step of base cost $c$ into place $x$ costs $c\,(1+H_x)(1+\pi n_x)$, where $n_x$ counts other nets too close to share $x$ and $H_x$ grows each round $x$ is contested. The price $\pi$ starts at 0 and rises every round until no nets conflict. The plan sets net order and connections; the grid search below routes each one. The plan may use a quarter of the request's time. A run opens with one plan for the whole board, which may use half. If that fails, ordinary rounds follow.
+**Joint plan.** The nets of a request are first planned together on grid cells. A step of base cost $c$ into place $x$ costs $c\,(1+H_x)(1+\pi n_x)$, where $n_x$ counts other nets too close to share $x$ and $H_x$ grows each round $x$ is contested. The price $\pi$ starts at 0 and rises every round until no nets conflict. The plan sets net order and connections; the grid search below routes each one. The plan may use a quarter of the request's time.
+
+**Opening.** A run opens with plans for the whole board, which may use half of their time: one on a grid of two steps to the track pitch, then one on the finest grid allowed for the nets still open. These plans leave out what does not fit: a net without a path, and the net that contested the most places when eight rounds bring no new low. The nets that fit are routed and kept. Ordinary rounds follow for the rest.
 
 **Look-ahead.** In legal route set $\mathcal R_t$, route $r$ changes cost by $\Delta C_t(r)$ and leaves estimated work $\widehat C_{\mathrm{remain}}(r)$. The model favors $r_t^\star$.
 
@@ -74,6 +76,8 @@ $$
 r_t^\star\approx \arg\min_{r\in\mathcal R_t}
 \big[\Delta C_t(r)+\widehat C_{\mathrm{remain}}(r)\big].
 $$
+
+**Grid step.** Parallel tracks on a grid lie a whole number of steps apart. With width $w$ and clearance $c$, the step is the finest $(w+c)/m$, $m$ whole, that is not below the configured step and fits the cell limit. At $w=c=0.25$ mm and a configured step of 0.15 mm, tracks are 0.5 mm apart on a step of 0.167 mm. On a step of 0.15 mm they would be 0.6 mm apart.
 
 **Grid search.** State $v$ stores position, layer, and heading. A* ranks $g(v)+\eta h(v)$ using accumulated cost $g$, estimated remaining cost $h$, and heuristic weight $\eta$ (default 1). The topology bound raises $h$ to a relaxed cost, vias included, to the nearest grid access of the endpoint. One map serves every access of an off-grid pad. Cells it did not reach take the last cost it settled.
 

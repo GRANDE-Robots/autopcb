@@ -12,6 +12,7 @@ from pcb.net_routing.negotiation import (
     GridShape,
     NegotiatedPlan,
     PlanningNet,
+    Prices,
 )
 
 
@@ -55,9 +56,9 @@ class PlanningCase:
             for name in names
         )
 
-    def __call__(self, expired=lambda: False):
+    def __call__(self, expired=lambda: False, leave_out=False):
         """Plan the nets."""
-        return NegotiatedPlan(self.shape)(self.nets, expired)
+        return NegotiatedPlan(self.shape)(self.nets, expired, leave_out=leave_out)
 
     def spacing(self, result) -> float:
         """Smallest distance in cells between planned copper of two nets on a layer."""
@@ -119,21 +120,23 @@ class NegotiationTests(unittest.TestCase):
     def test_the_same_nets_give_the_same_plan(self):
         self.assertEqual(PlanningCase(self.TWO_GAPS)(), PlanningCase(self.TWO_GAPS)())
 
+    # The gap holds two of the three tracks.
+    GAP_FOR_TWO = (
+        "A.....#.....A",
+        "......#......",
+        "B...........B",
+        ".............",
+        "C...........C",
+        "......#......",
+        "......#......",
+    )
+
     def test_three_nets_do_not_fit_a_gap_for_two(self):
-        case = PlanningCase(
-            (
-                "A.....#.....A",
-                "......#......",
-                "B...........B",
-                ".............",
-                "C...........C",
-                "......#......",
-                "......#......",
-            )
-        )
+        case = PlanningCase(self.GAP_FOR_TWO)
         result = case()
         self.assertFalse(result.converged)
-        self.assertEqual(len(result.shared_states), NegotiatedPlan.ROUNDS)
+        *earlier, _ = itertools.accumulate(result.shared_states, min)
+        self.assertEqual(earlier[-Prices.PATIENCE :], [min(earlier)] * Prices.PATIENCE)
         self.assertEqual((result.connections, result.order), ({}, ()))
         self.assertIsNone(result.unreachable)
         columns = {
@@ -143,10 +146,40 @@ class NegotiationTests(unittest.TestCase):
         }
         self.assertLessEqual(max(abs(column - 6) for column in columns), 3)
 
+    def test_the_nets_that_fit_are_planned_when_one_may_be_left_out(self):
+        case = PlanningCase(self.GAP_FOR_TWO)
+        result = case(leave_out=True)
+        self.assertTrue(result.converged)
+        self.assertEqual(len(result.left_out), 1)
+        self.assertEqual({*result.order, *result.left_out}, {"A", "B", "C"})
+        self.assertEqual(sorted(result.connections), sorted(result.order))
+        self.assertGreaterEqual(case.spacing(result), 2)
+
+    def test_nothing_is_left_out_when_every_net_fits(self):
+        case = PlanningCase(self.TWO_GAPS)
+        self.assertEqual(case(leave_out=True), case())
+
+    WALLED_IN = ("A...A", ".....", "###..", "B#..B", "###..")
+
     def test_a_net_that_is_walled_in_is_named(self):
-        result = PlanningCase(("A...A", ".....", "###..", "B#..B", "###.."))()
+        result = PlanningCase(self.WALLED_IN)()
         self.assertFalse(result.converged)
         self.assertEqual(result.unreachable, "B")
+
+    def test_a_net_that_is_walled_in_can_be_left_out(self):
+        result = PlanningCase(self.WALLED_IN)(leave_out=True)
+        self.assertEqual((result.order, result.left_out), (("A",), ("B",)))
+
+    def test_contested_nets_are_left_out_when_the_time_is_up(self):
+        case = PlanningCase(self.GAP_FOR_TWO)
+        # The time is checked before each of the three searches of the first round.
+        answers = iter([False] * 3)
+        result = case(lambda: next(answers, True), leave_out=True)
+        self.assertTrue(result.out_of_time)
+        self.assertGreaterEqual(len(result.order), 1)
+        self.assertEqual({*result.order, *result.left_out}, {"A", "B", "C"})
+        if len(result.order) > 1:
+            self.assertGreaterEqual(case.spacing(result), 2)
 
     def test_a_second_layer_is_used_when_the_first_is_blocked(self):
         front = ("......#......", "A.....#.....A", "......#......")

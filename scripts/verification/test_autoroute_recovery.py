@@ -587,7 +587,7 @@ class RecoveryTests(unittest.TestCase):
                 The route found. Raises NoGridRoute when the window leaves no route.
             """
             window, step = search_window(
-                anchors, (0.0, 0.0, 20.0, 20.0), margin, 1.0, 1, 10000
+                anchors, (0.0, 0.0, 20.0, 20.0), margin, 1.0, 1, 10000, pitch=0.4
             )
             router = GridRouter(
                 Point.from_mm(window[:2]),

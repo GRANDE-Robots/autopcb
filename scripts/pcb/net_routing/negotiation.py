@@ -10,8 +10,9 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import heapq
 import math
 
@@ -99,22 +100,25 @@ class Negotiation:
     """The outcome of planning a set of nets together.
 
     Inputs:
-        converged: whether every net has a tree and no two trees are too close.
+        converged: whether every net that is not left out has a tree and no two trees
+            are too close.
         shared_states: contested states after each round.
         connections: planned connections by net; empty unless converged.
         order: nets from the one that gave way least to the one that gave way most;
             empty unless converged.
         contested: contested states by net when the rounds ended without agreement.
         unreachable: a net with no path even alone, or None.
+        left_out: nets that got no tree so that the others could agree.
         out_of_time: whether the time for planning ended the rounds.
     """
 
     converged: bool
     shared_states: tuple[int, ...]
-    connections: dict[str, tuple[Connection, ...]]
-    order: tuple[str, ...]
-    contested: dict[str, frozenset[int]]
+    connections: dict[str, tuple[Connection, ...]] = field(default_factory=dict)
+    order: tuple[str, ...] = ()
+    contested: dict[str, frozenset[int]] = field(default_factory=dict)
     unreachable: str | None = None
+    left_out: tuple[str, ...] = ()
     out_of_time: bool = False
 
 
@@ -191,13 +195,56 @@ class Claims:
         )
 
 
+class Prices:
+    """What the places on a grid cost while nets contest them."""
+
+    # Rounds without a new low in contested places after which nets do not all fit.
+    PATIENCE = 8
+    GROWTH = 1.6
+    HISTORY_STEP = 0.5
+
+    def __init__(self, shape: GridShape, present: float = 0.0):
+        """Start with places that nets have never contested.
+
+        Inputs:
+            shape: size and spacing of the grid.
+            present: price now of a place another net claims.
+        """
+        self.present = present
+        self.tracks = [0.0] * (shape.area * shape.layers)
+        self.vias = [0.0] * shape.area
+        self.lowest, self.stale = math.inf, 0
+        self.pressure: Counter[str] = Counter()
+
+    def rise(self, contested: dict[str, tuple[dict, dict]]) -> int:
+        """Make contested places dearer for every later round.
+
+        Inputs:
+            contested: track states and via cells with their number of other nets, by
+                net.
+        Outputs:
+            How many places are contested.
+        """
+        for name, (tracks, vias) in contested.items():
+            for history, counts in ((self.tracks, tracks), (self.vias, vias)):
+                for place, count in counts.items():
+                    history[place] += self.HISTORY_STEP * count
+            self.pressure[name] += len(tracks) + len(vias)
+        total = sum(len(tracks) + len(vias) for tracks, vias in contested.values())
+        self.stale = 0 if total < self.lowest else self.stale + 1
+        self.lowest = min(total, self.lowest)
+        self.present = self.present * self.GROWTH or 1.0
+        return total
+
+    @property
+    def settled(self) -> bool:
+        """Whether more rounds have stopped helping."""
+        return self.stale >= self.PATIENCE
+
+
 class NegotiatedPlan:
     """Plans every net together: each round re-plans the nets that are too close to
     another at the current prices and raises the price of the places they contest."""
-
-    ROUNDS = 40
-    PRICE_GROWTH = 1.6
-    HISTORY_STEP = 0.5
 
     def __init__(self, shape: GridShape):
         """Create a planner for one grid.
@@ -209,55 +256,79 @@ class NegotiatedPlan:
         self.steps = tuple((dx, dy, math.hypot(dx, dy)) for dx, dy in DIRECTIONS)
 
     def __call__(
-        self, nets: tuple[PlanningNet, ...], expired: Callable[[], bool]
+        self,
+        nets: tuple[PlanningNet, ...],
+        expired: Callable[[], bool],
+        *,
+        leave_out: bool = False,
     ) -> Negotiation:
         """Negotiate until no two nets are too close.
 
         Inputs:
             nets: nets to plan, each with at least one island.
             expired: tells whether the time for planning is used up.
+            leave_out: plan the nets that fit. A net without a path is left out, and so
+                is the most contested net when more rounds stop helping. When the time
+                is up, contested nets are left out until the rest agree.
         Outputs:
-            The negotiation; not converged after ROUNDS rounds, when the time is up or
-            when a net has no path even alone.
+            The negotiation. Without ``leave_out`` it does not converge when a net has
+            no path even alone, when more rounds stop helping or when the time is up.
         """
-        claims = Claims(self.shape)
-        history = [0.0] * len(claims.tracks), [0.0] * len(claims.vias)
+        claims, prices = Claims(self.shape), Prices(self.shape)
         trees: dict[str, tuple[Connection, ...]] = {}
         alone: dict[str, float] = {}
-        shared_states, contested, price = [], {}, 0.0
-        for round_number in range(self.ROUNDS):
-            for net in nets:
-                if round_number and net.name not in contested:
-                    continue
+        shared_states = []
+        waiting, late = {net.name for net in nets}, False
+        while waiting and not late:
+            for net in (net for net in nets if net.name in waiting):
                 claims.release(net.name)
-                tree = self._tree(net, claims, history, price, expired)
-                if tree is None:
-                    late = expired()
-                    return Negotiation(
-                        False,
-                        tuple(shared_states),
-                        {},
-                        (),
-                        contested,
-                        None if late else net.name,
-                        late,
-                    )
-                trees[net.name] = tree
-                claims.claim(net.name, *self._copper(tree))
-            if round_number == 0:
-                alone = {net.name: self._length(net, trees[net.name]) for net in nets}
-            contested = self._raise_history(trees, claims, history)
-            shared_states.append(sum(map(len, contested.values())))
-            if not contested:
+                tree = self._tree(net, claims, prices, expired)
+                late = tree is None and expired()
+                if tree is not None:
+                    trees[net.name] = tree
+                    alone.setdefault(net.name, self._length(net, tree))
+                elif not late:
+                    trees.pop(net.name, None)
+                    if not leave_out:
+                        return Negotiation(
+                            False, tuple(shared_states), unreachable=net.name
+                        )
+                if net.name in trees:
+                    claims.claim(net.name, *self._copper(trees[net.name]))
+                if late:
+                    break
+            contested = self._contested(trees, claims)
+            shared_states.append(prices.rise(contested))
+            if not leave_out and (late or contested and prices.settled):
                 return Negotiation(
-                    True,
+                    False,
                     tuple(shared_states),
-                    trees,
-                    self._order(nets, trees, alone),
-                    {},
+                    contested={
+                        name: frozenset((*tracks, *vias))
+                        for name, (tracks, vias) in contested.items()
+                    },
+                    out_of_time=late,
                 )
-            price = price * self.PRICE_GROWTH or 1.0
-        return Negotiation(False, tuple(shared_states), {}, (), contested)
+            while contested and (late or prices.settled):
+                worst = max(
+                    (net for net in nets if net.name in contested),
+                    key=lambda net: prices.pressure[net.name] / (len(net.islands) - 1),
+                ).name
+                claims.release(worst)
+                del trees[worst]
+                contested = self._contested(trees, claims)
+                if not late:
+                    prices = Prices(self.shape, 1.0)
+            waiting = contested.keys()
+        planned = tuple(net for net in nets if net.name in trees)
+        return Negotiation(
+            True,
+            tuple(shared_states),
+            trees,
+            self._order(planned, trees, alone),
+            left_out=tuple(net.name for net in nets if net.name not in trees),
+            out_of_time=late,
+        )
 
     def _order(self, nets, trees, alone: dict[str, float]) -> tuple[str, ...]:
         """Order the nets by how far the plan pushed them from their cheapest tree.
@@ -305,32 +376,28 @@ class NegotiatedPlan:
                 )
         return total
 
-    def _raise_history(self, trees, claims: Claims, history) -> dict:
-        """Make contested places dearer for every later round.
+    def _contested(self, trees, claims: Claims) -> dict[str, tuple[dict, dict]]:
+        """Find the planned copper that is too close to another net's.
 
         Outputs:
-            Contested track states and via states by net, for the contested nets.
+            Track states and via cells with their number of other nets, by net, for the
+            contested nets.
         """
-        contested = {}
-        for name, tree in trees.items():
-            tracks, vias = claims.others(name, *self._copper(tree))
-            for prices, counts in zip(history, (tracks, vias)):
-                for place, count in counts.items():
-                    prices[place] += self.HISTORY_STEP * count
-            if tracks or vias:
-                contested[name] = frozenset((*tracks, *vias))
-        return contested
+        places = {
+            name: claims.others(name, *self._copper(tree))
+            for name, tree in trees.items()
+        }
+        return {name: pair for name, pair in places.items() if any(pair)}
 
     def _tree(
-        self, net: PlanningNet, claims: Claims, history, price: float, expired
+        self, net: PlanningNet, claims: Claims, prices: Prices, expired
     ) -> tuple[Connection, ...] | None:
         """Grow a net's tree by its cheapest next connection until all islands join.
 
         Inputs:
             net: the net to plan.
             claims: surroundings of the other nets' copper.
-            history: accumulated prices of track states and via cells.
-            price: present price of a place another net claims.
+            prices: what contested places cost now.
             expired: tells whether the time for planning is used up.
         Outputs:
             The connections in the order they were made, or None when an island cannot
@@ -343,9 +410,7 @@ class NegotiatedPlan:
         connections = []
         while waiting:
             goals = {state: i for i, states in waiting.items() for state in states}
-            states = self._path(
-                net, tree, goals, terminals, claims, history, price, expired
-            )
+            states = self._path(net, tree, goals, terminals, claims, prices, expired)
             if states is None:
                 return None
             island = goals[states[-1]]
@@ -397,7 +462,7 @@ class NegotiatedPlan:
         return dx, dy, math.hypot(dx, dy)
 
     def _path(
-        self, net, starts, goals, terminals, claims, history, price, expired
+        self, net, starts, goals, terminals, claims, prices, expired
     ) -> tuple[int, ...] | None:
         """The cheapest path from any start to any goal, by Dijkstra's method.
 
@@ -405,7 +470,7 @@ class NegotiatedPlan:
             The states of the path in order; None without one or when the time is up.
         """
         columns, rows, area = self.shape.columns, self.shape.rows, self.shape.area
-        track_history, via_history = history
+        track_history, via_history, price = prices.tracks, prices.vias, prices.present
         blocked, claimed = net.blocked, claims.tracks
         cost = [math.inf] * len(blocked)
         parent = [-1] * len(blocked)

@@ -288,9 +288,10 @@ class PlannedTreeSearch:
 
 
 class JointPlan:
-    """A plan for all nets of a request and the search that follows it.
+    """A plan for the nets of a request and the search that follows it.
 
-    ``order`` is empty when there is nothing to follow; ``report`` says why.
+    ``order`` holds the planned nets. It is empty when there is nothing to follow;
+    ``report`` says why.
     """
 
     EXPANSIONS_PER_STATE = 4
@@ -310,7 +311,7 @@ class JointPlan:
             backend: the detailed search, which supplies the grid masks.
             budget: the request's budget.
             alone: no other search follows a failed plan, so it may use half of the
-                time instead of a quarter.
+                time instead of a quarter, and it leaves out nets that do not fit.
         """
         self.order: tuple[str, ...] = ()
         open_nets = tuple(net for net in nets if len(net.islands) > 1)
@@ -324,10 +325,10 @@ class JointPlan:
             deadline = budget.slice_deadline
             grid = PlanningGrid(open_nets, backend)
             result = NegotiatedPlan(grid.shape)(
-                grid.nets, lambda: time.monotonic() >= deadline
+                grid.nets, lambda: time.monotonic() >= deadline, leave_out=alone
             )
         self.report = self._report(result, grid)
-        if not result.converged:
+        if not result.order:
             return
         connected = tuple(net.name for net in nets if len(net.islands) <= 1)
         self.order = (*connected, *result.order)
@@ -384,12 +385,15 @@ class JointPlan:
     @staticmethod
     def _report(result: Negotiation, grid: PlanningGrid) -> dict:
         """Describe a negotiation for the result file, with places in mm."""
+        planned = "partial" if result.left_out else "converged"
         report = {
-            "status": "converged" if result.converged else "not_converged",
+            "status": planned if result.order else "not_converged",
             "rounds": len(result.shared_states),
         }
-        if result.converged:
+        if result.order:
             report["order"] = list(result.order)
+        if result.left_out:
+            report["left_out"] = list(result.left_out)
         if result.out_of_time:
             report["reason"] = "the plan's share of the time was used up"
         if result.unreachable is not None:

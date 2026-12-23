@@ -1912,6 +1912,35 @@ class NetSearchTests(unittest.TestCase):
         self.assertEqual(len(trials), 2)
         self.assertEqual([t["best_complete_cost"] for t in trials], [51, 2])
 
+    def test_an_order_can_go_on_without_a_net_that_fails(self):
+        nets = (
+            *(make_net(name, [(0, y), (1, y)]) for y, name in enumerate("ABC")),
+            make_net("JOINED", [(0, 9)]),
+        )
+
+        def solver(net, prior):
+            """Plan every net on its own row but the failing ones."""
+            if net.name in failing:
+                return ()
+            y = "ABC".find(net.name)
+            return (NetPlan(net.name, route(segment((0, y), (1, y)))),)
+
+        order = [["JOINED", "A", "B", "C"]]
+        for failing, planned in (
+            ("A", ["JOINED", "B", "C"]),
+            ("C", ["JOINED", "A", "B"]),
+            ("", ["JOINED", "A", "B", "C"]),
+            ("ABC", None),
+        ):
+            with self.subTest(failing=failing):
+                boards, _ = search_orders(
+                    nets, Budget(Limits()), solver, order, skip_failed=True
+                )
+                self.assertEqual(
+                    [[plan.net for plan in board.plans] for board in boards],
+                    [planned] if planned else [],
+                )
+
     def test_seeded_orders_repeat_and_explicit_order_is_preserved(self):
         nets = tuple(make_net(n, [(0, 0), (1, 0)]) for n in "ABCD")
         self.assertEqual(

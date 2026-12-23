@@ -163,12 +163,18 @@ class NegotiationTests(unittest.TestCase):
 
     def test_planning_stops_when_the_time_is_up(self):
         rows = ("." * 60,) * 58
-        case = PlanningCase(("A" + "." * 59, *rows, "." * 59 + "A"))
-        result = case(lambda: True)
-        self.assertEqual(
-            (result.converged, result.out_of_time, result.unreachable),
-            (False, True, None),
-        )
+        for drawing, checks in (
+            (("A" + "." * 59, *rows, "." * 59 + "A"), 1),
+            # Two short searches: the time is checked before each one.
+            (("A...A", ".....", "B...B"), 1),
+        ):
+            for left in (0, checks):
+                answers = iter([False] * left)
+                result = PlanningCase(drawing)(lambda: next(answers, True))
+                self.assertEqual(
+                    (result.converged, result.out_of_time, result.unreachable),
+                    (False, True, None),
+                )
 
 
 if __name__ == "__main__":

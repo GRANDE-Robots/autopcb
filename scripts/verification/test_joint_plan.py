@@ -16,7 +16,7 @@ import pcbnew
 from autopcb import design, jobs
 from autopcb.native import Native
 from pcb.net_routing.backend import NativeBackend, Settings
-from pcb.net_routing.joint_plan import JointPlan
+from pcb.net_routing.joint_plan import JointPlan, PlannedTreeSearch
 from pcb.net_routing.model import Budget, Limits, NetPlan
 from pcb.net_routing.native import NativeNet
 from pcb.net_routing.schedule import search_orders
@@ -156,13 +156,14 @@ class JointPlanTests(unittest.TestCase):
 class JointPlanBoardTests(unittest.TestCase):
     """Tests of whole requests on KiCad boards, checked by KiCad's rules."""
 
-    def request(self, folder, gap, *, joint=False, **shared):
+    def request(self, folder, gap, *, joint=False, seconds=20, **shared):
         """Route SIGNAL, A and B through the gap of a walled board.
 
         Inputs:
             folder: folder that receives the board.
             gap: y positions in mm of the two wall pads beside the gap.
             joint: whether only the plan for all nets may be tried.
+            seconds: search time of the request.
             shared: route settings that replace the defaults.
         Outputs:
             The result of the request.
@@ -181,7 +182,7 @@ class JointPlanBoardTests(unittest.TestCase):
                     **shared,
                 },
                 "nets": [{"name": name} for name in ("SIGNAL", "A", "B")],
-                "search": {"seconds": 20},
+                "search": {"seconds": seconds},
                 "joint": joint,
             },
             folder,
@@ -209,6 +210,25 @@ class JointPlanBoardTests(unittest.TestCase):
             (trial,) = result["trials"]
             self.assertTrue(trial["joint_plan"]["routed_all_nets"])
             self.assertEqual(len(trial["orders"]), 1)
+
+    def test_other_orders_get_time_when_the_plan_s_order_uses_all_of_its_own(self):
+        connect = PlannedTreeSearch._connect
+
+        def stall(search, net, prior, reserved, backend, budget, tree, connection):
+            """Connect every net but the last, whose search never ends."""
+            while len(prior) == 2:
+                budget.check()
+            return connect(
+                search, net, prior, reserved, backend, budget, tree, connection
+            )
+
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(PlannedTreeSearch, "_connect", stall):
+                result = self.request(folder, (2.5, 5.5), seconds=6)
+        (trial,) = result["trials"]
+        planned, *others = trial["orders"]
+        self.assertEqual(planned["nets_reached"], 2)
+        self.assertTrue(any(order["nets_reached"] for order in others), others)
 
     def test_other_orders_are_tried_when_the_plan_s_order_fails(self):
         with tempfile.TemporaryDirectory() as folder:

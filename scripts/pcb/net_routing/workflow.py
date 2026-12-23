@@ -671,12 +671,15 @@ class NetPlanner:
                         )
                         joint_report = joint.report
                         if joint.order:
-                            solved, order_trials = search_orders(
-                                nets,
-                                budget,
-                                lambda net, prior: solve(net, prior, joint),
-                                [list(joint.order)],
-                            )
+                            with budget.order_slice(
+                                reserve_alternative=not data.get("joint")
+                            ):
+                                solved, order_trials = search_orders(
+                                    nets,
+                                    budget,
+                                    lambda net, prior: solve(net, prior, joint),
+                                    [list(joint.order)],
+                                )
                             joint_report["routed_all_nets"] = bool(solved)
                     if not solved and not data.get("joint"):
                         solved, free_trials = search_orders(

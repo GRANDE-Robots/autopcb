@@ -420,9 +420,9 @@ class NegotiatedPlan:
                 continue
             if state in goals:
                 return self._backtrack(state, cost, parent)
-            settled += 1
             if settled % 1024 == 0 and expired():
                 return None
+            settled += 1
             layer, cell = divmod(state, area)
             row, column = divmod(cell, columns)
             travel = net.layer_cost[layer]

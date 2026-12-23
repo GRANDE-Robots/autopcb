@@ -209,7 +209,9 @@ class CommandParser:
         )
         serve.add_argument("--port", type=int, default=8765)
         serve.add_argument(
-            "--token", help="access token; a random one is generated when omitted"
+            "--new-token",
+            action="store_true",
+            help="replace the kept access token, so every paired phone must pair again",
         )
         campaign = commands.add_parser(
             "campaign", help="run a campaign in the workspace"
@@ -494,18 +496,20 @@ class AutoPcbCommand:
         """Serve the phone page until interrupted, printing its link first.
 
         Inputs:
-            args: Parsed command line with the host, port and optional token.
+            args: Parsed command line with the host, port and new-token switch.
         Outputs:
             0 after the server stops. An address beyond this computer is served over
-            TLS with the certificate kept in the per-user AutoPCB folder.
+            TLS with the certificate kept in the per-user AutoPCB folder. The access
+            token is kept there too, and replaced only once the port is bound. Over
+            plain HTTP beyond this computer, or when the folder cannot be written,
+            the run uses a token of its own and leaves any kept one alone.
         """
-        import secrets
-
         from autopcb.serve import (
             JobRunner,
             PairingCode,
             ServeApp,
             ServeCertificate,
+            ServeToken,
             Server,
         )
 
@@ -519,19 +523,28 @@ class AutoPcbCommand:
             if value
             for item in (flag, str(value))
         )
-        certificate = ServeCertificate(UserData()() / "serve")
-        secure = not certificate.local(args.host) and certificate()
-        server = Server(
-            ServeApp(
-                workspace,
-                args.token or secrets.token_urlsafe(16),
-                JobRunner(workspace, extra),
-                args.kicad_cli,
-            ),
-            args.host,
-            args.port,
-            certificate if secure else None,
+        folder = UserData()() / "serve"
+        certificate, kept = ServeCertificate(folder), ServeToken(folder)
+        local = certificate.local(args.host)
+        secure = not local and certificate()
+        app = ServeApp(
+            workspace, kept.make(), JobRunner(workspace, extra), args.kicad_cli
         )
+        server = Server(app, args.host, args.port, certificate if secure else None)
+        lifetime = "The link stops working when this server stops."
+        if local or secure:
+            try:
+                app.token = kept.new() if args.new_token else kept()
+                lifetime = (
+                    "The link works until you run autopcb serve --new-token, which "
+                    "makes every paired phone pair again. A server that is already "
+                    "running keeps its old token until it is restarted."
+                )
+            except OSError as error:
+                if args.new_token:
+                    server.http.server_close()
+                    raise
+                lifetime += f" Its access token could not be kept: {error}"
         print(
             f"AutoPCB is serving {workspace.root}. Open this link on your phone:\n{server.url}",
             flush=True,
@@ -542,12 +555,14 @@ class AutoPcbCommand:
                 f"trust only its fingerprint {server.pin}.",
                 flush=True,
             )
-        elif not certificate.local(args.host):
+        elif not local:
             print(
                 'Install "autopcb[phone]" to serve this address over TLS; until then '
-                "the access token crosses the network in plain text.",
+                "the access token crosses the network in plain text, so this run "
+                "uses a token that is not kept.",
                 flush=True,
             )
+        print(lifetime, flush=True)
         code = PairingCode.draw(server.url)
         print(
             code or 'Install "autopcb[phone]" to also print this link as a QR code.',

@@ -10,7 +10,7 @@ A phone cannot run KiCad, so this app is a thin shell that controls `autopcb ser
 2. In the app tap Scan QR code, or paste the link into the text field and tap Pair.
 3. The app calls `/api/info` with the token. Only an AutoPCB API level 1 server that accepts the token is stored; every other answer shows a message (cannot reach the computer, different certificate, not a supported AutoPCB server, token rejected).
 
-The main screen checks the server whenever the app comes to the front. A lost connection or a rejected token covers the page with a message, Retry (lost connection only) and Pair again. The menu item Forget this computer deletes the pairing and returns to the pair screen.
+The main screen checks the server whenever the app comes to the front. A lost connection or a rejected token covers the page with a message, Retry (lost connection only) and Pair again. A rejected token means the computer's token was replaced with `autopcb serve --new-token`; the app keeps the old pairing until a new link is accepted. The menu item Forget this computer deletes the pairing and returns to the pair screen.
 
 ## Build and test
 
@@ -22,14 +22,19 @@ Needs JDK 17 or newer and the Android SDK (`ANDROID_HOME`, platform `android-35`
 ./gradlew connectedDebugAndroidTest
 ```
 
-The first two build the debug APK (`app/build/outputs/apk/debug/app-debug.apk`), run the JVM unit tests (link parser, origin check, certificate pin, `/api/info` classifier) and compile the instrumented test. The third runs the Espresso pair-flow test against an in-process fake server on 127.0.0.1 and needs an emulator or device. It runs only in CI (`.github/workflows/android.yml`, API 34 emulator); it has not been run on a developer machine.
+The first two build the debug APK (`app/build/outputs/apk/debug/app-debug.apk`), run the JVM unit tests (link parser, origin check, certificate pin, `/api/info` classifier) and compile the instrumented tests. The third runs the instrumented tests and needs an emulator:
+
+- `PairFlowTest` pairs over HTTP with an in-process fake server on 127.0.0.1.
+- `TlsPairFlowTest` pairs over HTTPS with two real `autopcb serve` servers on the computer that runs the emulator. Start them with `bash ../pairing_servers.sh FOLDER` and pass four of the printed values as `-Pandroid.testInstrumentationRunnerArguments.autopcbPortA=...`, `autopcbTokenA`, `autopcbPinA` and `autopcbPortB`. Add `-Pandroid.testInstrumentationRunnerArguments.class=com.grande.autopcb.PairFlowTest` to run only the tests that need no server.
+
+They run only in CI (`.github/workflows/android.yml`, API 34 emulator); they have not been run on a developer machine or a real phone.
 
 ## Security notes
 
 - The token, origin and certificate pin are stored with `EncryptedSharedPreferences` under a Keystore-backed master key. The token is never logged, never written to plain preferences, and `android:allowBackup` is off.
 - The WebView loads `{origin}/#token=TOKEN`; the token travels in the URL fragment, so it never reaches a server log, and the page moves it into its own session storage.
 - The WebView refuses, without opening a browser, every navigation whose scheme, host or port differs from the paired origin. File and content access and remote debugging are off.
-- An https pairing trusts exactly one certificate: the one whose SHA-256 the link carries (`CertificatePin`). `/api/info` calls use a trust manager that accepts only that certificate and only the paired host. The network security config trusts no certificate authority, so every HTTPS connection the WebView makes fails system validation and reaches `OriginLockedClient`, which proceeds only for the paired origin presenting the pinned certificate; a certificate an authority vouches for gets no way around the pin. The page, and with it the token, loads only after the pinned `/api/info` check succeeds. A different certificate shows a warning instead of the page. The WebView path has not been exercised against a TLS server on a device or emulator; the emulator test pairs over HTTP.
+- An https pairing trusts exactly one certificate: the one whose SHA-256 the link carries (`CertificatePin`). `/api/info` calls use a trust manager that accepts only that certificate and only the paired host. The network security config trusts no certificate authority, so every HTTPS connection the WebView makes fails system validation and reaches `OriginLockedClient`, which proceeds only for the paired origin presenting the pinned certificate; a certificate an authority vouches for gets no way around the pin. The page, and with it the token, loads only after the pinned `/api/info` check succeeds. A different certificate shows a warning instead of the page. `TlsPairFlowTest` checks this path on the emulator. Two parts of it are not exercised: a certificate that an authority vouches for, and the branch that reads the certificate on API 26 to 28.
 - Cleartext: an `http://` link, from a server without the `phone` extra, is still accepted, so the network security config allows cleartext traffic. Over such a link the token and everything the page shows cross the network unencrypted; use it only over a network you trust, such as Tailscale.
 
 ## File Structure

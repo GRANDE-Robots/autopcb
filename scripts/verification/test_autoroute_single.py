@@ -73,6 +73,15 @@ class SingleNetSearchTests(unittest.TestCase):
             self.assertTrue(resumed["single_net_search"])
             self.assertEqual(source.read_bytes(), before)
 
+    def test_a_new_run_starts_with_one_plan_for_every_net(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            self.project(project)
+            result = run_project(project, max_rounds=1, workers=2)
+            self.assertEqual(result["status"], "preview_zero_opens")
+            (attempt,) = result["last_result"]["attempts"]
+            self.assertTrue(attempt["joint_plan"]["routed_all_nets"])
+
     def test_resume_can_rebatch_in_place_and_persist_fixed_placement(self):
         with tempfile.TemporaryDirectory() as temporary:
             project = Path(temporary)

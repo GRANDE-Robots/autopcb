@@ -71,7 +71,13 @@ class WorkPlan:
         checkpoint_offset: int = 0,
     ) -> dict:
         """Schedule all ordinary unfinished nets; expose every deferred high-speed
-        net."""
+        net.
+
+        Outputs:
+            ``rounds`` of requests for nearby nets, ``opening`` with at most one request
+            that plans every net together over the whole board, the nets left out with
+            the reason, and island counts by net.
+        """
         if not isinstance(preparation, dict) or not isinstance(policy, dict):
             raise ValueError("A board preparation and routing policy are required")
         if (
@@ -93,9 +99,6 @@ class WorkPlan:
             )
         unqualified = set(unqualified)
         excluded = set(policy.get("exclude_nets", []))
-        base = deepcopy(policy.get("route", {}))
-        overrides = policy.get("net_overrides", {})
-        search = deepcopy(policy.get("search", {}))
         maximum = policy.get("max_pins", 3)
         if (
             isinstance(maximum, bool)
@@ -135,59 +138,86 @@ class WorkPlan:
             ):
                 requests = []
                 for batch in round_.batches:
-                    shared = deepcopy(base)
-                    # KiCad stores coordinates as integer nanometres; remove only
-                    # binary floating-point noise introduced by window arithmetic.
-                    window = tuple(round(value, 6) for value in batch.window)
-                    shared["bounds_mm"] = list(window)
-                    nets = []
-                    for item in batch.items:
-                        fields = deepcopy(overrides.get(item.name, {}))
-                        if "bounds_mm" in fields:
-                            raise ValueError(
-                                f"Per-net bounds override the scheduled window: {item.name}"
-                            )
-                        layers = fields.get(
-                            "layers",
-                            shared.get("layers", ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]),
-                        )
-                        cells = fields.get("max_cells", shared.get("max_cells", 250000))
-                        step = fields.get("step_mm", shared.get("step_mm", 0.25))
-                        # The checkpoint engine adapts grid size after shrinking to
-                        # selected islands, retaining fine resolution where possible.
-                        if (
-                            not isinstance(layers, list)
-                            or not layers
-                            or not isinstance(cells, int)
-                            or cells < 1
-                        ):
-                            raise ValueError(
-                                f"Invalid layer or grid settings for {item.name}"
-                            )
-                        fields["step_mm"] = step
-                        nets.append({"name": item.name, **fields})
+                    request, _ = self._request(batch.items, batch.window, policy)
                     requests.append(
                         {
-                            "shared": shared,
-                            "nets": nets,
-                            "search": deepcopy(search),
-                            "rework": deepcopy(policy.get("rework", {})),
-                            "placement": deepcopy(policy.get("placement", {})),
+                            **request,
                             "max_islands": maximum,
                             "checkpoint_offset": checkpoint_offset,
                             "recovery_stage": 0,
                             "recovery_bounds_mm": list(
-                                preparation.get("board_bounds_mm", window)
+                                preparation.get(
+                                    "board_bounds_mm", request["shared"]["bounds_mm"]
+                                )
                             ),
                         }
                     )
                 rounds.append(requests)
+        opening = []
+        bounds = preparation.get("board_bounds_mm")
+        if bounds and len(items) > 1 and max_batch_nets > 1:
+            request, fits = self._request(tuple(items), bounds, policy)
+            if fits:
+                opening = [[{**request, "joint": True}]]
         return {
+            "opening": opening,
             "rounds": rounds,
             "blocked_nets": blocked,
             "island_counts": {item.name: item.island_count for item in items},
             "legacy_include_list_ignored": bool(policy.get("include_nets")),
         }
+
+    @staticmethod
+    def _request(
+        items: tuple[WorkItem, ...], window, policy: dict
+    ) -> tuple[dict, bool]:
+        """Build the settings that every search request carries.
+
+        Inputs:
+            items: nets to search.
+            window: search bounds in mm.
+            policy: routing policy.
+        Outputs:
+            The request and whether each net's grid over the whole window stays within
+            its cell limit.
+        """
+        shared = deepcopy(policy.get("route", {}))
+        # KiCad stores coordinates as integer nanometres; remove only binary
+        # floating-point noise introduced by window arithmetic.
+        shared["bounds_mm"] = [round(value, 6) for value in window]
+        nets, fits = [], True
+        for item in items:
+            fields = deepcopy(policy.get("net_overrides", {}).get(item.name, {}))
+            if "bounds_mm" in fields:
+                raise ValueError(
+                    f"Per-net bounds override the scheduled window: {item.name}"
+                )
+            layers = fields.get(
+                "layers",
+                shared.get("layers", ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]),
+            )
+            cells = fields.get("max_cells", shared.get("max_cells", 250000))
+            step = fields.get("step_mm", shared.get("step_mm", 0.25))
+            # The checkpoint engine adapts grid size after shrinking to selected
+            # islands, retaining fine resolution where possible.
+            if (
+                not isinstance(layers, list)
+                or not layers
+                or not isinstance(cells, int)
+                or cells < 1
+            ):
+                raise ValueError(f"Invalid layer or grid settings for {item.name}")
+            grid = bounded_step(tuple(shared["bounds_mm"]), step, len(layers), cells)
+            fits = fits and grid == step
+            fields["step_mm"] = step
+            nets.append({"name": item.name, **fields})
+        return {
+            "shared": shared,
+            "nets": nets,
+            "search": deepcopy(policy.get("search", {})),
+            "rework": deepcopy(policy.get("rework", {})),
+            "placement": deepcopy(policy.get("placement", {})),
+        }, fits
 
 
 make_work_plan = WorkPlan()

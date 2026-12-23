@@ -68,6 +68,8 @@ $$
 
 **Order.** For order $s$, $\widehat C(s)$ estimates final cost, $\widehat T(s)$ estimates runtime, and $\lambda_T$ weights time. The model ranks $\widehat C(s)+\lambda_T\widehat T(s)$. The scheduler uses net priority, islands, compatible windows, and bounded backtracking.
 
+**Joint plan.** The nets of a request are first planned together on grid cells. A step of base cost $c$ into place $x$ costs $c\,(1+H_x)(1+\pi n_x)$, where $n_x$ counts other nets too close to share $x$ and $H_x$ grows each round $x$ is contested. The price $\pi$ starts at 0 and rises every round until no nets conflict. The plan sets net order and connections; the grid search below routes each one. A run opens with one plan for the whole board. If that fails, ordinary rounds follow.
+
 **Look-ahead.** In legal route set $\mathcal R_t$, route $r$ changes cost by $\Delta C_t(r)$ and leaves estimated work $\widehat C_{\mathrm{remain}}(r)$. The model favors $r_t^\star$.
 
 $$

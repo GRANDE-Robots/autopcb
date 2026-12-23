@@ -270,6 +270,7 @@ class Configurations:
                 "checkpoint_margin_mm",
                 "recovery_stage",
                 "recovery_bounds_mm",
+                "joint",
             },
             "net planner",
         )
@@ -322,6 +323,8 @@ class Configurations:
         stage = data.get("recovery_stage", 0)
         if isinstance(stage, bool) or not isinstance(stage, int) or not 0 <= stage <= 4:
             raise ValueError("recovery_stage must be an integer between 0 and 4")
+        if not isinstance(data.get("joint", False), bool):
+            raise ValueError("joint must be boolean")
         ReworkWeights.from_config(data.get("rework"))
         MoveScope.from_config(data.get("placement"))
         margin = data.get("checkpoint_margin_mm", 4.0)
@@ -638,7 +641,7 @@ class NetPlanner:
                                 [list(joint.order)],
                             )
                             joint_report["routed_all_nets"] = bool(solved)
-                    if not solved:
+                    if not solved and not data.get("joint"):
                         solved, free_trials = search_orders(
                             nets,
                             budget,

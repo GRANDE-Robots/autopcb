@@ -44,20 +44,20 @@ Every approximation makes the bound weaker, never stronger:
 | Brute force, weights | On the same 800 three-net grids, 1500 more three-net grids and 600 four-net grids, weights never proved more than the family, so these grids do not test the weighted bound. Its soundness rests on the argument above and the exact recomputation, and the pocket board is its only positive case. |
 | 44 crowded variants of the catalog boards, one and two layers | No certificate and no family on any of the 88 cases. Their 3 or 4 nets do not run out of room, so the catalog evidence for the certificate is still the hand-built boards. |
 
-These are software checks with KiCad 10.0.8 geometry.
+These are software checks with KiCad 10.0.8 geometry. The generated temperature board is routable on one layer: the router connects it there with no vias, and KiCad 10.0.9 accepts the result.
 
 ## Compared with the router
 
-The detailed router ran on the same walled boards, one layer, 0.2 mm tracks and clearance, up to 60 s per case.
+The detailed router ran on the same walled boards with KiCad 10.0.9: one layer, 0.2 mm tracks and clearance, grid steps of 0.25, 0.1 and 0.05 mm, up to 60 s per case. The result was the same at every step.
 
 | Board and nets | Certificate | Router |
 | --- | --- | --- |
-| 0.6 mm gap, 3 nets | At least 2 of 3 cannot be completed | No route found |
+| 0.6 mm gap, 3 nets | At least 2 of 3 cannot be completed | No route found, in at most 0.8 s |
 | 0.6 mm gap, 2 nets | At least 2 of the 3 crossing nets | No route found. It reports no path for either net alone: the gap is exactly one track and two clearances wide. |
-| 2.0 mm gap, 3 nets | None | No candidate within 60 s. Given 240 s it routed and validated in 245 s, after rejecting 367 combined routes as staircases and expanding 6.2 million search states. |
+| 2.0 mm gap, 3 nets | None | Routed and validated in 1.6 to 3.3 s, with 3 path searches and at most 2424 search states |
 | 2.0 mm gap, 2 nets | None | Routed and validated |
 
-The router never completed more nets than the certificate allows. In the third row the certificate is silent and the 60 s router fails, though the board is routable: the failure was a search budget spent mostly on combined routes the staircase style rule threw away, not a lack of room. The bound does not cover ordering and search limits, and a silent certificate is no promise that a time-limited search will finish.
+The router never completed more nets than the certificate allows. The third row shows why a silent certificate says nothing about how hard a board is to route. The gap holds exactly three tracks. A router that places one net at a time tends to block it: without the joint plan (see [the algorithm](algorithm.md#checkpoints-and-search)) the 0.25 mm step took 205 path searches and 15.9 s, and the 0.1 mm step found nothing in 60 s.
 
 ## Grid step
 
@@ -66,7 +66,7 @@ The gaps are measured on a grid, and every rounding goes toward more capacity. A
 ## Limits
 
 - It is a necessary condition. No certificate does not mean the board is routable. This is inherent to a lower bound: proving a board routable takes a routing, which the router supplies.
-- It counts capacity, not crossings. Nets that must cross each other on one layer, with no shortage of room, are not detected. The one-layer temperature board stalls for that reason and gets no certificate. A sound crossing count needs the nets' pads on the boundary of the routable area, which real boards rarely have, so it is not implemented.
+- It counts capacity, not crossings. Nets that must cross each other on one layer, with no shortage of room, are not detected. A sound crossing count needs the nets' pads on the boundary of the routable area, which real boards rarely have, so it is not implemented.
 - The search tries rectangles around each pad, around each part's pads, and every straight cut across the board, not every region. A part's box finds the escape bottleneck around a dense part: on a 9 x 9 grid with three nets enclosed by a ring of obstacles with a one-cell gap, no pad's box gives a certificate and the part's box proves 1. With at most 20 rectangles of distinct crossing nets, the family is the best subset of them, found by branch and bound from a greedy start. With more, the greedy family is kept and a better one may exist.
 - The weights are found for at most 30 rectangles of distinct crossing nets, ranked by how far their nets exceed their room, and at most 120 nets. A floating-point simplex gives the weights, which are rounded to fractions with denominators up to 12; the bound is then recomputed exactly, so rounding can only cost strength, not soundness. At those limits the weights took 0.04 s. They are reported only when they prove more than the family.
 - A multi-pad net counts once, however many times it must cross.

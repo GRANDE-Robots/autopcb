@@ -140,7 +140,7 @@ The defaults below are those of [`backend.py`](../scripts/pcb/net_routing/backen
 | `final_directions` | array of headings | none | none, any heading | The same for the last segment. |
 | `enforce_endpoint_spacing` | boolean | none | `false` | Applies `min_segment_length_mm` to the first and last segment too. |
 | `first_feasible` | boolean | none | `false` | Prefers a feasible route found quickly over the cheapest one. |
-| `topology_heuristic` | boolean | none | `false` | Guides the search with a relaxed multilayer cost bound. Escalated recovery stages turn it on. |
+| `topology_heuristic` | boolean | none | `false` | Guides the search with a relaxed cost bound on the allowed layers. Escalated recovery stages turn it on. |
 | `heuristic_weight` | number, 1 or more | none | `1.0` | Factor on the search estimate. Finite and at least 1. Escalated recovery stages raise it to at least `recovery.heuristic_weight`. |
 
 Readers: [`backend.py`](../scripts/pcb/net_routing/backend.py) for all keys, [`route_optimizer.py`](../scripts/pcb/route_optimizer.py) `GridRouter` for the value checks, [`workflow.py`](../scripts/pcb/net_routing/workflow.py) for `assume_zone_refill`, and [`route_batch.py`](../scripts/pcb/route_batch.py) for the list of accepted names (`SHARED_FIELDS`, plus `current_model`).

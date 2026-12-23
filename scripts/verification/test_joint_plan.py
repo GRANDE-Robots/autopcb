@@ -146,12 +146,13 @@ class JointPlanTests(unittest.TestCase):
 class JointPlanBoardTests(unittest.TestCase):
     """Tests of whole requests on KiCad boards, checked by KiCad's rules."""
 
-    def request(self, folder, gap, **shared):
+    def request(self, folder, gap, *, joint=False, **shared):
         """Route SIGNAL, A and B through the gap of a walled board.
 
         Inputs:
             folder: folder that receives the board.
             gap: y positions in mm of the two wall pads beside the gap.
+            joint: whether only the plan for all nets may be tried.
             shared: route settings that replace the defaults.
         Outputs:
             The result of the request.
@@ -171,6 +172,7 @@ class JointPlanBoardTests(unittest.TestCase):
                 },
                 "nets": [{"name": name} for name in ("SIGNAL", "A", "B")],
                 "search": {"seconds": 20},
+                "joint": joint,
             },
             folder,
             validate=True,
@@ -210,6 +212,14 @@ class JointPlanBoardTests(unittest.TestCase):
             (trial,) = result["trials"]
             self.assertFalse(trial["joint_plan"]["routed_all_nets"])
             self.assertGreater(len(trial["orders"]), 1)
+
+    def test_a_request_for_the_plan_alone_ends_when_the_plan_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.request(folder, (3.2, 4.8), joint=True)
+        self.assertEqual(result["status"], "no_complete_candidate_found")
+        (trial,) = result["trials"]
+        self.assertEqual(trial["joint_plan"]["status"], "not_converged")
+        self.assertEqual((trial["orders"], result["search"]["path_calls"]), ([], 0))
 
     def test_a_catalog_board_is_routed_whole_on_one_layer(self):
         try:

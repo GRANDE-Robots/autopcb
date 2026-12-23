@@ -617,10 +617,19 @@ class AttemptSummary:
                 placement.get("zone_connectivity", "unfilled")
                 for placement in attempt.get("trials", [])
             }
+            joint = next(
+                (
+                    placement["joint_plan"]
+                    for placement in attempt.get("trials", [])
+                    if placement.get("joint_plan")
+                ),
+                None,
+            )
             summaries.append(
                 {
                     "status": attempt.get("status"),
                     "reason": attempt.get("reason"),
+                    "joint_plan": joint,
                     "limits_hit": search.get("limits_hit", []),
                     "failures": search.get("failures", {}),
                     "failure_details": search.get("failure_details", {}),
@@ -1425,11 +1434,16 @@ class RoundQueue:
             several nets is split by net. A single net advances its checkpoint offset
             or escalates to the next recovery stage, and may add an early-rework
             marker. Split parts go to the front of the queue, an escalated request
-            waits behind other pending targets, and a repair transaction is not split.
+            waits behind other pending targets. A repair transaction and a joint plan
+            for the whole board are dropped.
         """
-        if any(request.get("recovery_stage", 0) == 4 for request in requests):
+        if any(
+            request.get("joint") or request.get("recovery_stage", 0) == 4
+            for request in requests
+        ):
             # A target and its obstructing neighbor form one transaction. Splitting
             # them would discard the coordinated repair and repeat known failures.
+            # The nets of a failed joint plan each have their own round in the queue.
             return
         if len(requests) > 1:
             queue[:0] = [[request] for request in requests]
@@ -2503,7 +2517,7 @@ class RunSession:
             renewed_from=previous_id,
             status="running",
             publication_enabled=False,
-            queue=plan["rounds"],
+            queue=plan["opening"] + plan["rounds"],
             blocked_nets=plan["blocked_nets"],
             island_counts=plan["island_counts"],
             failed_sweeps=0,
@@ -2576,7 +2590,7 @@ class RunSession:
             "blocked_nets": plan["blocked_nets"],
             "island_counts": plan["island_counts"],
             "baseline_blockers": preparation["completion_issues"],
-            "queue": plan["rounds"],
+            "queue": plan["opening"] + plan["rounds"],
             "last_result": None,
             "elapsed_seconds": 0.0,
         }

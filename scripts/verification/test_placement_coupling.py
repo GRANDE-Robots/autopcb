@@ -329,8 +329,7 @@ class PlacementCouplingTests(unittest.TestCase):
                 for candidate in compiled["requests"]
                 if not candidate.get("movable")
             ]
-            self.assertTrue(copper)
-            self.assertTrue(all(not candidate.get("movable") for candidate in copper))
+            self.assertEqual(copper, [])
 
 
 if __name__ == "__main__":

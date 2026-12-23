@@ -633,6 +633,13 @@ class AttemptSummary:
                     "limits_hit": search.get("limits_hit", []),
                     "failures": search.get("failures", {}),
                     "failure_details": search.get("failure_details", {}),
+                    "cut_off": sorted(
+                        {
+                            name
+                            for placement in attempt.get("trials", [])
+                            for name in placement.get("cut_off", [])
+                        }
+                    ),
                     "checkpoints": attempt.get("checkpoints", []),
                     "orders": orders,
                     "ignored_zone_count": ignored_zones,
@@ -1433,9 +1440,10 @@ class RoundQueue:
             None. A round of several requests becomes one round each. A request for
             several nets is split by net. A single net advances its checkpoint offset
             or escalates to the next recovery stage, and may add an early-rework
-            marker. Split parts go to the front of the queue, an escalated request
-            waits behind other pending targets. A repair transaction and a joint plan
-            for the whole board are dropped.
+            marker. One proved cut off goes straight to the repair stage. Split parts go
+            to the front of the queue, an escalated request waits behind other pending
+            targets. A repair transaction and a joint plan for the whole board are
+            dropped.
         """
         if any(
             request.get("joint") or request.get("recovery_stage", 0) == 4
@@ -1497,12 +1505,20 @@ class RoundQueue:
             exhausted = any(
                 item.get("status") == "checkpoint_exhausted" for item in attempts
             )
-            if not exhausted and offset + 1 < min(
+            cut_off = any(
+                name in trial.get("cut_off", ())
+                for attempt in attempts
+                for trial in attempt.get("trials", [])
+            )
+            if not (exhausted or cut_off) and offset + 1 < min(
                 choices, recovery.alternatives_per_stage
             ):
                 queue.insert(0, [{**request, "checkpoint_offset": offset + 1}])
             else:
                 escalated = next_stage(request, recovery)
+                # No wider or finer search can join a net proved cut off.
+                while cut_off and escalated and escalated["recovery_stage"] < 4:
+                    escalated = next_stage(escalated, recovery)
                 if escalated is not None:
                     # Other pending nets get a turn before an expanded search. The
                     # new corridor is run alone, so it cannot overlap a parallel job.
@@ -1514,6 +1530,7 @@ class RoundQueue:
                     )
             if (
                 recovery.early_rework
+                and not cut_off
                 and request.get("recovery_stage", 0) == 0
                 and (recovery.rip_up_candidates or recovery.placement_candidates)
             ):

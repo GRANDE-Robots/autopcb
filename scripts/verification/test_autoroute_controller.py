@@ -1953,7 +1953,12 @@ class AutoControllerTests(unittest.TestCase):
                         "path_calls": 4,
                         "elapsed_seconds": 2,
                     },
-                    "trials": [{"joint_plan": {"status": "not_converged"}}],
+                    "trials": [
+                        {
+                            "joint_plan": {"status": "not_converged"},
+                            "cut_off": ["SIGNAL"],
+                        }
+                    ],
                     "unvalidated_campaign_changes": ["large private data"],
                 }
             ]
@@ -1962,6 +1967,7 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(summary[0]["limits_hit"], ["seconds"])
         self.assertEqual(summary[0]["joint_plan"], {"status": "not_converged"})
         self.assertEqual(summary[0]["failures"], {"blocked": 5})
+        self.assertEqual(summary[0]["cut_off"], ["SIGNAL"])
         self.assertNotIn("unvalidated_campaign_changes", summary[0])
 
     def test_rejection_summary_preserves_broken_net_and_parity_details(self):

@@ -122,6 +122,16 @@ class JointPlanTests(unittest.TestCase):
         self.assertEqual(request.plan.report["status"], "skipped")
         self.assertEqual(request.plan.order, ())
 
+    def test_a_plan_no_other_search_follows_gets_half_of_the_time(self):
+        nets = {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}
+        request = PlannedRequest(nets)
+        for alone, share in ((False, 4), (True, 2)):
+            with patch.object(
+                Budget, "net_slice", autospec=True, side_effect=Budget.net_slice
+            ) as slices:
+                JointPlan(request.nets, request.backend, request.budget, alone=alone)
+            self.assertEqual(slices.call_args_list[0].args[1], share)
+
     def test_nets_on_different_grids_are_not_planned(self):
         request = PlannedRequest(
             {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}, B={"step_mm": 1}

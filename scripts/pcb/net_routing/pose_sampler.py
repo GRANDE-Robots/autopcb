@@ -34,7 +34,8 @@ class PoseSampler:
     """The shortest moves that clear a diagnosed corridor, nudges, and relocations into open board.
 
     Where diagnosis found the corridor a blocked net wants, the smallest
-    move along each axis that takes the selected parts off it comes first.
+    moves along each axis that take the selected parts off it come first, turned
+    where no shift alone does.
     Nudges along each axis and quarter and half turns in place cover small repairs.
     A relocation puts one part where its pads sit nearest the pads they
     connect to, for crowding no local move relieves. ``legal`` says whether
@@ -145,23 +146,44 @@ class PoseSampler:
         return tuple(moves)
 
     def clearing(self, selected):
-        """The shortest legal move in each of the four directions that leaves every corridor open."""
+        """The shortest legal move in each of the four directions that leaves every corridor open.
+
+        Parts that no shift takes off the corridor, such as one that spans the board,
+        are tried again turned by each quarter turn.
+        """
         if not self.guide.corridors:
             return []
-        found, steps = [], int(self.CLEARING_REACH_MM / self.CLEARING_STEP_MM)
-        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            for index in range(1, steps + 1):
-                distance = index * self.CLEARING_STEP_MM
-                moves = self.shifted(
-                    selected, dx * distance, dy * distance, opposed=False
-                )
-                if moves is None:
-                    break
-                copies = self.copies(selected, moves)
-                if self.guide.clears(copies) and self.legal(selected, copies):
-                    found.append(Pose("clearing", moves, distance, 0.0))
-                    break
-        return sorted(found, key=lambda pose: pose.displacement_mm)
+        for turns in ((0,), (90, 180, 270)):
+            found = [
+                pose
+                for turn in turns
+                for direction in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                if (pose := self.cleared(selected, turn, direction)) is not None
+            ]
+            if found:
+                return sorted(found, key=lambda pose: pose.displacement_mm)
+        return []
+
+    def cleared(self, selected, turn: float, direction) -> Pose | None:
+        """The shortest legal shift along one direction that leaves every corridor open.
+
+        Inputs:
+            selected: the parts to move together.
+            turn: rotation of every part, in degrees.
+            direction: unit step as (x, y).
+        """
+        dx, dy = direction
+        for index in range(1, int(self.CLEARING_REACH_MM / self.CLEARING_STEP_MM) + 1):
+            distance = index * self.CLEARING_STEP_MM
+            moves = self.shifted(
+                selected, dx * distance, dy * distance, turn, opposed=False
+            )
+            if moves is None:
+                return None
+            copies = self.copies(selected, moves)
+            if self.guide.clears(copies) and self.legal(selected, copies):
+                return Pose("clearing", moves, distance, turn)
+        return None
 
     def nudges(self, selected):
         """Poses that offset the parts by fixed steps along each axis and turn them in

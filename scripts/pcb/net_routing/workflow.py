@@ -19,6 +19,7 @@ from pcb.route_junctions import junction_changes
 from pcb.route_native import validate_removals
 from pcb.route_optimizer import COPPER_LAYERS, Point, mm
 from pcb.move_scope import MoveScope
+from pcb.routability import GridModel
 from pcb.route_validation import CandidateRejected, RouteContract, validate_routes
 from pcb.net_routing.checkpoint import (
     CheckpointWindowUnavailable,
@@ -344,6 +345,39 @@ configurations = Configurations()
 class NetPlanner:
     """Plans nets on a saved snapshot and validates the chosen candidate."""
 
+    @staticmethod
+    def cut_off(
+        data: dict, source: Path, requests: dict, islands: dict, orders
+    ) -> list[str]:
+        """The nets a first search failed on that no search of any size can join.
+
+        Inputs:
+            data: Net-planner request.
+            source: Board file that was searched.
+            requests: Effective settings by net name.
+            islands: Every copper island by net name.
+            orders: Order trials of the search.
+        Outputs:
+            Sorted names. Empty for a joint plan, a wider search or a repair: the
+            queue only asks after a net's first search.
+        """
+        if any(data.get(k) for k in ("joint", "recovery_stage", "movable", "rip_up")):
+            return []
+        failed = {
+            search["net"]
+            for order in orders
+            for search in order["searches"]
+            if not search["candidates"]
+        }
+        board = load_board(source) if failed else None
+        return sorted(
+            name
+            for name in failed
+            if GridModel(
+                board, policy={"route": requests[name]}, saved_copper=True
+            ).apart(name, islands[name])
+        )
+
     def __call__(
         self,
         data: dict,
@@ -431,7 +465,7 @@ class NetPlanner:
                         board.GetDesignSettings().m_CopperEdgeClearance
                     )
                     zone_count = sum(not zone.GetIsRuleArea() for zone in board.Zones())
-                    native = {}
+                    native, islands = {}, {}
                     effective_requests = {
                         name: dict(settings) for name, settings in requests.items()
                     }
@@ -470,6 +504,7 @@ class NetPlanner:
                             include_zone_access=refill_zones,
                             zone_via_margin=zone_via_margin,
                         )
+                        islands[name] = native[name].net.islands
                         if name in removed_copper:
                             native[name] = replace(
                                 native[name],
@@ -631,7 +666,9 @@ class NetPlanner:
                     solved, order_trials, joint_report = (), (), None
                     # A requested order or a rip-up already says how to proceed.
                     if data.get("orders") is None and not removed_copper:
-                        joint = JointPlan(nets, backend, budget)
+                        joint = JointPlan(
+                            nets, backend, budget, alone=data.get("joint", False)
+                        )
                         joint_report = joint.report
                         if joint.order:
                             solved, order_trials = search_orders(
@@ -664,6 +701,15 @@ class NetPlanner:
                             "zone_connectivity": "refilled"
                             if refill_zones
                             else "unfilled",
+                            "cut_off": []
+                            if solved
+                            else self.cut_off(
+                                data,
+                                snapshot.board_path,
+                                effective_requests,
+                                islands,
+                                order_trials,
+                            ),
                         }
                     )
                     for result in solved:

@@ -245,6 +245,13 @@ class ServeTests(unittest.TestCase):
             urllib.request.urlopen(base + "/api/jobs?token=wrong")
         self.assertEqual(refused.exception.code, 401)
 
+    def test_server_starts_without_looking_up_a_host_name(self):
+        with mock.patch("socket.getfqdn") as lookup:
+            server = Server(self.app, "127.0.0.1", 0)
+        self.addCleanup(server.http.server_close)
+        lookup.assert_not_called()
+        self.assertEqual(server.http.server_port, server.http.server_address[1])
+
     def test_only_addresses_beyond_this_computer_need_tls(self):
         for host in ("127.0.0.1", "127.4.5.6", "::1", "localhost"):
             self.assertTrue(ServeCertificate.local(host), host)

@@ -253,6 +253,8 @@ class AttemptDisplay:
         for attempt in attempts:
             if attempt.get("reason"):
                 reasons[str(attempt["reason"])] += 1
+            for name in attempt.get("cut_off", []):
+                reasons[f"{name} has no way through the parts and copper in place"] += 1
             for reason in attempt.get("limits_hit", []):
                 reasons[_LIMIT_LABELS.get(reason, f"Search limit: {reason}")] += 1
             for reason, count in attempt.get("failures", {}).items():

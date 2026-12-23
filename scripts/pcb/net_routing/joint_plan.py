@@ -293,16 +293,24 @@ class JointPlan:
     ``order`` is empty when there is nothing to follow; ``report`` says why.
     """
 
-    TIME_SHARE = 4
     EXPANSIONS_PER_STATE = 4
 
-    def __init__(self, nets: tuple[Net, ...], backend: NativeBackend, budget: Budget):
+    def __init__(
+        self,
+        nets: tuple[Net, ...],
+        backend: NativeBackend,
+        budget: Budget,
+        *,
+        alone: bool = False,
+    ):
         """Plan the nets together within a share of the remaining time.
 
         Inputs:
             nets: the request's nets.
             backend: the detailed search, which supplies the grid masks.
             budget: the request's budget.
+            alone: no other search follows a failed plan, so it may use half of the
+                time instead of a quarter.
         """
         self.order: tuple[str, ...] = ()
         open_nets = tuple(net for net in nets if len(net.islands) > 1)
@@ -312,7 +320,7 @@ class JointPlan:
         if not PlanningGrid.shared(open_nets, backend):
             self.report = {"status": "skipped", "reason": "nets use different grids"}
             return
-        with budget.net_slice(self.TIME_SHARE):
+        with budget.net_slice(2 if alone else 4):
             deadline = budget.slice_deadline
             grid = PlanningGrid(open_nets, backend)
             result = NegotiatedPlan(grid.shape)(

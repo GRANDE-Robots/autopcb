@@ -238,7 +238,7 @@ All keys are optional. An unknown key, a boolean where a number is needed, a non
 
 | Key | Type | Unit | Default | Allowed | What it does | Read by |
 | --- | --- | --- | --- | --- | --- | --- |
-| `early_rework` | boolean | none | `false` | `true` or `false` | After a net's first failed stage-0 search, also queues a copper and part-move repair for that net, so the repair does not wait for the widening stages to finish. Also keeps early rework requests when a saved queue is renewed. | [`runner.py`](../scripts/pcb/net_routing/runner.py), [`recovery.py`](../scripts/pcb/net_routing/recovery.py) |
+| `early_rework` | boolean | none | `false` | `true` or `false` | After a net's first failed stage-0 search, also queues a copper and part-move repair for that net, so the repair does not wait for the widening stages to finish. A net proved to have no way through goes straight to repairs whatever this says. Also keeps early rework requests when a saved queue is renewed. | [`runner.py`](../scripts/pcb/net_routing/runner.py), [`recovery.py`](../scripts/pcb/net_routing/recovery.py) |
 | `stages` | integer | stages | `3` | 0 to 3 | Widening stages before copper repair, in order: wider pairs, finer pairs, board detour. | [`recovery.py`](../scripts/pcb/net_routing/recovery.py), [`runner.py`](../scripts/pcb/net_routing/runner.py) |
 | `alternatives_per_stage` | integer | endpoint pairs | `3` | 1 to 64 | Checkpoint choices tried per stage. | [`runner.py`](../scripts/pcb/net_routing/runner.py) |
 | `defer_rounds` | integer | rounds | `2` | 0 or more | How far down the queue a failed net is deferred. | [`runner.py`](../scripts/pcb/net_routing/runner.py) |

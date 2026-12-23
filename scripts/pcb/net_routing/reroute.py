@@ -351,25 +351,21 @@ class RerouteCompiler:
             if cluster:
                 clusters.append(tuple(cluster))
         weights = ReworkWeights.from_config(request.get("rework"))
-        witnesses = []
-        if (
-            recovery.rip_up_candidates
-            and recovery.obstruction_trials
-            and eligible
-            and board.GetFileName()
-        ):
+        witnesses, sealed = [], False
+        if recovery.rip_up_candidates and eligible and board.GetFileName():
             from pcb.net_routing.obstructions import diagnose
             from pcb.routability import GridModel
 
             # Removing tracks cannot help a net that pads and keepouts cut off.
-            if GridModel(board, policy=policy, critical_nets=reference_nets).cut_off(
-                target
-            ):
+            sealed = GridModel(
+                board, policy=policy, critical_nets=reference_nets
+            ).apart(target, net.islands)
+            if sealed:
                 blockers.append(
                     "Parts and keepouts leave the net no way through; "
                     "only moving a part can connect it"
                 )
-            else:
+            elif recovery.obstruction_trials:
                 witnesses, diagnosis_notes = diagnose(
                     board,
                     choice.anchors,
@@ -444,7 +440,9 @@ class RerouteCompiler:
             patterns.append((selected, selection))
         requests, descriptions, seen = [], [], set()
         empty = Route((), (), (), 0.0, 0, 0.0, 0)
-        for selected, selection in patterns if recovery.rip_up_candidates else []:
+        for selected, selection in (
+            patterns if recovery.rip_up_candidates and not sealed else []
+        ):
             identifiers = frozenset(item.uuid for item in selected)
             if identifiers in seen:
                 continue
@@ -581,6 +579,7 @@ class RerouteCompiler:
             choice.anchors,
             tuple(sorted(protected_nets)),
             eligible,
+            reference_nets=reference_nets,
         )
         requests.extend(moved)
         descriptions.extend(move_descriptions)

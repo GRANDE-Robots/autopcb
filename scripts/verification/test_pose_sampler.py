@@ -69,6 +69,27 @@ class PoseSamplerTests(unittest.TestCase):
             [pose.moves[0] for pose in poses if pose.kind == "nudge"],
         )
 
+    def test_a_part_no_shift_can_clear_is_turned(self):
+        class Spanning:
+            """A corridor that the part blocks unless it lies across."""
+
+            corridors = (object(),)
+
+            @staticmethod
+            def clears(copies) -> bool:
+                """Say whether every copy is turned by a quarter turn."""
+                return all(copy.GetOrientationDegrees() % 180 == 90 for copy in copies)
+
+        def legal(_selected, copies):
+            """Say whether every copy has moved down by at least 0.5 mm."""
+            return all(copy.GetPosition().y >= mm(3.5) for copy in copies)
+
+        poses = PoseSampler(self.board, Spanning(), legal).clearing(self.selected)
+        self.assertEqual(
+            [(pose.moves[0], pose.rotation_deg) for pose in poses],
+            [(("R50", 3.0, 3.5, 90.0), 90), (("R50", 3.0, 3.5, 270.0), 270)],
+        )
+
     def test_relocations_and_nudges_take_turns_so_a_short_list_holds_both(self):
         class Unguided:
             """Guide with no diagnosed corridors."""

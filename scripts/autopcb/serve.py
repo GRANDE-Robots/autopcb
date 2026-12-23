@@ -31,6 +31,7 @@ import uuid
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from urllib.parse import parse_qs, urlsplit
 
 from autopcb.native import engine_path
@@ -561,11 +562,20 @@ class ServeCertificate:
 
 
 class TlsHttpServer(ThreadingHTTPServer):
-    """A threading HTTP server that logs a dropped TLS handshake as one line.
+    """A threading HTTP server that needs no name server and logs dropped handshakes.
 
     Browsers drop the handshake while they show the self-signed certificate warning,
     and a client that speaks plain HTTP fails it; neither needs a traceback.
     """
+
+    def server_bind(self) -> None:
+        """Bind the address without the name lookup of ``HTTPServer``.
+
+        Nothing here uses the host name, and looking it up holds the start for as
+        long as the name server takes to answer.
+        """
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, client_address) -> None:
         """Log a failed TLS handshake or dropped connection; report anything else."""

@@ -53,7 +53,6 @@ jobs:
             python packaging\check_installed.py --program "$folder\AutoPCB.exe" --evidence "$env:RUNNER_TEMP\evidence" $check
             if ($LASTEXITCODE) { exit 1 }
           }
-          powershell -ExecutionPolicy Bypass -File packaging\walk.ps1 "$env:RUNNER_TEMP\evidence"
           Start-Process "$folder\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
           foreach ($left in "$folder\AutoPCB.exe", $shortcut) {
             if (Test-Path $left) { throw "$left is still present." }

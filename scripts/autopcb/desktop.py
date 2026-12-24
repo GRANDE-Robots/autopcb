@@ -956,6 +956,8 @@ class DesktopLauncher:
         """
         # Linux docks look up the name and icon of the window by this name.
         app = QApplication.instance() or QApplication(["autopcb"])
+        # macOS gives tabs and text fields a smaller font than the other widgets.
+        app.setFont(app.font())
         app.setDesktopFileName("autopcb")
         app.setFont(QFont("Inter", 10))
         app.setStyleSheet("""

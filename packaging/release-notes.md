@@ -12,7 +12,7 @@ Every installer has a `licenses` folder, and the APK a `licenses.txt`, with the 
 **What was checked**
 
 - Software: the full test suite, the code-rules audit, `ruff format` and `ruff check` pass in CI on Linux, macOS and Windows.
-- Windows installer, Linux package and both macOS disk images: each was installed on a CI machine with KiCad 10, where the desktop window opened and both reference designs qualified. On Windows and Linux it was then removed.
+- Windows installer, Linux package and both macOS disk images: each was installed on a CI machine with KiCad 10, where the desktop window opened and both reference designs were routed with no open connection and passed KiCad's electrical and design rule checks. Their checked export stays blocked, as it should, because it needs a person's electrical review. On Windows and Linux the program was then removed.
 - Desktop app: its tests ran in CI on Linux.
 - Android: unit tests, and pairing over HTTP and HTTPS and the choice of language on an emulator in CI.
 - iOS: unit tests, and pairing over HTTPS and the choice of language on a simulator, pass in CI. No iOS build is attached, because installing on an iPhone needs an Apple Developer account.

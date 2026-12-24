@@ -323,6 +323,17 @@ class RequirementsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "approval"):
             design.validated(proposal, approval)
 
+    def test_a_request_without_one_matching_design_names_the_choices(self):
+        for text, found in (
+            ("A motor driver at 5 V", "matches no design"),
+            ("A temperature sensor with USB at 5 V", "matches 2 designs"),
+        ):
+            with self.subTest(text=text):
+                question = design.propose(text)["unresolved"][0]
+                self.assertIn(found, question)
+                self.assertIn('"temperature sensor" or "mcp9808"', question)
+                self.assertIn('"usb" or "type-b"', question)
+
 
 class MachineBudgetTests(unittest.TestCase):
     """Tests that the route budget profile sets the router's workers and batch time."""

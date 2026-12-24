@@ -153,8 +153,15 @@ class ProposalWriter:
             elif not re.fullmatch(r"0x[\da-f]+", match.group()):
                 unresolved.append("Give board dimensions in mm, cm, inches or mils.")
         if len(matches) != 1:
+            choices = "; ".join(
+                f"{row['description']}: "
+                + " or ".join(f'"{keyword}"' for keyword in row["keywords"])
+                for row in data["designs"].values()
+            )
+            found = f"{len(matches)} designs" if matches else "no design"
             unresolved.append(
-                "Choose one supported circuit function or supply a catalog for this design."
+                f"The text matches {found} of the catalog. Name exactly one of these. "
+                f"{choices}. Another circuit needs its own catalog, data/catalog.json."
             )
         if len(limits["supply_v"]) != 1:
             unresolved.append("Specify one nominal external supply in volts.")

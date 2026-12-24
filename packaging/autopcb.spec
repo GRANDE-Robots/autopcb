@@ -21,12 +21,20 @@ analysis = Analysis(
         for name in ("catalog.json", "serve.html")
     ],
     hookspath=[str(PACKAGING / "hooks")],
-    # GNU Readline is licensed under the GPL. Nothing here uses it or setuptools.
-    excludes=["readline", "setuptools"],
+    # AutoPCB uses none of these. GNU Readline is licensed under the GPL, and Qt Network
+    # brings an OpenSSL from wherever the building computer has one.
+    excludes=["PySide6.QtNetwork", "readline", "setuptools"],
 )
 if sys.platform == "linux":
     # The Debian package depends on the packages that hold these.
     analysis.exclude_system_libraries()
+elif sys.platform == "win32":
+    # Windows 10 and later contain the C runtime.
+    analysis.binaries = [
+        entry
+        for entry in analysis.binaries
+        if not Path(entry[0]).name.lower().startswith(("api-ms-win-", "ucrtbase"))
+    ]
 
 archive = PYZ(analysis.pure)
 programs = [

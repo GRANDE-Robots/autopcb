@@ -14,6 +14,8 @@ class AppIcon:
 
     WINDOWS_SIZES = (16, 24, 32, 48, 64, 128, 256)
     MAC_TYPES = {b"ic07": 128, b"ic08": 256, b"ic09": 512, b"ic10": 1024}
+    MAC_MARGIN = 100 / 1024
+    """Empty share on each side, which macOS expects in the icon of an app."""
 
     def __call__(self, svg: Path, target: Path) -> Path:
         """Render an SVG file into an icon file.
@@ -46,14 +48,22 @@ class AppIcon:
         """The bytes of an ``.icns`` file: typed images, each with its length."""
         body = b""
         for kind, size in self.MAC_TYPES.items():
-            image = self.png(svg, size)
+            image = self.png(svg, size, margin=self.MAC_MARGIN)
             body += kind + struct.pack(">I", 8 + len(image)) + image
         return b"icns" + struct.pack(">I", 8 + len(body)) + body
 
     @staticmethod
-    def png(svg: Path, size: int) -> bytes:
-        """Render the drawing as a PNG image, ``size`` pixels wide and high."""
-        from PySide6.QtCore import QBuffer, QIODevice, Qt
+    def png(svg: Path, size: int, *, margin: float = 0) -> bytes:
+        """Render the drawing as a PNG image.
+
+        Inputs:
+            svg: The drawing.
+            size: Width and height in pixels.
+            margin: Share of the size to leave empty on each side.
+        Outputs:
+            The bytes of the PNG file.
+        """
+        from PySide6.QtCore import QBuffer, QIODevice, QRectF, Qt
         from PySide6.QtGui import QImage, QPainter
         from PySide6.QtSvg import QSvgRenderer
 
@@ -61,7 +71,8 @@ class AppIcon:
         image.fill(Qt.GlobalColor.transparent)
         painter = QPainter(image)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        QSvgRenderer(str(svg)).render(painter)
+        edge, side = size * margin, size * (1 - 2 * margin)
+        QSvgRenderer(str(svg)).render(painter, QRectF(edge, edge, side, side))
         painter.end()
         buffer = QBuffer()
         buffer.open(QIODevice.OpenModeFlag.WriteOnly)

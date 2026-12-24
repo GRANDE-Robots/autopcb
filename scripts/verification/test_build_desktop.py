@@ -38,7 +38,7 @@ class AppIconTests(unittest.TestCase):
         icon = packaging_module("app_icon").AppIcon
         with (
             tempfile.TemporaryDirectory(prefix="autopcb-icon-") as folder,
-            patch.object(icon, "png", side_effect=lambda _, size: b"%05d" % size),
+            patch.object(icon, "png", side_effect=lambda _, size, **__: b"%05d" % size),
         ):
             return icon()(
                 Path("unused.svg"), Path(folder) / f"icon{suffix}"

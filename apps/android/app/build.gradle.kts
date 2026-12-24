@@ -4,6 +4,8 @@
  * Copyright: GRANDE Robots and Aaron John Sabu
  */
 
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -52,3 +54,36 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
 }
+
+val checkLicenses by tasks.registering {
+    description = "Fails when the app contains a library that assets/licenses.txt does not name."
+    val notices = layout.projectDirectory.file("src/main/assets/licenses.txt")
+    val libraries = configurations.named("releaseRuntimeClasspath").flatMap { classpath ->
+        classpath.incoming.resolutionResult.rootComponent.map { root ->
+            val found = mutableSetOf<ModuleComponentIdentifier>()
+            val pending = ArrayDeque(listOf(root))
+            while (pending.isNotEmpty()) {
+                pending.removeFirst().dependencies
+                    .filterIsInstance<ResolvedDependencyResult>()
+                    .forEach { dependency ->
+                        val id = dependency.selected.id
+                        if (id is ModuleComponentIdentifier && found.add(id)) {
+                            pending.add(dependency.selected)
+                        }
+                    }
+            }
+            found.map { it.group }.toSortedSet()
+        }
+    }
+    inputs.file(notices)
+    inputs.property("libraries", libraries)
+    doLast {
+        val named = notices.asFile.readLines().map { it.substringBefore(": ") }
+        val missing = libraries.get().filter { group ->
+            named.none { group == it || group.startsWith("$it.") }
+        }
+        check(missing.isEmpty()) { "assets/licenses.txt does not name $missing" }
+    }
+}
+
+tasks.named("preBuild") { dependsOn(checkLicenses) }

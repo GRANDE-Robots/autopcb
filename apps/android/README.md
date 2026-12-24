@@ -33,6 +33,8 @@ They run only in CI (`.github/workflows/android.yml`, API 34 emulator); they hav
 
 The emulator image has no Google Play services. Where they are present, the WebView loads fonts from them for a few seconds after it starts, and Android closes the app if they restart in that time, as they do about a minute after a new device's first boot. That closed the app in 3 of 16 CI runs. The same could happen on a phone if Play services restart at that moment, but this has not been tried. The app cannot prevent it, and it keeps the pairing.
 
+`app/src/main/assets/licenses.txt` holds the licenses of the libraries in the app. The build stops when the app contains a library group that the file does not name; add the group and, for another license, its text.
+
 ## Security notes
 
 - The token, origin and certificate pin are stored with `EncryptedSharedPreferences` under a Keystore-backed master key. The token is never logged, never written to plain preferences, and `android:allowBackup` is off.

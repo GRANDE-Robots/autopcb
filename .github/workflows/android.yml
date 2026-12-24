@@ -84,9 +84,9 @@ jobs:
             -Pandroid.testInstrumentationRunnerArguments.autopcbTokenA=$AUTOPCB_TOKEN_A
             -Pandroid.testInstrumentationRunnerArguments.autopcbPinA=$AUTOPCB_PIN_A
             -Pandroid.testInstrumentationRunnerArguments.autopcbPortB=$AUTOPCB_PORT_B
-            || { adb logcat -b crash -d; adb logcat -b all -d | grep -i -E "grande|lowmemorykiller|lmkd|am_kill|am_proc_died|am_low_memory|am_crash|am_proc_start|am_proc_bound|chromium|cr_|killing|has died|SIGKILL|package_updated|installPackage|PackageManager|webviewupdate" | tail -n 700; exit 1; }
-      - name: Print the test counts and the server logs
+            || { adb logcat -b crash -d; adb logcat -d | grep "Killing .*com.grande.autopcb"; exit 1; }
+      - name: Print the test counts, the failures and the server logs
         if: always()
         run: |
-          grep -rh "<testsuite " apps/android/app/build/outputs/androidTest-results || true
+          grep -rhE -A 4 "<testsuite |<failure" apps/android/app/build/outputs/androidTest-results || true
           tail -n 40 "$RUNNER_TEMP"/pairing/*.err

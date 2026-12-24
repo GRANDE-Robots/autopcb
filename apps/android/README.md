@@ -26,6 +26,7 @@ The first two build the debug APK (`app/build/outputs/apk/debug/app-debug.apk`),
 
 - `LanguageTest` checks that the phone's language list chooses the texts.
 - `PairFlowTest` pairs over HTTP with an in-process fake server on 127.0.0.1.
+- `RendererTest` kills the process that renders the page, as Android does when memory runs out, and expects the page back.
 - `TlsPairFlowTest` pairs over HTTPS with two real `autopcb serve` servers on the computer that runs the emulator. Start them with `bash ../pairing_servers.sh FOLDER` and pass four of the printed values as `-Pandroid.testInstrumentationRunnerArguments.autopcbPortA=...`, `autopcbTokenA`, `autopcbPinA` and `autopcbPortB`. Add `-Pandroid.testInstrumentationRunnerArguments.class=com.grande.autopcb.PairFlowTest` to run only the tests that need no server.
 
 They run only in CI (`.github/workflows/android.yml`, API 34 emulator); they have not been run on a developer machine or a real phone.

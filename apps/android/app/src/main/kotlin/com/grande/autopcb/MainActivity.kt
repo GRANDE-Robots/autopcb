@@ -60,7 +60,9 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = false
             allowContentAccess = false
         }
-        webView.webViewClient = OriginLockedClient(link.origin, link.pin) { showOverlay(message(it), it == ServerStatus.UNREACHABLE) }
+        webView.webViewClient = OriginLockedClient(link.origin, link.pin, ::recreate) {
+            showOverlay(message(it), it == ServerStatus.UNREACHABLE)
+        }
     }
 
     /**

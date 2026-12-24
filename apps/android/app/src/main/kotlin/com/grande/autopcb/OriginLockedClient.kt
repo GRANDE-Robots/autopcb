@@ -9,6 +9,7 @@ package com.grande.autopcb
 import android.net.http.SslCertificate
 import android.net.http.SslError
 import android.os.Build
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -18,13 +19,16 @@ import android.webkit.WebViewClient
 /**
  * A WebViewClient that never leaves [origin] and, over TLS, trusts only [pin].
  *
- * Inputs: the paired [origin], its certificate [pin] (null for http), and
- * [onFailure], called with UNREACHABLE when the page itself fails to load and with
- * UNTRUSTED when a connection presents a certificate other than the pinned one.
+ * Inputs: the paired [origin], its certificate [pin] (null for http),
+ * [onRendererGone], called when the process that renders the page has died and the
+ * WebView can no longer be used, and [onFailure], called with UNREACHABLE when the
+ * page itself fails to load and with UNTRUSTED when a connection presents a
+ * certificate other than the pinned one.
  */
 class OriginLockedClient(
     private val origin: Origin,
     private val pin: CertificatePin?,
+    private val onRendererGone: () -> Unit,
     private val onFailure: (ServerStatus) -> Unit,
 ) : WebViewClient() {
 
@@ -50,6 +54,12 @@ class OriginLockedClient(
             handler.cancel()
             onFailure(ServerStatus.UNTRUSTED)
         }
+    }
+
+    /** Keeps the app alive; Android closes it when a client leaves a dead renderer unhandled. */
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        onRendererGone()
+        return true
     }
 
     private fun encoded(certificate: SslCertificate): ByteArray? =

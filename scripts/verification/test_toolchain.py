@@ -225,5 +225,27 @@ class NativeDiscoveryTests(unittest.TestCase):
                     self.assertNotIn(program, toolchain.native_python_candidates())
 
 
+class EngineImportTests(unittest.TestCase):
+    """The engine runs in KiCad's Python, which on macOS has no extra package."""
+
+    def test_routing_loads_without_the_optional_packages(self) -> None:
+        code = (
+            "import sys\n"
+            "for name in ('PIL', 'psutil', 'segno', 'cryptography', 'PySide6'):\n"
+            "    sys.modules[name] = None\n"
+            "sys.modules['pcbnew'] = type(sys)('pcbnew')\n"
+            "import autopcb.native_worker, pcb.net_routing.runner\n"
+            "import review.routing_progress\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", code],
+            capture_output=True,
+            text=True,
+            cwd=Path(__file__).resolve().parents[1],
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -66,7 +66,12 @@ class TlsPairFlowTest {
             view = WebView(instrumentation.targetContext)
             view.settings.javaScriptEnabled = true
             view.settings.domStorageEnabled = true
-            view.webViewClient = OriginLockedClient(origin, CertificatePin(pin)) { failures.add(it) }
+            view.webViewClient = OriginLockedClient(
+                origin,
+                CertificatePin(pin),
+                onRendererGone = { failures.add(ServerStatus.UNREACHABLE) },
+                onFailure = { failures.add(it) },
+            )
             view.loadUrl(url)
         }
         return view to failures

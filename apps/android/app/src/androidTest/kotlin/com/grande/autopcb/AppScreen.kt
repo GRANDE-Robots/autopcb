@@ -57,13 +57,17 @@ class AppScreen {
         return answer.poll(5, TimeUnit.SECONDS) ?: "no answer"
     }
 
-    /** Evaluates [script] in the WebView of the main screen in front; "no main screen" without one. */
-    fun evaluateOnMainScreen(script: String): String {
+    /** The WebView of the main screen in front, or null without one. */
+    fun mainWebView(): WebView? {
         var view: WebView? = null
         instrumentation.runOnMainSync {
             view = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
                 .filterIsInstance<MainActivity>().firstOrNull()?.findViewById(R.id.web_view)
         }
-        return view?.let { evaluate(it, script) } ?: "no main screen"
+        return view
     }
+
+    /** Evaluates [script] in the WebView of the main screen in front; "no main screen" without one. */
+    fun evaluateOnMainScreen(script: String): String =
+        mainWebView()?.let { evaluate(it, script) } ?: "no main screen"
 }

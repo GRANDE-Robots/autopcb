@@ -36,6 +36,16 @@ class BoardPlan:
         boards."""
         return tuple(sorted(p.signature for p in self.plans))
 
+    @property
+    def left_open(self) -> int:
+        """Number of islands that the plans of the nets do not join."""
+        return sum(len(p.left_open) for p in self.plans)
+
+    @property
+    def rank(self) -> tuple:
+        """Sort key: the fewest islands left open, then the lowest cost."""
+        return self.left_open, self.cost, self.signature
+
 
 class NetOrders:
     """Chooses the net orders to try."""
@@ -206,9 +216,9 @@ class OrderSearch:
                         budget.pruned += max(
                             0, len(proposed) - budget.limits.board_beam
                         )
-                        frontier = sorted(
-                            proposed.values(), key=lambda b: (b.cost, b.signature)
-                        )[: budget.limits.board_beam]
+                        frontier = sorted(proposed.values(), key=lambda b: b.rank)[
+                            : budget.limits.board_beam
+                        ]
                         if not frontier:
                             break
                         reached += 1
@@ -235,14 +245,12 @@ class OrderSearch:
                 break
             # Bound retained complete boards across order trials as well.
             complete = dict(
-                sorted(complete.items(), key=lambda item: item[1].cost)[
+                sorted(complete.items(), key=lambda item: item[1].rank)[
                     : budget.limits.board_beam
                 ]
             )
         return tuple(
-            sorted(complete.values(), key=lambda b: (b.cost, b.signature))[
-                : budget.limits.board_beam
-            ]
+            sorted(complete.values(), key=lambda b: b.rank)[: budget.limits.board_beam]
         ), tuple(trials)
 
 

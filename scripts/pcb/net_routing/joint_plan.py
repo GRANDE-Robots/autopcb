@@ -177,15 +177,20 @@ class PlannedTreeSearch:
     ENDS = 2
 
     def __init__(
-        self, grid: PlanningGrid, connections: dict[str, tuple[Connection, ...]]
+        self,
+        grid: PlanningGrid,
+        connections: dict[str, tuple[Connection, ...]],
+        *,
+        partial: bool = False,
     ):
         """Follow a plan.
 
         Inputs:
             grid: the grid the plan was made on.
             connections: planned connections by net.
+            partial: keep the connections of a net that succeed when others fail.
         """
-        self.grid, self.connections = grid, connections
+        self.grid, self.connections, self.partial = grid, connections, partial
         self.planned = {
             name: NetPlan(name, grid.copper(links))
             for name, links in connections.items()
@@ -200,14 +205,15 @@ class PlannedTreeSearch:
         *,
         rework_cost=None,
     ) -> tuple[NetPlan, ...]:
-        """Route every planned connection of a net.
+        """Route the planned connections of a net.
 
         The planned copper of the nets still to come is kept clear, so that each of them
         finds its own path free when its turn comes. A connection that fails that way is
         tried once more without it.
 
         Outputs:
-            One complete plan, or none when a connection finds no accepted route.
+            One plan, or none. A plan that leaves islands open names them and is
+            returned only by a partial search.
         """
         done = {net.name, *(plan.net for plan in prior)}
         reserved = tuple(
@@ -216,29 +222,41 @@ class PlannedTreeSearch:
             if name not in done and self.connections[name]
         )
         tree = Tree(frozenset({0}), EMPTY_ROUTE)
-        for connection in self.connections[net.name]:
-            if connection.island in tree.connected:
-                continue
-            route = self._connect(
-                net, prior, reserved, backend, budget, tree, connection
-            )
-            if route is None:
-                return ()
-            tree = Tree(
-                tree.connected
-                | {connection.island}
-                | {
-                    index
-                    for index, island in enumerate(net.islands)
-                    if any(touches(site, route) for site in island.sites)
-                },
-                route,
-            )
+        try:
+            for connection in self.connections[net.name]:
+                if connection.island in tree.connected:
+                    continue
+                route = self._connect(
+                    net, prior, reserved, backend, budget, tree, connection
+                )
+                if route is None:
+                    if self.partial:
+                        continue
+                    return ()
+                tree = Tree(
+                    tree.connected
+                    | {connection.island}
+                    | {
+                        index
+                        for index, island in enumerate(net.islands)
+                        if any(touches(site, route) for site in island.sites)
+                    },
+                    route,
+                )
+        except BudgetExhausted:
+            if not self.partial:
+                raise
+        left_open = frozenset(range(len(net.islands))) - tree.connected
+        if left_open and tree.route is EMPTY_ROUTE:
+            return ()
         if not backend.accept(net, tree.route):
             return ()
         return (
             NetPlan(
-                net.name, tree.route, rework_cost(tree.route) if rework_cost else 0.0
+                net.name,
+                tree.route,
+                rework_cost(tree.route) if rework_cost else 0.0,
+                left_open=left_open,
             ),
         )
 
@@ -311,7 +329,8 @@ class JointPlan:
             backend: the detailed search, which supplies the grid masks.
             budget: the request's budget.
             alone: no other search follows a failed plan, so it may use half of the
-                time instead of a quarter, and it leaves out nets that do not fit.
+                time instead of a quarter, and it leaves out nets and connections
+                that do not fit.
         """
         self.order: tuple[str, ...] = ()
         open_nets = tuple(net for net in nets if len(net.islands) > 1)
@@ -333,7 +352,9 @@ class JointPlan:
         connected = tuple(net.name for net in nets if len(net.islands) <= 1)
         self.order = (*connected, *result.order)
         self.search = PlannedTreeSearch(
-            grid, {**dict.fromkeys(connected, ()), **result.connections}
+            grid,
+            {**dict.fromkeys(connected, ()), **result.connections},
+            partial=alone,
         )
         self.backend = NativeBackend(
             {

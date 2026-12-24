@@ -42,6 +42,7 @@ from pcb.net_routing.native import (
     Snapshot,
     contracts,
     discover,
+    joined_contracts,
     load_board,
     obstacles,
     placements,
@@ -87,6 +88,11 @@ class Candidate:
         """Total of the routing, placement and junction rework costs."""
         return self.board.cost + self.placement_cost + self.junction_rework_cost
 
+    @property
+    def rank(self) -> tuple:
+        """Sort key: the fewest islands left open, then the lowest cost."""
+        return self.board.left_open, self.cost, self.board.signature
+
 
 class TerminalRefinement:
     """Plans one net with exact restoration and terminal refinement."""
@@ -106,7 +112,7 @@ class TerminalRefinement:
         """Keep a greedy tree when local cleanup cannot improve or validate it.
 
         With a joint plan the net follows it; only a net whose planned tree fails is
-        searched freely.
+        searched freely. What the plan joined of it is kept when that fails too.
         """
         variants = []
         setting = backend.settings[net.name]
@@ -161,7 +167,7 @@ class TerminalRefinement:
 
         if joint is not None:
             collect(net, joint.backend, joint.search)
-            if variants:
+            if any(not plan.left_open for plan in variants):
                 return tuple(variants)
         # After earlier nets have been placed, try a tighter window around this
         # net's islands. Use a separate cache and retain the wider search as a
@@ -235,7 +241,7 @@ class TerminalRefinement:
         except BudgetExhausted:
             if not variants:
                 raise
-        return tuple(variants)
+        return tuple(plan for plan in variants if not plan.left_open) or tuple(variants)
 
 
 _solve_with_terminal_refinement = TerminalRefinement()
@@ -696,7 +702,8 @@ class NetPlanner:
                                     skip_failed=data.get("joint", False),
                                 )
                             joint_report["routed_all_nets"] = any(
-                                len(board.plans) == len(nets) for board in solved
+                                len(board.plans) == len(nets) and not board.left_open
+                                for board in solved
                             )
                     if not solved and not data.get("joint"):
                         solved, free_trials = search_orders(
@@ -744,20 +751,24 @@ class NetPlanner:
                                     settings,
                                     tuple(
                                         contract
+                                        for plan in result.plans
                                         for contract in (
-                                            checkpoint_contracts
+                                            joined_contracts(
+                                                native[plan.net].net, plan.left_open
+                                            )
+                                            if plan.left_open
+                                            else checkpoint_contracts
                                             if data.get("max_islands") is not None
                                             else original_contracts
                                         )
-                                        if contract.net
-                                        in {plan.net for plan in result.plans}
+                                        if contract.net == plan.net
                                     ),
                                     placement_cost(
                                         original_board, poses, rework_weights
                                     ),
                                 )
                             )
-                    candidates.sort(key=lambda c: (c.cost, c.board.signature))
+                    candidates.sort(key=lambda c: c.rank)
                     budget.pruned += max(0, len(candidates) - limits.board_beam)
                     candidates = candidates[: limits.board_beam]
                     snapshot.check()
@@ -859,13 +870,14 @@ class NetPlanner:
                     candidate, junction_rework_cost=junction_rework_cost
                 )
                 materialized.append((candidate, changes, candidate_contracts))
-            materialized.sort(
-                key=lambda entry: (entry[0].cost, entry[0].board.signature)
-            )
+            materialized.sort(key=lambda entry: entry[0].rank)
             for candidate, changes, candidate_contracts in materialized[
                 : limits.validation_candidates if validate else 1
             ]:
                 evidence = None
+                whole = (
+                    data.get("max_islands") is None and not candidate.board.left_open
+                )
                 if validate and changes:
                     snapshot.check()
                     try:
@@ -876,7 +888,7 @@ class NetPlanner:
                             candidate_contracts,
                             footprint_moves=tuple(candidate.poses),
                             move_scope=move_scope,
-                            require_full_nets=data.get("max_islands") is None,
+                            require_full_nets=whole,
                         )
                     except CandidateRejected as error:
                         snapshot.check()
@@ -895,7 +907,7 @@ class NetPlanner:
                         )
                         continue
                     changes.extend(evidence.pop("_zone_refill_changes", []))
-                    if data.get("max_islands") is None:
+                    if whole:
                         evidence["whole_net_pad_counts"] = original_pad_count
                         evidence["whole_net_connectivity"] = (
                             "all_requested_pads_connected"
@@ -912,6 +924,7 @@ class NetPlanner:
                         else "already_connected"
                         if not changes
                         else "geometric_candidate_only",
+                        "scope": "whole_net" if whole else "partial_net_checkpoint",
                         "cost": candidate.cost,
                         "routing_cost": sum(
                             p.route.cost for p in candidate.board.plans

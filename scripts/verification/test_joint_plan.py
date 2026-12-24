@@ -17,25 +17,29 @@ from autopcb import design, jobs
 from autopcb.native import Native
 from pcb.net_routing.backend import NativeBackend, Settings
 from pcb.net_routing.joint_plan import JointPlan, PlannedTreeSearch
-from pcb.net_routing.model import Budget, Limits, NetPlan
+from pcb.net_routing.model import Budget, BudgetExhausted, Limits, NetPlan
 from pcb.net_routing.native import NativeNet
 from pcb.net_routing.schedule import search_orders
 from pcb.net_routing.workflow import plan_nets
 from pcb.route_optimizer import COPPER_LAYERS, Obstacle, mm
 from verification import test_cut_certificate as cuts
+from verification import test_net_routing as net_fixtures
 from verification.test_net_routing import make_net, site
 
 
 class PlannedRequest:
     """Nets, a backend and a budget on a 14 mm by 14 mm grid with a 0.5 mm step."""
 
-    def __init__(self, nets, obstacles=(), layers=("F.Cu",), **settings):
+    def __init__(
+        self, nets, obstacles=(), layers=("F.Cu",), *, alone=False, **settings
+    ):
         """Set up a request.
 
         Inputs:
             nets: positions in mm of each net's pads, by net name.
             obstacles: copper that every net keeps clear of.
             layers: copper layers of the search.
+            alone: whether no other search follows the plan.
             settings: route settings by net name that replace the defaults.
         """
         self.nets = tuple(make_net(name, places) for name, places in nets.items())
@@ -61,7 +65,7 @@ class PlannedRequest:
             tuple(obstacles),
             self.budget,
         )
-        self.plan = JointPlan(self.nets, self.backend, self.budget)
+        self.plan = JointPlan(self.nets, self.backend, self.budget, alone=alone)
 
     def route(self) -> dict[str, NetPlan]:
         """Route the nets in the plan's order, each around the ones before it."""
@@ -145,6 +149,33 @@ class JointPlanTests(unittest.TestCase):
         self.assertEqual(request.plan.order[0], "C")
         self.assertEqual(sorted(request.route()), ["A", "B", "C"])
 
+    def test_a_plan_no_other_search_follows_keeps_the_connections_that_fit(self):
+        nets = {"A": [(0, 5), (10, 5), (5, 9)], "B": [(0, 3), (10, 3)]}
+        connect = PlannedTreeSearch._connect
+
+        def fail(error):
+            """Fail the second connection of net A."""
+
+            def search(self, net, *others):
+                """Connect the other pads."""
+                tree = others[-2]
+                if net.name == "A" and len(tree.connected) > 1:
+                    if error:
+                        raise error
+                    return None
+                return connect(self, net, *others)
+
+            return patch.object(PlannedTreeSearch, "_connect", search)
+
+        for error in (None, BudgetExhausted("out of time")):
+            with self.subTest(error=error), fail(error):
+                routed = PlannedRequest(nets, alone=True).route()
+                self.assertEqual(len(routed["A"].left_open), 1)
+                self.assertGreater(routed["A"].route.length_mm, 4)
+                self.assertEqual(routed["B"].left_open, frozenset())
+        with fail(None):
+            self.assertEqual(sorted(PlannedRequest(nets).route()), ["B"])
+
     def test_the_search_keeps_to_the_layers_of_the_plan(self):
         request = PlannedRequest(
             {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}, layers=("F.Cu", "B.Cu")
@@ -156,7 +187,9 @@ class JointPlanTests(unittest.TestCase):
 class JointPlanBoardTests(unittest.TestCase):
     """Tests of whole requests on KiCad boards, checked by KiCad's rules."""
 
-    def request(self, folder, gap, *, joint=False, seconds=20, **shared):
+    def request(
+        self, folder, gap, *, joint=False, seconds=20, third_pad=None, **shared
+    ):
         """Route SIGNAL, A and B through the gap of a walled board.
 
         Inputs:
@@ -164,12 +197,15 @@ class JointPlanBoardTests(unittest.TestCase):
             gap: y positions in mm of the two wall pads beside the gap.
             joint: whether only the plan for all nets may be tried.
             seconds: search time of the request.
+            third_pad: position in mm of a further pad of SIGNAL.
             shared: route settings that replace the defaults.
         Outputs:
             The result of the request.
         """
         board = cuts.BoardCutTests().walled(folder, gap)
         (source,) = Path(folder).glob("*.kicad_pcb")
+        if third_pad:
+            net_fixtures.NativeNetRoutingTests.add_pad(board, "J9", third_pad)
         pcbnew.SaveBoard(str(source), board)
         return plan_nets(
             {
@@ -262,6 +298,31 @@ class JointPlanBoardTests(unittest.TestCase):
         self.assertEqual((plan["status"], len(plan["left_out"])), ("partial", 1))
         self.assertFalse(plan["routed_all_nets"])
         self.assertEqual(trial["orders"][0]["nets_reached"], 2)
+
+    def test_a_request_for_the_plan_alone_keeps_part_of_a_net(self):
+        connect = PlannedTreeSearch._connect
+
+        def fail(search, net, *others):
+            """Connect all pads but the third one of net SIGNAL."""
+            if net.name == "SIGNAL" and others[-1].island == 2:
+                return None
+            return connect(search, net, *others)
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(PlannedTreeSearch, "_connect", fail),
+            patch("pcb.net_routing.workflow.whole_net", return_value=()),
+        ):
+            result = self.request(folder, (2.5, 5.5), joint=True, third_pad=(9, 7))
+        self.assertEqual(result["status"], "validated_sampled_candidate")
+        self.assertEqual(result["scope"], "partial_net_checkpoint")
+        self.assertEqual(sorted(result["order"]), ["A", "B", "SIGNAL"])
+        check = result["validation"]
+        self.assertEqual(
+            check["baseline_unconnected"] - check["candidate_unconnected"], 3
+        )
+        (trial,) = result["trials"]
+        self.assertFalse(trial["joint_plan"]["routed_all_nets"])
 
     def test_a_catalog_board_is_routed_whole_on_one_layer(self):
         try:

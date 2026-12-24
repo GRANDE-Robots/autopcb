@@ -617,6 +617,25 @@ class NetContracts:
 contracts = NetContracts()
 
 
+class JoinedContracts:
+    """Builds the contracts of a plan that leaves some islands of its net open."""
+
+    def __call__(self, net: Net, left_open: frozenset[int]) -> list[RouteContract]:
+        """Tie one saved access site of each joined island to that of the first."""
+        first, *others = (
+            dict(island.zone_anchors).get(island.sites[0], island.sites[0])
+            for index, island in enumerate(net.islands)
+            if index not in left_open
+        )
+        return [
+            RouteContract(net.name, first.point, first.layer, site.point, site.layer)
+            for site in others
+        ]
+
+
+joined_contracts = JoinedContracts()
+
+
 class PlacementTrials:
     """Enumerates explicit part poses within the movement scope."""
 

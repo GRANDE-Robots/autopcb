@@ -695,7 +695,7 @@ class DanglingTrackIdentities:
                         break
                     fields = [
                         track.GetNetname(),
-                        board.GetLayerName(track.GetLayer()),
+                        board.GetStandardLayerName(track.GetLayer()),
                         *point,
                         int(copper_width(track)),
                         dx // divisor,

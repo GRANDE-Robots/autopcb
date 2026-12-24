@@ -113,7 +113,7 @@ class BoardGeometry:
         layer = track.GetLayer()
         result = {
             "net": track.GetNetname(),
-            "layer": self.board.GetLayerName(layer),
+            "layer": self.board.GetStandardLayerName(layer),
             "start": self.point(track.GetStart()),
             "end": self.point(track.GetEnd()),
             "via": isinstance(track, pcb.PCB_VIA),
@@ -151,7 +151,7 @@ class BoardGeometry:
                     "ref": fp.GetReference(),
                     "at": self.point(fp.GetPosition()),
                     "locked": fp.IsLocked(),
-                    "layer": board.GetLayerName(fp.GetLayer()),
+                    "layer": board.GetStandardLayerName(fp.GetLayer()),
                     "label_at": self.point(fp.Reference().GetPosition()),
                     "front_silk": [
                         self.drawn(item, pcb.F_SilkS)
@@ -590,7 +590,7 @@ class ReferenceScreen:
                 continue
             item_id = item.m_Uuid.AsString()
             position = BoardGeometry.point(item.GetPosition())
-            layer = str(board.GetLayerName(item.GetLayer()))
+            layer = str(board.GetStandardLayerName(item.GetLayer()))
             covered = covered_by_id.get(item_id)
             measured = metrics[name]
             if isinstance(item, pcb.PCB_VIA):

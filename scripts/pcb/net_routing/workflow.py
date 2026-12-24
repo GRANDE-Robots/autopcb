@@ -476,7 +476,7 @@ class NetPlanner:
                         layers = settings.get(
                             "layers",
                             [
-                                board.GetLayerName(layer)
+                                board.GetStandardLayerName(layer)
                                 for layer in board.GetEnabledLayers().CuStack()
                             ],
                         )

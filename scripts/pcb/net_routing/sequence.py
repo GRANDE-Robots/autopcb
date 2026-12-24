@@ -174,7 +174,7 @@ class SequentialPreview:
                     segment = Segment(
                         Point(int(a.x), int(a.y)),
                         Point(int(b.x), int(b.y)),
-                        board.GetLayerName(track.GetLayer()),
+                        board.GetStandardLayerName(track.GetLayer()),
                     )
                     if is_new:
                         GridRouter._direction(segment.start, segment.end)

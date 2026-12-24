@@ -577,7 +577,7 @@ class TailChamfer:
             return Segment(
                 point(item.GetStart()),
                 point(item.GetEnd()),
-                board.GetLayerName(item.GetLayer()),
+                board.GetStandardLayerName(item.GetLayer()),
             )
 
         def plain(item):
@@ -599,7 +599,10 @@ class TailChamfer:
             if isinstance(other, pcbnew.PCB_VIA):
                 at = point(other.GetPosition())
                 return {at} if on_segment(at, first) else set()
-            if not plain(other) or board.GetLayerName(other.GetLayer()) != first.layer:
+            if (
+                not plain(other)
+                or board.GetStandardLayerName(other.GetLayer()) != first.layer
+            ):
                 return set()
             return _contacts(first, segment(other))
 

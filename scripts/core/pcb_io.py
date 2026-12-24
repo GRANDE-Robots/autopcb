@@ -103,7 +103,7 @@ class EnabledCopperLayers:
     def __call__(self, board: Any) -> tuple[str, ...]:
         """Return only enabled physical copper layers, in stack order."""
         return tuple(
-            str(board.GetLayerName(layer))
+            str(board.GetStandardLayerName(layer))
             for layer in board.GetEnabledLayers().CuStack()
         )
 

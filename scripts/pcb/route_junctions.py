@@ -137,7 +137,7 @@ class JunctionChanges:
                 segment = Segment(
                     Point(int(start.x), int(start.y)),
                     Point(int(end.x), int(end.y)),
-                    board.GetLayerName(item.GetLayer()),
+                    board.GetStandardLayerName(item.GetLayer()),
                 )
                 old.append((item, segment))
 

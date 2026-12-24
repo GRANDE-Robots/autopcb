@@ -289,7 +289,7 @@ class PairSeed:
             raise ValueError("Pair seeding needs a new board without routed copper.")
         limits = Limits.read(request["pair_layout"])
         layers = {
-            str(board.GetLayerName(layer)): layer
+            str(board.GetStandardLayerName(layer)): layer
             for layer in board.GetEnabledLayers().CuStack()
         }
         signal = layers.get(limits.signal_layer)

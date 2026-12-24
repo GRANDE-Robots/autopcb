@@ -946,7 +946,7 @@ class ZoneStitchSearch:
                 )
             max_length = allowance.max_length
             layers = [
-                board.GetLayerName(identifier)
+                board.GetStandardLayerName(identifier)
                 for identifier in board.GetEnabledLayers().CuStack()
                 if pad.IsOnLayer(identifier)
             ]

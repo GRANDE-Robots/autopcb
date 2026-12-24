@@ -529,7 +529,7 @@ class NativeObstacleReader:
                     "The saved board exceeds KiCad's supported copper-layer count"
                 )
             enabled_layers = tuple(
-                board.GetLayerName(layer)
+                board.GetStandardLayerName(layer)
                 for layer in board.GetEnabledLayers().CuStack()
             )
             layer_ids = {layer: board.GetLayerID(layer) for layer in enabled_layers}
@@ -577,7 +577,7 @@ class NativeObstacleReader:
                             )
                         )
                 else:
-                    name = board.GetLayerName(track.GetLayer())
+                    name = board.GetStandardLayerName(track.GetLayer())
                     layers = (name,) if name in layer_ids else ()
                     kind = "copper"
                 if layers:

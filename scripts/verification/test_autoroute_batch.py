@@ -613,6 +613,31 @@ class CombinedBatchTests(unittest.TestCase):
                 result = api.preview_round(project, [request], workers=1)
             self.assertEqual(result["status"], "rejected")
 
+    def test_a_board_with_renamed_copper_layers_is_routed(self):
+        api = self.api()
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            source = self.project(project)
+            board = pcbnew.LoadBoard(str(source))
+            board.SetLayerName(pcbnew.F_Cu, "Top")
+            board.SetLayerName(pcbnew.B_Cu, "Bottom")
+            pcbnew.SaveBoard(str(source), board)
+            result = api.preview_round(project, self.requests(), workers=1)
+            self.assertEqual(result["status"], "validated_preview", result)
+            self.assertEqual(result["validation"]["candidate_unconnected"], 0)
+
+    def test_sources_ask_kicad_for_the_standard_layer_name(self):
+        scripts = Path(__file__).parents[1]
+        self.assertEqual(
+            [
+                str(path.relative_to(scripts))
+                for path in sorted(scripts.rglob("*.py"))
+                if path != Path(__file__)
+                and ".GetLayerName(" in path.read_text("utf-8")
+            ],
+            [],
+        )
+
     def test_the_nets_that_pass_are_found_with_few_checks(self):
         names = tuple(f"N{index}" for index in range(34))
         for bad, most in (({"N0"}, 11), ({"N33"}, 11), ({"N3", "N20"}, 20)):

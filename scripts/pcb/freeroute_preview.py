@@ -271,7 +271,7 @@ class DsnStructure:
         """Identify real copper zones, excluding rule areas and unassigned zones."""
         layers = tuple(board.GetEnabledLayers().CuStack())
         return {
-            (str(zone.GetNetname()), str(board.GetLayerName(layer)))
+            (str(zone.GetNetname()), str(board.GetStandardLayerName(layer)))
             for zone in board.Zones()
             if not zone.GetIsRuleArea() and zone.GetNetname()
             for layer in layers

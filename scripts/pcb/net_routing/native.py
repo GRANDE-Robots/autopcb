@@ -436,7 +436,7 @@ class NativeNetDiscovery:
         ):
             raise ValueError("zone_via_margin must be a nonnegative integer")
         layer_ids = {
-            board.GetLayerName(layer): layer
+            board.GetStandardLayerName(layer): layer
             for layer in board.GetEnabledLayers().CuStack()
         }
         if not set(layers) <= layer_ids.keys():
@@ -491,7 +491,7 @@ class NativeNetDiscovery:
                     segment = Segment(
                         Point(int(a.x), int(a.y)),
                         Point(int(b.x), int(b.y)),
-                        board.GetLayerName(item.GetLayer()),
+                        board.GetStandardLayerName(item.GetLayer()),
                     )
                     sites.update(
                         Site(p, layer)
@@ -549,7 +549,7 @@ class NativeNetDiscovery:
                         Segment(
                             Point(int(a.x), int(a.y)),
                             Point(int(b.x), int(b.y)),
-                            board.GetLayerName(item.GetLayer()),
+                            board.GetStandardLayerName(item.GetLayer()),
                         ),
                         copper_width(item),
                     )
@@ -589,7 +589,7 @@ class NetContracts:
                 layer = next(
                     layer
                     for layer in (
-                        board.GetLayerName(identifier)
+                        board.GetStandardLayerName(identifier)
                         for identifier in board.GetEnabledLayers().CuStack()
                     )
                     if pad.IsOnLayer(board.GetLayerID(layer))

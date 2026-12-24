@@ -136,7 +136,7 @@ class ToolchainInspector:
 
     @staticmethod
     def run(cli: Path, args: list[str]) -> tuple[bool, str]:
-        """Run ``kicad-cli`` with arguments for at most 10 s.
+        """Run ``kicad-cli`` with arguments for at most two minutes.
 
         Outputs:
             Whether it exited 0, and its output, or the error text when it
@@ -149,7 +149,7 @@ class ToolchainInspector:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=10,
+                timeout=120,
                 check=False,
                 creationflags=0x08000000 if os.name == "nt" else 0,
             )

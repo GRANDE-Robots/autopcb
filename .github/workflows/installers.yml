@@ -139,17 +139,6 @@ jobs:
           open /Applications/AutoPCB.app
           sleep 15
           screencapture -x "$RUNNER_TEMP/evidence/app.png"
-          lsappinfo list > "$RUNNER_TEMP/evidence/app.txt"
-          pkill -TERM -f "Contents/MacOS/AutoPCB desktop"
-          # Temporary: the same picture with the start script of the last commit.
-          sleep 5
-          cp -R /Applications/AutoPCB.app "$RUNNER_TEMP/AutoPCB.app"
-          printf '#!/bin/sh\nexec "$(dirname "$0")/../Resources/AutoPCB/AutoPCB" desktop "$@"\n' > "$RUNNER_TEMP/AutoPCB.app/Contents/MacOS/launch"
-          codesign --force --deep --sign - "$RUNNER_TEMP/AutoPCB.app"
-          open "$RUNNER_TEMP/AutoPCB.app"
-          sleep 15
-          screencapture -x "$RUNNER_TEMP/evidence/old.png"
-          lsappinfo list > "$RUNNER_TEMP/evidence/old.txt"
           pkill -TERM -f "Resources/AutoPCB/AutoPCB desktop"
           for check in start qualify; do
             python packaging/check_installed.py --program /Applications/AutoPCB.app/Contents/Resources/AutoPCB/AutoPCB \

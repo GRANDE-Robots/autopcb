@@ -146,11 +146,9 @@ class InstallerBuilder:
         mac.mkdir(parents=True)
         engine = contents / "Resources" / "AutoPCB"
         shutil.copytree(bundle, engine, symlinks=True)
-        # macOS takes the running program for the app only if it started in this folder.
-        (mac / "AutoPCB").symlink_to("../Resources/AutoPCB/AutoPCB")
         start = mac / "launch"
         start.write_text(
-            '#!/bin/sh\nexec "$(dirname "$0")/AutoPCB" desktop "$@"\n',
+            '#!/bin/sh\nexec "$(dirname "$0")/../Resources/AutoPCB/AutoPCB" desktop "$@"\n',
             encoding="utf-8",
         )
         start.chmod(0o755)

@@ -79,14 +79,17 @@ jobs:
           arch: x86_64
           target: google_apis
           script: >-
-            cd apps/android && ./gradlew connectedDebugAndroidTest
+            cd apps/android && { (for s in $(seq 1 300); do sleep 1; adb shell dumpsys activity providers com.google.android.gms/.fonts.provider.FontsProvider | grep -e "-> .*grande" | sed "s/ +.*//"; done > /tmp/fonts.txt 2>&1) & };
+            ./gradlew connectedDebugAndroidTest
             -Pandroid.testInstrumentationRunnerArguments.autopcbPortA=$AUTOPCB_PORT_A
             -Pandroid.testInstrumentationRunnerArguments.autopcbTokenA=$AUTOPCB_TOKEN_A
             -Pandroid.testInstrumentationRunnerArguments.autopcbPinA=$AUTOPCB_PIN_A
             -Pandroid.testInstrumentationRunnerArguments.autopcbPortB=$AUTOPCB_PORT_B
             || { adb logcat -b crash -d; adb logcat -d | grep "Killing .*com.grande.autopcb"; exit 1; }
+            ; adb logcat -b events -d | grep -E "am_proc_died.*gms.persistent|am_kill.*grande"; adb logcat -d | grep -E "TestRunner: (run |started|finished|failed)"
       - name: Print the test counts, the failures and the server logs
         if: always()
         run: |
           grep -rhE -A 4 "<testsuite |<failure" apps/android/app/build/outputs/androidTest-results || true
           tail -n 40 "$RUNNER_TEMP"/pairing/*.err
+          echo "font service users:"; sort /tmp/fonts.txt | uniq -c

@@ -8,6 +8,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import importlib.util
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -117,6 +118,24 @@ class PrepareTests(unittest.TestCase):
         except ValueError as error:
             self.fail(f"Native KiCad ignored-check record was rejected: {error}")
         self.assertEqual(result["ignored_checks"], ["missing_courtyard"])
+
+    def test_a_board_from_an_older_kicad_must_be_saved_once(self):
+        api = self.api()
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            source = route_fixtures.RouteOptimizerTests.make_board(project)
+            (project / "v4.1.kicad_sch").write_text(
+                '(kicad_sch (version 20250114) (generator "eeschema") (paper "A4"))'
+            )
+            _drc(kicad_cli(), source, project / "fixture-drc.json", save_refill=True)
+            text, count = re.subn(
+                r"\(version \d+\)", "(version 20241229)", source.read_text(), count=1
+            )
+            self.assertEqual(count, 1)
+            self.assertIn(' user "F.Silkscreen")', text)
+            source.write_text(text.replace(' user "F.Silkscreen")', " user)"))
+            with self.assertRaisesRegex(RuntimeError, "older KiCad.*pcb upgrade"):
+                api.prepare_project(project)
 
     def test_native_preparation_keeps_saved_sources_and_includes_all_nets(self):
         api = self.api()

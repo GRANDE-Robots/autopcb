@@ -144,7 +144,7 @@ class Native:
         )
 
     def call(
-        self, *args: str | Path, output: Path | None = None, timeout: float = 180
+        self, *args: str | Path, output: Path | None = None, timeout: float = 1800
     ) -> None:
         """Run one KiCad CLI command.
 
@@ -167,7 +167,7 @@ class Native:
         operation: str,
         *args: str | Path,
         output: Path | None = None,
-        timeout: float = 180,
+        timeout: float = 1800,
         storage: ProjectStorage | None = None,
     ):
         """Run one native worker operation in KiCad's Python.

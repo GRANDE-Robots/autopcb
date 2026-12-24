@@ -296,7 +296,6 @@ class Layout:
                 output,
                 run_id,
                 output=output,
-                timeout=300,
                 storage=self.storage,
             )
             result = json.loads(output.read_text(encoding="utf-8"))

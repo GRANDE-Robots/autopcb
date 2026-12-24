@@ -753,9 +753,8 @@ class Desktop(QMainWindow):
                 "The preview has zero open connections. Verify checks the saved board."
             )
         else:
-            details = (
-                result.get("blocked_nets") or result.get("failure") or result["status"]
-            )
+            reasons = "; ".join(sorted(set(result.get("blocked_nets", {}).values())))
+            details = result.get("failure") or reasons or result["status"]
             self.status.setText(f"{after} preview opens. {details}")
 
     def comparison_ready(self, result):

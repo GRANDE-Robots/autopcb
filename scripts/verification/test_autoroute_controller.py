@@ -2318,6 +2318,21 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(plan["rounds"], [])
         self.assertIn("X", plan["blocked_nets"])
 
+    def test_nets_of_unplaced_parts_are_reported_with_the_parts(self):
+        from pcb.net_routing.controller import make_work_plan
+
+        plan = make_work_plan(
+            {
+                "unqualified_nets": [],
+                "work": {"items": [], "unplaced": {"GND": ("C20", "C21")}},
+            },
+            {},
+        )
+        self.assertEqual(
+            plan["blocked_nets"],
+            {"GND": "place these parts on the board first: C20, C21"},
+        )
+
     def test_unqualified_nets_remain_visible_but_are_not_scheduled(self):
         from pcb.net_routing.controller import make_work_plan
 

@@ -108,6 +108,7 @@ class BoardWork:
         intentional_no_connect_nets: Nets whose pads the schematic marks no-connect.
         blocked_nets: Nets that cannot be scheduled.
         blockers: Reasons for the blocked nets and unassigned copper.
+        unplaced: Unfinished nets with pads beside the board, each with those parts.
     """
 
     items: tuple[WorkItem, ...]
@@ -115,6 +116,7 @@ class BoardWork:
     intentional_no_connect_nets: tuple[str, ...]
     blocked_nets: tuple[str, ...]
     blockers: tuple[str, ...]
+    unplaced: dict[str, tuple[str, ...]]
 
 
 class WorkFromBoard:
@@ -165,6 +167,7 @@ class WorkFromBoard:
         connected = []
         intentional = []
         blocked_nets = []
+        unplaced = {}
         blockers = []
         if inventory.unassigned_pad_ids:
             blockers.append(
@@ -194,6 +197,14 @@ class WorkFromBoard:
                 continue
             if len(net.copper_islands) <= 1:
                 connected.append(net.name)
+                continue
+            beside = {
+                lookup[uid].GetParentFootprint().GetReference()
+                for uid in net.pad_ids
+                if not box.Contains(lookup[uid].GetPosition())
+            }
+            if beside:
+                unplaced[net.name] = tuple(sorted(beside))
                 continue
             coordinates = []
             for uid in (*net.pad_ids, *net.track_ids, *net.via_ids):
@@ -260,6 +271,7 @@ class WorkFromBoard:
             | set(connected)
             | set(intentional)
             | set(blocked_nets)
+            | set(unplaced)
         )
         if classified != {net.name for net in inventory.nets}:
             raise RuntimeError("The board-wide work inventory does not cover every net")
@@ -269,6 +281,7 @@ class WorkFromBoard:
             tuple(sorted(intentional)),
             tuple(sorted(blocked_nets)),
             tuple(sorted(blockers)),
+            unplaced,
         )
 
 

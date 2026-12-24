@@ -286,6 +286,80 @@ class RouteConstraintTests(unittest.TestCase):
                 )
             )
 
+    def test_text_and_drawings_on_copper_layers_are_obstacles(self):
+        import pcbnew
+
+        def at(x, y):
+            """A KiCad position from millimetres."""
+            return pcbnew.VECTOR2I(mm(x), mm(y))
+
+        def drawing(kind, *points, layer=pcbnew.F_Cu, filled=False):
+            """A drawing with a 0.2 mm stroke."""
+            shape = pcbnew.PCB_SHAPE(board)
+            shape.SetShape(kind)
+            shape.SetLayer(layer)
+            shape.SetWidth(mm(0.2))
+            shape.SetFilled(filled)
+            if kind == pcbnew.SHAPE_T_ARC:
+                shape.SetArcGeometry(*points)
+            elif kind == pcbnew.SHAPE_T_POLY:
+                shape.SetPolyPoints(points)
+            else:
+                shape.SetStart(points[0])
+                shape.SetEnd(points[1])
+            return shape
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-drawings-") as directory:
+            source = fixtures.RouteOptimizerTests.make_board(Path(directory))
+            board = pcbnew.LoadBoard(str(source))
+            text = pcbnew.PCB_TEXT(board)
+            text.SetText("COPPER")
+            text.SetLayer(pcbnew.B_Cu)
+            text.SetPosition(at(5, 6))
+            part = board.FindFootprintByReference("J1")
+            part.Reference().SetLayer(pcbnew.F_Cu)
+            part.Reference().SetPosition(at(2, 6.8))
+            part.Add(drawing(pcbnew.SHAPE_T_SEGMENT, at(1, 3.5), at(3, 3.5)))
+            for item in (
+                text,
+                drawing(pcbnew.SHAPE_T_RECT, at(0.6, 0.6), at(9.4, 7.4)),
+                drawing(pcbnew.SHAPE_T_CIRCLE, at(8, 2), at(8.6, 2), filled=True),
+                drawing(pcbnew.SHAPE_T_ARC, at(4, 2), at(5, 1), at(6, 2)),
+                drawing(pcbnew.SHAPE_T_POLY, at(4, 3), at(6, 3), at(5, 4)),
+                drawing(
+                    pcbnew.SHAPE_T_SEGMENT, at(4, 5), at(6, 5), layer=pcbnew.F_SilkS
+                ),
+            ):
+                board.Add(item)
+            pcbnew.SaveBoard(str(source), board)
+            drawings = [
+                item
+                for item in read_native_obstacles(source, "SIGNAL").obstacles
+                if item.net == "" and item.kind == "copper"
+            ]
+
+        def covered(x, y, layer="F.Cu"):
+            """Whether a drawing's obstacle covers a place given in mm."""
+            return any(
+                layer in item.layers
+                and item.lower.x <= mm(x) <= item.upper.x
+                and item.lower.y <= mm(y) <= item.upper.y
+                for item in drawings
+            )
+
+        for x, y in (
+            *((0.6, 4), (9.4, 4), (5, 0.6), (5, 7.4)),  # the frame
+            *((2, 3.5), (2, 6.8)),  # a line and the reference of a part
+            *((8, 2), (8.4, 2.4)),  # the filled circle
+            *((4.3, 1.29), (5, 1), (5.7, 1.29)),  # the arc
+            *((5, 3), (4.5, 3.5), (5.5, 3.5)),  # the polygon
+        ):
+            self.assertTrue(covered(x, y), (x, y))
+        self.assertTrue(covered(5, 6, "B.Cu"))
+        for x, y in ((5, 5), (7, 4), (5, 2), (3, 5)):
+            self.assertFalse(covered(x, y), (x, y))
+        self.assertFalse(covered(5, 6))
+
     def test_stackup_reader_rejects_ambiguous_or_malformed_input(self):
         from pcb.route_native import _configured_copper_thicknesses
 

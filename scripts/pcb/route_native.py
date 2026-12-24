@@ -416,13 +416,28 @@ class TrackObstacles:
 
     def __call__(self, item, layers: tuple[str, ...], net: str) -> list[Obstacle]:
         """Cover a native straight trace with bounded, inflated capsules."""
-        start, end = item.GetStart(), item.GetEnd()
+        return self.between(
+            item.GetStart(), item.GetEnd(), copper_width(item), layers, net
+        )
+
+    @staticmethod
+    def between(
+        start, end, width: int, layers: tuple[str, ...], net: str
+    ) -> list[Obstacle]:
+        """Cover a straight stroke between two native positions.
+
+        Inputs:
+            start, end: ends of its centre line.
+            width: stroke width in nanometres.
+            layers: copper layers it is on.
+            net: its net name.
+        """
         dx, dy = int(end.x - start.x), int(end.y - start.y)
         # Exact scanline rasterization makes 2 mm capsules economical while
         # keeping the spatial index local around long diagonal copper.
         pieces = max(1, math.ceil(max(abs(dx), abs(dy)) / 2_000_000))
         # Integer interpolation can shift each piece endpoint by up to sqrt(2) nm.
-        radius = math.ceil(copper_width(item) / 2) + 2
+        radius = math.ceil(width / 2) + 2
         result = []
         for index in range(pieces):
             x1 = int(start.x) + dx * index // pieces
@@ -444,6 +459,91 @@ class TrackObstacles:
 
 
 _track_boxes = TrackObstacles()
+
+
+class DrawingObstacles:
+    """Builds the obstacles of a text or drawing on copper layers."""
+
+    ARC_STEP = math.radians(10)
+
+    def __call__(self, item, layers: tuple[str, ...]) -> list[Obstacle]:
+        """Cover the copper of a text or drawing.
+
+        Inputs:
+            item: Native KiCad text or drawing.
+            layers: Copper layers it is on.
+        Outputs:
+            A box around a text or a filled drawing. A drawing that is not filled is
+            covered along its stroke, so that what it encloses stays free.
+        """
+        import pcbnew
+
+        if not isinstance(item, pcbnew.PCB_SHAPE):
+            return [_box(item, layers, "", "copper")]
+        if item.IsAnyFill():
+            return [_box(item, layers, item.GetNetname(), "copper")]
+        width = item.GetWidth()
+        if item.GetShape() in (pcbnew.SHAPE_T_ARC, pcbnew.SHAPE_T_CIRCLE):
+            # The arc bulges out between two of its points.
+            bulge = item.GetRadius() * (1 - math.cos(self.ARC_STEP / 2))
+            width += 2 * math.ceil(bulge)
+        points = self._points(item)
+        return [
+            obstacle
+            for start, end in zip(points, points[1:])
+            for obstacle in _track_boxes.between(
+                start, end, width, layers, item.GetNetname()
+            )
+        ]
+
+    def _points(self, shape) -> list:
+        """The native positions that the stroke of a drawing joins in turn."""
+        import pcbnew
+
+        kind = shape.GetShape()
+        if kind == pcbnew.SHAPE_T_RECT:
+            corners = list(shape.GetRectCorners())
+            return [*corners, corners[0]]
+        if kind == pcbnew.SHAPE_T_POLY:
+            corners = list(shape.GetPolyPoints())
+            return [*corners, corners[0]]
+        if kind == pcbnew.SHAPE_T_BEZIER:
+            return list(shape.GetBezierPoints())
+        if kind == pcbnew.SHAPE_T_SEGMENT:
+            return [shape.GetStart(), shape.GetEnd()]
+        centre, radius = shape.GetCenter(), shape.GetRadius()
+        first = (
+            shape.GetStart() if kind == pcbnew.SHAPE_T_ARC else shape.GetEnd()
+        ) - centre
+        begin = math.atan2(first.y, first.x)
+        turn = shape.GetArcAngle().AsRadians()
+        steps = math.ceil(abs(turn) / self.ARC_STEP)
+        return [
+            pcbnew.VECTOR2I(
+                round(centre.x + radius * math.cos(begin + turn * step / steps)),
+                round(centre.y + radius * math.sin(begin + turn * step / steps)),
+            )
+            for step in range(steps + 1)
+        ]
+
+
+drawing_obstacles = DrawingObstacles()
+
+
+class CopperDrawings:
+    """Lists the visible text and drawings of a board and its parts."""
+
+    def __call__(self, board):
+        """Leave out net ties: their drawings join their pads and KiCad allows them."""
+        yield from board.GetDrawings()
+        for part in board.GetFootprints():
+            if part.IsNetTie():
+                continue
+            yield from part.GraphicalItems()
+            yield from (field for field in part.GetFields() if field.IsVisible())
+
+
+copper_drawings = CopperDrawings()
 
 
 class RemovalValidation:
@@ -589,6 +689,14 @@ class NativeObstacleReader:
                         obstacles.append(_via_obstacle(board, track, layers))
                     else:
                         obstacles.append(_box(track, layers, track.GetNetname(), kind))
+            for item in copper_drawings(board):
+                layers = tuple(
+                    layer
+                    for layer, identifier in layer_ids.items()
+                    if item.IsOnLayer(identifier)
+                )
+                if layers:
+                    obstacles.extend(drawing_obstacles(item, layers))
             ignored_zones = 0
             for zone in native_zones(board):
                 layers = tuple(

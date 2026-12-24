@@ -644,6 +644,21 @@ class CombinedBatchTests(unittest.TestCase):
             self.assertEqual(result["status"], "validated_preview", result)
             self.assertEqual(result["validation"]["candidate_unconnected"], 0)
 
+    def test_text_on_a_copper_layer_is_routed_around(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = self.project(Path(tmp))
+            board = pcbnew.LoadBoard(str(source))
+            text = pcbnew.PCB_TEXT(board)
+            text.SetText("1=>>")
+            text.SetLayer(pcbnew.F_Cu)
+            text.SetPosition(pcbnew.VECTOR2I(mm(5), mm(3.5)))
+            board.Add(text)
+            pcbnew.SaveBoard(str(source), board)
+            result = self.api().preview_round(
+                Path(tmp), [self.requests()[0]], workers=1
+            )
+        self.assertEqual(result["status"], "validated_preview", result)
+
     def test_sources_ask_kicad_for_the_standard_layer_name(self):
         scripts = Path(__file__).parents[1]
         self.assertEqual(

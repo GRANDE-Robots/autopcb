@@ -2136,6 +2136,17 @@ class NetSearchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             configurations({"nets": [{"name": "A"}], "move_top": True})
 
+    def test_a_whole_board_round_gets_time_for_its_number_of_nets(self):
+        def seconds(count, joint):
+            """The search time of a 30 s request for the given number of nets."""
+            nets = [{"name": str(index)} for index in range(count)]
+            request = {"nets": nets, "search": {"seconds": 30}, "joint": joint}
+            return configurations(request)[2].seconds
+
+        self.assertEqual(seconds(3, True), 30)
+        self.assertEqual(seconds(60, False), 30)
+        self.assertEqual(seconds(60, True), 120)
+
     def test_electrical_screen_requires_total_net_current(self):
         net = make_net("A", [(0, 0), (8, 0)])
         with self.assertRaisesRegex(ValueError, "whole_net_upper_bound"):

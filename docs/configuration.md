@@ -229,7 +229,7 @@ All keys are optional. An unknown key, a boolean, or a value outside the range f
 | `cache_entries` | integer, 1 or more | entries | `128` | Path results cached. |
 | `validation_candidates` | integer, 1 or more | candidates | `3` | Candidates carried to validation. |
 | `smoothing_trials` | integer, 0 or more | trials | `256` | Shortcut trials per route. 0 turns smoothing off. |
-| `seconds` | number above 0 | s | `120.0` | Search time limit. |
+| `seconds` | number above 0 | s | `120.0` | Search time limit of one batch. A round that plans the whole board gets this time for every 15 nets, and at least once. |
 | `seed` | integer, 0 or more | none | `0` | Seed for generated net orders. |
 
 ### recovery

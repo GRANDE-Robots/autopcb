@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from contextlib import nullcontext
 import math
 from pathlib import Path
+from typing import ClassVar
 
 from pcb.route_batch import SHARED_FIELDS
 from pcb.route_cli import _fields
@@ -241,7 +242,13 @@ _solve_with_terminal_refinement = TerminalRefinement()
 
 
 class Configurations:
-    """Validates a net-planner request and merges shared settings into each net."""
+    """Validates a net-planner request and merges shared settings into each net.
+
+    A round that plans the whole board gets the search time of one batch for every
+    ``NETS_PER_BATCH`` nets.
+    """
+
+    NETS_PER_BATCH: ClassVar = 15
 
     def __call__(self, data: object) -> tuple[dict, dict[str, dict], Limits]:
         """Validate a net-planner request.
@@ -338,7 +345,11 @@ class Configurations:
             or margin <= 0
         ):
             raise ValueError("checkpoint_margin_mm must be finite and positive")
-        return data, nets, Limits.from_config(data.get("search", {}))
+        limits = Limits.from_config(data.get("search", {}))
+        if data.get("joint"):
+            batches = max(1, len(nets) / self.NETS_PER_BATCH)
+            limits = replace(limits, seconds=limits.seconds * batches)
+        return data, nets, limits
 
 
 configurations = Configurations()

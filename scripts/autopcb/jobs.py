@@ -399,8 +399,11 @@ class GeometryInspection:
             paths: Project to inspect.
         Outputs:
             An inspect report with the source hashes, the geometry in mm and the
-            toolchain. Raises RuntimeError when the saved sources change during the job.
+            toolchain. Raises ValueError when no board is saved and RuntimeError when the
+            saved sources change during the job.
         """
+        if not paths.board.is_file():
+            raise ValueError(f"The project has no saved board: {paths.board.name}")
         snapshot = SourceSnapshot.capture(paths)
         with IsolatedCopy.open(paths, snapshot) as working:
             output = working.root / "autopcb-geometry.json"

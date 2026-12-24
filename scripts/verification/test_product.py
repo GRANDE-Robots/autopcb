@@ -67,6 +67,36 @@ class ProjectIntakeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "inputs changed"):
                 source.verify_unchanged()
 
+    def test_a_table_may_name_a_library_that_does_not_exist(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "board.kicad_pro").write_text("{}")
+            (root / "Kept.kicad_sym").write_text("(kicad_symbol_lib)")
+            table = root / "sym-lib-table"
+            table.write_text(
+                '(sym_lib_table (lib (uri "${KIPRJMOD}/Gone.kicad_sym"))'
+                ' (lib (uri "${KIPRJMOD}/Kept.kicad_sym")))'
+            )
+            self.assertEqual(
+                ProjectPaths(root).audit_inputs(),
+                (root / "Kept.kicad_sym", root / "board.kicad_pro", table),
+            )
+
+    def test_routing_a_board_without_a_schematic_says_so(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "alone.kicad_pcb").write_text("(kicad_pcb)")
+            layout = Layout(mock.Mock(), ProjectPaths(root), ProjectStorage(root))
+            with self.assertRaisesRegex(ValueError, "saved schematic and PCB"):
+                layout.preview(rounds=1, seconds=1)
+
+    def test_inspecting_a_project_without_a_board_says_so(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "idea.kicad_pro").write_text("{}")
+            with self.assertRaisesRegex(ValueError, "no saved board: idea.kicad_pcb"):
+                jobs.inspect(mock.Mock(), ProjectPaths(root))
+
     def test_family_empty_pair_declaration_differs_from_unknown_model(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -140,8 +140,15 @@ class MemoryBudget:
         memory_gib: float | None = None,
         page_size: int = mmap.PAGESIZE,
     ) -> dict:
-        """Select a bounded budget; never silently raise the automatic RAM limit."""
+        """Select a bounded budget.
+
+        The automatic budget is half of the free physical memory, and the 2 GiB minimum
+        when half is less but the minimum and its headroom are free. Raises MemoryError
+        when the budget is below the minimum or does not fit.
+        """
         automatic = MemoryBudget.job_ceiling(available.physical, page_size)
+        if available.physical >= MIN_NATIVE_BYTES + COMMIT_RESERVE_BYTES:
+            automatic = max(automatic, MIN_NATIVE_BYTES)
         if memory_gib is None:
             limit = automatic
         else:

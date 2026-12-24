@@ -260,8 +260,8 @@ class ProjectPaths:
         Outputs:
             Sorted paths of the existing KiCad files, sheets, the profile, the
             library tables and every symbol, footprint and worksheet file in
-            the project's libraries. Raises ValueError for a project library
-            a table names that does not exist.
+            the project's libraries. A library that a table names and that does
+            not exist is left out; KiCad's own checks report it.
         """
         paths = {path for path in self.sources if path.is_file()}
         paths.update(self.sheets())
@@ -286,8 +286,6 @@ class ProjectPaths:
                             directories.add(target)
                         elif target.is_file():
                             paths.add(target)
-                        else:
-                            raise ValueError(f"Missing project library: {target}")
         paths.update(
             path
             for directory in directories

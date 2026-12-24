@@ -29,6 +29,14 @@ class ResourcePlanTests(unittest.TestCase):
             6 * GIB,
         )
 
+    def test_automatic_budget_is_the_minimum_when_only_that_much_is_free(self):
+        for free in (2.25, 3.24, 3.99):
+            available = AvailableMemory(int(free * GIB), 20 * GIB)
+            with self.subTest(free=free):
+                plan = MemoryBudget.plan(available)
+                self.assertEqual(plan["job_commit_limit_bytes"], 2 * GIB)
+                self.assertEqual(plan["budget_mode"], "automatic")
+
     def test_low_automatic_budget_does_not_launch_or_silently_increase(self):
         with self.assertRaisesRegex(MemoryError, "1.00 GiB.*below.*--memory-gib 2"):
             MemoryBudget.plan(AvailableMemory(2 * GIB, 10 * GIB))

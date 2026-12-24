@@ -114,7 +114,7 @@ Use `configure-layout` to create or copy a reviewed policy into `config/projects
 
 The ordinary router preserves declared differential copper. Pair seeding currently covers a single two-terminal pair on a new catalog board with parallel pad rows. Existing boards can be routed and reviewed with their saved pair geometry.
 
-On a machine with 2 cores, add `--budget low` to `route`: the search runs one worker process instead of two and gives each batch twice the `--seconds`. A machine with 4 GB of memory needs `--budget low --memory-gib 2`, because the automatic budget is half of the available memory and routing needs at least 2 GiB. A machine with only 4 GB of memory has not been tested.
+On a machine with 2 cores, add `--budget low` to `route`: the search runs one worker process instead of two and gives each batch twice the `--seconds`. The automatic memory budget is half of the available memory and at least 2 GiB; routing does not start with less than 2.25 GiB available. On a machine with 4 GB of memory, `--budget low --memory-gib 2` starts it as long as physical memory and swap together have that much left. A machine with only 4 GB of memory has not been tested.
 
 A preview with zero measured opens and no queued work has the status `preview_zero_opens`. Pending work can be resumed. An exhausted search with opens reports `stalled` and exits with code 2. Apply saves a validated improvement, and Verify independently checks the saved board. Checked manufacturing export also requires a source-bound electrical review.
 

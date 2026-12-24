@@ -213,9 +213,12 @@ class Layout:
             machine: Worker count and search-time scale; ``standard`` when None.
         Outputs:
             The router's result plus kind ``layout_preview`` and the path of the run
-            record. Raises ValueError when the project has no routing policy or an ID is
-            malformed, and RuntimeError when the router did not retain a run ID.
+            record. Raises ValueError when the schematic, board or routing policy is not
+            saved or an ID is malformed, and RuntimeError when the router did not retain a
+            run ID.
         """
+        if not self.project.schematic.is_file() or not self.project.board.is_file():
+            raise ValueError("Routing needs a saved schematic and PCB")
         if not self.storage.config_file("autopcb.json").is_file():
             raise ValueError(
                 "Create and review the project routing policy before running layout."

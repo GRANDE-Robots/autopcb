@@ -286,7 +286,11 @@ class CommandParser:
             type=float,
             default=memory_gib,
             help="memory limit in GiB, from 2 to 6 (default: "
-            + ("%(default)s)" if memory_gib else "half of the available memory)"),
+            + (
+                "%(default)s)"
+                if memory_gib
+                else "half of the available memory, at least 2)"
+            ),
         )
 
 

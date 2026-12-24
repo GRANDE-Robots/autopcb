@@ -242,8 +242,9 @@ class ProtectedState:
             movable: Footprints allowed to move, or None to fix all placement.
         Outputs:
             The captured state. Raises ValueError when the PCB does not hold exactly
-            one layers section, setup and stackup, or a footprint has an unsupported
-            side, no single position or a repeated UUID.
+            one layers section and setup, or holds several stackups, or a footprint has
+            an unsupported side, no single position or a repeated UUID. A board whose
+            stackup was never set has none.
         """
         text = board_bytes.decode("utf-8-sig")
         board = parse(text)
@@ -254,8 +255,8 @@ class ProtectedState:
         if len(layers) != 1 or len(setup) != 1:
             raise ValueError("PCB layers and setup must each occur exactly once")
         stackups = setup[0].children("stackup")
-        if len(stackups) != 1:
-            raise ValueError("A single explicit PCB stackup is required")
+        if len(stackups) > 1:
+            raise ValueError("PCB contains several stackup sections")
 
         fixed: dict[str, str] = {}
         silk: dict[str, str] = {}
@@ -283,7 +284,7 @@ class ProtectedState:
             tuple(sorted(fixed.items())),
             tuple(sorted(silk.items())),
             tuple(sorted(outline.items())),
-            ProtectedState.digest((_canonical(layers[0]), _canonical(stackups[0]))),
+            ProtectedState.digest(tuple(map(_canonical, (layers[0], *stackups)))),
             movable,
         )
 

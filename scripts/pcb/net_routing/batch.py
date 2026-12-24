@@ -334,10 +334,11 @@ class PreviewRound:
                 snapshot.check()
                 rejection = {"reason": str(error)}
             if rejection and requests[0].get("joint"):
-                names, evidence = passing_nets(names, copper.passing)
+                changed = tuple(name for name in names if copper.part((name,)))
+                names, evidence = passing_nets(changed, copper.passing)
                 snapshot.check()
                 if names:
-                    left_out = [name for name in copper.names if name not in names]
+                    left_out = [name for name in changed if name not in names]
                     note = {
                         "reason": "Left out so that the other nets pass the native "
                         f"checks: {', '.join(left_out)}",

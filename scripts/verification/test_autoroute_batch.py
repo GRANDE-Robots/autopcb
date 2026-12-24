@@ -597,7 +597,7 @@ class CombinedBatchTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
-            self.project(project)
+            source = self.project(project)
             with reject({"OTHER"}):
                 result = api.preview_round(project, [request], workers=1)
             self.assertEqual(result["status"], "validated_preview", result)
@@ -610,6 +610,24 @@ class CombinedBatchTests(unittest.TestCase):
                 "OTHER", result["attempts"][0]["rejected_candidates"][-1]["reason"]
             )
             with reject({"SIGNAL", "OTHER"}):
+                result = api.preview_round(project, [request], workers=1)
+            self.assertEqual(result["status"], "rejected")
+            board = pcbnew.LoadBoard(str(source))
+            for start, end in (((2, 2), (5, 5)), ((5, 5), (8, 5))):
+                track = pcbnew.PCB_TRACK(board)
+                track.SetStart(pcbnew.VECTOR2I(mm(start[0]), mm(start[1])))
+                track.SetEnd(pcbnew.VECTOR2I(mm(end[0]), mm(end[1])))
+                track.SetWidth(mm(0.2))
+                track.SetNet(board.FindNet("SIGNAL"))
+                board.Add(track)
+            board.Add(pcbnew.NETINFO_ITEM(board, "THIRD"))
+            for part, at in (("J5", (12, 2)), ("J6", (16, 5))):
+                net_fixtures.NativeNetRoutingTests.add_pad(
+                    board, part, at, net_name="THIRD"
+                )
+            pcbnew.SaveBoard(str(source), board)
+            request["nets"].append({"name": "THIRD"})
+            with reject({"OTHER", "THIRD"}):
                 result = api.preview_round(project, [request], workers=1)
             self.assertEqual(result["status"], "rejected")
 

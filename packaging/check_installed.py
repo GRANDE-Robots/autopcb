@@ -92,6 +92,11 @@ class InstalledProgramCheck:
             for name, value in os.environ.items()
             if name not in self.TOOL_SETTINGS
         }
+        # Only the system's own programs, so that a developer tool hides no missing file.
+        system = os.environ.get("SystemRoot")
+        self.environment["PATH"] = (
+            f"{system}\\System32;{system}" if system else "/usr/bin:/bin"
+        )
 
     def run(self, name: str, *arguments: str | Path) -> tuple[int, str]:
         """Run one command; return its exit code and output, both also saved as evidence."""

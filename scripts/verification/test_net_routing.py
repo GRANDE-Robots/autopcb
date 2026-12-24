@@ -1941,6 +1941,27 @@ class NetSearchTests(unittest.TestCase):
                     [planned] if planned else [],
                 )
 
+    def test_a_net_that_uses_up_its_time_does_not_stop_the_nets_after_it(self):
+        nets = tuple(make_net(n, [(0, y), (1, y)]) for y, n in enumerate("ABC"))
+        budget = Budget(Limits())
+
+        def solver(net, _prior):
+            """Route each net but A, whose share of the time runs out."""
+            if net.name == "A":
+                budget.slice_deadline = 0.0
+                budget.check()
+            y = "ABC".find(net.name)
+            return (NetPlan(net.name, route(segment((0, y), (1, y)))),)
+
+        for skip_failed, planned in ((True, [["B", "C"]]), (False, [])):
+            with self.subTest(skip_failed=skip_failed):
+                boards, _ = search_orders(
+                    nets, budget, solver, [["A", "B", "C"]], skip_failed=skip_failed
+                )
+                self.assertEqual(
+                    [[plan.net for plan in board.plans] for board in boards], planned
+                )
+
     def test_seeded_orders_repeat_and_explicit_order_is_preserved(self):
         nets = tuple(make_net(n, [(0, 0), (1, 0)]) for n in "ABCD")
         self.assertEqual(

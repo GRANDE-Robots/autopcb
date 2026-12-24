@@ -188,6 +188,27 @@ class BoxObstacle:
 _box = BoxObstacle()
 
 
+class RuleAreaObstacles:
+    """Builds the obstacle of a rule area, when the area restricts routing."""
+
+    def __call__(self, area, layers: tuple[str, ...]) -> tuple[Obstacle, ...]:
+        """Make a keepout from a rule area that forbids tracks or vias.
+
+        Inputs:
+            area: Native KiCad rule area.
+            layers: Copper layers the area is on.
+        Outputs:
+            The area's bounding box, which also keeps out what the area alone allows, or
+            nothing for an area that only places parts or limits copper fills.
+        """
+        if area.GetDoNotAllowTracks() or area.GetDoNotAllowVias():
+            return (_box(area, layers, "", "keepout"),)
+        return ()
+
+
+rule_area_obstacles = RuleAreaObstacles()
+
+
 class ViaObstacle:
     """Builds the obstacle around an existing via."""
 
@@ -579,7 +600,7 @@ class NativeObstacleReader:
                     continue
                 if zone.GetIsRuleArea():
                     # A refill never removes a rule-area/keepout constraint.
-                    obstacles.append(_box(zone, layers, "", "keepout"))
+                    obstacles.extend(rule_area_obstacles(zone, layers))
                 elif assume_refill:
                     ignored_zones += 1
                 else:

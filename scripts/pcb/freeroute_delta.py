@@ -2141,6 +2141,7 @@ class NativeShortcutObstacles:
             _track_boxes,
             _via_obstacle,
             native_zones,
+            rule_area_obstacles,
         )
 
         physical = tuple(
@@ -2180,7 +2181,8 @@ class NativeShortcutObstacles:
                     if zone.IsOnLayer(board.GetLayerID(layer))
                 )
                 if layers:
-                    yield _box(zone, layers, "", "keepout"), zone
+                    for obstacle in rule_area_obstacles(zone, layers):
+                        yield obstacle, zone
 
 
 native_shortcut_obstacles = NativeShortcutObstacles()

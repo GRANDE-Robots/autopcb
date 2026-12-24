@@ -572,6 +572,65 @@ class CombinedBatchTests(unittest.TestCase):
                 self.assertGreater(attempt["search"]["elapsed_seconds"], 0)
                 self.assertNotIn("unvalidated_campaign_changes", attempt)
 
+    def test_a_rejected_joint_batch_keeps_the_nets_that_pass(self):
+        api = self.api()
+        request = self.requests()[0]
+        request = {
+            **request,
+            "joint": True,
+            "shared": {**request["shared"], "bounds_mm": [0, 0, 30, 8]},
+            "nets": [{"name": "SIGNAL"}, {"name": "OTHER"}],
+        }
+        validated = api.validate_routes
+
+        def reject(bad):
+            """Validate for real, then reject each proposal with a bad net."""
+
+            def validate(source, digest, changes, contracts, **options):
+                """Return the real evidence, with a violation for a bad net."""
+                evidence = validated(source, digest, changes, contracts, **options)
+                if bad.intersection(contract.net for contract in contracts):
+                    return {**evidence, "status": "new_drc_violations"}
+                return evidence
+
+            return mock.patch.object(api, "validate_routes", side_effect=validate)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            self.project(project)
+            with reject({"OTHER"}):
+                result = api.preview_round(project, [request], workers=1)
+            self.assertEqual(result["status"], "validated_preview", result)
+            self.assertEqual(result["nets"], ["SIGNAL"])
+            self.assertEqual(result["validation"]["candidate_unconnected"], 1)
+            self.assertEqual(
+                result["attempts"][0]["rejected_candidates"][-1]["nets"], ["OTHER"]
+            )
+            self.assertIn(
+                "OTHER", result["attempts"][0]["rejected_candidates"][-1]["reason"]
+            )
+            with reject({"SIGNAL", "OTHER"}):
+                result = api.preview_round(project, [request], workers=1)
+            self.assertEqual(result["status"], "rejected")
+
+    def test_the_nets_that_pass_are_found_with_few_checks(self):
+        names = tuple(f"N{index}" for index in range(34))
+        for bad, most in (({"N0"}, 11), ({"N33"}, 11), ({"N3", "N20"}, 20)):
+            checked = []
+
+            def check(group):
+                """Pass a group without a bad net."""
+                checked.append(group)
+                return None if bad.intersection(group) else {"nets": group}
+
+            with self.subTest(bad=sorted(bad)):
+                kept, evidence = self.api().passing_nets(names, check)
+                self.assertFalse(bad.intersection(kept))
+                self.assertEqual(evidence, {"nets": kept})
+                self.assertGreaterEqual(len(kept), 30)
+                self.assertLessEqual(len(checked), most)
+                self.assertNotIn(names, checked)
+
     def test_overlapping_parallel_windows_are_rejected_before_search(self):
         api = self.api()
         requests = self.requests()

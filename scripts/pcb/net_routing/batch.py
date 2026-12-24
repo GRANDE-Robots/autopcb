@@ -7,12 +7,14 @@ from __future__ import annotations
 
 from core.project import native_path
 
+from collections.abc import Callable
 import concurrent.futures
 import multiprocessing
 from dataclasses import replace
 from pathlib import Path
 
 from core.kicad_campaign import CampaignPlanner
+from core.kicad_sexpr import parse
 from core.pcb_io import quiet_duplicate_image_handlers
 from pcb.net_routing.native import Snapshot, load_board, sha
 from pcb.net_routing.checkpoint import CheckpointExhausted
@@ -57,6 +59,146 @@ class PlanSearch:
 _search = PlanSearch()
 
 
+class PassingNets:
+    """Finds nets of a rejected batch that pass the checks together, by halving it."""
+
+    CHECKS = 24
+
+    def __call__(
+        self, names: tuple[str, ...], check: Callable[[tuple[str, ...]], dict | None]
+    ) -> tuple[tuple[str, ...], dict | None]:
+        """Add groups of nets to those that passed; halve each group that fails.
+
+        Inputs:
+            names: the nets that failed together, in routing order.
+            check: returns the evidence for a group of nets, or None when it fails.
+        Outputs:
+            The nets that passed together and the evidence for them. CHECKS bounds the
+            number of checks; a net whose group was still open then is left out.
+        """
+        kept: tuple[str, ...] = ()
+        evidence = None
+        failed = {frozenset(names)}
+        pending = self._halves(names)
+        checks = 0
+        while pending and checks < self.CHECKS:
+            group = pending.pop(0)
+            trial = (*kept, *group)
+            answer = None
+            if frozenset(trial) not in failed:
+                answer = check(trial)
+                checks += 1
+            if answer is not None:
+                kept, evidence = trial, answer
+                continue
+            failed.add(frozenset(trial))
+            pending[:0] = self._halves(group)
+        return kept, evidence
+
+    @staticmethod
+    def _halves(group: tuple[str, ...]) -> list[tuple[str, ...]]:
+        """The two halves of a group; none for a single net."""
+        middle = len(group) // 2
+        return [group[:middle], group[middle:]] if middle else []
+
+
+passing_nets = PassingNets()
+
+
+class BatchCopper:
+    """The copper that a round proposes, checked as a whole or for some of its nets."""
+
+    def __init__(self, snapshot: Snapshot, proposals: list[dict], scope: MoveScope):
+        """Collect the changes and contracts of the searches that found a candidate.
+
+        Inputs:
+            snapshot: the board the searches ran on.
+            proposals: their planner results.
+            scope: the part moves that the policy allows.
+        Raises ValueError for a mix of whole-net and partial proposals and
+        RuntimeError for a net without a contract or a removal without a net.
+        """
+        self.snapshot, self.move_scope = snapshot, scope
+        self.names = tuple(name for item in proposals for name in item["order"])
+        self.moves = tuple(
+            sorted({part for item in proposals for part in item.get("placement", {})})
+        )
+        scopes = {item["scope"] for item in proposals}
+        if len(scopes) != 1:
+            raise ValueError(
+                "A combined batch cannot mix checkpoint and whole-net validation"
+            )
+        self.scope = next(iter(scopes))
+        contracts = [
+            RouteContract(
+                c["net"],
+                Point(*c["start"]),
+                c["start_layer"],
+                Point(*c["end"]),
+                c["end_layer"],
+            )
+            for item in proposals
+            for c in item["route_contracts"]
+        ]
+        if {c.net for c in contracts} != set(self.names):
+            raise RuntimeError("A candidate is missing its endpoint contracts")
+        track_nets = {
+            item.m_Uuid.AsString(): item.GetNetname()
+            for item in load_board(snapshot.board_path).GetTracks()
+        }
+        self.changes = [
+            (self._net(change, track_nets), change)
+            for item in proposals
+            for change in item["unvalidated_campaign_changes"]
+        ]
+        for net, change in self.changes:
+            if change.get("op") != "remove":
+                continue
+            index = next((i for i, c in enumerate(contracts) if c.net == net), None)
+            if index is None:
+                raise RuntimeError("A removed track has no matching net contract")
+            contracts[index] = replace(
+                contracts[index],
+                removals=(*contracts[index].removals, change["target"]),
+            )
+        self.contracts = contracts
+
+    @staticmethod
+    def _net(change: dict, track_nets: dict[str, str]) -> str | None:
+        """The net whose copper a change adds or removes; None for a part move."""
+        if change.get("op") == "remove":
+            return track_nets.get(change.get("target", {}).get("uuid"))
+        if change.get("op") == "insert":
+            return parse(change["expression"]).children("net")[0].atoms()[1].value
+        return None
+
+    def part(self, names: tuple[str, ...]) -> list[dict]:
+        """The part moves and the copper changes of some of the nets."""
+        return [
+            change for net, change in self.changes if net is None or net in set(names)
+        ]
+
+    def evidence(self, names: tuple[str, ...]) -> dict:
+        """Check some of the nets natively; raises CandidateRejected for bad copper."""
+        return validate_routes(
+            self.snapshot.board_path,
+            sha(self.snapshot.board_path),
+            self.part(names),
+            [contract for contract in self.contracts if contract.net in set(names)],
+            require_full_nets=self.scope == "whole_net",
+            footprint_moves=self.moves,
+            move_scope=self.move_scope,
+        )
+
+    def passing(self, names: tuple[str, ...]) -> dict | None:
+        """The evidence for some of the nets, or None when they are rejected."""
+        try:
+            evidence = self.evidence(names)
+        except CandidateRejected:
+            return None
+        return evidence if evidence["status"] == "no_new_drc_violations" else None
+
+
 class PreviewRound:
     """Searches disjoint batches in parallel and validates their combined proposal."""
 
@@ -97,6 +239,14 @@ class PreviewRound:
             if any(SearchWindow.overlaps(window, existing) for existing in windows):
                 raise ValueError("Parallel batch windows overlap")
             windows.append(window)
+
+    @staticmethod
+    def _with_rejection(result: dict, rejection: dict) -> dict:
+        """A search result with one more rejected candidate."""
+        return {
+            **result,
+            "rejected_candidates": [*result.get("rejected_candidates", []), rejection],
+        }
 
     def __call__(
         self,
@@ -174,99 +324,40 @@ class PreviewRound:
                     "attempts": results,
                     "reason": "No sampled candidate; feasibility remains unknown.",
                 }
-            names = tuple(name for item in successful for name in item["order"])
-            changes = [
-                change
-                for item in successful
-                for change in item["unvalidated_campaign_changes"]
-            ]
-            original_board = load_board(snapshot.board_path)
-            scopes = {item["scope"] for item in successful}
-            if len(scopes) != 1:
-                raise ValueError(
-                    "A combined batch cannot mix checkpoint and whole-net validation"
-                )
-            scope = next(iter(scopes))
-            route_contracts = [
-                RouteContract(
-                    c["net"],
-                    Point(*c["start"]),
-                    c["start_layer"],
-                    Point(*c["end"]),
-                    c["end_layer"],
-                )
-                for item in successful
-                for c in item["route_contracts"]
-            ]
-            if {c.net for c in route_contracts} != set(names):
-                raise RuntimeError("A candidate is missing its endpoint contracts")
-            track_nets = {
-                item.m_Uuid.AsString(): item.GetNetname()
-                for item in original_board.GetTracks()
-            }
-            for change in changes:
-                if change.get("op") != "remove":
-                    continue
-                target = change.get("target", {})
-                net = track_nets.get(target.get("uuid"))
-                index = next(
-                    (
-                        i
-                        for i, contract in enumerate(route_contracts)
-                        if contract.net == net
-                    ),
-                    None,
-                )
-                if index is None:
-                    raise RuntimeError("A removed track has no matching net contract")
-                contract = route_contracts[index]
-                route_contracts[index] = replace(
-                    contract, removals=(*contract.removals, target)
-                )
+            copper = BatchCopper(snapshot, successful, move_scope)
+            names, rejection = copper.names, None
             try:
-                evidence = validate_routes(
-                    snapshot.board_path,
-                    sha(snapshot.board_path),
-                    changes,
-                    route_contracts,
-                    require_full_nets=scope == "whole_net",
-                    footprint_moves=tuple(
-                        sorted(
-                            {
-                                reference
-                                for item in successful
-                                for reference in item.get("placement", {})
-                            }
-                        )
-                    ),
-                    move_scope=move_scope,
-                )
+                evidence = copper.evidence(names)
+                if evidence["status"] != "no_new_drc_violations":
+                    rejection = {"validation": evidence}
             except CandidateRejected as error:
                 snapshot.check()
+                rejection = {"reason": str(error)}
+            if rejection and requests[0].get("joint"):
+                names, evidence = passing_nets(names, copper.passing)
+                snapshot.check()
+                if names:
+                    left_out = [name for name in copper.names if name not in names]
+                    note = {
+                        "reason": "Left out so that the other nets pass the native "
+                        f"checks: {', '.join(left_out)}",
+                        "nets": left_out,
+                    }
+                    results = [self._with_rejection(item, note) for item in results]
+                    rejection = None
+            if rejection:
+                if "reason" in rejection:
+                    results = [
+                        self._with_rejection(item, rejection) for item in results
+                    ]
                 return {
                     "status": "rejected",
                     "source_sha256": sha(source),
-                    "reason": str(error),
-                    "publication_enabled": False,
-                    "attempts": [
-                        {
-                            **item,
-                            "rejected_candidates": [
-                                *item.get("rejected_candidates", []),
-                                {"reason": str(error)},
-                            ],
-                        }
-                        for item in results
-                    ],
-                }
-            if evidence["status"] != "no_new_drc_violations":
-                return {
-                    "status": "rejected",
-                    "source_sha256": sha(source),
-                    "validation": evidence,
+                    **rejection,
                     "publication_enabled": False,
                     "attempts": results,
                 }
+            changes = copper.part(names)
             changes.extend(evidence.pop("_zone_refill_changes", []))
             candidate = CampaignPlanner(snapshot.directory).plan("pcb", changes)
             if candidate.result_sha256 != evidence["candidate_sha256"]:
@@ -281,7 +372,7 @@ class PreviewRound:
             snapshot.check()
             return {
                 "status": "validated_preview",
-                "scope": scope,
+                "scope": copper.scope,
                 "source_sha256": snapshot.fingerprints[source],
                 "candidate_sha256": candidate.result_sha256,
                 "nets": list(names),

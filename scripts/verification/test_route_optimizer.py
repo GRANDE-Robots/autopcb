@@ -3172,6 +3172,41 @@ class RouteOptimizerTests(unittest.TestCase):
             self.assertIn(b'(footprint "X" (layer "F.Cu") (at 1 1))', candidate.after)
             self.assertEqual(board.read_text(), original)
 
+    def test_only_a_rule_area_that_forbids_tracks_or_vias_is_an_obstacle(self):
+        import pcbnew
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = self.make_board(Path(directory))
+            for name, tracks, vias in (
+                ("placement", False, False),
+                ("tracks", True, False),
+                ("vias", False, True),
+            ):
+                board = pcbnew.LoadBoard(str(source))
+                area = pcbnew.ZONE(board)
+                area.SetIsRuleArea(True)
+                area.SetDoNotAllowTracks(tracks)
+                area.SetDoNotAllowVias(vias)
+                area.SetDoNotAllowZoneFills(True)
+                area.SetLayerSet(pcbnew.LSET.AllCuMask())
+                area.AddPolygon(
+                    pcbnew.VECTOR_VECTOR2I(
+                        [
+                            pcbnew.VECTOR2I(mm(x), mm(y))
+                            for x, y in ((3, 3), (5, 3), (5, 5), (3, 5))
+                        ]
+                    )
+                )
+                board.Add(area)
+                path = source.with_name(f"{name}.kicad_pcb")
+                board.Save(str(path))
+                kinds = [
+                    item.kind
+                    for item in read_native_obstacles(path, "SIGNAL").obstacles
+                ]
+                with self.subTest(area=name):
+                    self.assertEqual("keepout" in kinds, tracks or vias)
+
     @staticmethod
     def make_board(project: Path, *, crossing: bool = False) -> Path:
         """Save a 10 mm by 8 mm two-pad board with its project settings.

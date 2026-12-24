@@ -22,7 +22,13 @@ from pathlib import Path
 from pcb.net_routing.checkpoint import route_access_inset, search_window, track_pitch
 from pcb.net_routing.reference import reference_corridors
 from pcb.net_routing.rules import RoutingRules
-from pcb.route_native import _box, _pad_obstacle, _track_boxes, _via_obstacle
+from pcb.route_native import (
+    _box,
+    _pad_obstacle,
+    _track_boxes,
+    _via_obstacle,
+    rule_area_obstacles,
+)
 from pcb.route_optimizer import (
     DIRECTIONS,
     GridRouter,
@@ -139,16 +145,10 @@ class BoardObstacles:
             active = tuple(
                 layer for layer in physical if zone.IsOnLayer(board.GetLayerID(layer))
             )
-            if active and (zone.GetIsRuleArea() or not assume_zone_refill):
-                rule = zone.GetIsRuleArea()
-                fixed.append(
-                    _box(
-                        zone,
-                        active,
-                        "" if rule else zone.GetNetname(),
-                        "keepout" if rule else "copper",
-                    )
-                )
+            if active and zone.GetIsRuleArea():
+                fixed.extend(rule_area_obstacles(zone, active))
+            elif active and not assume_zone_refill:
+                fixed.append(_box(zone, active, zone.GetNetname(), "copper"))
         fixed.extend(reference_corridors(board, set(critical_nets)).obstacles)
         return cls(pads, copper, tuple(fixed))
 

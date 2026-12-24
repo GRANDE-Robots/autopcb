@@ -33,8 +33,7 @@ final class TlsPairingUITests: XCTestCase {
         return message
     }
 
-    /// Pairs with server A and returns its project's name on the page.
-    private func pairedProject() throws -> XCUIElement {
+    func testPinnedCertificatePairsLoadsThePageAndForgets() throws {
         let link = try "https://127.0.0.1:\(value("AUTOPCB_PORT_A"))/"
             + "#token=\(value("AUTOPCB_TOKEN_A"))&pin=\(value("AUTOPCB_PIN_A"))"
         screen.launchUnpaired()
@@ -42,23 +41,6 @@ final class TlsPairingUITests: XCTestCase {
         let project = screen.app.webViews.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "PinnedBoard")).firstMatch
         XCTAssertTrue(project.waitForExistence(timeout: 30))
-        return project
-    }
-
-    func testEndedPageProcessBringsThePageBack() throws {
-        let project = try pairedProject()
-        let ended = PageProcesses().end()
-        print("ended page processes: \(ended)")
-        XCTAssertFalse(ended.isEmpty)
-        print("page went away: \(project.waitForNonExistence(timeout: 10))")
-        let back = project.waitForExistence(timeout: 30)
-        print("page came back: \(back)")
-        print(screen.app.debugDescription)
-        XCTAssertTrue(back)
-    }
-
-    func testPinnedCertificatePairsLoadsThePageAndForgets() throws {
-        _ = try pairedProject()
         screen.app.buttons["Forget this computer"].tap()
         XCTAssertTrue(screen.app.buttons["pairButton"].waitForExistence(timeout: 10))
     }

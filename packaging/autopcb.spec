@@ -1,0 +1,54 @@
+"""autopcb.spec: describe the AutoPCB program folder that PyInstaller builds.
+
+``build_desktop.py`` runs it with the icon file as its only argument. The folder holds
+the command-line program ``AutoPCB``, on Windows also ``AutoPCBw``, which opens the
+desktop window without a console, and the engine's Python sources.
+
+Copyright: GRANDE Robots and Aaron John Sabu
+"""
+
+import sys
+from pathlib import Path
+
+PACKAGING = Path(SPECPATH)
+SOURCES = PACKAGING.parent / "scripts"
+
+analysis = Analysis(
+    [str(SOURCES / "autopcb" / "__main__.py")],
+    pathex=[str(SOURCES)],
+    datas=[
+        (str(SOURCES / "autopcb" / name), "autopcb")
+        for name in ("catalog.json", "serve.html")
+    ],
+    hookspath=[str(PACKAGING / "hooks")],
+    # GNU Readline is licensed under the GPL. Nothing here uses it or setuptools.
+    excludes=["readline", "setuptools"],
+)
+if sys.platform == "linux":
+    # The Debian package depends on the packages that hold these.
+    analysis.exclude_system_libraries()
+
+archive = PYZ(analysis.pure)
+programs = [
+    EXE(
+        archive,
+        analysis.scripts,
+        exclude_binaries=True,
+        name=name,
+        console=console,
+        icon=sys.argv[1],
+    )
+    for name, console in (("AutoPCB", True), ("AutoPCBw", False))
+    if console or sys.platform == "win32"
+]
+COLLECT(
+    *programs,
+    analysis.binaries,
+    analysis.datas,
+    Tree(
+        str(SOURCES),
+        prefix="engine",
+        excludes=["__pycache__", "desktop.ini", "*.pyc", "*.egg-info"],
+    ),
+    name="AutoPCB",
+)

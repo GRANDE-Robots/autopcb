@@ -105,6 +105,7 @@ $cliWorkspace = Join-Path $evidence 'CLI Workspace'
 $reportPath = Join-Path $evidence 'windows-qualification.json'
 $appDir = Join-Path $env:LOCALAPPDATA 'Programs\AutoPCB'
 $installed = Join-Path $appDir 'AutoPCB.exe'
+$desktopProgram = Join-Path $appDir 'AutoPCBw.exe'
 $workspace = Join-Path $env:LOCALAPPDATA 'AutoPCB\Workspace'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'AutoPCB.lnk'
 $registration = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AutoPCB_is1'
@@ -159,7 +160,7 @@ try {
         Assert-Check (Test-Path -LiteralPath $shortcut) 'The installer did not create the Start shortcut.'
         Assert-Check (Test-Path -LiteralPath $registration) 'The per-user uninstall entry is missing.'
         $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
-        Assert-Check ($link.TargetPath -eq $installed -and $link.Arguments -eq 'desktop' -and
+        Assert-Check ($link.TargetPath -eq $desktopProgram -and $link.Arguments -eq 'desktop' -and
                       $link.WorkingDirectory -eq $appDir) 'The Start shortcut points to the wrong command or working directory.'
         $report.installed_program_sha256 = (Get-FileHash -LiteralPath $installed).Hash
 
@@ -222,7 +223,7 @@ try {
         Assert-SourceHashes $projectDir $before.inputs
         Write-Host 'Apply the preview, run independent verification, and export a draft package from the desktop.'
         [void] (Read-Host 'Close AutoPCB after the draft export finishes, then press Enter')
-        Assert-Check (-not (Get-Process -Name AutoPCB -ErrorAction SilentlyContinue)) 'Close all AutoPCB windows before uninstalling.'
+        Assert-Check (-not (Get-Process -Name AutoPCB, AutoPCBw -ErrorAction SilentlyContinue)) 'Close all AutoPCB windows before uninstalling.'
         $verified = @(Get-ChildItem -LiteralPath (Join-Path $workspace 'results\jobs') -Filter verification.json -File -Recurse)
         Assert-Check ($verified.Count -eq 1) 'Expected one independent verification report from the installed desktop.'
         $after = Read-Json $verified[0].FullName

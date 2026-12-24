@@ -29,8 +29,8 @@ AutoPCB does not replace editing in KiCad or engineering review. Production appr
   | Manual Windows installer check (`packaging/check_windows_release.ps1`) | Any KiCad 10 release; the check records the version it found. |
 
   On Linux, set `KICAD10_FOOTPRINT_DIR` if the footprint libraries are not in KiCad's standard location.
-- Optional extras in `pyproject.toml`: `desktop` (PySide6), `phone` (segno, cryptography), `benchmark` (psutil), `review` (Pillow, pypdfium2, markdown-it-py) and `desktop-build` (PySide6, PyInstaller, segno, cryptography).
-- Building an installer needs Python 3.11 or newer, and Inno Setup 6 on Windows.
+- Optional extras in `pyproject.toml`: `desktop` (PySide6), `phone` (segno, cryptography), `benchmark` (psutil), `review` (Pillow, pypdfium2, markdown-it-py) and `desktop-build` (PySide6-Essentials, PyInstaller, segno, cryptography).
+- Building an installer needs Python 3.12, and Inno Setup 6 on Windows.
 
 ## Installation
 
@@ -58,7 +58,7 @@ python -m pip install ".[desktop-build]"
 python packaging/build_desktop.py --output results/distribution --bundle-only
 ```
 
-Build on Windows with x64 Python, the `desktop-build` dependencies, and Inno Setup 6. The installer is per-user and adds a Start menu shortcut. The installed desktop loads `%LOCALAPPDATA%\AutoPCB\Workspace` by default; an installed Linux build uses `~/.local/share/AutoPCB/Workspace` (or `$XDG_DATA_HOME`) and macOS uses `~/Library/Application Support/AutoPCB/Workspace`. Use `--workspace` before `desktop` to select an existing workspace.
+Build on Windows with x64 Python, the `desktop-build` dependencies, and Inno Setup 6. The installer is per-user and adds a Start menu shortcut, which opens the desktop without a console window. On Linux the build also needs `dpkg-dev` and the system libraries of Qt's X11 plugin, such as `libxcb-cursor0`; it names the first one that is missing. Every installer carries the license texts of the software in it in a `licenses` folder. The installed desktop loads `%LOCALAPPDATA%\AutoPCB\Workspace` by default; an installed Linux build uses `~/.local/share/AutoPCB/Workspace` (or `$XDG_DATA_HOME`) and macOS uses `~/Library/Application Support/AutoPCB/Workspace`. Use `--workspace` before `desktop` to select an existing workspace.
 
 ```powershell
 New-Item -ItemType Directory -Path results/windows-release -Force | Out-Null

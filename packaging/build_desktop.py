@@ -8,12 +8,16 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import platform
 import plistlib
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+
+from app_icon import AppIcon
+from third_party import ThirdPartyLicenses
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -72,7 +76,9 @@ class WindowsInstaller:
             )
 
     @staticmethod
-    def build(bundle: Path, output: Path, version: str, compiler: Path) -> Path:
+    def build(
+        bundle: Path, output: Path, version: str, compiler: Path, icon: Path
+    ) -> Path:
         """Write the Inno Setup script for a bundle and compile it.
 
         Inputs:
@@ -80,6 +86,7 @@ class WindowsInstaller:
             output: Folder that receives the installer.
             version: Project version.
             compiler: Path of Inno Setup's compiler.
+            icon: The ``.ico`` file of the installer.
         Outputs:
             The installer path, ``AutoPCB-<version>-windows.exe`` in ``output``.
         """
@@ -95,12 +102,14 @@ DefaultDirName={{localappdata}}\\Programs\\AutoPCB
 PrivilegesRequired=lowest
 OutputDir={output}
 OutputBaseFilename=AutoPCB-{version}-windows
+SetupIconFile={icon}
+UninstallDisplayIcon={{app}}\\AutoPCB.exe
 Compression=lzma
 SolidCompression=yes
 [Files]
 Source: "{bundle}\\*"; DestDir: "{{app}}"; Flags: recursesubdirs createallsubdirs ignoreversion
 [Icons]
-Name: "{{userprograms}}\\AutoPCB"; Filename: "{{app}}\\AutoPCB.exe"; Parameters: "desktop"; WorkingDir: "{{app}}"
+Name: "{{userprograms}}\\AutoPCB"; Filename: "{{app}}\\AutoPCBw.exe"; Parameters: "desktop"; WorkingDir: "{{app}}"
 """,
             encoding="utf-8-sig",
         )
@@ -117,16 +126,18 @@ class InstallerBuilder:
         subprocess.run([str(arg) for arg in arguments], cwd=ROOT, check=True)
 
     @staticmethod
-    def macos(bundle: Path, output: Path, version: str) -> Path:
+    def macos(bundle: Path, output: Path, version: str, icon: Path) -> Path:
         """Build a macOS disk image holding the app bundle.
 
         Inputs:
             bundle: The PyInstaller output folder.
             output: Folder that receives the image.
             version: Project version.
+            icon: The ``.icns`` file of the app.
         Outputs:
-            The ``AutoPCB-<version>-macos.dmg`` path. The app is signed first when
-            ``AUTOPCB_CODESIGN_IDENTITY`` names an identity.
+            The ``AutoPCB-<version>-macos-<architecture>.dmg`` path. The app is signed with
+            the identity that ``AUTOPCB_CODESIGN_IDENTITY`` names. Without one it gets an
+            ad-hoc signature, which Apple silicon needs to run it but which names nobody.
         """
         image = bundle.parent / "image"
         contents = image / "AutoPCB.app" / "Contents"
@@ -140,31 +151,31 @@ class InstallerBuilder:
             encoding="utf-8",
         )
         start.chmod(0o755)
+        shutil.copy2(icon, contents / "Resources" / "AutoPCB.icns")
         with (contents / "Info.plist").open("wb") as handle:
             plistlib.dump(
                 {
                     "CFBundleName": "AutoPCB",
                     "CFBundleIdentifier": "org.granderobots.autopcb",
                     "CFBundleExecutable": "launch",
+                    "CFBundleIconFile": "AutoPCB",
                     "CFBundlePackageType": "APPL",
                     "CFBundleShortVersionString": version.partition(".dev")[0],
                     "NSHighResolutionCapable": True,
                 },
                 handle,
             )
-        if signer := os.environ.get("AUTOPCB_CODESIGN_IDENTITY"):
-            InstallerBuilder.run(
-                "codesign",
-                "--force",
-                "--deep",
-                "--timestamp",
-                "--options",
-                "runtime",
-                "--sign",
-                signer,
-                contents.parent,
-            )
-        target = output / f"AutoPCB-{version}-macos.dmg"
+        signer = os.environ.get("AUTOPCB_CODESIGN_IDENTITY")
+        InstallerBuilder.run(
+            "codesign",
+            "--force",
+            "--deep",
+            *(("--timestamp", "--options", "runtime") if signer else ()),
+            "--sign",
+            signer or "-",
+            contents.parent,
+        )
+        target = output / f"AutoPCB-{version}-macos-{platform.machine()}.dmg"
         InstallerBuilder.run(
             "hdiutil",
             "create",
@@ -179,6 +190,32 @@ class InstallerBuilder:
         return target
 
     @staticmethod
+    def libraries(bundle: Path) -> str:
+        """Return the Debian packages, as a ``Depends`` list, whose libraries a bundle needs.
+
+        ``dpkg-shlibdeps`` works them out from every program and library in the bundle. It
+        fails, and raises CalledProcessError, when this computer lacks one of them.
+        """
+        binaries = []
+        for path in sorted(bundle.rglob("*")):
+            if path.is_file() and not path.is_symlink():
+                with path.open("rb") as handle:
+                    if handle.read(4) == b"\x7fELF":
+                        binaries.append(path)
+        project = bundle.parent / "shlibdeps"
+        (project / "debian").mkdir(parents=True)
+        (project / "debian" / "control").write_text(
+            "Source: autopcb\n\nPackage: autopcb\nArchitecture: any\n", encoding="utf-8"
+        )
+        bundled = sorted({f"-l{path.parent}" for path in binaries})
+        listed = subprocess.check_output(
+            ["dpkg-shlibdeps", "-O", "--ignore-missing-info", *bundled, *binaries],
+            cwd=project,
+            text=True,
+        )
+        return listed.strip().removeprefix("shlibs:Depends=")
+
+    @staticmethod
     def linux(bundle: Path, output: Path, version: str) -> Path:
         """Build a Debian package that installs the bundle under ``/opt/autopcb``.
 
@@ -187,8 +224,9 @@ class InstallerBuilder:
             output: Folder that receives the package.
             version: Project version.
         Outputs:
-            The ``autopcb_<version>_<architecture>.deb`` path. It depends on KiCad 10 and installs a
-            ``/usr/bin/autopcb`` link, a desktop entry and its icon.
+            The ``autopcb_<version>_<architecture>.deb`` path. It depends on KiCad 10 and on the
+            system libraries the bundle needs, and installs a ``/usr/bin/autopcb`` link, a
+            desktop entry and its icon.
         """
         package = bundle.parent / "package"
         control = package / "DEBIAN"
@@ -198,7 +236,8 @@ class InstallerBuilder:
         ).strip()
         (control / "control").write_text(
             f"Package: autopcb\nVersion: {version}\nSection: electronics\nPriority: optional\n"
-            f"Architecture: {arch}\nMaintainer: AutoPCB\nDepends: kicad (>= 10.0)\n"
+            f"Architecture: {arch}\nMaintainer: AutoPCB\n"
+            f"Depends: kicad (>= 10.0), {InstallerBuilder.libraries(bundle)}\n"
             "Description: Local KiCad project design and verification application\n",
             encoding="utf-8",
         )
@@ -207,6 +246,9 @@ class InstallerBuilder:
         binaries = package / "usr" / "bin"
         binaries.mkdir(parents=True)
         (binaries / "autopcb").symlink_to("/opt/autopcb/AutoPCB")
+        documents = package / "usr" / "share" / "doc" / "autopcb"
+        documents.mkdir(parents=True)
+        (documents / "copyright").symlink_to("/opt/autopcb/licenses/README.txt")
         shortcuts = package / "usr" / "share" / "applications"
         shortcuts.mkdir(parents=True)
         (shortcuts / "autopcb.desktop").write_text(
@@ -267,61 +309,47 @@ class DesktopBuildCommand:
             prefix="autopcb-package-", dir=output.parent
         ) as temporary:
             scratch = Path(temporary)
-            engine = scratch / "engine"
-            shutil.copytree(
-                ROOT / "scripts",
-                engine,
-                ignore=shutil.ignore_patterns(
-                    "__pycache__", "desktop.ini", "*.pyc", "*.egg-info"
-                ),
-            )
+            icon = ROOT / "packaging" / "autopcb.svg"
+            if suffix := {"win32": ".ico", "darwin": ".icns"}.get(sys.platform):
+                icon = AppIcon()(icon, scratch / f"AutoPCB{suffix}")
             InstallerBuilder.run(
                 sys.executable,
                 "-m",
                 "PyInstaller",
                 "--noconfirm",
-                "--onedir",
-                "--name",
-                "AutoPCB",
                 "--distpath",
                 scratch / "dist",
                 "--workpath",
                 scratch / "work",
-                "--specpath",
-                scratch,
-                "--paths",
-                ROOT / "scripts",
-                "--add-data",
-                str(ROOT / "scripts/autopcb/catalog.json") + os.pathsep + "autopcb",
-                "--add-data",
-                str(ROOT / "scripts/autopcb/serve.html") + os.pathsep + "autopcb",
-                "--add-data",
-                str(engine) + os.pathsep + "engine",
-                ROOT / "scripts/autopcb/__main__.py",
+                ROOT / "packaging" / "autopcb.spec",
+                "--",
+                icon,
             )
             bundle = scratch / "dist" / "AutoPCB"
             executable = bundle / ("AutoPCB.exe" if on_windows else "AutoPCB")
             if on_windows:
-                WindowsInstaller.check_payload(
-                    executable, require_x64=not args.bundle_only
-                )
+                for program in (executable, bundle / "AutoPCBw.exe"):
+                    WindowsInstaller.check_payload(
+                        program, require_x64=not args.bundle_only
+                    )
             else:
                 InstallerBuilder.run(executable, "--help")
+            ThirdPartyLicenses()(scratch / "work" / "autopcb", bundle)
             stage = scratch / "ready"
             stage.mkdir()
             if args.bundle_only:
                 shutil.move(bundle, stage / bundle.name)
                 artifact = stage / bundle.name
             elif on_windows:
-                artifact = WindowsInstaller.build(bundle, stage, version, compiler)
+                artifact = WindowsInstaller.build(
+                    bundle, stage, version, compiler, icon
+                )
+            elif sys.platform == "darwin":
+                artifact = InstallerBuilder.macos(bundle, stage, version, icon)
+            elif sys.platform == "linux":
+                artifact = InstallerBuilder.linux(bundle, stage, version)
             else:
-                builder = {
-                    "darwin": InstallerBuilder.macos,
-                    "linux": InstallerBuilder.linux,
-                }.get(sys.platform)
-                if not builder:
-                    parser.error(f"Unknown installer platform: {sys.platform}")
-                artifact = builder(bundle, stage, version)
+                parser.error(f"Unknown installer platform: {sys.platform}")
             if not artifact.exists():
                 raise RuntimeError("Installer command returned without an artifact")
             if output.exists():

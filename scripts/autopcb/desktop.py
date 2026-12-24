@@ -11,12 +11,22 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
 from uuid import uuid4
 
-from PySide6.QtCore import QProcess, QProcessEnvironment, QPointF, QRectF, Qt, QUrl
+from PySide6.QtCore import (
+    QPointF,
+    QProcess,
+    QProcessEnvironment,
+    QRectF,
+    QSocketNotifier,
+    Qt,
+    QUrl,
+)
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -456,9 +466,13 @@ class Desktop(QMainWindow):
         runtime.insert("PYTHONPATH", str(Path(__file__).resolve().parents[1]))
         runtime.insert("PYTHONDONTWRITEBYTECODE", "1")
         self.process.setProcessEnvironment(runtime)
+        program = Path(sys.executable)
+        if program.stem == "AutoPCBw":
+            # Without a console to share, every KiCad command would open its own.
+            program = program.with_stem("AutoPCB")
         invocation = [] if getattr(sys, "frozen", False) else ["-B", "-m", "autopcb"]
         self.process.start(
-            sys.executable, [*invocation, *arguments, action, *map(str, options)]
+            str(program), [*invocation, *arguments, action, *map(str, options)]
         )
         return True
 
@@ -870,6 +884,36 @@ class Desktop(QMainWindow):
         super().closeEvent(event)
 
 
+class SignalQuit:
+    """Ends the desktop, and its running job, on Ctrl+C or a termination signal.
+
+    Python runs signal handlers only between its own instructions, and there are none
+    while Qt waits for events. So Python writes a byte for each signal to a socket, and
+    Qt watches that socket.
+    """
+
+    def __init__(self, window: Desktop):
+        """Take over both signals until the program ends."""
+        self.window = window
+        self.received, self.sender = socket.socketpair()
+        self.sender.setblocking(False)
+        signal.set_wakeup_fd(self.sender.fileno())
+        for number in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(number, lambda _signal, _frame: None)
+        self.notifier = QSocketNotifier(
+            self.received.fileno(), QSocketNotifier.Type.Read
+        )
+        self.notifier.activated.connect(self)
+
+    def __call__(self, *_event) -> None:
+        """Cancel the running job, wait up to 10 s for it to end, and leave Qt's loop."""
+        self.received.recv(1)
+        if self.window.process.state() != QProcess.ProcessState.NotRunning:
+            self.window.cancel()
+            self.window.process.waitForFinished(10_000)
+        QApplication.exit()
+
+
 class DesktopLauncher:
     """Starts the Qt application and shows the desktop window."""
 
@@ -909,6 +953,7 @@ class DesktopLauncher:
     """)
         window = Desktop(project, cli, python, workspace=workspace)
         window.show()
+        _signals = SignalQuit(window)
         return app.exec()
 
 

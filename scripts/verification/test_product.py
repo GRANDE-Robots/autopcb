@@ -128,7 +128,7 @@ kernel = ctypes.windll.kernel32
 assert kernel.SetDllDirectoryW(sys._MEIPASS)
 directory = ctypes.create_unicode_buffer(32768)
 assert kernel.GetDllDirectoryW(len(directory), directory)
-Native.prepare_windows_cli()
+Native.prepare_tools()
 assert not kernel.GetDllDirectoryW(len(directory), directory)
 assert os.environ["PATH"] == sys.argv[2]
 assert "PYTHONPATH" not in os.environ
@@ -151,6 +151,27 @@ assert os.environ["QML2_IMPORT_PATH"] == sys.argv[2]
                 timeout=20,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_tools_do_not_inherit_the_library_paths_of_the_bundle(self):
+        with tempfile.TemporaryDirectory(prefix="autopcb-bundle-") as folder:
+            bundle = Path(folder) / "_internal"
+            inside, own = str(bundle), str(Path(folder) / "own")
+            for platform, name in (
+                ("linux", "LD_LIBRARY_PATH"),
+                ("darwin", "DYLD_LIBRARY_PATH"),
+            ):
+                with (
+                    self.subTest(platform=platform),
+                    mock.patch.object(sys, "platform", platform),
+                    mock.patch.object(sys, "_MEIPASS", inside, create=True),
+                    mock.patch.dict(os.environ),
+                ):
+                    os.environ[name] = os.pathsep.join((inside, own))
+                    Native.prepare_tools()
+                    self.assertEqual(os.environ[name], own)
+                    os.environ[name] = inside
+                    Native.prepare_tools()
+                    self.assertNotIn(name, os.environ)
 
     def test_windows_shortcut_uses_the_user_workspace(self):
         with tempfile.TemporaryDirectory() as folder:

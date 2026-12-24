@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import sys
+from typing import ClassVar
 
 from core.native_command import run_checked
 from core.paths import ProjectStorage
@@ -38,6 +39,15 @@ engine_path = EnginePath()
 class Native:
     """A KiCad CLI and a Python with the same version of ``pcbnew``."""
 
+    SEARCH_PATHS: ClassVar = (
+        "PATH",
+        "PYTHONPATH",
+        "QT_PLUGIN_PATH",
+        "QML2_IMPORT_PATH",
+        "LD_LIBRARY_PATH",
+        "DYLD_LIBRARY_PATH",
+    )
+
     cli: Path
     python: Path
     version: str
@@ -54,20 +64,24 @@ class Native:
             raise ValueError(f"Could not identify KiCad version: {text.strip()}")
         return match[1]
 
-    @staticmethod
-    def prepare_windows_cli() -> None:
-        """Keep the bundled Qt runtime out of the external Windows toolchain."""
-        bundle = getattr(sys, "_MEIPASS", None)
-        if sys.platform != "win32" or bundle is None:
-            return
-        import ctypes
+    @classmethod
+    def prepare_tools(cls) -> None:
+        """Keep the libraries of an installed AutoPCB out of the tools it starts.
 
-        # The bootloader adds a DLL directory that child processes also inherit.
-        # This process only runs CLI jobs; the desktop keeps its bundled Qt paths.
-        if not ctypes.windll.kernel32.SetDllDirectoryW(None):
-            raise ctypes.WinError()
+        PyInstaller points the search paths at the bundle and child processes inherit
+        them. On macOS, KiCad's Python would then load AutoPCB's Python framework. Call
+        this before the first tool, and in the desktop after Qt has read the paths.
+        """
+        bundle = getattr(sys, "_MEIPASS", None)
+        if bundle is None:
+            return
+        if sys.platform == "win32":
+            import ctypes
+
+            if not ctypes.windll.kernel32.SetDllDirectoryW(None):
+                raise ctypes.WinError()
         root = Path(bundle)
-        for name in ("PATH", "PYTHONPATH", "QT_PLUGIN_PATH", "QML2_IMPORT_PATH"):
+        for name in cls.SEARCH_PATHS:
             if name not in os.environ:
                 continue
             entries = os.environ[name].split(os.pathsep)

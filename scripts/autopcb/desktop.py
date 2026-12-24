@@ -60,6 +60,7 @@ from PySide6.QtWidgets import (
 )
 
 
+from autopcb.native import Native
 from autopcb.workspace import Workspace
 
 
@@ -973,6 +974,9 @@ class DesktopLauncher:
     """)
         window = Desktop(project, cli, python, workspace=workspace)
         window.open()
+        if sys.platform != "win32":
+            # On Windows Qt needs the paths again for each plugin that it loads.
+            Native.prepare_tools()
         _signals = SignalQuit(window)
         return app.exec()
 

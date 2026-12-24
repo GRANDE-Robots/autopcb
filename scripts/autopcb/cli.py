@@ -701,7 +701,7 @@ class AutoPcbCommand:
             except ValueError as error:
                 return self._print(self._blocked("desktop", error))
         try:
-            Native.prepare_windows_cli()
+            Native.prepare_tools()
         except OSError as error:
             command.error(f"Could not restore Windows library search paths: {error}")
         args.workspace = args.workspace or Path(".")

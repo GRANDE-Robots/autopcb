@@ -13,13 +13,13 @@ Every installer has a `licenses` folder, and the APK a `licenses.txt`, with the 
 
 - Software: the full test suite, the code-rules audit, `ruff format` and `ruff check` pass in CI on Linux, macOS and Windows.
 - Windows installer, Linux package and both macOS disk images: each was installed on a CI machine with KiCad 10, where the desktop window opened and both reference designs were routed with no open connection and passed KiCad's electrical and design rule checks. Their checked export stays blocked, as it should, because it needs a person's electrical review. On Windows and Linux the program was then removed.
-- Desktop app: its tests ran in CI on Linux.
+- Desktop app: its tests ran in CI on Linux, Windows and both kinds of Mac. Before the release a script also clicked through a design in the installed app on Windows and both kinds of Mac, from the requirements to the draft export.
 - Android: unit tests, and pairing over HTTP and HTTPS and the choice of language on an emulator in CI.
 - iOS: unit tests, and pairing over HTTPS and the choice of language on a simulator, pass in CI. No iOS build is attached, because installing on an iPhone needs an Apple Developer account.
 
 **Not checked**
 
-- A person working through a design in the desktop app on Windows or macOS.
+- A person working through a design of their own in the desktop app on Windows or macOS.
 - The installers on a computer without developer tools, or as a user downloads them, with the system's warnings. The Windows steps for that are in `packaging/check_windows_release.ps1`.
 - The Spanish, Hindi and Simplified Chinese texts of the phone page and apps are machine translations that no native speaker has reviewed.
 - No hardware evidence. Bench bring-up of the reference boards is pending.

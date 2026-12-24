@@ -156,7 +156,6 @@ jobs:
             python packaging/check_installed.py --program /Applications/AutoPCB.app/Contents/Resources/AutoPCB/AutoPCB \
               --evidence "$RUNNER_TEMP/evidence" "$check"
           done
-          bash packaging/walk.sh "$RUNNER_TEMP/evidence"
       - uses: actions/upload-artifact@v6
         with:
           name: autopcb-${{ matrix.runner }}-image

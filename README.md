@@ -152,7 +152,7 @@ Software checks, KiCad verification and hardware evidence are reported separatel
 
 | Evidence | What it covers | Where it comes from |
 | --- | --- | --- |
-| Software checks | The unit and integration suite, the code-rules audit, `ruff format` and `ruff check`. | `python scripts/run.py --project . test` and `check code`. CI runs the audit for every pull request, and the suite on Linux, macOS and Windows for each one that changes code. The desktop app's tests run on Linux only. |
+| Software checks | The unit and integration suite, the code-rules audit, `ruff format` and `ruff check`. | `python scripts/run.py --project . test` and `check code`. CI runs the audit for every pull request, and the suite on Linux, macOS and Windows for each one that changes code. The desktop app's tests run on Linux there, and on Windows and macOS in the Installers workflow. |
 | KiCad verification | ERC, DRC, schematic agreement and reference-copper sampling on a saved board. | `autopcb verify`, and `autopcb qualify` on the reference designs. Each run records its own results under `results/`, which Git ignores. |
 | Hardware evidence | Behavior of a built board. | Pending. The bench bring-up procedure for the USB reference design is in the [USB breakout review](docs/usb-breakout-review.md); the [temperature sensor review](docs/temperature-sensor-review.md) covers the other design. |
 
@@ -162,9 +162,9 @@ The manual [Release workflow](.github/workflows/release.yml) runs the rules, tes
 
 | Artifact | Checked in CI | Not checked |
 | --- | --- | --- |
-| Windows installer | Built on `windows-2022`, installed, its Start menu entry and desktop window checked, both reference designs routed with it, and removed. | A clean Windows 11 PC without developer tools, which is the manual check below. Not code-signed. |
+| Windows installer | Built on `windows-2022`, the desktop tests run, installed, its Start menu entry and desktop window checked, both reference designs routed with it, and removed. | A clean Windows 11 PC without developer tools, which is the manual check below. Not code-signed. |
 | Linux package | Built, installed, its desktop window opened, both reference designs routed with it, and removed. | Other distributions than Ubuntu 24.04. |
-| macOS disk images | Built on `macos-15` for Apple silicon and `macos-15-intel` for Intel, installed, the desktop window opened, and both reference designs routed with them. | A downloaded copy, which macOS blocks until the user allows it. Not notarized. |
+| macOS disk images | Built on `macos-15` for Apple silicon and `macos-15-intel` for Intel, the desktop tests run, installed, the desktop window opened, and both reference designs routed with them. | A downloaded copy, which macOS blocks until the user allows it. Not notarized. |
 | Android APK | Unit tests, and pairing over HTTP and HTTPS and the choice of language on an emulator. Signed with a debug key. | A device, the translations, the camera QR scan, and a store signing key. |
 | iOS app | Unit tests, and pairing over HTTPS and the choice of language on a simulator. No build is released. | The translations, and a real iPhone, which needs an Apple Developer account. |
 

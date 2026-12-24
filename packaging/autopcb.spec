@@ -18,7 +18,7 @@ analysis = Analysis(
     pathex=[str(SOURCES)],
     datas=[
         (str(SOURCES / "autopcb" / name), "autopcb")
-        for name in ("catalog.json", "serve.html")
+        for name in ("autopcb.svg", "catalog.json", "serve.html")
     ],
     hookspath=[str(PACKAGING / "hooks")],
     # AutoPCB uses none of these. GNU Readline is licensed under the GPL, and Qt Network

@@ -20,6 +20,7 @@ from app_icon import AppIcon
 from third_party import ThirdPartyLicenses
 
 ROOT = Path(__file__).resolve().parents[1]
+ICON = ROOT / "scripts" / "autopcb" / "autopcb.svg"
 
 
 class WindowsInstaller:
@@ -258,7 +259,7 @@ class InstallerBuilder:
         )
         icons = package / "usr" / "share" / "icons" / "hicolor" / "scalable" / "apps"
         icons.mkdir(parents=True)
-        shutil.copy2(ROOT / "packaging" / "autopcb.svg", icons / "autopcb.svg")
+        shutil.copy2(ICON, icons / "autopcb.svg")
         result = output / f"autopcb_{version}_{arch}.deb"
         InstallerBuilder.run(
             "dpkg-deb", "--root-owner-group", "--build", package, result
@@ -309,7 +310,7 @@ class DesktopBuildCommand:
             prefix="autopcb-package-", dir=output.parent
         ) as temporary:
             scratch = Path(temporary)
-            icon = ROOT / "packaging" / "autopcb.svg"
+            icon = ICON
             if suffix := {"win32": ".ico", "darwin": ".icns"}.get(sys.platform):
                 icon = AppIcon()(icon, scratch / f"AutoPCB{suffix}")
             InstallerBuilder.run(

@@ -23,11 +23,20 @@ from PySide6.QtCore import (
     QProcess,
     QProcessEnvironment,
     QRectF,
+    QSize,
     QSocketNotifier,
     Qt,
     QUrl,
 )
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QFont,
+    QIcon,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -231,6 +240,8 @@ class BoardView(QGraphicsView):
 class Desktop(QMainWindow):
     """The main window: tabs that run AutoPCB jobs and show their reports."""
 
+    SIZE = QSize(1280, 820)
+
     def __init__(
         self,
         project: Path,
@@ -249,7 +260,8 @@ class Desktop(QMainWindow):
         """
         super().__init__()
         self.setWindowTitle("AutoPCB")
-        self.resize(1280, 820)
+        self.setWindowIcon(QIcon(str(Path(__file__).with_name("autopcb.svg"))))
+        self.resize(self.SIZE)
         self.temp = tempfile.TemporaryDirectory(prefix="autopcb-desktop-")
         self.location = project.resolve()
         self.workspace = Workspace(
@@ -299,6 +311,13 @@ class Desktop(QMainWindow):
         )
         if self.location.is_file():
             self.select_project(self.location)
+
+    def open(self) -> None:
+        """Show the window, maximized on a screen that is too small for its normal size."""
+        if self.SIZE.boundedTo(self.screen().availableSize()) == self.SIZE:
+            self.showNormal()
+        else:
+            self.showMaximized()
 
     @staticmethod
     def _panel(title: str, parent: QWidget | None) -> tuple[QWidget, QVBoxLayout]:
@@ -936,6 +955,7 @@ class DesktopLauncher:
             The application's exit status.
         """
         app = QApplication.instance() or QApplication([])
+        app.setDesktopFileName("autopcb")
         app.setFont(QFont("Inter", 10))
         app.setStyleSheet("""
         QMainWindow, QWidget { background: #eef1eb; color: #152621; }
@@ -952,7 +972,7 @@ class DesktopLauncher:
         QGraphicsView { border: 1px solid #32483d; }
     """)
         window = Desktop(project, cli, python, workspace=workspace)
-        window.show()
+        window.open()
         _signals = SignalQuit(window)
         return app.exec()
 

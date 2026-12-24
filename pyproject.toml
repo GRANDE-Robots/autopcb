@@ -29,4 +29,4 @@ where = ["scripts"]
 include = ["autopcb*", "core*", "pcb*", "sch*", "review*", "release*", "verification*", "utils*"]
 
 [tool.setuptools.package-data]
-autopcb = ["catalog.json", "serve.html"]
+autopcb = ["autopcb.svg", "catalog.json", "serve.html"]

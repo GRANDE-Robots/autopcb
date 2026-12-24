@@ -177,6 +177,23 @@ class DesktopWorkflowTests(unittest.TestCase):
         )
         self.assertAlmostEqual(via_drill.rect().width(), 0.30)
 
+    def test_the_window_has_its_icon_and_fills_a_screen_that_is_too_small(self):
+        from autopcb.desktop import Desktop
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
+            window = Desktop(Path(folder), None, None)
+            self.addCleanup(window.close)
+            self.assertFalse(window.windowIcon().pixmap(32).isNull())
+            available = self.qt.QSize(1024, 728)
+            with patch.object(self.widgets.QMainWindow, "screen") as screen:
+                screen.return_value.availableSize.return_value = available
+                window.open()
+                self.assertTrue(window.isMaximized())
+                available.setHeight(1040)
+                available.setWidth(1920)
+                window.open()
+                self.assertFalse(window.isMaximized())
+
     def test_requirements_to_verified_draft_package(self):
         from autopcb.desktop import Desktop
 

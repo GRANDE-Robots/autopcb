@@ -38,6 +38,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           path: artifacts
+          pattern: autopcb-*
           merge-multiple: true
       - name: Draft the release
         env:
@@ -53,6 +54,10 @@ jobs:
             [ "$draft" = true ] || { echo "v$version is already published." >&2; exit 1; }
             gh release edit "v$version" --draft --target "$GITHUB_SHA" --notes-file packaging/release-notes.md
             gh release upload "v$version" release/* --clobber
+            # The draft keeps only the files of this run.
+            for old in $(gh release view "v$version" --json assets --jq '.assets[].name'); do
+              [ -e "release/$old" ] || gh release delete-asset "v$version" "$old" --yes
+            done
           else
             gh release create "v$version" release/* --draft --target "$GITHUB_SHA" \
               --title "AutoPCB $version" --notes-file packaging/release-notes.md

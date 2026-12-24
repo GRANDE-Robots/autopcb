@@ -8,6 +8,7 @@ The product: the installed `autopcb` command, the Qt desktop app, and a small se
 | --- | --- | --- | --- |
 | [`__init__.py`](__init__.py) | The AutoPCB package, shared desktop and command-line workflows. | None | 7 modules here, `core` (1), `pcb` (1), `pcb/net_routing` (1) |
 | [`__main__.py`](__main__.py) | Run the AutoPCB command with ``python -m autopcb``. | `cli` | None |
+| [`autopcb.svg`](autopcb.svg) | The application icon: a gold octilinear trace with three pads on a green board. | None | `desktop`, `packaging/build_desktop.py` |
 | [`benchmark.py`](benchmark.py) | Measure routing arms on isolated copies of one design. | `core/paths`, `core/project`, `layout`, `native`, `pcb/net_routing/autoroute_cli`, `private_copy`, `run`, `psutil` | `cli` |
 | [`catalog.json`](catalog.json) | The offline engineering component catalog that `design.py` reads when a workspace has no `data/catalog.json`. | None | `design` |
 | [`cli.py`](cli.py) | The installed AutoPCB command and its machine-readable job interface. | `__init__`, `benchmark`, `core/launcher`, `core/project`, `design`, `desktop`, `jobs`, `layout`, `native`, `placement_study`, 4 more | `__main__` |

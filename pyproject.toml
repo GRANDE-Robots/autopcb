@@ -13,7 +13,7 @@ requires-python = ">=3.9"
 
 [project.optional-dependencies]
 desktop = ["PySide6>=6.6,<7"]
-desktop-build = ["PySide6>=6.6,<7", "PyInstaller>=6.11,<7", "segno>=1.6", "cryptography>=41"]
+desktop-build = ["PySide6-Essentials==6.12.*", "PyInstaller>=6.11,<7", "segno>=1.6", "cryptography>=41"]
 benchmark = ["psutil>=5.9"]
 review = ["Pillow", "pypdfium2", "markdown-it-py"]
 phone = ["segno>=1.6", "cryptography>=41"]
@@ -29,4 +29,4 @@ where = ["scripts"]
 include = ["autopcb*", "core*", "pcb*", "sch*", "review*", "release*", "verification*", "utils*"]
 
 [tool.setuptools.package-data]
-autopcb = ["catalog.json", "serve.html"]
+autopcb = ["autopcb.svg", "catalog.json", "serve.html"]

@@ -73,8 +73,9 @@ class NativePythonCandidates:
             cli: The ``kicad-cli`` path, whose neighbours are tried first.
         Outputs:
             Only ``$KICAD_PYTHON`` when it is set; otherwise the runtimes beside
-            the CLI, on macOS inside the KiCad framework, then this Python,
-            ``python3`` on PATH and ``/usr/bin/python3``.
+            the CLI, on macOS inside the KiCad framework, then this Python unless
+            it is the installed AutoPCB program, ``python3`` on PATH and
+            ``/usr/bin/python3``.
         """
         if value := os.environ.get("KICAD_PYTHON"):
             return (Path(value).expanduser().resolve(),)
@@ -89,9 +90,10 @@ class NativePythonCandidates:
                         "Frameworks/Python.framework/Versions/*/bin/python3"
                     )
                 )
+        this = None if getattr(sys, "frozen", False) else sys.executable
         candidates.extend(
             Path(path)
-            for path in (sys.executable, shutil.which("python3"), "/usr/bin/python3")
+            for path in (this, shutil.which("python3"), "/usr/bin/python3")
             if path
         )
         return tuple(

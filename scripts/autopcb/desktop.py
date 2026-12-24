@@ -11,13 +11,32 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
 from uuid import uuid4
 
-from PySide6.QtCore import QProcess, QProcessEnvironment, QPointF, QRectF, Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtCore import (
+    QPointF,
+    QProcess,
+    QProcessEnvironment,
+    QRectF,
+    QSize,
+    QSocketNotifier,
+    Qt,
+    QUrl,
+)
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QFont,
+    QIcon,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -41,6 +60,7 @@ from PySide6.QtWidgets import (
 )
 
 
+from autopcb.native import Native
 from autopcb.workspace import Workspace
 
 
@@ -221,6 +241,8 @@ class BoardView(QGraphicsView):
 class Desktop(QMainWindow):
     """The main window: tabs that run AutoPCB jobs and show their reports."""
 
+    SIZE = QSize(1280, 820)
+
     def __init__(
         self,
         project: Path,
@@ -239,7 +261,8 @@ class Desktop(QMainWindow):
         """
         super().__init__()
         self.setWindowTitle("AutoPCB")
-        self.resize(1280, 820)
+        self.setWindowIcon(QIcon(str(Path(__file__).with_name("autopcb.svg"))))
+        self.resize(self.SIZE)
         self.temp = tempfile.TemporaryDirectory(prefix="autopcb-desktop-")
         self.location = project.resolve()
         self.workspace = Workspace(
@@ -289,6 +312,13 @@ class Desktop(QMainWindow):
         )
         if self.location.is_file():
             self.select_project(self.location)
+
+    def open(self) -> None:
+        """Show the window, maximized on a screen that is too small for its normal size."""
+        if self.SIZE.boundedTo(self.screen().availableSize()) == self.SIZE:
+            self.showNormal()
+        else:
+            self.showMaximized()
 
     @staticmethod
     def _panel(title: str, parent: QWidget | None) -> tuple[QWidget, QVBoxLayout]:
@@ -456,9 +486,13 @@ class Desktop(QMainWindow):
         runtime.insert("PYTHONPATH", str(Path(__file__).resolve().parents[1]))
         runtime.insert("PYTHONDONTWRITEBYTECODE", "1")
         self.process.setProcessEnvironment(runtime)
+        program = Path(sys.executable)
+        if program.stem == "AutoPCBw":
+            # Without a console to share, every KiCad command would open its own.
+            program = program.with_stem("AutoPCB")
         invocation = [] if getattr(sys, "frozen", False) else ["-B", "-m", "autopcb"]
         self.process.start(
-            sys.executable, [*invocation, *arguments, action, *map(str, options)]
+            str(program), [*invocation, *arguments, action, *map(str, options)]
         )
         return True
 
@@ -870,6 +904,36 @@ class Desktop(QMainWindow):
         super().closeEvent(event)
 
 
+class SignalQuit:
+    """Ends the desktop, and its running job, on Ctrl+C or a termination signal.
+
+    Python runs signal handlers only between its own instructions, and there are none
+    while Qt waits for events. So Python writes a byte for each signal to a socket, and
+    Qt watches that socket.
+    """
+
+    def __init__(self, window: Desktop):
+        """Take over both signals until the program ends."""
+        self.window = window
+        self.received, self.sender = socket.socketpair()
+        self.sender.setblocking(False)
+        signal.set_wakeup_fd(self.sender.fileno())
+        for number in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(number, lambda _signal, _frame: None)
+        self.notifier = QSocketNotifier(
+            self.received.fileno(), QSocketNotifier.Type.Read
+        )
+        self.notifier.activated.connect(self)
+
+    def __call__(self, *_event) -> None:
+        """Cancel the running job, wait up to 10 s for it to end, and leave Qt's loop."""
+        self.received.recv(1)
+        if self.window.process.state() != QProcess.ProcessState.NotRunning:
+            self.window.cancel()
+            self.window.process.waitForFinished(10_000)
+        QApplication.exit()
+
+
 class DesktopLauncher:
     """Starts the Qt application and shows the desktop window."""
 
@@ -892,6 +956,7 @@ class DesktopLauncher:
             The application's exit status.
         """
         app = QApplication.instance() or QApplication([])
+        app.setDesktopFileName("autopcb")
         app.setFont(QFont("Inter", 10))
         app.setStyleSheet("""
         QMainWindow, QWidget { background: #eef1eb; color: #152621; }
@@ -908,7 +973,11 @@ class DesktopLauncher:
         QGraphicsView { border: 1px solid #32483d; }
     """)
         window = Desktop(project, cli, python, workspace=workspace)
-        window.show()
+        window.open()
+        if sys.platform != "win32":
+            # On Windows Qt needs the paths again for each plugin that it loads.
+            Native.prepare_tools()
+        _signals = SignalQuit(window)
         return app.exec()
 
 

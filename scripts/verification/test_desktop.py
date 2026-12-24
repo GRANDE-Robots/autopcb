@@ -5,16 +5,68 @@ The tests run against a private reference project.
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+import importlib.util
 import json
+import os
 from pathlib import Path
+import signal
+import subprocess
+import sys
 import tempfile
-from time import monotonic
+from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 
 from autopcb.native import Native
 from autopcb.qualification import REFERENCE_PROJECTS, ExportArtifacts
 from core.project import SourceSnapshot
+
+
+@unittest.skipIf(os.name == "nt", "Windows has no termination signals")
+@unittest.skipUnless(importlib.util.find_spec("PySide6"), "PySide6 is not installed")
+class DesktopSignalTests(unittest.TestCase):
+    """A signal closes a desktop that is waiting for events and ends its running job."""
+
+    DESKTOP = """
+import sys
+from pathlib import Path
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+from autopcb.desktop import Desktop, main
+
+app = QApplication(["autopcb-qa", "-platform", "offscreen"])
+
+def start_job():
+    window = next(w for w in app.topLevelWidgets() if isinstance(w, Desktop))
+    job = window.process
+    job.started.connect(lambda: print(job.processId(), flush=True))
+    job.start(sys.executable, ["-c", "import time; time.sleep(60)"])
+
+QTimer.singleShot(0, start_job)
+raise SystemExit(main(Path(sys.argv[1]), None, None))
+"""
+
+    def test_a_signal_ends_the_desktop_and_its_job(self):
+        for number in (signal.SIGTERM, signal.SIGINT):
+            with (
+                self.subTest(signal=number.name),
+                tempfile.TemporaryDirectory(prefix="autopcb-signal-") as folder,
+                subprocess.Popen(
+                    [sys.executable, "-B", "-c", self.DESKTOP, folder],
+                    cwd=Path(__file__).resolve().parents[1],
+                    stdout=subprocess.PIPE,
+                    text=True,
+                ) as desktop,
+            ):
+                try:
+                    job = int(desktop.stdout.readline())
+                    sleep(0.5)
+                    desktop.send_signal(number)
+                    self.assertEqual(desktop.wait(timeout=15), 0)
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(job, 0)
+                finally:
+                    desktop.kill()
 
 
 class DesktopWorkflowTests(unittest.TestCase):
@@ -124,6 +176,23 @@ class DesktopWorkflowTests(unittest.TestCase):
             if item.toolTip() == "S · F.Cu" and item.zValue() == 6
         )
         self.assertAlmostEqual(via_drill.rect().width(), 0.30)
+
+    def test_the_window_has_its_icon_and_fills_a_screen_that_is_too_small(self):
+        from autopcb.desktop import Desktop
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
+            window = Desktop(Path(folder), None, None)
+            self.addCleanup(window.close)
+            self.assertFalse(window.windowIcon().pixmap(32).isNull())
+            available = self.qt.QSize(1024, 728)
+            with patch.object(self.widgets.QMainWindow, "screen") as screen:
+                screen.return_value.availableSize.return_value = available
+                window.open()
+                self.assertTrue(window.isMaximized())
+                available.setHeight(1040)
+                available.setWidth(1920)
+                window.open()
+                self.assertFalse(window.isMaximized())
 
     def test_requirements_to_verified_draft_package(self):
         from autopcb.desktop import Desktop

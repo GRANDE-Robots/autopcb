@@ -1,5 +1,5 @@
-"""test_toolchain.py: check tool discovery and version-dependent behavior without a live
-editor.
+"""test_toolchain.py: check tool discovery, version-dependent behavior and the packages
+the engine needs, without a live editor.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -17,7 +17,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from autopcb.native import Native
 from core import toolchain
+from core.native_command import NativeCommandError
 from verification.inspect_kicad_toolchain import main
 
 CLI = toolchain.kicad_cli.locate(None)
@@ -175,6 +177,74 @@ class RouterCacheTests(unittest.TestCase):
             self.assertEqual(
                 toolchain.RouterCache.freerouting().name, "freerouting-2.5.0.jar"
             )
+
+
+class NativeDiscoveryTests(unittest.TestCase):
+    """A toolchain without a matching Python says what was tried and why it failed."""
+
+    def test_the_error_names_each_python_and_its_problem(self) -> None:
+        old, broken = Path("old/python3"), Path("broken/python3")
+
+        def run(command, **_options):
+            """Answer the version queries of the CLI and of two unusable Pythons."""
+            if command[0] == str(broken):
+                raise NativeCommandError(
+                    "KiCad Python probe failed (exit 1). Traceback:\n"
+                    "ModuleNotFoundError: No module named 'pcbnew'"
+                )
+            version = "9.0.1" if command[0] == str(old) else "10.0.9"
+            return subprocess.CompletedProcess(command, 0, stdout=version)
+
+        with (
+            mock.patch("autopcb.native.run_checked", run),
+            mock.patch("autopcb.native.kicad_cli", return_value=Path("kicad-cli")),
+            mock.patch(
+                "autopcb.native.native_python_candidates", return_value=(old, broken)
+            ),
+            self.assertRaises(RuntimeError) as caught,
+        ):
+            Native.discover()
+        message = str(caught.exception)
+        self.assertIn("KiCad CLI 10.0.9 needs a matching Python with pcbnew", message)
+        self.assertIn(f"{old}: its pcbnew is 9.0.1", message)
+        self.assertIn(
+            f"{broken}: ModuleNotFoundError: No module named 'pcbnew'", message
+        )
+
+    def test_an_installed_program_is_not_tried_as_a_python(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="autopcb-frozen-") as folder:
+            program = Path(folder).resolve() / "AutoPCB"
+            program.write_text("placeholder", encoding="utf-8")
+            with (
+                mock.patch.dict(os.environ),
+                mock.patch.object(sys, "executable", str(program)),
+            ):
+                os.environ.pop("KICAD_PYTHON", None)
+                self.assertIn(program, toolchain.native_python_candidates())
+                with mock.patch.object(sys, "frozen", True, create=True):
+                    self.assertNotIn(program, toolchain.native_python_candidates())
+
+
+class EngineImportTests(unittest.TestCase):
+    """The engine runs in KiCad's Python, which on macOS has no extra package."""
+
+    def test_routing_loads_without_the_optional_packages(self) -> None:
+        code = (
+            "import sys\n"
+            "for name in ('PIL', 'psutil', 'segno', 'cryptography', 'PySide6'):\n"
+            "    sys.modules[name] = None\n"
+            "sys.modules['pcbnew'] = type(sys)('pcbnew')\n"
+            "import autopcb.native_worker, pcb.net_routing.runner\n"
+            "import review.routing_progress\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", code],
+            capture_output=True,
+            text=True,
+            cwd=Path(__file__).resolve().parents[1],
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

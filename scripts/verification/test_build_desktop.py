@@ -1,37 +1,152 @@
-"""test_build_desktop.py: check the Debian package that the desktop builder writes.
+"""test_build_desktop.py: check what the desktop builder puts in its installers.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
 import fnmatch
-import importlib.util
+import importlib
 import re
 import shutil
+import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-BUILDER = Path(__file__).resolve().parents[2] / "packaging" / "build_desktop.py"
+PACKAGING = Path(__file__).resolve().parents[2] / "packaging"
+
+
+class PackagingModule:
+    """Imports a module of the ``packaging`` folder, which is not a Python package."""
+
+    def __call__(self, name: str):
+        """Return the imported module."""
+        with patch.object(sys, "path", [str(PACKAGING), *sys.path]):
+            return importlib.import_module(name)
+
+
+packaging_module = PackagingModule()
+
+
+class AppIconTests(unittest.TestCase):
+    """The icon files list PNG images with their sizes and lengths."""
+
+    def write(self, suffix: str) -> bytes:
+        """Return an icon file whose images are stand-ins that name their size."""
+        icon = packaging_module("app_icon").AppIcon
+        with (
+            tempfile.TemporaryDirectory(prefix="autopcb-icon-") as folder,
+            patch.object(icon, "png", side_effect=lambda _, size, **__: b"%05d" % size),
+        ):
+            return icon()(
+                Path("unused.svg"), Path(folder) / f"icon{suffix}"
+            ).read_bytes()
+
+    def test_the_windows_icon_points_at_each_image(self):
+        data = self.write(".ico")
+        reserved, kind, count = struct.unpack_from("<3H", data)
+        self.assertEqual((reserved, kind, count), (0, 1, 7))
+        sizes = []
+        for index in range(count):
+            entry = struct.unpack_from("<4B2H2I", data, 6 + 16 * index)
+            length, offset = entry[6:]
+            size = int(data[offset : offset + length])
+            self.assertEqual(entry[:2], (size % 256, size % 256))
+            sizes.append(size)
+        self.assertEqual(sizes, [16, 24, 32, 48, 64, 128, 256])
+
+    def test_the_mac_icon_holds_each_image_with_its_length(self):
+        data = self.write(".icns")
+        self.assertEqual(struct.unpack_from(">4sI", data), (b"icns", len(data)))
+        offset, images = 8, {}
+        while offset < len(data):
+            kind, length = struct.unpack_from(">4sI", data, offset)
+            images[kind] = int(data[offset + 8 : offset + length])
+            offset += length
+        self.assertEqual(
+            images, {b"ic07": 128, b"ic08": 256, b"ic09": 512, b"ic10": 1024}
+        )
+
+
+class ThirdPartyLicensesTests(unittest.TestCase):
+    """Every bundled file needs an owner, and every owner but AutoPCB a license text."""
+
+    def setUp(self):
+        """Install a stand-in distribution and prepare a build and a bundle folder."""
+        temp = tempfile.TemporaryDirectory(prefix="autopcb-licenses-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.site, self.work, self.bundle = (
+            self.root / name for name in ("site", "work", "bundle")
+        )
+        info = self.site / "demo-1.0.dist-info"
+        for folder in (info / "licenses", self.work, self.bundle):
+            folder.mkdir(parents=True)
+        (self.site / "demo.py").write_text("", encoding="utf-8")
+        self.text = info / "licenses" / "LICENSE"
+        self.text.write_text("Demo terms", encoding="utf-8")
+        (info / "METADATA").write_text(
+            "Metadata-Version: 2.4\nName: demo\nVersion: 1.0\n"
+            "License-Expression: MIT\n",
+            encoding="utf-8",
+        )
+        (info / "RECORD").write_text(
+            "demo.py,,\ndemo-1.0.dist-info/licenses/LICENSE,,\n", encoding="utf-8"
+        )
+        self.collect = packaging_module("third_party").ThirdPartyLicenses()
+
+    def write(self, *sources: Path) -> Path:
+        """Collect the licenses of a bundle made from AutoPCB and the given files."""
+        files = [(path.name, str(path), "DATA") for path in sources]
+        modules = [("run", str(PACKAGING.parent / "scripts/run.py"), "PYMODULE")]
+        (self.work / "COLLECT-00.toc").write_text(repr((files,)), encoding="utf-8")
+        (self.work / "PYZ-00.toc").write_text(
+            repr(("base.pyz", modules)), encoding="utf-8"
+        )
+        with patch.object(sys, "path", [str(self.site), *sys.path]):
+            return self.collect(self.work, self.bundle)
+
+    def test_a_bundled_distribution_brings_its_license(self):
+        target = self.write(self.site / "demo.py")
+        self.assertEqual((target / "demo" / "LICENSE").read_text(), "Demo terms")
+        index = (target / "README.txt").read_text(encoding="utf-8")
+        self.assertIn("demo 1.0: MIT", index)
+        self.assertIn("GNU Lesser General Public License", index)
+        self.assertTrue((target / "Python" / "python.txt").is_file())
+        self.assertTrue((target / "AutoPCB.txt").is_file())
+
+    def test_a_distribution_without_a_license_text_stops_the_build(self):
+        (self.site / "demo-1.0.dist-info" / "RECORD").write_text(
+            "demo.py,,\n", encoding="utf-8"
+        )
+        with self.assertRaisesRegex(ValueError, "demo is bundled but has no license"):
+            self.write(self.site / "demo.py")
+
+    def test_a_file_of_unknown_origin_stops_the_build(self):
+        stray = self.root / "libstray.so"
+        stray.write_text("", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "unknown origin: .*libstray.so"):
+            self.write(stray)
 
 
 class DebianPackageTests(unittest.TestCase):
-    """The package depends on KiCad 10 and installs a launcher, an entry and an icon."""
+    """The package names what it needs and installs a launcher, an entry and an icon."""
 
     @classmethod
     def setUpClass(cls):
         """Load the builder and build a package from a stand-in application bundle."""
-        if not shutil.which("dpkg-deb"):
-            raise unittest.SkipTest("dpkg-deb is not installed")
-        spec = importlib.util.spec_from_file_location("build_desktop", BUILDER)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        if not shutil.which("dpkg-shlibdeps"):
+            raise unittest.SkipTest("dpkg-dev is not installed")
+        module = packaging_module("build_desktop")
         cls.temp = tempfile.TemporaryDirectory(prefix="autopcb-deb-")
         cls.addClassCleanup(cls.temp.cleanup)
         root = Path(cls.temp.name)
         bundle = root / "dist" / "AutoPCB"
         bundle.mkdir(parents=True)
-        (bundle / "AutoPCB").write_text("#!/bin/sh\n", encoding="utf-8")
+        shutil.copy2(shutil.which("dpkg-deb"), bundle / "AutoPCB")
+        (bundle / "notes.txt").write_text("not a program", encoding="utf-8")
         output = root / "out"
         output.mkdir()
         cls.package = module.InstallerBuilder.linux(bundle, output, "1.2.3")
@@ -50,7 +165,7 @@ class DebianPackageTests(unittest.TestCase):
 
     def test_the_install_commands_name_the_package_that_is_built(self):
         name = self.package.name.replace("arm64", "amd64")
-        root = BUILDER.parents[1]
+        root = PACKAGING.parent
         for guide in ("packaging/release-notes.md", "README.md"):
             text = (root / guide).read_text(encoding="utf-8")
             patterns = re.findall(r"apt install \./([^\s`]+\.deb)", text)
@@ -58,14 +173,17 @@ class DebianPackageTests(unittest.TestCase):
             for pattern in patterns:
                 self.assertTrue(fnmatch.fnmatch(name, pattern), (guide, pattern))
 
-    def test_the_package_depends_on_kicad_10(self):
-        self.assertIn("Depends: kicad (>= 10.0)", self.dpkg("--info"))
+    def test_the_package_depends_on_kicad_10_and_the_libraries_it_uses(self):
+        self.assertRegex(
+            self.dpkg("--info"), r"Depends: kicad \(>= 10\.0\), .*libc6 \(>= "
+        )
 
     def test_the_package_installs_the_launcher_entry_and_icon(self):
         listing = self.dpkg("--contents")
         for installed in (
             "./opt/autopcb/AutoPCB",
             "./usr/bin/autopcb -> /opt/autopcb/AutoPCB",
+            "./usr/share/doc/autopcb/copyright -> /opt/autopcb/licenses/README.txt",
             "./usr/share/applications/autopcb.desktop",
             "./usr/share/icons/hicolor/scalable/apps/autopcb.svg",
         ):

@@ -33,6 +33,12 @@ jobs:
           }
       - name: Install KiCad 10
         run: choco install kicad -y --no-progress
+      - name: Test the desktop
+        shell: bash
+        working-directory: scripts
+        run: |
+          python -B -m unittest -v verification.test_desktop.DesktopWorkflowTests 2>&1 | tee "$RUNNER_TEMP/desktop-tests.txt"
+          ! grep -i skipped "$RUNNER_TEMP/desktop-tests.txt"
       - name: Check installer
         run: |
           $installer = (Get-Item "$env:RUNNER_TEMP\installer\*.exe").FullName
@@ -47,6 +53,7 @@ jobs:
             python packaging\check_installed.py --program "$folder\AutoPCB.exe" --evidence "$env:RUNNER_TEMP\evidence" $check
             if ($LASTEXITCODE) { exit 1 }
           }
+          powershell -ExecutionPolicy Bypass -File packaging\walk.ps1 "$env:RUNNER_TEMP\evidence"
           Start-Process "$folder\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
           foreach ($left in "$folder\AutoPCB.exe", $shortcut) {
             if (Test-Path $left) { throw "$left is still present." }
@@ -129,6 +136,12 @@ jobs:
           for image in *.dmg; do shasum -a 256 "$image" | tee "$image.sha256"; done
       - name: Install KiCad 10
         run: brew install --cask kicad
+      - name: Test the desktop
+        shell: bash
+        working-directory: scripts
+        run: |
+          python -B -m unittest -v verification.test_desktop.DesktopWorkflowTests 2>&1 | tee "$RUNNER_TEMP/desktop-tests.txt"
+          ! grep -i skipped "$RUNNER_TEMP/desktop-tests.txt"
       - name: Check disk image
         run: |
           hdiutil attach "$RUNNER_TEMP"/installer/*.dmg -mountpoint "$RUNNER_TEMP/image"
@@ -144,6 +157,7 @@ jobs:
             python packaging/check_installed.py --program /Applications/AutoPCB.app/Contents/Resources/AutoPCB/AutoPCB \
               --evidence "$RUNNER_TEMP/evidence" "$check"
           done
+          bash packaging/walk.sh "$RUNNER_TEMP/evidence"
       - uses: actions/upload-artifact@v6
         with:
           name: autopcb-${{ matrix.runner }}-image

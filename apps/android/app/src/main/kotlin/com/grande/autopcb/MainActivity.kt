@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.Button
 import android.widget.TextView
@@ -71,10 +72,11 @@ class MainActivity : AppCompatActivity() {
         if (::link.isInitialized) check()
     }
 
-    /** Releases the WebView and the worker thread. */
+    /** Releases the worker thread and the WebView, which must leave its layout before it is destroyed. */
     override fun onDestroy() {
         if (::link.isInitialized) {
             background.shutdown()
+            (webView.parent as ViewGroup).removeView(webView)
             webView.destroy()
         }
         super.onDestroy()

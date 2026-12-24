@@ -2952,6 +2952,21 @@ class RouteOptimizerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "non-copper zone"):
             _zone_refill_changes(before, after)
 
+    def test_a_refill_leaves_teardrops_to_kicad(self):
+        zone = '(zone (layer "F.Cu") %s (fill yes) (filled_polygon (pts (xy %d 1))))'
+        teardrop, named = "(attr (teardrop (type padvia)))", '(uuid "Z")'
+        before, after = (
+            f"(kicad_pcb {zone % (teardrop, x)} {zone % (named, x)})".encode()
+            for x in (1, 2)
+        )
+        self.assertEqual(
+            [change["target"] for change in _zone_refill_changes(before, after)],
+            [{"kind": "zone", "uuid": "Z"}],
+        )
+        plain = f"(kicad_pcb {zone % ('', 1)})".encode()
+        with self.assertRaisesRegex(RuntimeError, "exactly one UUID"):
+            _zone_refill_changes(plain, plain)
+
     @staticmethod
     def config() -> dict:
         """Build a route plan configuration for the net SIGNAL.

@@ -18,6 +18,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.hamcrest.Matchers.not
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -86,5 +87,13 @@ class PairFlowTest {
             screen.eventually { assertEquals("\"AutoPCB\"", screen.evaluateOnMainScreen(pageText)) }
         }
         assertEquals(token, store.load()?.token)
+    }
+
+    @Test
+    fun closingTheMainScreenTakesTheWebViewOutOfItsLayout() {
+        store.save(PairingLink(Origin("http", "127.0.0.1", server.port), token))
+        val view = ActivityScenario.launch(MainActivity::class.java).use { screen.mainWebView() }
+        assertNotNull(view)
+        assertNull(view?.parent)
     }
 }

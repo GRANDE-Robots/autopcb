@@ -90,8 +90,8 @@ class Native:
             python: Python to use; the candidates beside the CLI when None.
         Outputs:
             The matched toolchain. Raises RuntimeError when no candidate Python
-            reports the CLI's ``pcbnew`` version, and ValueError when the CLI
-            reports no version.
+            reports the CLI's ``pcbnew`` version, with the reason for each, and
+            ValueError when the CLI reports no version.
         """
         executable = kicad_cli(cli)
         version = cls._version(
@@ -104,6 +104,7 @@ class Native:
             if python is not None
             else native_python_candidates(executable)
         )
+        problems = []
         for candidate in candidates:
             try:
                 output = run_checked(
@@ -116,12 +117,16 @@ class Native:
                     operation="KiCad Python probe",
                     timeout=10,
                 )
-                if cls._version(output.stdout) == version:
+                found = cls._version(output.stdout)
+                if found == version:
                     return cls(executable, candidate, version)
-            except (RuntimeError, ValueError):
-                continue
+                problems.append(f"{candidate}: its pcbnew is {found}")
+            except (RuntimeError, ValueError) as error:
+                problems.append(f"{candidate}: {str(error).splitlines()[-1]}")
+        tried = "; ".join(problems) or "none was found"
         raise RuntimeError(
-            f"KiCad CLI {version} needs a matching Python with pcbnew. Set KICAD_PYTHON."
+            f"KiCad CLI {version} needs a matching Python with pcbnew. Set KICAD_PYTHON. "
+            f"Tried: {tried}."
         )
 
     def call(

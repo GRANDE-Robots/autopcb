@@ -129,6 +129,16 @@ jobs:
           for image in *.dmg; do shasum -a 256 "$image" | tee "$image.sha256"; done
       - name: Install KiCad 10
         run: brew install --cask kicad
+      - name: Look at the Python of KiCad (temporary)
+        run: |
+          set +e
+          ls -la /Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions
+          ls -la "$(which kicad-cli)"
+          for python in /Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/*/bin/python3; do
+            echo "== $python"; time "$python" -B -c "import pcbnew; print(pcbnew.GetBuildVersion())"; echo "exit $?"
+          done
+          env | grep -iE "^(py|dyld|qt|__py)" | sort
+          exit 0
       - name: Check disk image
         run: |
           hdiutil attach "$RUNNER_TEMP"/installer/*.dmg -mountpoint "$RUNNER_TEMP/image"

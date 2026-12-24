@@ -98,17 +98,10 @@ class Layout:
             values = json.loads(existing.read_text(encoding="utf-8-sig"))
         else:
             geometry = inspect(self.native, self.project)["geometry"]
-            path = self.project.settings
-            settings = (
-                json.loads(path.read_text(encoding="utf-8-sig"))
-                if path.is_file()
-                else {}
-            )
-            rules = (
-                settings.get("board", {}).get("design_settings", {}).get("rules", {})
-            )
             values = RoutingPolicy.compile(
-                geometry["copper_layers"], defaults=defaults, minima=rules
+                geometry["copper_layers"],
+                defaults=defaults,
+                classes=geometry["net_classes"],
             )
         write_json(target, values)
         return {

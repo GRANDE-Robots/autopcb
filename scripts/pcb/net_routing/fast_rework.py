@@ -52,6 +52,7 @@ from pcb.net_routing.native import Snapshot
 from pcb.net_routing.prepare import prepare_project, verify_parity_copper_unchanged
 from pcb.net_routing.protection import (
     ProtectedState,
+    WorkingScope,
     protected_copper_unchanged,
     protection_nets,
     working_connectivity_classes,
@@ -639,7 +640,7 @@ class GroundAccessPreparation:
         path = native_path(directory, ".kicad_pcb")
         board = load_board(path, refill_zones=True)
         net = board.FindNet("GND")
-        if net is None or str(net.GetNetClassName()).upper() not in classes:
+        if net is None or not WorkingScope.covers(net, classes):
             raise ValueError(
                 "Ground-first repair is outside the permitted working scope"
             )
@@ -1543,10 +1544,8 @@ class CandidateCompiler:
                         )
                     floors[name] = (width, size, drill)
                 for name, (width, size, drill) in list(floors.items()):
-                    if (
-                        working_classes is None
-                        or str(board.FindNet(name).GetNetClassName()).upper()
-                        not in working_classes
+                    if working_classes is None or not WorkingScope.covers(
+                        board.FindNet(name), working_classes
                     ):
                         continue
                     configured = {

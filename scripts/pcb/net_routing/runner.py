@@ -32,6 +32,7 @@ from core.kicad_campaign import CampaignPlanner
 from core.paths import asset_root, config_path, data_path, results_path, stored_result
 from pcb.checkpoints import read_config
 from pcb.net_routing.batch import _search, preview_round
+from pcb.net_routing.class_dimensions import board_policy
 from pcb.net_routing.controller import (
     decode_checkpoint,
     encode_checkpoint,
@@ -2368,6 +2369,7 @@ class RunSession:
             self.stage("Preparing a private routing board; saved PCB stays unchanged")
             with Snapshot(native_path(self.project, ".kicad_pcb")) as snapshot:
                 self.snapshot = snapshot
+                self.policy = board_policy(self.policy, snapshot.board_path)
                 self.inputs = _source_hashes(snapshot, self.project, self.assets)
                 self.schematic = (
                     native_path(snapshot.directory, ".kicad_sch")

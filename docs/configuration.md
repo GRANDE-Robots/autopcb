@@ -24,39 +24,25 @@ A policy is looked up at the path above first. When only a legacy copy exists, `
 
 ## routing.defaults.json
 
-The file gives the starting dimensions that `configure-layout` and `create` write into a new policy. It does not affect an existing policy. When the file is missing the built-in values below apply, and no message is shown.
+The file gives the starting dimensions of a new policy. `create` writes all of them. `configure-layout` writes only the search margin and the grid step, because an existing board has net classes of its own. The file does not affect an existing policy. When the file is missing the built-in values below apply, and no message is shown.
 
 | Key | Type | Unit | Default | What it does |
 | --- | --- | --- | --- | --- |
 | `schema_version` | integer | none | no default, must be `1` when the file exists | Version marker. Any other value, a boolean or a missing key raises an error. |
 | `search_margin_mm` | number, above 0 | mm | `6.0` | Written to the policy as `search_margin_mm`. |
 | `step_mm` | number, above 0 | mm | `0.15` | Written to the policy as `route.step_mm`. |
-| `width_mm` | number, above 0 | mm | `0.25` | Starting track width. Raised to the board's minimum track width. |
-| `clearance_mm` | number, above 0 | mm | `0.25` | Starting clearance. Raised to the board's minimum clearance. |
-| `via_size_mm` | number, above 0 | mm | `0.65` | Starting via diameter. Raised as described below. |
-| `via_drill_mm` | number, above 0 | mm | `0.30` | Starting via drill. Raised to the board's minimum through-hole diameter. |
+| `width_mm` | number, above 0 | mm | `0.25` | Track width of a board that `create` builds. |
+| `clearance_mm` | number, above 0 | mm | `0.25` | Clearance of a board that `create` builds. |
+| `via_size_mm` | number, above 0 | mm | `0.65` | Via diameter of a board that `create` builds, at least `via_drill_mm` plus 0.3 mm. |
+| `via_drill_mm` | number, above 0 | mm | `0.30` | Via drill of a board that `create` builds. |
 
 A defaults file may hold any subset of the six dimensions. Keys it omits keep the built-in value. Any other key, a string or boolean value, zero, a negative number or a non-finite number fails with "Expected version 1 routing defaults containing only geometry and search distances." or "Routing defaults must be positive, finite dimensions in millimeters." A file that is not a JSON object fails with "Routing defaults must be a JSON object." The command then reports `status` `blocked` and exits with status 2. All of this is in [`policy.py`](../scripts/autopcb/policy.py).
-
-### Board minima
-
-`configure-layout` also reads five board limits from the board's `.kicad_pro` file, under `board.design_settings.rules`. They are set in KiCad, not in AutoPCB. `create` does not read them.
-
-| Key | Unit | Default when absent | Effect |
-| --- | --- | --- | --- |
-| `min_clearance` | mm | `0` | `route.clearance_mm` is the larger of the default and this value. |
-| `min_track_width` | mm | `0` | `route.width_mm` is the larger of the default and this value. |
-| `min_through_hole_diameter` | mm | `0` | `route.via.drill_mm` is the larger of the default and this value. |
-| `min_via_annular_width` | mm | `0` | The annular width used below is the larger of `0.15` mm and this value. |
-| `min_via_diameter` | mm | `0` | A lower bound on `route.via.size_mm`. |
-
-`route.via.size_mm` is the largest of `via_size_mm`, the via drill plus twice the annular width, and `min_via_diameter`. The `0.15` mm annular floor is fixed in the code. `search_margin_mm` and `step_mm` are never changed by the board minima.
 
 ## Project policy: autopcb.json
 
 ### What the commands write
 
-`configure-layout` runs `RoutingPolicy.compile` and writes the file with these sections only: `schema`, `max_pins`, `search_margin_mm`, `route`, `working_scope` and `exclude_nets`. For a two-layer board with the shipped defaults it writes:
+`configure-layout` runs `RoutingPolicy.compile` and writes the file with these sections only: `schema`, `max_pins`, `search_margin_mm`, `route`, `working_scope` and `exclude_nets`. For a two-layer board with the net classes `Default` and `Power` and the shipped defaults it writes:
 
 ```json
 {
@@ -65,24 +51,23 @@ A defaults file may hold any subset of the six dimensions. Keys it omits keep th
   "search_margin_mm": 6.0,
   "route": {
     "layers": ["F.Cu", "B.Cu"],
-    "width_mm": 0.25,
-    "clearance_mm": 0.25,
     "step_mm": 0.15,
-    "via": {"size_mm": 0.65, "drill_mm": 0.3},
     "assume_zone_refill": true
   },
   "working_scope": {
     "kind": "connectivity",
-    "classes": ["Default"],
+    "classes": ["Default", "Power"],
     "manufacturing_approved": false
   },
   "exclude_nets": []
 }
 ```
 
+The policy leaves the track width, the clearance and the via to the board's net classes, so a change in KiCad's Board Setup applies to the next run. `working_scope.classes` lists every net class except those with a differential pair, whose nets need a coupled route. `Default` is always listed. A class added in KiCad later must be added here by hand.
+
 The command fails with "A routing policy already exists" when the target file exists. When only a legacy policy exists, the command copies that file's content unchanged and does not compile a new one.
 
-`create` writes the same sections through the same compiler, with two differences. `exclude_nets` lists the two nets of every differential pair in the proposal, each with a leading `/` (for example `/USB_N`). `route.assume_zone_refill` is `true` only when the proposal has a pair layout and `false` otherwise.
+`create` writes the same sections through the same compiler, with three differences. `route` also holds `width_mm`, `clearance_mm` and `via` from the defaults file, and `classes` is `["Default"]`. `exclude_nets` lists the two nets of every differential pair in the proposal, each with a leading `/` (for example `/USB_N`). `route.assume_zone_refill` is `true` only when the proposal has a pair layout and `false` otherwise.
 
 Nothing writes `include_nets`, `priorities`, `net_overrides`, `search`, `max_nets`, `max_checkpoints`, `recovery`, `rework` or `zone_stitch`. Add them by hand. Hand edits survive because `configure-layout` never replaces an existing policy.
 
@@ -115,16 +100,16 @@ The keys below are the only ones `read_config` accepts. Any other key fails with
 
 `read_config` checks only the key names and `route.layers`. The other values are checked when a net's settings are built, and an error is reported as a `blocked` result with its message and exit status 2. For example a via size of 0.3 mm with a drill of 0.4 mm reports "Via size must exceed its positive drill diameter".
 
-The defaults below are those of [`backend.py`](../scripts/pcb/net_routing/backend.py) `Settings`, the class that builds a net's settings for routing. `configure-layout` writes `layers`, `width_mm`, `clearance_mm`, `step_mm`, `via` and `assume_zone_refill`, so the other defaults apply unless you add the key. Some other readers use a different fallback when a key is absent, and those are listed after the table.
+The defaults below are those of [`backend.py`](../scripts/pcb/net_routing/backend.py) `Settings`, the class that builds a net's settings for routing. `configure-layout` writes `layers`, `step_mm` and `assume_zone_refill`, so the other defaults apply unless you add the key. The width, the clearance and the via are different: where neither `route` nor the net's `net_overrides` entry gives one, [`class_dimensions.py`](../scripts/pcb/net_routing/class_dimensions.py) takes it from the net's KiCad net class, raised to the Board Setup minimum. A net in several classes gets the combined values that KiCad shows for it. Some other readers use a different fallback when a key is absent, and those are listed after the table.
 
 | Key | Type | Unit | Default | What it does |
 | --- | --- | --- | --- | --- |
 | `bounds_mm` | array of 4 numbers `[x_min, y_min, x_max, y_max]` | mm | no default | Search window. The board-wide router replaces it with each net's scheduled window and rejects it in `net_overrides` ("Per-net bounds override the scheduled window"). The checkpoint planner keeps it as a fixed window. |
 | `step_mm` | number above 0 | mm | `0.25` | Finest grid step of the search. The step used is the finest whole fraction of `width_mm` + `clearance_mm` that is not below this value and keeps the grid within `max_cells`. A step above that sum is used as it is. |
 | `layers` | array of distinct layer names | none | the copper layers the saved board defines, or `["F.Cu", "B.Cu"]` | Layers the search may use. Duplicates and unknown names are refused. |
-| `width_mm` | number above 0 | mm | `0.2` | Track width. |
-| `clearance_mm` | number above 0 | mm | `0.2` | Copper clearance. |
-| `via` | object `{size_mm, drill_mm}` | mm | `{}` | Via dimensions, see the next table. |
+| `width_mm` | number above 0 | mm | the net class | Track width. |
+| `clearance_mm` | number above 0 | mm | the net class | Copper clearance. |
+| `via` | object `{size_mm, drill_mm}` | mm | the net class | Via dimensions, see the next table. |
 | `weights` | object | cost | `{}` | Search cost weights, see the next table. |
 | `symmetry_guide` | object | mm | none | Guide line for the `symmetry` weight, see the next table. |
 | `assume_zone_refill` | boolean | none | `false` where the key is read as a fallback. Written as `true` by `configure-layout`. | Whether routing counts on zones being refilled afterwards, so zone copper gives access to a net. All nets of one run must use the same value, otherwise planning fails with "All nets must use the same zone-refill assumption". A `net_overrides` entry that differs from `route` therefore fails. |
@@ -273,7 +258,7 @@ All keys are optional. Each is a finite number that is not negative. An unknown 
 
 ### working_scope
 
-`working_scope` limits a run to chosen KiCad net classes. Without it, [`protection.py`](../scripts/pcb/net_routing/protection.py) protects power, monitoring and actuator-safety nets that it recognizes by part and net names, and routes only nets in the `SIGNAL` class or a class ending in `_SIGNAL`. With a non-empty `working_scope`, every net whose class is not listed is protected, and so are nets named `unconnected-*` and nets in the `USB_DATA` and `ETH_DATA` classes. A part with a pad on a protected net may not move, except that an unused pin, whose net is named `unconnected-*`, does not hold its part in place. Class names are compared without regard to case. An empty object `{}` means no scope.
+`working_scope` limits a run to chosen KiCad net classes. Without it, [`protection.py`](../scripts/pcb/net_routing/protection.py) protects power, monitoring and actuator-safety nets that it recognizes by part and net names, and routes only nets in the `SIGNAL` class or a class ending in `_SIGNAL`. With a non-empty `working_scope`, every net whose class is not listed is protected, and so are nets named `unconnected-*` and nets in the `USB_DATA` and `ETH_DATA` classes. A part with a pad on a protected net may not move, except that an unused pin, whose net is named `unconnected-*`, does not hold its part in place. Class names are compared without regard to case, and every class of a net in several classes must be listed. A net that the scope leaves out is reported under `blocked_nets` as "protected: its net class is not in the policy's working_scope". An empty object `{}` means no scope.
 
 When the object is not empty, all three keys are required and checked.
 

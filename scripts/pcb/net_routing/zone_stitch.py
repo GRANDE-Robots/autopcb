@@ -42,7 +42,11 @@ from pcb.net_routing.external import retain_candidate
 from pcb.net_routing.fast import record_unimproved_batch
 from pcb.net_routing.inventory import inventory_board
 from pcb.net_routing.native import Snapshot, load_board
-from pcb.net_routing.protection import ProtectedState, working_connectivity_classes
+from pcb.net_routing.protection import (
+    ProtectedState,
+    WorkingScope,
+    working_connectivity_classes,
+)
 from pcb.net_routing.reference import high_speed_nets, reference_corridors
 from pcb.net_routing.rules import RoutingRules
 from pcb.net_routing.runner import _run_id, _source_hashes
@@ -117,11 +121,7 @@ class StitchAllowances:
             the scope or absent.
         """
         net = board.FindNet("GND")
-        if (
-            classes is None
-            or net is None
-            or str(net.GetNetClassName()).upper() not in classes
-        ):
+        if classes is None or net is None or not WorkingScope.covers(net, classes):
             return {}
         inventory = inventory_board(board)
         ground = next((item for item in inventory.nets if item.name == "GND"), None)

@@ -22,6 +22,7 @@ import pcbnew as pcb
 from core.kicad_sexpr import parse
 from core.pcb_io import (
     ProjectSettings,
+    assigned_net_classes,
     copper_width,
     enabled_copper_layers,
     quiet_duplicate_image_handlers,
@@ -127,12 +128,23 @@ class BoardGeometry:
             result["contours"] = self.drawn(track, layer)
         return result
 
+    def ordinary_classes(self) -> list[str]:
+        """The names of Default and of every net class without a differential pair."""
+        pairs = {
+            name
+            for net in self.board.GetNetsByName().values()
+            if self.board.DpCoupledNet(net)
+            for name in assigned_net_classes(net)
+        }
+        names = {str(name) for name in self.board.GetAllNetClasses()}
+        return sorted(names - pairs | {"Default"})
+
     def as_dict(self) -> dict:
         """The board's geometry for comparison and display.
 
         Outputs:
-            Enabled copper layers, thickness and edge bounds in mm, the closed board
-            outline (empty when the edge is not closed), every footprint sorted by
+            Enabled copper layers, net classes without a differential pair, thickness
+            and edge bounds in mm, the closed board outline (empty when the edge is not closed), every footprint sorted by
             reference with its position, lock, layer, label position, front silkscreen and
             pads, and every track.
         """
@@ -143,6 +155,7 @@ class BoardGeometry:
         stack = tuple(board.GetEnabledLayers().CuStack())
         return {
             "copper_layers": enabled_copper_layers(board),
+            "net_classes": self.ordinary_classes(),
             "thickness_mm": pcb.ToMM(board.GetDesignSettings().GetBoardThickness()),
             "bounds": [self.point(edges.GetOrigin()), self.point(edges.GetEnd())],
             "outline": self.contours(outline) if closed_outline else [],

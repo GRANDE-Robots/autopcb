@@ -154,7 +154,7 @@ class WorkPlan:
                 blocked[item.name] = "excluded by routing policy"
             elif item.name in unqualified:
                 blocked[item.name] = (
-                    "electrical qualification or protected-net review required"
+                    "protected: its net class is not in the policy's working_scope"
                 )
             else:
                 items.append(item)

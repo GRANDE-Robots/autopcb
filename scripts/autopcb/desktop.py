@@ -955,7 +955,8 @@ class DesktopLauncher:
         Outputs:
             The application's exit status.
         """
-        app = QApplication.instance() or QApplication([])
+        # Linux docks look up the name and icon of the window by this name.
+        app = QApplication.instance() or QApplication(["autopcb"])
         app.setDesktopFileName("autopcb")
         app.setFont(QFont("Inter", 10))
         app.setStyleSheet("""

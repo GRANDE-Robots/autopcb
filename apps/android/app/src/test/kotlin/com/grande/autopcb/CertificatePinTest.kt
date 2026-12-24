@@ -16,6 +16,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** Checks of the certificate pin: its digest, what it trusts, the host name and the digits it reads. */
 class CertificatePinTest {
 
     private val certificate = CertificateFactory.getInstance("X.509")

@@ -12,6 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** Checks of which URLs belong to the paired origin. */
 class OriginTest {
 
     private val origin = Origin("http", "pc.local", 8765)

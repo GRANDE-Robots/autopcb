@@ -1,0 +1,19 @@
+/* Localizable.strings: texts of the iOS app (en).
+   Generated from apps/texts.json by scripts/utils/app_texts.py; edit the catalogue.
+
+   Copyright: GRANDE Robots and Aaron John Sabu */
+"pair_intro" = "On your computer run autopcb serve, then scan the QR code it shows or paste the link it prints. Use this only on a network you trust.";
+"scan_button" = "Scan QR code";
+"pair_button" = "Pair";
+"retry" = "Retry";
+"pair_again" = "Pair again";
+"forget" = "Forget this computer";
+"status_bad_link" = "That is not an AutoPCB pairing link.";
+"status_unreachable" = "Cannot reach the computer. Check that autopcb serve is running and that this phone is on the same network or Tailscale.";
+"status_untrusted" = "The computer presented a different certificate than when you paired. If you did not delete AutoPCB's saved certificate on that computer, someone may be intercepting the connection. Pair again only with a link from your own screen.";
+"status_not_autopcb" = "That address is not a supported AutoPCB server.";
+"status_token_rejected" = "The computer rejected the access token. Pair again with the newest link.";
+"pair_title" = "Pair with your computer";
+"link_field" = "Pairing link";
+"camera_unavailable" = "The camera is not available. Paste the link instead.";
+"keychain_failed" = "Could not save the pairing in the Keychain.";

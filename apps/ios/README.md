@@ -29,7 +29,7 @@ The TLS tests need two servers on the same Mac: start them with `bash ../pairing
 
 The Xcode project is generated from `project.yml` and is not committed. The same steps run in `.github/workflows/ios.yml`, which picks the first available iPhone simulator.
 
-Unit tests cover the link parser, the certificate pin and the `/api/info` classifier. `PairScreenUITests` checks the Scan, link and Pair controls and that `http://127.0.0.1:1/#token=x` shows the unreachable message. `TlsPairingUITests` pairs over HTTPS with a real `autopcb serve` and waits for a project name that appears only after the page has used the token, then checks that a wrong pin, another server's certificate and a wrong token are refused with their own messages. Each test first forgets a stored pairing.
+Unit tests cover the link parser, the certificate pin and the `/api/info` classifier. `PairScreenUITests` checks the Scan, link and Pair controls and that `http://127.0.0.1:1/#token=x` shows the unreachable message, and that the phone's language list chooses the texts. `TlsPairingUITests` pairs over HTTPS with a real `autopcb serve` and waits for a project name that appears only after the page has used the token, then checks that a wrong pin, another server's certificate and a wrong token are refused with their own messages. Each test first forgets a stored pairing.
 
 ## Security notes
 
@@ -49,7 +49,7 @@ The app is verified only by the CI simulator run; there is no hardware evidence.
 | File | Relevance | Dependencies | Used by |
 | --- | --- | --- | --- |
 | [`Core/`](Core/) | Pure Swift logic with no UI or I/O: the pairing link parser, origin check, certificate pin and `/api/info` classifier. | Foundation, CryptoKit, Security | `Sources`, `Tests` |
-| [`Resources/`](Resources/) | `Info.plist` and the asset catalog with the 1024 px app icon. | `scripts/make_icon.py` for the icon | `project.yml` |
+| [`Resources/`](Resources/) | `Info.plist`, the asset catalog with the 1024 px app icon, and the `.lproj` string tables generated from `../texts.json`. | `scripts/make_icon.py` for the icon, `scripts/utils/app_texts.py` for the tables | `project.yml` |
 | [`Sources/`](Sources/) | The app: entry point, screens, Keychain store, server probe, web view and QR scanner. | `Core`, SwiftUI, WebKit, AVFoundation, Security | `project.yml` |
 | [`Tests/`](Tests/) | XCTest unit tests for `Core`. | `Core`, XCTest | `project.yml` |
 | [`UITests/`](UITests/) | XCUITest checks of the pair screen and of pairing over HTTPS. | The `AutoPCB` app, XCTest, `../pairing_servers.sh` | `project.yml` |

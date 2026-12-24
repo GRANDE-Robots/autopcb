@@ -7,9 +7,11 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pcbnew
@@ -480,6 +482,68 @@ class RelocationTests(unittest.TestCase):
                 ("R50",),
             )
             self.assertEqual(source.read_bytes(), before)
+
+    def test_a_part_the_move_search_offers_can_be_saved_with_an_unused_pin(self):
+        from autopcb.policy import RoutingPolicy
+        from core.kicad_campaign import CampaignPlanner
+        from pcb.footprint_pose import native_pose_change
+        from pcb.move_scope import MoveScope
+        from pcb.net_routing.protection import (
+            protected_footprint_changes,
+            unqualified_working_nets,
+        )
+        from pcb.net_routing.relocation import PlacementRequests
+
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            source = boards.RouteOptimizerTests.make_board(project)
+            board = pcbnew.LoadBoard(str(source))
+            unused, power = "unconnected-(R50-Pad2)", "SUPPLY"
+            for name in (unused, power):
+                board.Add(pcbnew.NETINFO_ITEM(board, name))
+            for reference, y, other in (("R50", 2, unused), ("R51", 4, power)):
+                part = fixture.NativeNetRoutingTests.add_pad(board, reference, (3, y))
+                pad = pcbnew.PAD(part)
+                pad.SetNumber("2")
+                pad.SetSize(pcbnew.VECTOR2I(mm(0.5), mm(0.5)))
+                pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+                pad.SetLayerSet(pcbnew.LSET.FrontMask())
+                pad.SetPosition(pcbnew.VECTOR2I(mm(4), mm(y)))
+                pad.SetNetCode(board.FindNet(other).GetNetCode())
+                part.Add(pad)
+            pcbnew.SaveBoard(str(source), board)
+            policy = RoutingPolicy.compile(("F.Cu", "B.Cu"), excluded=(power,))
+            (project / "config").mkdir()
+            (project / "config" / "autopcb.json").write_text(json.dumps(policy))
+            board = pcbnew.LoadBoard(str(source))
+            anchors = (SimpleNamespace(point=Point.from_mm((3, 3))),)
+            offered = {
+                item[1]
+                for item in PlacementRequests._eligible(
+                    board,
+                    anchors,
+                    unqualified_working_nets(board, (power,)),
+                    MoveScope.from_config(None),
+                )
+            }
+            self.assertIn("R50", offered)
+            self.assertNotIn("R51", offered)
+            before = source.read_bytes()
+            for reference, y, refused in (("R50", 2, ()), ("R51", 4, ("R51",))):
+                change = native_pose_change(source, reference, 5.0, y, 0.0)
+                candidate = CampaignPlanner(project).plan("pcb", [change]).after
+                trial = project / "candidate.kicad_pcb"
+                trial.write_bytes(candidate)
+                self.assertEqual(
+                    protected_footprint_changes(
+                        board,
+                        pcbnew.LoadBoard(str(trial)),
+                        before,
+                        candidate,
+                        (power,),
+                    ),
+                    refused,
+                )
 
     def test_singleton_group_guard_rejects_nested_locked_or_shared_items(self):
         from pcb.net_routing.relocation import SingletonFootprintGroups

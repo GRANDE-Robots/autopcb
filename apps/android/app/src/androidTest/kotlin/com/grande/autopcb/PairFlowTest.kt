@@ -22,6 +22,7 @@ import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 
+/** Pairing over plain HTTP, driven on the device's screens against a fake server. */
 class PairFlowTest {
 
     private val token = "test-token"

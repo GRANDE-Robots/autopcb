@@ -170,18 +170,18 @@ class ProtectedFootprintChanges:
         after: bytes,
         excluded: tuple[str, ...],
     ) -> tuple[str, ...]:
-        """Find footprint changes on nets that lack a qualified working-save model."""
+        """Find footprint changes on nets that lack a qualified working-save model.
+
+        An unused pin joins nothing, so it never protects its part.
+        """
         nets = unqualified_working_nets(
             before_board, excluded
         ) | unqualified_working_nets(after_board, excluded)
+        nets = {name for name in nets if not name.startswith("unconnected-")}
         protected = {}
         for board in (before_board, after_board):
             for part in board.GetFootprints():
-                if any(
-                    str(pad.GetNetname()) in nets
-                    for pad in part.Pads()
-                    if pad.GetNetname()
-                ):
+                if any(str(pad.GetNetname()) in nets for pad in part.Pads()):
                     protected[part.m_Uuid.AsString()] = str(part.GetReference())
 
         def footprints(data: bytes) -> dict:

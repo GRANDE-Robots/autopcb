@@ -19,7 +19,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pcb.net_routing.checkpoint import route_access_inset, search_window
+from pcb.net_routing.checkpoint import route_access_inset, search_window, track_pitch
 from pcb.net_routing.reference import reference_corridors
 from pcb.net_routing.rules import RoutingRules
 from pcb.route_native import _box, _pad_obstacle, _track_boxes, _via_obstacle
@@ -427,6 +427,7 @@ class ObstructionDiagnosis:
             settings.get("step_mm", 0.1),
             len(layers),
             recovery.max_cells,
+            pitch=track_pitch(settings),
             access_inset=route_access_inset(settings),
         )
         width, clearance = (
@@ -542,6 +543,7 @@ class ObstructionDiagnosis:
                         settings.get("step_mm", 0.1),
                         1,
                         min(recovery.max_cells, 100000),
+                        pitch=track_pitch(settings),
                         access_inset=route_access_inset(settings),
                     )
                     lower, upper = Point.from_mm(window[:2]), Point.from_mm(window[2:])

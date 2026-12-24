@@ -1,6 +1,6 @@
 # USB breakout review and bring-up
 
-This review covers the catalog `usb` design: a USB 2.0 full-speed Type-B receptacle (J1) wired to a 4-pin header (J2) on four layers. The data pair runs on F.Cu over the In1.Cu GND plane. The figures below come from a board generated and routed by AutoPCB with KiCad 10.0.8. Re-measure a saved board with `verify` before reusing them.
+This review covers the catalog `usb` design: a USB 2.0 full-speed Type-B receptacle (J1) wired to a 4-pin header (J2) on four layers. The data pair runs on F.Cu over the In1.Cu GND plane. The figures below come from a board generated and routed by AutoPCB with KiCad 10.0.9. Re-measure a saved board with `verify` before reusing them.
 
 ## Launch return copper
 

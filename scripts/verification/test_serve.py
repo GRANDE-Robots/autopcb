@@ -164,7 +164,7 @@ class ServeTests(unittest.TestCase):
         page = self.call("GET", "/", headers={})[1].decode()
         self.assertIn('id="jobs" class="empty" role="status" aria-live="polite"', page)
         self.assertIn(":focus-visible", page)
-        self.assertIn('alt = "Board preview of " + project.name', page)
+        self.assertIn('alt = local.text("board_alt", { name: project.name })', page)
         self.assertIn("<h1>AutoPCB</h1>", page)
 
     def test_token_in_the_url_is_never_accepted(self):
@@ -368,10 +368,15 @@ class ServeTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_stops_asking_once_its_token_is_refused(self):
-        script = re.search(r"<script>(.*)</script>", PAGE.read_text("utf-8"), re.S)
+        page = PAGE.read_text("utf-8")
+        script = re.search(r"<script>(.*)</script>", page, re.S)
+        texts = re.search(r'<script id="texts".*?>(.*?)</script>', page, re.S)
         harness = """
-const box = () => ({ replaceChildren() {}, append() {}, setAttribute() {} });
-globalThis.document = { getElementById: box, createElement: box, querySelectorAll: () => [] };
+const box = () => ({ textContent: process.argv.at(-2), replaceChildren() {}, append() {}, setAttribute() {} });
+globalThis.document = {
+  documentElement: {}, getElementById: box, createElement: box, querySelector: box, querySelectorAll: () => [],
+};
+Object.defineProperty(globalThis, "navigator", { value: { languages: ["en"] } });
 globalThis.location = { hash: "#token=old", pathname: "/" };
 globalThis.history = { replaceState() {} };
 globalThis.sessionStorage = { setItem() {}, getItem: () => "" };
@@ -393,7 +398,13 @@ setTimeout(async () => {
         asked = {}
         for status in ("401", "429", "500"):
             asked[status] = subprocess.run(
-                ["node", "-e", harness + script.group(1) + tail, status],
+                [
+                    "node",
+                    "-e",
+                    harness + script.group(1) + tail,
+                    texts.group(1),
+                    status,
+                ],
                 capture_output=True,
                 text=True,
                 check=True,

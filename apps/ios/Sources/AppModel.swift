@@ -16,6 +16,13 @@ enum Connection: Equatable {
     case rejected
 }
 
+extension ServerState {
+    /// The message shown to the user for this state, in the app's language.
+    var message: String {
+        String(localized: String.LocalizationValue(messageKey))
+    }
+}
+
 /// Holds the pairing and connection state and performs pairing.
 @MainActor
 final class AppModel: ObservableObject {
@@ -44,7 +51,7 @@ final class AppModel: ObservableObject {
     /// Outputs: sets `pairing` on success, otherwise sets `message`.
     func pair(from text: String) async {
         guard let link = LinkParser()(text) else {
-            message = "That is not a valid AutoPCB pairing link."
+            message = String(localized: "status_bad_link")
             return
         }
         isBusy = true
@@ -55,7 +62,7 @@ final class AppModel: ObservableObject {
             return
         }
         guard store.save(link) else {
-            message = "Could not save the pairing in the Keychain."
+            message = String(localized: "keychain_failed")
             return
         }
         message = nil

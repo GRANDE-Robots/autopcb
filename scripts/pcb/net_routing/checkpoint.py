@@ -290,6 +290,17 @@ class RouteAccessInset:
 route_access_inset = RouteAccessInset()
 
 
+class TrackPitch:
+    """Computes how far apart the centres of two parallel tracks must be."""
+
+    def __call__(self, settings: dict) -> float:
+        """Add the configured track width and clearance, in mm."""
+        return settings.get("width_mm", 0.2) + settings.get("clearance_mm", 0.2)
+
+
+track_pitch = TrackPitch()
+
+
 class SearchWindowBounds:
     """Chooses local search bounds around checkpoint anchors."""
 
@@ -302,9 +313,14 @@ class SearchWindowBounds:
         layers: int,
         max_cells: int,
         *,
+        pitch: float,
         access_inset: float = 0.0,
     ) -> tuple[tuple[float, ...], float]:
-        """Keep local bounds large enough for exact endpoint and via access."""
+        """Keep local bounds large enough for exact endpoint and via access.
+
+        ``step`` is the finest grid step wanted and ``pitch`` the track pitch it is
+        fitted to, both in mm; see ``controller.StepBound``.
+        """
         from pcb.net_routing.controller import bounded_step
 
         if (
@@ -338,7 +354,7 @@ class SearchWindowBounds:
                 raise CheckpointWindowUnavailable(
                     "Checkpoint anchors are outside the scheduled bounds"
                 )
-            effective_step = bounded_step(window, step, layers, max_cells)
+            effective_step = bounded_step(window, step, layers, max_cells, pitch)
             if not access_inset:
                 return window, effective_step
             # One grid step leaves room for an off-grid endpoint escape after the

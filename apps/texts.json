@@ -1,0 +1,143 @@
+{
+  "languages": [
+    "en",
+    "es",
+    "hi",
+    "zh-Hans"
+  ],
+  "review": {
+    "es": "machine translation, not reviewed by a native speaker",
+    "hi": "machine translation, not reviewed by a native speaker",
+    "zh-Hans": "machine translation, not reviewed by a native speaker"
+  },
+  "shared": {
+    "pair_intro": {
+      "en": "On your computer run autopcb serve, then scan the QR code it shows or paste the link it prints. Use this only on a network you trust.",
+      "es": "En su computadora ejecute autopcb serve; luego escanee el código QR que muestra o pegue el enlace que imprime. Úselo solo en una red de confianza.",
+      "hi": "अपने कंप्यूटर पर autopcb serve चलाएँ, फिर उसका दिखाया हुआ QR कोड स्कैन करें या उसका दिया हुआ लिंक चिपकाएँ। इसका उपयोग केवल भरोसेमंद नेटवर्क पर करें।",
+      "zh-Hans": "在电脑上运行 autopcb serve，然后扫描它显示的二维码，或粘贴它输出的链接。请仅在您信任的网络上使用。"
+    },
+    "scan_button": {
+      "en": "Scan QR code",
+      "es": "Escanear código QR",
+      "hi": "QR कोड स्कैन करें",
+      "zh-Hans": "扫描二维码"
+    },
+    "pair_button": {
+      "en": "Pair",
+      "es": "Emparejar",
+      "hi": "पेयर करें",
+      "zh-Hans": "配对"
+    },
+    "retry": {
+      "en": "Retry",
+      "es": "Reintentar",
+      "hi": "पुनः प्रयास करें",
+      "zh-Hans": "重试"
+    },
+    "pair_again": {
+      "en": "Pair again",
+      "es": "Emparejar de nuevo",
+      "hi": "फिर से पेयर करें",
+      "zh-Hans": "重新配对"
+    },
+    "forget": {
+      "en": "Forget this computer",
+      "es": "Olvidar esta computadora",
+      "hi": "इस कंप्यूटर को भूल जाएँ",
+      "zh-Hans": "忘记这台电脑"
+    },
+    "status_bad_link": {
+      "en": "That is not an AutoPCB pairing link.",
+      "es": "Ese no es un enlace de emparejamiento de AutoPCB.",
+      "hi": "यह AutoPCB का पेयरिंग लिंक नहीं है।",
+      "zh-Hans": "这不是 AutoPCB 配对链接。"
+    },
+    "status_unreachable": {
+      "en": "Cannot reach the computer. Check that autopcb serve is running and that this phone is on the same network or Tailscale.",
+      "es": "No se puede conectar con la computadora. Compruebe que autopcb serve esté en ejecución y que este teléfono esté en la misma red o en Tailscale.",
+      "hi": "कंप्यूटर तक पहुँचा नहीं जा सका। जाँचें कि autopcb serve चल रहा है और यह फ़ोन उसी नेटवर्क या Tailscale पर है।",
+      "zh-Hans": "无法连接到电脑。请确认 autopcb serve 正在运行，并且这部手机与电脑在同一网络或 Tailscale 上。"
+    },
+    "status_untrusted": {
+      "en": "The computer presented a different certificate than when you paired. If you did not delete AutoPCB's saved certificate on that computer, someone may be intercepting the connection. Pair again only with a link from your own screen.",
+      "es": "La computadora presentó un certificado distinto al del emparejamiento. Si usted no eliminó el certificado guardado de AutoPCB en esa computadora, es posible que alguien esté interceptando la conexión. Vuelva a emparejar solo con un enlace de su propia pantalla.",
+      "hi": "कंप्यूटर ने पेयरिंग के समय से अलग प्रमाणपत्र दिखाया। यदि आपने उस कंप्यूटर पर AutoPCB का सहेजा हुआ प्रमाणपत्र नहीं हटाया है, तो हो सकता है कि कोई बीच में से आपके कनेक्शन को पढ़ या बदल रहा हो। केवल अपनी स्क्रीन पर दिखे लिंक से ही फिर से पेयर करें।",
+      "zh-Hans": "电脑出示的证书与配对时不同。如果您没有删除那台电脑上 AutoPCB 保存的证书，则可能有人正在拦截连接。请仅使用您自己屏幕上显示的链接重新配对。"
+    },
+    "status_not_autopcb": {
+      "en": "That address is not a supported AutoPCB server.",
+      "es": "Esa dirección no es un servidor de AutoPCB compatible.",
+      "hi": "वह पता समर्थित AutoPCB सर्वर नहीं है।",
+      "zh-Hans": "该地址不是受支持的 AutoPCB 服务器。"
+    },
+    "status_token_rejected": {
+      "en": "The computer rejected the access token. Pair again with the newest link.",
+      "es": "La computadora rechazó el token de acceso. Vuelva a emparejar con el enlace más reciente.",
+      "hi": "कंप्यूटर ने एक्सेस टोकन अस्वीकार कर दिया। सबसे नए लिंक से फिर से पेयर करें।",
+      "zh-Hans": "电脑拒绝了访问令牌。请使用最新的链接重新配对。"
+    }
+  },
+  "android": {
+    "app_name": "AutoPCB",
+    "link_hint": "https://HOST:PORT/#token=TOKEN&pin=SHA256",
+    "scan_prompt": {
+      "en": "Scan the QR code shown by autopcb serve",
+      "es": "Escanee el código QR que muestra autopcb serve",
+      "hi": "autopcb serve द्वारा दिखाया गया QR कोड स्कैन करें",
+      "zh-Hans": "扫描 autopcb serve 显示的二维码"
+    },
+    "status_checking": {
+      "en": "Checking the computer…",
+      "es": "Comprobando la computadora…",
+      "hi": "कंप्यूटर की जाँच हो रही है…",
+      "zh-Hans": "正在检查电脑…"
+    },
+    "status_ready": {
+      "en": "Paired.",
+      "es": "Emparejado.",
+      "hi": "पेयर हो गया।",
+      "zh-Hans": "已配对。"
+    }
+  },
+  "ios": {
+    "pair_title": {
+      "en": "Pair with your computer",
+      "es": "Emparejar con su computadora",
+      "hi": "अपने कंप्यूटर से पेयर करें",
+      "zh-Hans": "与您的电脑配对"
+    },
+    "link_field": {
+      "en": "Pairing link",
+      "es": "Enlace de emparejamiento",
+      "hi": "पेयरिंग लिंक",
+      "zh-Hans": "配对链接"
+    },
+    "camera_unavailable": {
+      "en": "The camera is not available. Paste the link instead.",
+      "es": "La cámara no está disponible. Pegue el enlace en su lugar.",
+      "hi": "कैमरा उपलब्ध नहीं है। इसके बजाय लिंक चिपकाएँ।",
+      "zh-Hans": "相机不可用。请改为粘贴链接。"
+    },
+    "keychain_failed": {
+      "en": "Could not save the pairing in the Keychain.",
+      "es": "No se pudo guardar el emparejamiento en el Llavero.",
+      "hi": "पेयरिंग को कीचेन में सहेजा नहीं जा सका।",
+      "zh-Hans": "无法将配对保存到钥匙串。"
+    }
+  },
+  "ios_info": {
+    "NSCameraUsageDescription": {
+      "en": "AutoPCB uses the camera only to scan the pairing QR code shown by autopcb serve.",
+      "es": "AutoPCB usa la cámara solo para escanear el código QR de emparejamiento que muestra autopcb serve.",
+      "hi": "AutoPCB कैमरे का उपयोग केवल autopcb serve द्वारा दिखाए गए पेयरिंग QR कोड को स्कैन करने के लिए करता है।",
+      "zh-Hans": "AutoPCB 仅使用相机扫描 autopcb serve 显示的配对二维码。"
+    },
+    "NSLocalNetworkUsageDescription": {
+      "en": "AutoPCB connects to autopcb serve on your computer over your local network.",
+      "es": "AutoPCB se conecta a autopcb serve en su computadora a través de su red local.",
+      "hi": "AutoPCB आपके स्थानीय नेटवर्क के माध्यम से आपके कंप्यूटर पर autopcb serve से जुड़ता है।",
+      "zh-Hans": "AutoPCB 通过本地网络连接到您电脑上的 autopcb serve。"
+    }
+  }
+}

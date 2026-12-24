@@ -409,18 +409,89 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(request["shared"]["bounds_mm"], [0.0, 0.0, 50.0, 40.0])
         self.assertEqual([net["name"] for net in request["nets"]], ["N0", "N1"])
         self.assertNotIn("max_islands", request)
-        # One net, one net at a time, and a grid beyond the cell limit.
+        # One net, and one net at a time.
         self.assertEqual(opening(count=2), [])
         self.assertEqual(opening(max_batch_nets=1), [])
-        self.assertEqual(opening({"net_overrides": {"N1": {"max_cells": 9999}}}), [])
+
+        def steps(cells, finest=0.1):
+            """Grid steps of the opening rounds when one net has a cell limit."""
+            plan = opening(
+                {
+                    "route": {"layers": ["F.Cu"], "step_mm": finest},
+                    "net_overrides": {"N1": {"max_cells": cells}},
+                }
+            )
+            for ((one, other),) in ((r["nets"] for r in group) for group in plan):
+                self.assertEqual(one["step_mm"], other["step_mm"])
+            return [request["nets"][0]["step_mm"] for (request,) in plan]
+
+        # A 0.4 mm track pitch: half of it before a quarter, then the cell limit.
+        self.assertEqual(steps(250000), [0.200002, 0.100001])
+        self.assertEqual(steps(250000, finest=0.2), [0.200002])
+        self.assertEqual(steps(120000), [0.200002, 0.133335])
+        self.assertEqual(steps(20000), [0.400003])
+        self.assertEqual(steps(9999), [])
 
     def test_adaptive_step_respects_each_override_cell_limit(self):
         from pcb.net_routing.controller import bounded_step
 
-        step = bounded_step((0.0, 0.0, 100.0, 100.0), 0.05, 4, 250000)
-        self.assertGreater(step, 0.05)
+        step = bounded_step((0.0, 0.0, 100.0, 100.0), 0.05, 4, 250000, 0.2)
+        self.assertGreater(step, 0.2)
         self.assertLessEqual((int(100 / step) + 1) ** 2 * 4, 250000)
-        self.assertEqual(bounded_step((0.0, 0.0, 1.0, 1.0), 0.1, 4, 250000), 0.1)
+
+    def test_the_step_is_raised_to_a_fraction_of_the_track_pitch(self):
+        from pcb.net_routing.controller import bounded_step
+
+        def fitted(step, pitch=0.5, cells=250000):
+            """The step chosen for one layer of a 10 mm square."""
+            return bounded_step((0.0, 0.0, 10.0, 10.0), step, 1, cells, pitch)
+
+        self.assertEqual(fitted(0.15), 0.166668)
+        self.assertEqual(fitted(0.25), 0.250002)
+        self.assertEqual(fitted(0.166668), 0.166668)
+        # Halving a fitted step gives half the fraction, not the next coarser one.
+        self.assertEqual(fitted(0.083334), 0.083334)
+        # The cell limit moves the step to the next coarser fraction.
+        self.assertEqual(fitted(0.15, cells=2000), 0.250002)
+        self.assertEqual(fitted(1.0), 1.0)
+
+    def test_tracks_a_whole_number_of_fitted_steps_apart_are_legal(self):
+        from pcb.net_routing.controller import bounded_step
+        from pcb.route_optimizer import GridRouter, Obstacle, Point, mm
+
+        for width, clearance, asked in (
+            (0.25, 0.25, 0.15),
+            (0.25, 0.2, 0.1),
+            (0.127, 0.127, 0.1),
+            (0.3333, 0.15, 0.1),
+        ):
+            pitch = width + clearance
+            step = bounded_step((0.0, 0.0, 9.0, 9.0), asked, 1, 250000, pitch)
+            parts = round(pitch / step)
+            with self.subTest(pitch=pitch, asked=asked):
+                self.assertGreaterEqual(step, asked)
+                y = 10 * mm(step)
+                other = Obstacle(
+                    Point(0, y - mm(width) // 2),
+                    Point(mm(9), y + mm(width) // 2),
+                    ("F.Cu",),
+                    "OTHER",
+                )
+                router = GridRouter(
+                    Point(0, 0),
+                    Point(mm(9), mm(9)),
+                    mm(step),
+                    ("F.Cu",),
+                    "NET",
+                    mm(width),
+                    mm(clearance),
+                    mm(0.6),
+                    mm(0.3),
+                    (other,),
+                )
+                blocked = {row for _, row in router.blocked["F.Cu"]}
+                self.assertNotIn(10 + parts, blocked)
+                self.assertIn(10 + parts - 1, blocked)
 
     def test_scheduled_bounds_use_exact_nanometre_coordinates(self):
         from pcb.net_routing.controller import make_work_plan

@@ -56,10 +56,12 @@ struct WebView: UIViewRepresentable {
             link.answer(challenge)
         }
 
-        /// Loads the login URL and remembers which reload count it answers.
+        /// Loads the login URL in the app's language and remembers which reload count
+        /// it answers.
         func load(_ link: PairingLink, reloadCount: Int, in view: WKWebView) {
             loadedCount = reloadCount
-            view.load(URLRequest(url: link.loginURL))
+            let language = Bundle.main.preferredLocalizations.first ?? "en"
+            view.load(URLRequest(url: link.loginURL(language: language)))
         }
 
         func webView(

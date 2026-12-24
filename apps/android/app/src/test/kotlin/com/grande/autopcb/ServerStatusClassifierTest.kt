@@ -9,6 +9,7 @@ package com.grande.autopcb
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+/** Checks of the status given to each kind of /api/info reply. */
 class ServerStatusClassifierTest {
 
     private val classify = ServerStatusClassifier()

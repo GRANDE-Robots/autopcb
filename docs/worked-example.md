@@ -43,12 +43,12 @@ autopcb --project "$P" route --rounds 10
 | Rounds used | 1 of 10 |
 | Open connections, saved board | 13 |
 | Open connections, best preview | 0 |
-| Time | 8 s |
+| Time | 8 to 9 s |
 
 The first round plans all four nets together over the whole board, and here that plan is enough. The preview is a private copy. The saved board does not change until Apply checks the result and saves it:
 
 ```bash
-autopcb --project "$P" apply 8bcb33264f674cedb127a523a3db0d7d
+autopcb --project "$P" apply 52134a65ed364724b43be455e4750139
 autopcb --project "$P" verify
 ```
 

@@ -6,7 +6,7 @@ name: Android
 
 on:
   pull_request:
-    paths: ["apps/android/**", "apps/pairing_servers.sh", "scripts/autopcb/serve.py", "scripts/autopcb/serve.html", "scripts/autopcb/cli.py", ".github/workflows/android.yml"]
+    paths: ["apps/android/**", "apps/pairing_servers.sh", "scripts/autopcb/serve.py", "scripts/autopcb/serve.html", "scripts/autopcb/cli.py", "apps/texts.json", "scripts/utils/app_texts.py", "scripts/verification/test_app_texts.py", ".github/workflows/android.yml"]
   workflow_dispatch:
   workflow_call:
 
@@ -33,6 +33,8 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: gradle
+      - name: String files match apps/texts.json
+        run: cd scripts && python3 -B -m unittest verification.test_app_texts
       - name: Build and unit test
         run: cd apps/android && ./gradlew assembleDebug testDebugUnitTest
       - name: Checksum
@@ -71,15 +73,16 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          target: google_apis
+          target: default # Play services restart after a device's first boot, and Android then kills apps whose WebView is loading their fonts.
           script: >-
             cd apps/android && ./gradlew connectedDebugAndroidTest
             -Pandroid.testInstrumentationRunnerArguments.autopcbPortA=$AUTOPCB_PORT_A
             -Pandroid.testInstrumentationRunnerArguments.autopcbTokenA=$AUTOPCB_TOKEN_A
             -Pandroid.testInstrumentationRunnerArguments.autopcbPinA=$AUTOPCB_PIN_A
             -Pandroid.testInstrumentationRunnerArguments.autopcbPortB=$AUTOPCB_PORT_B
-      - name: Print the test counts and the server logs
+            || { adb logcat -b crash -d; adb logcat -d | grep "Killing .*com.grande.autopcb"; exit 1; }
+      - name: Print the test counts, the failures and the server logs
         if: always()
         run: |
-          grep -rh "<testsuite " apps/android/app/build/outputs/androidTest-results || true
+          grep -rhE -A 4 "<testsuite |<failure" apps/android/app/build/outputs/androidTest-results || true
           tail -n 40 "$RUNNER_TEMP"/pairing/*.err

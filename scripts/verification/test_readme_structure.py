@@ -3,6 +3,7 @@
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -141,6 +142,28 @@ class RepositoryReadmeTests(unittest.TestCase):
         self.assertEqual(found["readme_structure"], [])
         self.assertEqual(found["missing_header"], [])
         self.assertEqual(found["root_readme_sections"], [])
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_links_between_the_guides_point_at_files_that_exist(self):
+        root = Path(__file__).resolve().parents[2]
+        guides = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "*.md"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()
+        if not guides:
+            self.skipTest("not a Git checkout of the guides")
+        broken = [
+            f"{guide}: {target}"
+            for guide in guides
+            for target in re.findall(
+                r"\]\(([^)#:\s]+/[^)#:\s]+|[^)#:\s]+\.\w+)(?:#[^)]*)?\)",
+                (root / guide).read_text(encoding="utf-8"),
+            )
+            if not (root / guide).parent.joinpath(target).exists()
+        ]
+        self.assertEqual(broken, [])
 
 
 if __name__ == "__main__":

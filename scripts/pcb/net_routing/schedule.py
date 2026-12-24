@@ -115,8 +115,20 @@ class OrderSearch:
         requested: object = None,
         *,
         preferred_first: frozenset[str] = frozenset(),
+        skip_failed: bool = False,
     ) -> tuple[tuple[BoardPlan, ...], tuple[dict, ...]]:
-        """A beam retains earlier choices so a failed cheap branch can be abandoned."""
+        """A beam retains earlier choices so a failed cheap branch can be abandoned.
+
+        Inputs:
+            nets, budget, requested: As for NetOrders.
+            solve: Returns the candidate plans of a net beside the nets planned so far.
+            preferred_first: Nets that generated orders start with.
+            skip_failed: Go on without a net that has no candidate, and return the
+                boards that join at least one net.
+        Outputs:
+            The best boards, with every net unless skip_failed is set, and a record of
+            each order tried.
+        """
         by_name = {net.name: net for net in nets}
         complete: dict[tuple, BoardPlan] = {}
         trials = []
@@ -146,7 +158,7 @@ class OrderSearch:
             searches = []
             with budget.order_slice(reserve_alternative=order_index + 1 < len(orders)):
                 try:
-                    for name in order:
+                    for position, name in enumerate(order):
                         proposed: dict[tuple, BoardPlan] = {}
                         for board in frontier:
                             budget.check()
@@ -155,7 +167,7 @@ class OrderSearch:
                             if cached:
                                 candidates = independent[name]
                             else:
-                                with budget.net_slice(len(nets) - reached):
+                                with budget.net_slice(len(order) - position):
                                     candidates = solve(by_name[name], board.plans)
                                 if (
                                     not board.plans
@@ -182,6 +194,8 @@ class OrderSearch:
                                 if len(result.plans) == len(nets):
                                     complete[result.signature] = result
                                     trial_costs.append(result.cost)
+                        if not proposed and skip_failed:
+                            continue
                         budget.pruned += max(
                             0, len(proposed) - budget.limits.board_beam
                         )
@@ -193,6 +207,12 @@ class OrderSearch:
                         reached += 1
                 except BudgetExhausted:
                     pass
+            if skip_failed:
+                complete.update(
+                    (board.signature, board)
+                    for board in frontier
+                    if any(len(by_name[plan.net].islands) > 1 for plan in board.plans)
+                )
             trials.append(
                 {
                     "order": list(order),

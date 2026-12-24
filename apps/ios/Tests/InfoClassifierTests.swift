@@ -5,6 +5,7 @@
 
 import XCTest
 
+/// Checks of the state given to each kind of /api/info reply or connection error.
 final class InfoClassifierTests: XCTestCase {
     private func classify(_ json: String) -> ServerState {
         return InfoClassifier()(data: json.data(using: .utf8), error: nil)
@@ -48,9 +49,9 @@ final class InfoClassifierTests: XCTestCase {
         XCTAssertEqual(InfoClassifier()(data: nil, error: nil), .unreachable)
     }
 
-    func testEveryFailureStateHasAMessage() {
-        for state in [ServerState.unreachable, .notAutoPCB, .tokenRejected] {
-            XCTAssertFalse(state.message.isEmpty)
+    func testEveryFailureStateHasAMessageKey() {
+        for state in [ServerState.unreachable, .untrusted, .notAutoPCB, .tokenRejected] {
+            XCTAssertFalse(state.messageKey.isEmpty)
         }
     }
 }

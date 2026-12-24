@@ -13,12 +13,18 @@ import hashlib
 import math
 import zlib
 from copy import deepcopy
+from statistics import mode
 
+from pcb.net_routing.checkpoint import track_pitch
 from pcb.net_routing.scheduler import WorkItem, schedule
 
 
 class StepBound:
-    """Coarsens a search grid to respect a cell budget."""
+    """Chooses the grid step of a bounded search."""
+
+    # The router's masks add 1 nm to each side of a clearance and count an equal
+    # distance as too close.
+    MASK_SLACK_MM = 0.000003
 
     def __call__(
         self,
@@ -26,8 +32,23 @@ class StepBound:
         step: float,
         layers: int,
         max_cells: int,
+        pitch: float,
     ) -> float:
-        """Coarsen a bounded search just enough to respect the configured cell cap."""
+        """Coarsen a step until parallel tracks pack tightly and the grid is affordable.
+
+        Tracks on a grid lie a whole number of steps apart. A step just over a whole
+        fraction of their pitch wastes no room between them.
+
+        Inputs:
+            window: search bounds in mm.
+            step: finest step allowed, in mm.
+            layers: copper layers searched.
+            max_cells: most grid cells the search may hold.
+            pitch: track width plus clearance, in mm.
+        Outputs:
+            The step in mm: the finest fraction of the pitch that is allowed, or a step
+            wider than the pitch when no fraction is.
+        """
         if (
             len(window) != 4
             or any(not math.isfinite(value) for value in window)
@@ -40,17 +61,25 @@ class StepBound:
         ):
             raise ValueError("Invalid grid bounds or cell budget")
         dx, dy = window[2] - window[0], window[3] - window[1]
+
+        def fits(size: float) -> bool:
+            """Whether a grid of this step stays within the cell limit."""
+            cells = (math.floor(dx / size) + 1) * (math.floor(dy / size) + 1) * layers
+            return cells <= max_cells
+
+        pitch += self.MASK_SLACK_MM
+        # A step that was fitted and then halved may miss its fraction by rounding.
+        for parts in range(math.floor(pitch / step + 0.001), 0, -1):
+            result = math.ceil(pitch / parts * 1e6 - 1e-6) / 1e6
+            if fits(result):
+                return result
         result = step
-        if (math.floor(dx / result) + 1) * (
-            math.floor(dy / result) + 1
-        ) * layers > max_cells:
+        if not fits(result):
             # Round upward in micrometres; the finite grid remains a search heuristic.
             result = max(
                 step, math.ceil(math.sqrt(dx * dy * layers / max_cells) * 1000) / 1000
             )
-            while (math.floor(dx / result) + 1) * (
-                math.floor(dy / result) + 1
-            ) * layers > max_cells:
+            while not fits(result):
                 result = round(result + 0.001, 6)
         return result
 
@@ -60,6 +89,8 @@ bounded_step = StepBound()
 
 class WorkPlan:
     """Builds search requests from a board preparation and a routing policy."""
+
+    LAYERS = ("F.Cu", "In1.Cu", "In2.Cu", "B.Cu")
 
     def __call__(
         self,
@@ -74,8 +105,8 @@ class WorkPlan:
         net.
 
         Outputs:
-            ``rounds`` of requests for nearby nets, ``opening`` with at most one request
-            that plans every net together over the whole board, the nets left out with
+            ``rounds`` of requests for nearby nets, ``opening`` rounds that
+            each plan every net together over the whole board, the nets left out with
             the reason, and island counts by net.
         """
         if not isinstance(preparation, dict) or not isinstance(policy, dict):
@@ -138,7 +169,7 @@ class WorkPlan:
             ):
                 requests = []
                 for batch in round_.batches:
-                    request, _ = self._request(batch.items, batch.window, policy)
+                    request = self._request(batch.items, batch.window, policy)
                     requests.append(
                         {
                             **request,
@@ -156,9 +187,7 @@ class WorkPlan:
         opening = []
         bounds = preparation.get("board_bounds_mm")
         if bounds and len(items) > 1 and max_batch_nets > 1:
-            request, fits = self._request(tuple(items), bounds, policy)
-            if fits:
-                opening = [[{**request, "joint": True}]]
+            opening = self._opening(self._request(tuple(items), bounds, policy))
         return {
             "opening": opening,
             "rounds": rounds,
@@ -168,24 +197,55 @@ class WorkPlan:
         }
 
     @staticmethod
-    def _request(
-        items: tuple[WorkItem, ...], window, policy: dict
-    ) -> tuple[dict, bool]:
+    def _opening(request: dict) -> list[list[dict]]:
+        """Plan all nets of a request together, on a coarse grid before a fine one.
+
+        Planning them together needs one grid for all. It is fitted to the track pitch
+        that most of the nets have. Two steps to a pitch are enough for most gaps and
+        take a fraction of the time of the policy's step.
+
+        Outputs:
+            One round per grid. None when two tracks one pitch apart would need more
+            cells than a net allows.
+        """
+        nets = [{**request["shared"], **net} for net in request["nets"]]
+        pitch = mode(track_pitch(net) for net in nets)
+        finest = max(net["step_mm"] for net in nets)
+        steps = {
+            bounded_step(
+                tuple(request["shared"]["bounds_mm"]),
+                step,
+                max(len(net.get("layers", WorkPlan.LAYERS)) for net in nets),
+                min(net.get("max_cells", 250000) for net in nets),
+                pitch,
+            )
+            for step in (finest, max(finest, pitch / 2))
+        }
+        return [
+            [
+                {
+                    **request,
+                    "nets": [{**net, "step_mm": step} for net in request["nets"]],
+                    "joint": True,
+                }
+            ]
+            for step in sorted(steps, reverse=True)
+            if step <= max(finest, pitch + StepBound.MASK_SLACK_MM)
+        ]
+
+    def _request(self, items: tuple[WorkItem, ...], window, policy: dict) -> dict:
         """Build the settings that every search request carries.
 
         Inputs:
             items: nets to search.
             window: search bounds in mm.
             policy: routing policy.
-        Outputs:
-            The request and whether each net's grid over the whole window stays within
-            its cell limit.
         """
         shared = deepcopy(policy.get("route", {}))
         # KiCad stores coordinates as integer nanometres; remove only binary
         # floating-point noise introduced by window arithmetic.
         shared["bounds_mm"] = [round(value, 6) for value in window]
-        nets, fits = [], True
+        nets = []
         for item in items:
             fields = deepcopy(policy.get("net_overrides", {}).get(item.name, {}))
             if "bounds_mm" in fields:
@@ -194,12 +254,9 @@ class WorkPlan:
                 )
             layers = fields.get(
                 "layers",
-                shared.get("layers", ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]),
+                shared.get("layers", list(self.LAYERS)),
             )
             cells = fields.get("max_cells", shared.get("max_cells", 250000))
-            step = fields.get("step_mm", shared.get("step_mm", 0.25))
-            # The checkpoint engine adapts grid size after shrinking to selected
-            # islands, retaining fine resolution where possible.
             if (
                 not isinstance(layers, list)
                 or not layers
@@ -207,9 +264,9 @@ class WorkPlan:
                 or cells < 1
             ):
                 raise ValueError(f"Invalid layer or grid settings for {item.name}")
-            grid = bounded_step(tuple(shared["bounds_mm"]), step, len(layers), cells)
-            fits = fits and grid == step
-            fields["step_mm"] = step
+            # The checkpoint engine adapts grid size after shrinking to selected
+            # islands, retaining fine resolution where possible.
+            fields["step_mm"] = fields.get("step_mm", shared.get("step_mm", 0.25))
             nets.append({"name": item.name, **fields})
         return {
             "shared": shared,
@@ -217,7 +274,7 @@ class WorkPlan:
             "search": deepcopy(policy.get("search", {})),
             "rework": deepcopy(policy.get("rework", {})),
             "placement": deepcopy(policy.get("placement", {})),
-        }, fits
+        }
 
 
 make_work_plan = WorkPlan()

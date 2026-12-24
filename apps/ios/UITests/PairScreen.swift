@@ -10,9 +10,16 @@ import XCTest
 struct PairScreen {
     let app = XCUIApplication()
 
-    /// Launches the app and, when an earlier test left a pairing, forgets it.
-    func launchUnpaired() {
+    /// Launches the app on a phone whose preferred languages are `languages`, written
+    /// as the AppleLanguages list, most preferred first, such as "(mr, hi)".
+    func launch(languages: String) {
+        app.launchArguments = ["-AppleLanguages", languages]
         app.launch()
+    }
+
+    /// Launches the app in English and, when an earlier test left a pairing, forgets it.
+    func launchUnpaired() {
+        launch(languages: "(en)")
         if !app.buttons["pairButton"].waitForExistence(timeout: 10) {
             app.buttons["Forget this computer"].tap()
         }

@@ -329,6 +329,27 @@ class RecoveryTests(unittest.TestCase):
         )
         self.assertFalse(queue)
 
+    def test_an_improvement_takes_connected_nets_out_of_the_queue(self):
+        def queued(*names, **fields):
+            """A queued request for some nets."""
+            return {**request(), "nets": [{"name": name} for name in names], **fields}
+
+        queue = [
+            [queued("A", "B", "C", joint=True)],
+            [queued("A"), queued("B", "C")],
+            [queued("A", recovery_stage=4)],
+            [queued("C", recovery_stage=1)],
+        ]
+        RoundQueue.drop_connected(queue, {"C": 2})
+        self.assertEqual(
+            queue,
+            [
+                [queued("C", joint=True)],
+                [queued("C")],
+                [queued("C", recovery_stage=1)],
+            ],
+        )
+
     def test_a_net_proved_cut_off_goes_straight_to_a_repair(self):
         result = {
             "attempts": [
@@ -587,7 +608,7 @@ class RecoveryTests(unittest.TestCase):
                 The route found. Raises NoGridRoute when the window leaves no route.
             """
             window, step = search_window(
-                anchors, (0.0, 0.0, 20.0, 20.0), margin, 1.0, 1, 10000
+                anchors, (0.0, 0.0, 20.0, 20.0), margin, 1.0, 1, 10000, pitch=0.4
             )
             router = GridRouter(
                 Point.from_mm(window[:2]),

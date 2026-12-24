@@ -24,6 +24,7 @@ from pcb.route_validation import CandidateRejected, RouteContract, validate_rout
 from pcb.net_routing.checkpoint import (
     CheckpointWindowUnavailable,
     route_access_inset,
+    track_pitch,
     search_window,
     CheckpointChooser,
     choose_checkpoint,
@@ -180,6 +181,7 @@ class TerminalRefinement:
                     setting.step / 1e6,
                     len(setting.layers),
                     setting.raw.get("max_cells", 250000),
+                    pitch=track_pitch(setting.raw),
                     access_inset=route_access_inset(setting.raw),
                 )
             except CheckpointWindowUnavailable as error:
@@ -546,6 +548,7 @@ class NetPlanner:
                                     settings.get("step_mm", 0.25),
                                     len(layers),
                                     settings.get("max_cells", 250000),
+                                    pitch=track_pitch(settings),
                                     access_inset=route_access_inset(settings),
                                 )
                                 settings["bounds_mm"] = list(window)
@@ -675,12 +678,15 @@ class NetPlanner:
                                 reserve_alternative=not data.get("joint")
                             ):
                                 solved, order_trials = search_orders(
-                                    nets,
+                                    tuple(n for n in nets if n.name in joint.order),
                                     budget,
                                     lambda net, prior: solve(net, prior, joint),
                                     [list(joint.order)],
+                                    skip_failed=data.get("joint", False),
                                 )
-                            joint_report["routed_all_nets"] = bool(solved)
+                            joint_report["routed_all_nets"] = any(
+                                len(board.plans) == len(nets) for board in solved
+                            )
                     if not solved and not data.get("joint"):
                         solved, free_trials = search_orders(
                             nets,
@@ -726,9 +732,14 @@ class NetPlanner:
                                     (*moves, *removal_changes),
                                     settings,
                                     tuple(
-                                        checkpoint_contracts
-                                        if data.get("max_islands") is not None
-                                        else original_contracts
+                                        contract
+                                        for contract in (
+                                            checkpoint_contracts
+                                            if data.get("max_islands") is not None
+                                            else original_contracts
+                                        )
+                                        if contract.net
+                                        in {plan.net for plan in result.plans}
                                     ),
                                     placement_cost(
                                         original_board, poses, rework_weights

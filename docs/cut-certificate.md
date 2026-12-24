@@ -28,76 +28,67 @@ Every approximation makes the bound weaker, never stronger:
 
 | Check | Result |
 | --- | --- |
-| Brute force | On 3000 random one-layer grids with two nets, every routing was enumerated under the spacing rule. The certified bound never exceeded the true number of unroutable nets. |
-| KiCad board, 0.6 mm gap, one layer | Three nets must pass a wall of through-hole pads with one gap. Each net alone has a route in the single-net proof's eased model, so that proof finds nothing. The certificate proves at least 2 nets cannot be completed: 3 must cross and the gap holds 1. |
-| Same board, two layers | At least 1 net: the back layer doubles the capacity to 2. |
-| Same board, sealed wall | Capacity 0, and all 3 nets are certified. |
-| Same board, wide gap | No certificate. |
-| Generated temperature board | No certificate on one or two layers. |
-| Same walled board, 1.4 mm copper gap, crossing nets at 0.4 mm, one layer | With the board-wide pitch of the narrow wall net, no certificate. With the crossing nets' own 0.6 mm pitch, track centres fit between 3.7 and 4.3 mm, so the gap holds 2 of the 3 nets and at least 1 is certified. |
-| Same walled board with a sealed ring of pads around a fourth net's pad, one layer | The best rectangle proves 2, the family of the wall and the ring proves 3. |
-| Brute force, families | On the same 3000 random grids, the family bound never exceeded the true count and never fell below the best rectangle. |
-| Synthetic 45 x 30 mm board, two walls with a 3 mm gap each, 40 nets across each, two layers | The best rectangle proves at least 20 of 80. The family of both walls proves at least 40. Both verified, 9.5 s. |
-| Brute force, three nets | On 800 random grids of 5 to 6 by 3 to 4 cells with three nets, 44 certified, the family bound never exceeded the true count, and on one the family proved more than the best rectangle. |
-| Exact family against greedy | On 1500 random grids with four nets (186 certified), branch and bound never found a better family than the greedy. A hand-built case of three rectangles shows the greedy can lose: it proves 5 where the best family proves 6. |
-| KiCad board, three pockets of through-hole pads, one track gap each, nets A, B, C paired across them, one layer | The best rectangle and the best family prove 1. Weights of one half on the three pockets prove 2, verified, 0.8 s. |
-| Brute force, weights | On the same 800 three-net grids, 1500 more three-net grids and 600 four-net grids, weights never proved more than the family, so these grids do not test the weighted bound. Its soundness rests on the argument above and the exact recomputation, and the pocket board is its only positive case. |
+| Brute force, 3000 random one-layer grids with two nets, every routing enumerated under the spacing rule | Neither the best rectangle nor the family ever exceeded the true number of unroutable nets. |
+| Brute force, 800 random grids with three nets, 44 certified | The family never exceeded the true count, and on one grid it proved more than the best rectangle. |
+| Exact family against the greedy one, 1500 random grids with four nets, 186 certified | Branch and bound never found a better family. A hand-built case of three rectangles shows the greedy one can lose, 5 against 6. |
+| KiCad board, wall of through-hole pads with a 0.6 mm gap, three nets | At least 2 cannot be completed on one layer and at least 1 on two. The single-net proof finds nothing, because each net alone has a route in its eased model. |
+| Same board, sealed wall, and same board, wide gap | All 3 nets certified, and no certificate. |
+| Same walled board with a sealed ring of pads around a fourth net's pad | The best rectangle proves 2, the family of wall and ring proves 3. |
+| KiCad board, three pockets with one track gap each, nets A, B and C paired across them | The best rectangle and family prove 1, weights of one half prove 2. |
 
-These are software checks with KiCad 10.0.8 geometry. The generated temperature board is routable on one layer: the router connects it there with no vias, and KiCad 10.0.9 accepts the result.
+Weights never proved more than the family on 2900 random grids, so the pocket board is the weighted bound's only positive case. Its soundness rests on the argument above and the exact recomputation.
 
-## Compared with the router
+### Against the router
 
-The detailed router ran on the same walled boards with KiCad 10.0.9: one layer, 0.2 mm tracks and clearance, grid steps of 0.25, 0.1 and 0.05 mm, up to 60 s per case. The result was the same at every step.
+A certificate says what no router can do. To see how close AutoPCB's router comes, 32 boards were generated in which one to six nets must pass a wall of pin headers on two layers. The wall is closed or has one gap that holds four tracks, so the number of nets that cannot be routed as placed was known beforehand, and the certificate proved exactly that number on every board. Each board was routed with KiCad 10.0.9 for at most 12 rounds of 8 s with `early_rework` on, once with every part fixed and once with moves allowed.
 
-| Board and nets | Certificate | Router |
-| --- | --- | --- |
-| 0.6 mm gap, 3 nets | At least 2 of 3 cannot be completed | No route found, in at most 0.8 s |
-| 0.6 mm gap, 2 nets | At least 2 of the 3 crossing nets | No route found. It reports no path for either net alone: the gap is exactly one track and two clearances wide. |
-| 2.0 mm gap, 3 nets | None | Routed and validated in 1.6 to 3.3 s, with 3 path searches and at most 2424 search states |
-| 2.0 mm gap, 2 nets | None | Routed and validated |
+| Boards | Nets proved unroutable | Parts fixed | Moves allowed |
+| --- | --- | --- | --- |
+| 12 with a closed wall, one to three nets | all of them, 1 to 3 | 1 to 3 open, exactly the proven number, 15 to 37 s | 0 open, 38 to 81 s |
+| 6 with five nets for four tracks | 1 | 1 open, 46 to 49 s | 0 open, 50 to 54 s |
+| 6 with six nets for four tracks | 2 | 2 open, 83 to 86 s | 0 open, 85 to 91 s |
+| 8 with three or four nets for four tracks | none | 0 open, 11 to 13 s | 0 open, 11 to 13 s |
 
-The router never completed more nets than the certificate allows. The third row shows why a silent certificate says nothing about how hard a board is to route. The gap holds exactly three tracks. A router that places one net at a time tends to block it: without the joint plan (see [the algorithm](algorithm.md#checkpoints-and-search)) the 0.25 mm step took 205 path searches and 15.9 s, and the 0.1 mm step found nothing in 60 s.
+With parts fixed the router reached the proven limit on every board, so no router could have connected more nets there. With moves allowed it completed every board, the 24 blocked ones by shifting one wall part 0.25 mm, and KiCad's checks passed on all 32. Two of the blocked boards, one with five nets and one with six, were routed again at the default settings and also reached 0 open connections in as many rounds. The boards share one shape, a single straight wall between two connectors, so this says nothing about boards with other bottlenecks.
+
+These are software checks with KiCad. No board was made or measured.
 
 ## Grid step
 
-The gaps are measured on a grid, and every rounding goes toward more capacity. A finer grid rounds less. On the 0.6 mm gap, a 0.1 mm step counts room for 2 tracks and a 0.05 mm step counts 1. The default step is 0.05 mm. The search took 0.2 s at 0.05 mm and 1.1 s at 0.02 mm on this 10 x 8 mm board.
+The gaps are measured on a grid, and every rounding goes toward more capacity. A finer grid rounds less. On the 0.6 mm gap, a 0.1 mm step counts room for 2 tracks and a 0.05 mm step counts 1. The default step is 0.05 mm.
 
 ## Limits
 
 - It is a necessary condition. No certificate does not mean the board is routable. This is inherent to a lower bound: proving a board routable takes a routing, which the router supplies.
 - It counts capacity, not crossings. Nets that must cross each other on one layer, with no shortage of room, are not detected. A sound crossing count needs the nets' pads on the boundary of the routable area, which real boards rarely have, so it is not implemented.
-- The search tries rectangles around each pad, around each part's pads, and every straight cut across the board, not every region. A part's box finds the escape bottleneck around a dense part: on a 9 x 9 grid with three nets enclosed by a ring of obstacles with a one-cell gap, no pad's box gives a certificate and the part's box proves 1. With at most 20 rectangles of distinct crossing nets, the family is the best subset of them, found by branch and bound from a greedy start. With more, the greedy family is kept and a better one may exist.
-- The weights are found for at most 30 rectangles of distinct crossing nets, ranked by how far their nets exceed their room, and at most 120 nets. A floating-point simplex gives the weights, which are rounded to fractions with denominators up to 12; the bound is then recomputed exactly, so rounding can only cost strength, not soundness. At those limits the weights took 0.04 s. They are reported only when they prove more than the family.
+- The search tries rectangles around each pad, around each part's pads, and every straight cut across the board, not every region. A part's box finds the escape bottleneck around a dense part. With at most 20 rectangles of distinct crossing nets, the family is the best subset of them, found by branch and bound from a greedy start. With more, the greedy family is kept and a better one may exist.
+- The weights are found for at most 30 rectangles of distinct crossing nets, ranked by how far their nets exceed their room, and at most 120 nets. A floating-point simplex gives the weights, which are rounded to fractions with denominators up to 12; the bound is then recomputed exactly, so rounding can only cost strength, not soundness. They are reported only when they prove more than the family.
 - A multi-pad net counts once, however many times it must cross.
 - Widths and clearances come from each net's class and the policy. Custom DRC rules are not read. A custom rule that lowers clearance, such as one between the two nets of a differential pair, can make the bound too strong, so leave such nets out with `exclude_nets`. Catalog boards already leave their pairs out.
-- One blocked-cell mask is kept per set of routing rules, not per net, with every pad an obstacle. A net's own pads are reopened over each pad obstacle's box grown by half the track width plus the larger of the net's clearance and the pad's own clearance, such as a hole clearance. This can only add capacity. When rule sets times layers times grid cells exceed 50 million, the board is searched on the finest coarser grid, in 0.01 mm steps, that fits. The report gives that `step_mm` with the step asked for as `coarsened_from_mm`, and says so in its explanation. A coarser grid rounds more gaps open, so it can only prove less. On the walled board with a limit of 20 000 cells, the search ran at 0.1 mm instead of 0.05 mm and still proved all 3 nets.
+- One blocked-cell mask is kept per set of routing rules, not per net, with every pad an obstacle. A net's own pads are reopened over each pad obstacle's box grown by half the track width plus the larger of the net's clearance and the pad's own clearance, such as a hole clearance. This can only add capacity. When rule sets times layers times grid cells exceed 50 million, the board is searched on the finest coarser grid, in 0.01 mm steps, that fits. The report gives that `step_mm` with the step asked for as `coarsened_from_mm`, and says so in its explanation. A coarser grid rounds more gaps open, so it can only prove less.
 
 ## Cost
 
-Synthetic boards with a wall of through-hole pads and one 3 mm gap, two layers, nets crossing the wall, KiCad 10.0.8 on this container:
+Synthetic boards with a wall of through-hole pads and one gap of about 3 mm, two layers, every net crossing the wall, 0.15 mm tracks and clearance, KiCad 10.0.9 on a 2.1 GHz Xeon. Three runs each:
 
 | Board | Parts | Nets | Grid step | Time | Memory growth | Bound |
 | --- | --- | --- | --- | --- | --- | --- |
-| 40 x 30 mm | 146 | 60 | 0.05 mm | 6.7 s | 33 MiB | at least 40 of 60 |
-| 80 x 60 mm | 656 | 300 | 0.07 mm | 125 s | 71 MiB | at least 280 of 300 |
+| 40 x 30 mm | 146 | 60 | 0.05 mm | 4.4 to 4.5 s | 16 MiB | at least 34 of 60 |
+| 80 x 60 mm | 656 | 300 | 0.07 mm | 19 to 20 s | 33 MiB | at least 274 of 300 |
 
-Both certificates verified. Before masks were shared and relief recounts limited to a window, the same boards took 27 s and 392 s. Most of the remaining time is the relief recounts. The grid grows past 0.05 mm on the larger board to stay within the router's cell limit.
-
-A net's routing rules are now read once per board rather than once per relief recount. For the router's relief search on two-wall boards, this took a 45 x 30 mm board with 212 parts from 13.5 s to 2.3 s, and a 90 x 60 mm board with 512 parts from 135 s to 9.8 s, both at 0.1 mm and with the same relief parts.
+Both certificates verified. The grid grows past 0.05 mm on the larger board to stay within the cell limit.
 
 ## Relief
 
-When a board has a certificate, the report also lists `relief`: the parts whose absence would lower the bound. Only parts with a pad at the rectangle's border are tried, and never a part on a crossing net. Each is left out in turn and only a window around its pads is recomputed. When no single part helps and at most 12 parts are at the border, every pair is tried, so a bottleneck two parts form together is found. On the walled board every wall part is listed, each lowering the bound to 0.
+When a board has a certificate, the report also lists `relief`: the parts whose absence would lower the bound. Only parts with a pad at the rectangle's border are tried, and never a part on a crossing net. Each is left out in turn and only a window around its pads is recomputed. When no single part helps and at most 12 parts are at the border, every pair is tried, so a bottleneck two parts form together is found.
 
-Relief shows where room could be made. It does not propose a position for a part. Pushing each relief part just past its region's border was tried and dropped. On the bottleneck board below, the region is the left half of the board, and a 0.25 mm push of a wall part across its border moves the bottleneck into the matching right-hand region instead of freeing slots. The move that routes the board pulls W1 and W2 apart along the border, widening the gap, and no push across the border produces it. With or without the pushes, the same move routed SIGNAL, third of six candidates, in about 3.7 s. A position search would need to rank poses by recounting the family with the part moved, which this version does not do.
+Relief shows where room could be made. It does not propose a position for a part. On a walled test board, pushing a relief part across the region's border only moved the bottleneck into the neighbouring region, while the move that routed the board pulled two wall parts apart along the border. Finding such a pose is the router's move search.
 
 ## Use in the router
 
-When a net fails and its pads still have a way through, the router's move diagnosis normally relaxes only the parts near the net's ends. It now also relaxes the relief parts of every rectangle of the family that names the net as crossing, so a net held by a second bottleneck is helped too. The certificate is searched once per placement on a 0.05 mm grid when its masks fit 4 million cells, and otherwise on the finest coarser grid, in 0.01 mm steps, that fits, which rounds narrow pockets between pads open. Before, a board too large at 0.1 mm got no relief at all. On the one-layer walled board, a limit just below the 0.1 mm masks now runs at 0.11 mm and still names all 8 wall parts; at a quarter of those cells it runs at 0.21 mm and the gap rounds open, so no part is named. The finer grid took 6.1 s instead of 2.3 s on the 212-part board above. The router runs each recovery in a fresh process, so the result is kept in a small JSON file in the system temporary folder, named by a digest of the pads, their net classes, the classes' track widths and clearances, the outline, policy, grid steps and cell limit. Tracks are not in the digest because they do not change the certificate. At most 512 files are kept, and the least recently used are deleted.
+When a net fails and its pads still have a way through, the router's move diagnosis relaxes the parts near the net's ends and the relief parts of every rectangle of the family that names the net as crossing, so a net held by a second bottleneck is helped too. The certificate is searched once per placement on a 0.05 mm grid when its masks fit 4 million cells, and otherwise on the finest coarser grid, in 0.01 mm steps, that fits, which rounds narrow pockets between pads open. The router runs each recovery in a fresh process, so the result is kept in a small JSON file in the system temporary folder, named by a digest of the pads, their net classes, the classes' track widths and clearances, the outline, policy, grid steps and cell limit. Tracks are not in the digest because they do not change the certificate. At most 512 files are kept, and the least recently used are deleted.
 
 The move generator also tries the three nearest eligible relief parts outside the nearby radius individually. A certificate measures competition among nets, so a single-net corridor search can miss those parts or run out of time. Moves supported by a corridor take priority. Each additional proposal goes through the usual placement and routing checks.
-
-On a one-layer board where two wall parts more than 3 mm from every pad leave a one-track gap that three nets need, fixed placement fails and the old move generator proposes no candidate, because no part is near enough. With relief it proposes six, and one moves both wall parts and routes SIGNAL. The other two nets were not requested, so they stay open.
 
 ## Where it appears
 

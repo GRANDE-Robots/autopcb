@@ -6,7 +6,7 @@ name: iOS
 
 on:
   pull_request:
-    paths: ["apps/ios/**", "apps/pairing_servers.sh", "scripts/autopcb/serve.py", "scripts/autopcb/serve.html", "scripts/autopcb/cli.py", ".github/workflows/ios.yml"]
+    paths: ["apps/ios/**", "apps/pairing_servers.sh", "scripts/autopcb/serve.py", "scripts/autopcb/serve.html", "scripts/autopcb/cli.py", "apps/texts.json", "scripts/utils/app_texts.py", "scripts/verification/test_app_texts.py", ".github/workflows/ios.yml"]
   workflow_dispatch:
   workflow_call:
 
@@ -23,6 +23,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+      - name: String files match apps/texts.json
+        run: cd scripts && python3 -B -m unittest verification.test_app_texts
       - name: Select Xcode
         run: |
           sudo xcode-select -s /Applications/Xcode_16.4.app

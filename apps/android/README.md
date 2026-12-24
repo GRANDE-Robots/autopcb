@@ -24,10 +24,13 @@ Needs JDK 17 or newer and the Android SDK (`ANDROID_HOME`, platform `android-35`
 
 The first two build the debug APK (`app/build/outputs/apk/debug/app-debug.apk`), run the JVM unit tests (link parser, origin check, certificate pin, `/api/info` classifier) and compile the instrumented tests. The third runs the instrumented tests and needs an emulator:
 
+- `LanguageTest` checks that the phone's language list chooses the texts.
 - `PairFlowTest` pairs over HTTP with an in-process fake server on 127.0.0.1.
 - `TlsPairFlowTest` pairs over HTTPS with two real `autopcb serve` servers on the computer that runs the emulator. Start them with `bash ../pairing_servers.sh FOLDER` and pass four of the printed values as `-Pandroid.testInstrumentationRunnerArguments.autopcbPortA=...`, `autopcbTokenA`, `autopcbPinA` and `autopcbPortB`. Add `-Pandroid.testInstrumentationRunnerArguments.class=com.grande.autopcb.PairFlowTest` to run only the tests that need no server.
 
 They run only in CI (`.github/workflows/android.yml`, API 34 emulator); they have not been run on a developer machine or a real phone.
+
+The emulator image has no Google Play services. Where they are present, the WebView loads fonts from them for a few seconds after it starts, and Android closes the app if they restart in that time, as they do about a minute after a new device's first boot. That closed the app in 3 of 16 CI runs. The same could happen on a phone if Play services restart at that moment, but this has not been tried. The app cannot prevent it, and it keeps the pairing.
 
 ## Security notes
 

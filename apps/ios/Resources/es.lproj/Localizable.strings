@@ -1,0 +1,19 @@
+/* Localizable.strings: texts of the iOS app (es).
+   Generated from apps/texts.json by scripts/utils/app_texts.py; edit the catalogue.
+
+   Copyright: GRANDE Robots and Aaron John Sabu */
+"pair_intro" = "En su computadora ejecute autopcb serve; luego escanee el código QR que muestra o pegue el enlace que imprime. Úselo solo en una red de confianza.";
+"scan_button" = "Escanear código QR";
+"pair_button" = "Emparejar";
+"retry" = "Reintentar";
+"pair_again" = "Emparejar de nuevo";
+"forget" = "Olvidar esta computadora";
+"status_bad_link" = "Ese no es un enlace de emparejamiento de AutoPCB.";
+"status_unreachable" = "No se puede conectar con la computadora. Compruebe que autopcb serve esté en ejecución y que este teléfono esté en la misma red o en Tailscale.";
+"status_untrusted" = "La computadora presentó un certificado distinto al del emparejamiento. Si usted no eliminó el certificado guardado de AutoPCB en esa computadora, es posible que alguien esté interceptando la conexión. Vuelva a emparejar solo con un enlace de su propia pantalla.";
+"status_not_autopcb" = "Esa dirección no es un servidor de AutoPCB compatible.";
+"status_token_rejected" = "La computadora rechazó el token de acceso. Vuelva a emparejar con el enlace más reciente.";
+"pair_title" = "Emparejar con su computadora";
+"link_field" = "Enlace de emparejamiento";
+"camera_unavailable" = "La cámara no está disponible. Pegue el enlace en su lugar.";
+"keychain_failed" = "No se pudo guardar el emparejamiento en el Llavero.";

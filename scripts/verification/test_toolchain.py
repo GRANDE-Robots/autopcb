@@ -1,5 +1,5 @@
-"""test_toolchain.py: check tool discovery and version-dependent behavior without a live
-editor.
+"""test_toolchain.py: check tool discovery, version-dependent behavior and the packages
+the engine needs, without a live editor.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """

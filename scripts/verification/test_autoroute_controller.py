@@ -2355,6 +2355,38 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(plan["rounds"], [])
         self.assertIn("X", plan["blocked_nets"])
 
+    def test_nets_the_schematic_contradicts_are_left_alone_and_explained(self):
+        from pcb.net_routing.controller import conflict_policy, make_work_plan
+
+        preparation = {
+            "unqualified_nets": [],
+            "work": {
+                "items": [
+                    {
+                        "name": name,
+                        "priority": 1,
+                        "window": (0.0, 0.0, 1.0, 1.0),
+                        "island_count": 2,
+                    }
+                    for name in ("X", "Y", "Z")
+                ]
+            },
+        }
+        policy = {
+            "exclude_nets": ["X"],
+            "route": {"layers": ["B.Cu"], "step_mm": 0.1},
+            "search": {},
+        }
+        for unknown in ([], None):
+            checks = {"parity_blocked_nets": unknown}
+            self.assertEqual(conflict_policy(policy, checks), policy)
+        run = conflict_policy(policy, {"parity_blocked_nets": ["NEW", "Y"]})
+        self.assertEqual(run["exclude_nets"], ["NEW", "X", "Y"])
+        plan = make_work_plan(preparation, run)
+        self.assertEqual(plan["island_counts"], {"Z": 2})
+        self.assertEqual(plan["blocked_nets"]["X"], "excluded by routing policy")
+        self.assertIn("schematic", plan["blocked_nets"]["Y"])
+
     def test_nets_of_unplaced_parts_are_reported_with_the_parts(self):
         from pcb.net_routing.controller import make_work_plan
 

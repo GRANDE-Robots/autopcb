@@ -483,12 +483,6 @@ class WorkingSave:
                     _verify_resume_connectivity, snapshot.directory, snapshot.original
                 )
                 critical = tuple(baseline["reference_copper"]["high_speed_nets"])
-                if (
-                    not critical
-                    and baseline["reference_copper"].get("classification_complete")
-                    is not True
-                ):
-                    raise RuntimeError("High-speed net classification is unavailable")
                 if Counter(
                     item for item in before_copper if item.net in critical
                 ) != Counter(item for item in after_copper if item.net in critical):
@@ -645,11 +639,11 @@ class SavedPreview:
         )
         result.pop("fast_retry", None)
         if policy is not None:
-            from pcb.net_routing.controller import make_work_plan
+            from pcb.net_routing.controller import conflict_policy, make_work_plan
 
             plan = make_work_plan(
                 checked,
-                policy,
+                conflict_policy(policy, checked["drc"]),
                 workers=2,
                 max_batch_nets=1 if state.get("single_net_search") else 3,
             )

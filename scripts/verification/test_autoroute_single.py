@@ -1,5 +1,5 @@
 """test_autoroute_single.py: check that one-net searches use the parallel scheduler and
-keep resume state.
+keep resume state, and that a routed board is saved.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -9,7 +9,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pcbnew
+
 from pcb.net_routing.runner import run_project
+from pcb.net_routing.working_save import save_working
 from verification import test_autoroute_batch as batch_fixtures
 from verification import test_net_routing as net_fixtures
 
@@ -72,6 +75,23 @@ class SingleNetSearchTests(unittest.TestCase):
             )
             self.assertTrue(resumed["single_net_search"])
             self.assertEqual(source.read_bytes(), before)
+
+    def test_a_routed_board_is_saved_though_its_parts_are_not_in_the_schematic(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            source = self.project(project)
+            result = run_project(project, max_rounds=1, workers=2)
+            self.assertEqual(
+                (result["saved_board_opens"], result["best_preview_opens"]), (2, 0)
+            )
+            saved = save_working(
+                project, result["run_id"], apply=True, progress=lambda _: None
+            )
+            self.assertEqual(saved["status"], "saved_work_in_progress")
+            tracks = pcbnew.LoadBoard(str(source)).GetTracks()
+            self.assertEqual(
+                {str(track.GetNetname()) for track in tracks}, {"SIGNAL", "OTHER"}
+            )
 
     def test_a_new_run_starts_with_one_plan_for_every_net(self):
         with tempfile.TemporaryDirectory() as temporary:

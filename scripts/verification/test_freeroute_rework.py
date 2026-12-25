@@ -907,6 +907,12 @@ class CoordinatedRepairTests(unittest.TestCase):
         self.assertEqual(
             api.RepairChecks.parity_protected_nets(baseline), ("ACTUAL", "EXPECTED")
         )
+        missing_part = {
+            **baseline,
+            "parity_keys": [["missing_footprint", "warning", []]],
+            "parity_blocked_nets": [],
+        }
+        self.assertEqual(api.RepairChecks.parity_protected_nets(missing_part), ())
         self.assertFalse(
             api.RepairChecks.interim_drc_acceptable(
                 baseline,

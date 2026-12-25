@@ -798,7 +798,7 @@ class RepairChecks:
         Inputs:
             summary: Native checks with the parity finding count, nets and keys.
         Outputs:
-            The sorted nets with parity findings, or an empty tuple without findings.
+            The sorted nets the schematic contradicts, or an empty tuple without any.
             Raises RuntimeError for incomplete or unidentified parity evidence.
         """
         count = summary.get("parity_findings")
@@ -809,7 +809,6 @@ class RepairChecks:
         nets, keys = summary.get("parity_blocked_nets"), summary.get("parity_keys")
         if (
             not isinstance(nets, list)
-            or not nets
             or any(not isinstance(name, str) or not name for name in nets)
             or not isinstance(keys, list)
             or len(keys) != count
@@ -819,7 +818,6 @@ class RepairChecks:
                 or not isinstance(key[0], str)
                 or not isinstance(key[1], str)
                 or not isinstance(key[2], (list, tuple))
-                or not key[2]
                 or any(not isinstance(uid, str) or not uid for uid in key[2])
                 for key in keys
             )

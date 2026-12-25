@@ -45,7 +45,7 @@ class ViaPruneTests(unittest.TestCase):
         )
         with self.assertRaises(RuntimeError):
             CleanupBaseline.verify_cleanup_baseline(
-                {**baseline, "parity_blocked_nets": []}, expected_opens=3
+                {**baseline, "parity_blocked_nets": None}, expected_opens=3
             )
         with self.assertRaises(ValueError):
             parity_blocked_nets(report, {"pad-1": "UNRELATED"})

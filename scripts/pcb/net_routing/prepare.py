@@ -30,37 +30,68 @@ from review.geometry_metrics import measure_board
 
 
 class ParityBlockedNets:
-    """Names the PCB and schematic nets of known pad-net parity conflicts."""
+    """Names the nets on which a board contradicts its schematic.
+
+    Attributes:
+        PARTS: types of KiCad findings about parts, which contradict no net.
+        SILENT: messages for a pad or a pin that has no counterpart to contradict it.
+        CONFLICT: messages for a pad on another net than the schematic says, or on none.
+    """
+
+    PARTS = frozenset(
+        {
+            "duplicate_footprints",
+            "extra_footprint",
+            "footprint_filters_mismatch",
+            "footprint_symbol_field_mismatch",
+            "footprint_symbol_mismatch",
+            "missing_footprint",
+        }
+    )
+    SILENT = re.compile(r"No corresponding pin found in .*|No pad found for pin .*")
+    CONFLICT = re.compile(
+        r"Pad (?:net \((?P<board>.+)\) doesn't match|missing)"
+        r" net given by schematic \((?P<schematic>.+)\)"
+    )
 
     def __call__(self, report: dict, pad_nets: dict[str, str]) -> tuple[str, ...]:
-        """Identify both PCB and schematic nets for known pad-net conflicts."""
+        """Find both nets of every conflict.
+
+        Inputs:
+            report: native DRC report with ``schematic_parity`` findings.
+            pad_nets: net name by pad UUID, empty for a pad without a net.
+        Outputs:
+            The sorted nets. Raises ValueError for a finding of an unknown kind or one
+            that does not agree with the pad's net.
+        """
         findings = report.get("schematic_parity") if isinstance(report, dict) else None
         if not isinstance(findings, list) or not isinstance(pad_nets, dict):
             raise ValueError("Incomplete schematic parity evidence")
         blocked = set()
         for finding in findings:
-            if not isinstance(finding, dict) or finding.get("type") != "net_conflict":
+            kind = finding.get("type") if isinstance(finding, dict) else None
+            if kind in self.PARTS:
+                continue
+            if kind != "net_conflict":
                 raise ValueError("Unsupported schematic parity finding")
-            match = re.fullmatch(
-                r"Pad net \((.*)\) doesn't match net given by schematic \((.*)\)",
-                finding.get("description", ""),
-            )
+            description = finding.get("description", "")
+            if self.SILENT.fullmatch(description):
+                continue
+            match = self.CONFLICT.fullmatch(description)
             items = finding.get("items")
             if (
                 match is None
                 or not isinstance(items, list)
                 or len(items) != 1
                 or not isinstance(items[0], dict)
-                or not items[0].get("description", "").startswith("Pad ")
             ):
                 raise ValueError("Unidentified schematic parity conflict")
-            old, expected = match.groups()
-            identifier = items[0].get("uuid")
-            if not old or not expected or pad_nets.get(identifier) != old:
+            net = match["board"] or ""
+            if pad_nets.get(items[0].get("uuid")) != net:
                 raise ValueError(
                     "Cannot identify both nets in schematic parity conflict"
                 )
-            blocked.update((old, expected))
+            blocked.update({net, match["schematic"]} - {""})
         return tuple(sorted(blocked))
 
 
@@ -76,10 +107,8 @@ class ParityCopperCheck:
         if not baseline.get("parity_findings", 0):
             return
         blocked = baseline.get("parity_blocked_nets")
-        if (
-            not isinstance(blocked, list)
-            or not blocked
-            or any(not isinstance(name, str) or not name for name in blocked)
+        if not isinstance(blocked, list) or any(
+            not isinstance(name, str) or not name for name in blocked
         ):
             raise RuntimeError("Unidentified schematic parity nets prevent routing")
         names = set(blocked)

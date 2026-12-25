@@ -28,7 +28,11 @@ from core.pcb_io import quiet_duplicate_image_handlers
 from pcb.checkpoints import read_config
 from pcb.freeroute_delta import Trace, read_copper
 from pcb.net_routing.class_dimensions import board_policy
-from pcb.net_routing.controller import decode_checkpoint, encode_checkpoint
+from pcb.net_routing.controller import (
+    conflict_policy,
+    decode_checkpoint,
+    encode_checkpoint,
+)
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.native import Snapshot, sha
 from pcb.net_routing.prepare import prepare_project, verify_parity_copper_unchanged
@@ -857,7 +861,9 @@ class CandidateRetention:
                 raise ValueError(
                     "Invalid net-search batching mode in the source preview"
                 )
-            policy = board_policy(policy, snapshot.board_path)
+            policy = conflict_policy(
+                board_policy(policy, snapshot.board_path), verified["drc"]
+            )
             plan = _replan(
                 snapshot, policy, verified["reference_copper"], workers=2, single=single
             )

@@ -1486,6 +1486,43 @@ class AutoControllerTests(unittest.TestCase):
         )
         self.assertEqual(queue, [ordinary])
 
+    def test_a_plan_for_the_whole_board_that_helped_is_repeated(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from pcb.net_routing import runner
+        from pcb.net_routing.recovery import RecoveryPolicy
+
+        def queue_after(open_nets, joint=True):
+            """The nets and kind of each queued round after an accepted one."""
+            nets = [{"name": name} for name in "ABC"]
+            state = {"queue": [[{"nets": [net]}] for net in nets], "reference": {}}
+            run = SimpleNamespace(
+                state=state,
+                policy={},
+                snapshot=SimpleNamespace(board_path=None),
+                recovery=RecoveryPolicy(),
+                attempted=set(),
+                workers=1,
+            )
+            accepted = runner.SearchRound(run)
+            accepted.requests = [{"nets": nets, "joint": joint}]
+            accepted.parallel_ordinary = accepted.combined_ordinary = False
+            accepted.unfinished_combined = []
+            plan = {"island_counts": dict.fromkeys(open_nets, 2)}
+            with (
+                patch.object(runner, "_replan", return_value=plan),
+                patch.object(runner, "sha", return_value=""),
+            ):
+                accepted.requeue_accepted()
+            return [
+                ("".join(net["name"] for net in request["nets"]), "joint" in request)
+                for (request,) in state["queue"]
+            ]
+
+        self.assertEqual(queue_after("AC"), [("AC", True), ("A", False), ("C", False)])
+        self.assertEqual(queue_after("A"), [("A", False)])
+        self.assertEqual(queue_after("AC", joint=False), [("A", False), ("C", False)])
+
     def test_failed_checkpoint_tries_distinct_island_combinations_then_stops(self):
         from pcb.net_routing.runner import RoundQueue
         from pcb.net_routing.recovery import RecoveryPolicy

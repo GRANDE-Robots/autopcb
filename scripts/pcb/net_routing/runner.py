@@ -1351,6 +1351,8 @@ class RoundQueue:
     def drop_connected(queue: list, open_nets) -> None:
         """Remove connected nets, and work left without a net, from the queue.
 
+        A plan for the whole board needs two nets; its last one has a round of its own.
+
         Inputs:
             queue: Queued rounds without compiled repairs, changed in place.
             open_nets: Names of the nets that still have an open connection.
@@ -1364,7 +1366,11 @@ class RoundQueue:
                 }
                 for request in batch
             ]
-            if remaining := [request for request in remaining if request["nets"]]:
+            if remaining := [
+                request
+                for request in remaining
+                if len(request["nets"]) > int(request.get("joint", False))
+            ]:
                 result.append(remaining)
         queue[:] = result
 
@@ -3072,7 +3078,11 @@ class SearchRound:
 
     def requeue_accepted(self) -> None:
         """After an accepted preview, requeue unused work and drop work for connected
-        nets."""
+        nets.
+
+        A plan for the whole board that helped is made again with the nets still open:
+        beside the copper that is there now, more of them may fit.
+        """
         run = self.run
         state = run.state
         # Previous failures refer to different copper now; they
@@ -3080,6 +3090,8 @@ class SearchRound:
         # Preserve the fairness counters: they control order,
         # not whether those searches may be tried again.
         run.attempted.clear()
+        if any(request.get("joint") for request in self.requests):
+            state["queue"].insert(0, self.requests)
         if self.parallel_ordinary and not self.combined_ordinary:
             for index, request in enumerate(self.requests):
                 if index != self.selected_index:

@@ -340,11 +340,12 @@ class RecoveryTests(unittest.TestCase):
             [queued("A", recovery_stage=4)],
             [queued("C", recovery_stage=1)],
         ]
+        RoundQueue.drop_connected(queue, {"B": 2, "C": 2})
+        self.assertEqual(queue[0], [queued("B", "C", joint=True)])
         RoundQueue.drop_connected(queue, {"C": 2})
         self.assertEqual(
             queue,
             [
-                [queued("C", joint=True)],
                 [queued("C")],
                 [queued("C", recovery_stage=1)],
             ],

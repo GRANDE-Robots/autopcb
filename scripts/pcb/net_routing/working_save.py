@@ -23,7 +23,7 @@ from core.kicad_sexpr import parse
 from core.pcb_io import BoardSaveGuard, quiet_duplicate_image_handlers
 from pcb.checkpoints import read_config
 from pcb.freeroute_delta import read_copper
-from pcb.move_scope import MoveScope
+from pcb.move_scope import MoveScope, moved_parts
 from pcb.net_routing.controller import (
     decode_checkpoint,
     rebind_exact_saved_checkpoint,
@@ -82,7 +82,7 @@ class WorkingQualification:
             return
         remaining = dict(protected.fixed_footprints)
         for footprint in board.children("footprint"):
-            uid = protected.form_field(footprint, "uuid")
+            uid = protected.form_id(footprint)
             if uid not in remaining:
                 raise RuntimeError("The placement preview adds a footprint")
             if remaining.pop(uid) == protected.digest(_canonical(footprint)):
@@ -144,7 +144,8 @@ class WorkingQualification:
             raise RuntimeError("The preview worsens saved-board connectivity")
         if not isinstance(provenance, dict):
             raise RuntimeError(
-                "An equal-open preview needs recorded cleanup provenance"
+                "The preview has as many open connections as the saved board, so there "
+                "is nothing to save"
             )
         engine, objective = provenance.get("engine"), provenance.get("objective")
         if (
@@ -209,7 +210,10 @@ class WorkingQualification:
             )
         ):
             return "fewer dangling warnings"
-        raise RuntimeError("An equal-open preview is not a verified cleanup")
+        raise RuntimeError(
+            "The preview has as many open connections as the saved board and is not a "
+            "verified cleanup"
+        )
 
     @staticmethod
     def verify_working_net_copper(
@@ -279,7 +283,7 @@ class WorkingSave:
         Outputs:
             The copper item lists of the first and second board.
         """
-        return read_copper(before), read_copper(after)
+        return read_copper(before, compare=True), read_copper(after, compare=True)
 
     @staticmethod
     def _write_board(path: str, content: bytes) -> bool:
@@ -306,8 +310,8 @@ class WorkingSave:
             progress: Callable that receives status messages.
         Outputs:
             A dictionary with status dry_run_passed or saved_work_in_progress, the
-            improvement label, saved and preview open and warning counts and, after saving,
-            the preimage path. Raises ValueError for invalid arguments and RuntimeError
+            improvement label, saved and preview open and warning counts, the moved parts
+            and, after saving, the preimage path. Raises ValueError for invalid arguments and RuntimeError
             when a check, guard or source comparison fails.
         """
         import pcbnew
@@ -385,6 +389,7 @@ class WorkingSave:
                     raise RuntimeError(
                         "KiCad could not inspect the preview board's net roles"
                     )
+                from pcb.net_routing.relocation import misplaced_parts
                 from pcb.net_routing.via_guard import verify_no_new_via_pad_overlaps
 
                 verify_no_new_via_pad_overlaps(original_board, candidate_board)
@@ -404,6 +409,10 @@ class WorkingSave:
                         baseline["reference_copper"]["high_speed_nets"]
                     ),
                 )
+                if misplaced_parts(original_board, candidate_board):
+                    raise RuntimeError(
+                        "The preview puts a moved part onto another part or off the board"
+                    )
                 changed_parts = protected_footprint_changes(
                     original_board,
                     candidate_board,
@@ -515,6 +524,7 @@ class WorkingSave:
                 guard.verify_editor_unlocked()
                 tools = dict(snapshot.tool_hashes)
                 expected_source = snapshot.original
+                moved = moved_parts(expected_source, candidate)
                 if not apply:
                     return {
                         "status": "dry_run_passed",
@@ -523,6 +533,7 @@ class WorkingSave:
                         "preview_opens": after["open_connections"],
                         "saved_warnings": before["warnings"],
                         "preview_warnings": after["warnings"],
+                        "moved_parts": moved,
                     }
                 backup_dir = results_path(project, "autoroute") / "preimages"
                 backup_dir.mkdir(parents=True, exist_ok=True)
@@ -565,6 +576,7 @@ class WorkingSave:
                 "preview_opens": after["open_connections"],
                 "saved_warnings": before["warnings"],
                 "preview_warnings": after["warnings"],
+                "moved_parts": moved,
                 "preimage": str(backup),
             }
 

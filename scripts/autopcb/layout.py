@@ -8,18 +8,21 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
+import shutil
+import signal
 import subprocess
 import tempfile
 
 from autopcb.jobs import inspect, write_json
 from autopcb.native import Native, engine_path
 from autopcb.policy import RoutingPolicy
-from core.paths import ProjectStorage
+from core.paths import CACHE_ENV, ProjectStorage
 from core.project import ENTRY_ENV, ProjectPaths
 
 
@@ -112,6 +115,91 @@ class Layout:
             "policy": str(target),
         }
 
+    @staticmethod
+    @contextmanager
+    def _scratch():
+        """A folder for the router's temporary files, deleted however the router ends."""
+        folder = tempfile.mkdtemp(prefix="autopcb-route-")
+        try:
+            yield folder
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    @staticmethod
+    def _end(process: subprocess.Popen) -> None:
+        """End what is left of a router, its workers and the KiCad checks they started."""
+        if os.name == "nt":
+            if process.poll() is None:
+                subprocess.call(
+                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+        else:
+            # macOS answers with a permission error when only ended processes are left.
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=10)
+        process.stdout.close()
+
+    @staticmethod
+    @contextmanager
+    def _paused_together(process: subprocess.Popen):
+        """Pause and continue a router with this command, as Ctrl-Z in a terminal does.
+
+        The router has a process group of its own, which the terminal does not signal.
+        """
+        if os.name == "nt":
+            yield
+            return
+
+        def pause(_signal, _frame):
+            """Stop the router and this command until the command is continued.
+
+            The system ignores its own stop signal where nobody could continue the
+            command, and ends a stopped router whose command is killed.
+            """
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, signal.SIGSTOP)
+            signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+            os.kill(os.getpid(), signal.SIGTSTP)
+            signal.signal(signal.SIGTSTP, pause)
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, signal.SIGCONT)
+
+        previous = signal.signal(signal.SIGTSTP, pause)
+        try:
+            yield
+        finally:
+            signal.signal(signal.SIGTSTP, previous)
+
+    @staticmethod
+    def _failure(detail: str, code: int) -> str:
+        """Why a router ended without a result.
+
+        Inputs:
+            detail: Its error output, with one JSON record for each step of the search.
+            code: Its exit status, negative for the signal that ended it.
+        Outputs:
+            The error that it reported, else the signal, else the last line that is
+            not a record.
+        """
+        plain = ""
+        for line in reversed(detail.splitlines()):
+            try:
+                record = json.loads(line)
+            except ValueError:
+                plain = plain or line
+                continue
+            if isinstance(record, dict) and record.get("event") == "error":
+                return record["message"]
+        if code < 0:
+            name = signal.Signals(-code).name
+            hint = ", as the system does when memory runs out" if code == -9 else ""
+            return f"The routing process was ended by {name}{hint}."
+        return plain or f"The routing process ended with exit status {code}."
+
     def _invoke(self, module: str, arguments: list[str]) -> dict:
         """Run a routing module in KiCad's Python and read its JSON result.
 
@@ -119,20 +207,21 @@ class Layout:
             module: Dotted module name, run with ``-m`` from the engine folder.
             arguments: Arguments placed after ``--project``; ``--json`` is appended.
         Outputs:
-            The JSON object the module printed. Raises RuntimeError with the last line of
-            its error output when it printed nothing, and with its error output when the
-            result is not an object or the exit status is not 0 or 2. An interrupt
-            terminates the child and is raised again.
+            The JSON object the module printed. Raises RuntimeError with the reason
+            when it printed nothing, the result is not an object or the exit status is
+            not 0 or 2. An interrupt ends the child and is raised again. The temporary
+            files of the child and its workers are deleted however it ends.
         """
         source_root = engine_path()
         env = {
+            CACHE_ENV: tempfile.gettempdir(),
             **os.environ,
             "PYTHONPATH": str(source_root),
             "KICAD_CLI": str(self.native.cli),
             ENTRY_ENV: str(self.project.entry),
             **self.storage.environment(self.project.entry),
         }
-        with tempfile.TemporaryFile() as stderr:
+        with tempfile.TemporaryFile() as stderr, self._scratch() as scratch:
             process = subprocess.Popen(
                 [
                     str(self.native.python),
@@ -144,43 +233,29 @@ class Layout:
                     *arguments,
                     "--json",
                 ],
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=stderr,
-                env=env,
+                env={**env, "TMPDIR": scratch, "TEMP": scratch, "TMP": scratch},
                 cwd=source_root,
                 encoding="utf-8",
                 errors="replace",
                 **(
                     {"creationflags": subprocess.CREATE_NO_WINDOW}
                     if os.name == "nt"
-                    else {}
+                    else {"preexec_fn": os.setpgrp}
                 ),
             )
             try:
-                output, _ = process.communicate()
-            except KeyboardInterrupt:
-                if process.poll() is None:
-                    process.terminate()
-                    process.wait(timeout=10)
-                raise
+                with self._paused_together(process):
+                    output, _ = process.communicate()
+            finally:
+                self._end(process)
             stderr.seek(0)
             detail = stderr.read().decode("utf-8", errors="replace").strip()
-        if not output.strip():
-            message = (
-                detail.splitlines()[-1]
-                if detail
-                else f"Layout process exited {process.returncode}"
-            )
-            try:
-                message = json.loads(message).get("message", message)
-            except (ValueError, AttributeError):
-                pass
-            raise RuntimeError(message)
-        result = json.loads(output)
+        result = json.loads(output) if output.strip() else None
         if not isinstance(result, dict) or process.returncode not in (0, 2):
-            raise RuntimeError(
-                detail or "The routing worker returned an invalid result"
-            )
+            raise RuntimeError(self._failure(detail, process.returncode))
         return result
 
     def preview(
@@ -208,7 +283,8 @@ class Layout:
             The router's result plus kind ``layout_preview`` and the path of the run
             record. Raises ValueError when the schematic, board or routing policy is not
             saved or an ID is malformed, and RuntimeError when the router did not retain a
-            run ID.
+            run ID. An error or interrupt that leaves a run to resume carries its ID as
+            ``resume_run_id``.
         """
         if not self.project.schematic.is_file() or not self.project.board.is_file():
             raise ValueError("Routing needs a saved schematic and PCB")
@@ -234,7 +310,17 @@ class Layout:
             args.extend(("--resume", self.check_id(resume)))
         if renew is not None:
             args.extend(("--renew", self.check_id(renew)))
-        result = self._invoke("pcb.net_routing.autoroute_cli", args)
+        earlier = self._records()
+        try:
+            result = self._invoke("pcb.net_routing.autoroute_cli", args)
+        except (KeyboardInterrupt, RuntimeError) as error:
+            left = self._records().items() - earlier.items()
+            error.resume_run_id = None
+            if left:
+                error.resume_run_id = max(left, key=lambda item: item[1])[0]
+            elif isinstance(error, KeyboardInterrupt):
+                error.resume_run_id = resume
+            raise
         if not isinstance(result.get("run_id"), str):
             raise RuntimeError("The router did not retain a source-bound run")
         return {
@@ -246,12 +332,21 @@ class Layout:
             ),
         }
 
+    def _records(self) -> dict[str, int]:
+        """The time of the last change, in ns, of each stored run, by its ID."""
+        return {
+            path.stem: path.stat().st_mtime_ns
+            for path in (self.storage.results / "autoroute").glob("*.json")
+            if re.fullmatch("[0-9a-f]{32}", path.stem)
+        }
+
     def compare(self, run_id: str) -> dict:
         """Read the saved board and a stored preview side by side.
 
         Outputs:
             A ``layout_compare`` report with the geometry of the saved board (before) and
-            of the preview (after). Raises ValueError for a malformed run ID.
+            of the preview (after), and the parts that the preview moves. Raises
+            ValueError for a malformed run ID.
         """
         self.check_id(run_id)
         with tempfile.TemporaryDirectory(prefix="autopcb-compare-") as working:

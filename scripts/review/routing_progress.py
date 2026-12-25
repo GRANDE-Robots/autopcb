@@ -8,7 +8,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-from core.project import native_path
+from core.project import native_path, share_libraries
 
 import argparse
 import contextlib
@@ -355,6 +355,7 @@ class SavedBoardCheck:
             copied = {name: file_sha256(scratch / name) for name in before}
             if copied != before:
                 raise RuntimeError("Inputs changed while copying the saved board")
+            share_libraries(scratch, project)
             output = scratch / "drc.json"
             report = _drc(cli, scratch / board.name, output, schematic_parity=True)
             counts = self.summarize_report(report)

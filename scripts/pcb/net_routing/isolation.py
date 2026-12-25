@@ -29,6 +29,26 @@ from core.native_command import (
 _SPAWN_LOCK = threading.RLock()
 
 
+class ParentWatch:
+    """Ends a worker process when the process that started it is gone.
+
+    A worker that waits for work does not notice that, and keeps its memory for good.
+    """
+
+    def __call__(self) -> None:
+        """Watch the parent from a background thread of the calling worker."""
+        threading.Thread(target=self._follow, daemon=True).start()
+
+    @staticmethod
+    def _follow() -> None:
+        """Wait for the parent to end, then end this process at once."""
+        multiprocessing.parent_process().join()
+        os._exit(1)
+
+
+end_with_parent = ParentWatch()
+
+
 class NativeRun:
     """Runs one function in a short-lived spawned worker and returns its plain result.
 
@@ -82,6 +102,7 @@ class NativeRun:
         """
         from core.pcb_io import quiet_duplicate_image_handlers
 
+        end_with_parent()
         try:
             # Send no board payload in Process.start(): a child which cannot import
             # its bootstrap can die before draining that pipe and deadlock its

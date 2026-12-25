@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -22,6 +23,9 @@ from core.paths import ENTRY_ENV as ENTRY_ENV, library_directories
 PROFILE_NAME = "autopcb.project.json"
 SNAPSHOT_ENTRY = ".autopcb-snapshot-entry"
 NATIVE_SUFFIXES = (".kicad_pro", ".kicad_pcb", ".kicad_sch")
+LIBRARY_TABLES = ("sym-lib-table", "fp-lib-table")
+# KiCad reads both ${KIPRJMOD} and $(KIPRJMOD).
+PROJECT_FOLDER = r"\$[{(]KIPRJMOD[})](?=[/\\])"
 
 
 class ProjectProfile:
@@ -259,9 +263,11 @@ class ProjectPaths:
 
         Outputs:
             Sorted paths of the existing KiCad files, sheets, the profile, the
-            library tables and every symbol, footprint and worksheet file in
-            the project's libraries. A library that a table names and that does
-            not exist is left out; KiCad's own checks report it.
+            drawing sheets beside them, the library tables and every symbol,
+            footprint and worksheet file in the project's libraries. A library
+            that a table names and that does not exist is left out, because KiCad's
+            own checks report it, and so is one outside the project. A drawing sheet
+            may be a link to a file outside the project.
         """
         paths = {path for path in self.sources if path.is_file()}
         paths.update(self.sheets())
@@ -269,7 +275,7 @@ class ProjectPaths:
         profile = self.root / PROFILE_NAME
         if profile.is_file():
             paths.add(profile)
-        for table_name in ("sym-lib-table", "fp-lib-table"):
+        for table_name in LIBRARY_TABLES:
             table = self.root / table_name
             if not table.is_file():
                 continue
@@ -280,8 +286,11 @@ class ProjectPaths:
             for lib in parse(data).children("lib"):
                 for uri in lib.children("uri"):
                     value = uri.atoms()[1].value
-                    if value.startswith(("${KIPRJMOD}/", "${KIPRJMOD}\\")):
-                        target = self.contained(self.root, self.root / value[12:])
+                    folder = re.match(PROJECT_FOLDER, value)
+                    if folder:
+                        target = (self.root / value[folder.end() + 1 :]).resolve()
+                        if not target.is_relative_to(self.root):
+                            continue
                         if target.is_dir():
                             directories.add(target)
                         elif target.is_file():
@@ -293,7 +302,39 @@ class ProjectPaths:
             if path.is_file()
             and path.suffix.lower() in {".kicad_sym", ".kicad_mod", ".kicad_wks"}
         )
-        return tuple(sorted(self.contained(self.root, path) for path in paths))
+        inputs = {self.contained(self.root, path) for path in paths}
+        inputs.update(path for path in self.root.glob("*.kicad_wks") if path.is_file())
+        return tuple(sorted(inputs))
+
+
+class SharedLibraries:
+    """Keeps the libraries outside a project within reach of its private copy."""
+
+    ENTRY = re.compile(rf'(?<="){PROJECT_FOLDER}[^"]*|{PROJECT_FOLDER}[^\s()"]*')
+
+    def __call__(self, copy: Path, original: Path) -> None:
+        """Point the copy's library tables at the shared libraries of the original.
+
+        Inputs:
+            copy: Folder of the private copy; its tables are changed in place.
+            original: Resolved project folder that ``${KIPRJMOD}`` means in the tables.
+        """
+
+        def reachable(entry: re.Match) -> str:
+            """The place of a library in the copy, or its full path outside the project."""
+            path = Path(original.as_posix() + entry[0][len("${KIPRJMOD}") :])
+            if not path.resolve().is_relative_to(original):
+                return path.as_posix()
+            return "${KIPRJMOD}/" + path.resolve().relative_to(original).as_posix()
+
+        for name in LIBRARY_TABLES:
+            table = copy / name
+            if table.is_file():
+                text = table.read_text(encoding="utf-8")
+                table.write_text(self.ENTRY.sub(reachable, text), encoding="utf-8")
+
+
+share_libraries = SharedLibraries()
 
 
 class NativePath:

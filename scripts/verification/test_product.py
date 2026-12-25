@@ -12,9 +12,11 @@ import os
 from pathlib import Path
 
 from core.compat import strict_zip
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from unittest import mock
@@ -81,6 +83,102 @@ class ProjectIntakeTests(unittest.TestCase):
                 ProjectPaths(root).audit_inputs(),
                 (root / "board.kicad_pro", root / "kept.kicad_sym", table),
             )
+
+    def test_libraries_and_drawing_sheets_reach_the_private_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve() / "project"
+            root.mkdir()
+            for name in ("board.kicad_pro", "logo.kicad_wks", "own.kicad_sym"):
+                (root / name).write_text("{}")
+            (root / "sym-lib-table").write_text(
+                '(sym_lib_table (lib (uri "$(KIPRJMOD)/own.kicad_sym"))'
+                ' (lib (uri "${KIPRJMOD}/../project/own.kicad_sym"))'
+                ' (lib (uri "${KIPRJMOD}/../shared.kicad_sym")))'
+            )
+            with jobs.IsolatedCopy.open(ProjectPaths(root)) as copy:
+                self.assertEqual(
+                    {path.name for path in copy.root.iterdir()},
+                    {path.name for path in root.iterdir()},
+                )
+                self.assertEqual(
+                    (copy.root / "sym-lib-table").read_text(),
+                    '(sym_lib_table (lib (uri "${KIPRJMOD}/own.kicad_sym"))'
+                    ' (lib (uri "${KIPRJMOD}/own.kicad_sym"))'
+                    f' (lib (uri "{root.as_posix()}/../shared.kicad_sym")))',
+                )
+
+    @unittest.skipIf(os.name == "nt", "Windows restricts symbolic links")
+    def test_linked_and_read_only_files_reach_the_private_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            company = Path(directory).resolve() / "company"
+            root = company.parent / "project"
+            for folder in (company / "parts.pretty", root / "libs"):
+                folder.mkdir(parents=True)
+            (company / "sheet.kicad_wks").write_text("(kicad_wks)")
+            (root / "sheet.kicad_wks").symlink_to(company / "sheet.kicad_wks")
+            (root / "libs/parts.pretty").symlink_to(company / "parts.pretty")
+            (root / "board.kicad_pro").write_text("{}")
+            entries = ("libs/parts.pretty", "libs/../../company/parts.pretty", "own")
+            table = root / "fp-lib-table"
+            text = "".join(f' (lib (uri "${{KIPRJMOD}}/{entry}"))' for entry in entries)
+            table.write_text(f"(fp_lib_table{text})")
+            table.chmod(0o444)
+            with jobs.IsolatedCopy.open(ProjectPaths(root)) as copy:
+                sheet = copy.root / "sheet.kicad_wks"
+                self.assertEqual(sheet.read_text(), "(kicad_wks)")
+                self.assertFalse(sheet.is_symlink())
+                copied = copy.root / "fp-lib-table"
+                self.assertTrue(copied.stat().st_mode & 0o200)
+                self.assertEqual(
+                    copied.read_text(),
+                    f'(fp_lib_table (lib (uri "{root}/libs/parts.pretty"))'
+                    f' (lib (uri "{root}/libs/../../company/parts.pretty"))'
+                    ' (lib (uri "${KIPRJMOD}/own")))',
+                )
+
+    def test_checks_that_the_project_ignores_are_named_as_such(self):
+        ignored = [{"description": "Courtyards overlap", "key": "courtyards_overlap"}]
+        clash = {"type": "clearance", "description": "Too close", "severity": "error"}
+        native = mock.Mock()
+        native.worker.side_effect = lambda *_, output: output.write_text(
+            '{"blockers": []}', encoding="utf-8"
+        )
+        for violations, blockers in (([], 1), ([clash], 2)):
+            native.report.side_effect = (
+                {"sheets": []},
+                {
+                    "violations": violations,
+                    "unconnected_items": [],
+                    "schematic_parity": [],
+                    "ignored_checks": ignored,
+                },
+            )
+            with (
+                self.subTest(violations=violations),
+                tempfile.TemporaryDirectory() as directory,
+                mock.patch.object(
+                    jobs.ElectricalReview, "evidence", return_value=(None, None)
+                ),
+            ):
+                root = Path(directory)
+                for name in ("board.kicad_pcb", "board.kicad_sch"):
+                    (root / name).write_text("(kicad)")
+                paths = ProjectPaths(root)
+                checks, *_, found = jobs.DesignChecks.run(
+                    native,
+                    paths,
+                    paths,
+                    root / "reports",
+                    mock.Mock(),
+                    None,
+                    save_zones=False,
+                )
+                self.assertEqual(len(found), blockers)
+                self.assertIn("ignore some KiCad checks (1)", found[-1])
+                self.assertEqual(
+                    checks["findings"][-1]["description"],
+                    "Ignored in the project settings: Courtyards overlap",
+                )
 
     def test_routing_a_board_without_a_schematic_says_so(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -202,6 +300,34 @@ assert os.environ["QML2_IMPORT_PATH"] == sys.argv[2]
                     os.environ[name] = inside
                     Native.prepare_tools()
                     self.assertNotIn(name, os.environ)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux locales")
+    def test_kicad_gets_a_locale_that_opens_every_path(self):
+        probe = (
+            "import os, sys; from autopcb.native import Native; "
+            "sys._MEIPASS = '/nowhere'; Native.prepare_tools(); "
+            "print(os.environ.get('LC_ALL'), os.environ.get('LC_CTYPE'))"
+        )
+        for variables, expected in (
+            ({}, "None C.UTF-8"),
+            ({"LANG": "xx_XX.UTF-8"}, "None C.UTF-8"),
+            ({"LANG": "C.UTF-8"}, "None None"),
+            ({"LC_ALL": "xx_XX.UTF-8"}, "C.UTF-8 None"),
+        ):
+            with self.subTest(variables=variables):
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c", probe],
+                    cwd=Path(__file__).resolve().parents[1],
+                    env={
+                        "PATH": os.environ["PATH"],
+                        "PYTHONCOERCECLOCALE": "0",
+                        **variables,
+                    },
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(result.stdout.strip(), expected)
 
     def test_windows_shortcut_uses_the_user_workspace(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -386,6 +512,145 @@ class MachineBudgetTests(unittest.TestCase):
                 layout.preview(rounds=3, seconds=30, machine=machine)
         return invoke.call_args.args[1]
 
+    @staticmethod
+    def layout(folder):
+        """A layout whose router is a module in ``folder``, run by this Python."""
+        storage = mock.Mock()
+        storage.environment.return_value = {}
+        return Layout(
+            mock.Mock(python=sys.executable, cli="kicad-cli"),
+            mock.Mock(root=folder, entry=Path(folder) / "p.kicad_pro"),
+            storage,
+        )
+
+    def test_a_stopped_preview_names_the_run_that_it_leaves(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runs = Path(folder) / "autoroute"
+            runs.mkdir()
+            (Path(folder) / "autopcb.json").write_text("{}", encoding="utf-8")
+            (runs / ("0" * 32 + ".json")).write_text("{}", encoding="utf-8")
+            storage = mock.Mock(results=Path(folder))
+            storage.config_file.return_value = Path(folder) / "autopcb.json"
+            layout = Layout(mock.Mock(), mock.Mock(), storage)
+            for error, resumed, written, named in (
+                (RuntimeError("no memory"), None, None, None),
+                (RuntimeError("no memory"), None, "1" * 32, "1" * 32),
+                (KeyboardInterrupt(), None, "2" * 32, "2" * 32),
+                (KeyboardInterrupt(), "0" * 32, None, "0" * 32),
+                (RuntimeError("Routing inputs changed"), "0" * 32, None, None),
+            ):
+
+                def stop(*_):
+                    """Write the record of a run, if any, and fail."""
+                    if written:
+                        (runs / f"{written}.json").write_text("{}", encoding="utf-8")
+                    raise error
+
+                with (
+                    self.subTest(named=named),
+                    mock.patch.object(Layout, "_invoke", side_effect=stop),
+                    self.assertRaises(type(error)) as raised,
+                ):
+                    layout.preview(rounds=1, seconds=1, resume=resumed)
+                self.assertEqual(raised.exception.resume_run_id, named)
+
+    def test_the_router_leaves_no_temporary_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "leaves_a_copy.py"
+            script.write_text(
+                "import json, tempfile; print(json.dumps({'copy': tempfile.mkdtemp()}))",
+                encoding="utf-8",
+            )
+            with mock.patch("autopcb.layout.engine_path", return_value=Path(folder)):
+                copy = Path(self.layout(folder)._invoke("leaves_a_copy", [])["copy"])
+            self.assertIn("autopcb-route-", str(copy))
+            self.assertFalse(copy.exists())
+
+    def test_the_router_keeps_its_cache_for_later_runs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "router.py").write_text(
+                "import json, sys\n"
+                f"sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})\n"
+                "from pcb.board_cuts import CutRelief\n"
+                "print(json.dumps({'cache': str(CutRelief.FOLDER)}))\n",
+                encoding="utf-8",
+            )
+            with mock.patch("autopcb.layout.engine_path", return_value=Path(folder)):
+                cache = self.layout(folder)._invoke("router", [])["cache"]
+            self.assertEqual(Path(cache).parent, Path(tempfile.gettempdir()))
+
+    def test_a_router_that_ends_without_a_result_tells_why(self):
+        stage = "print(json.dumps({'event': 'stage'}), file=sys.stderr, flush=True)\n"
+        error = (
+            "record = {'event': 'error', 'message': 'Too little memory.'}\n"
+            "print(json.dumps(record), file=sys.stderr)\n"
+            "sys.exit('UserWarning: leaked objects\\n  warnings.warn(')\n"
+        )
+        cases = [
+            (stage + error, "^Too little memory.$"),
+            ("print('No such board', file=sys.stderr)\n" + stage, "^No such board$"),
+            (stage + "print([])\n", "ended with exit status 0"),
+            (stage + "sys.exit(3)\n", "ended with exit status 3"),
+        ]
+        if os.name != "nt":
+            cases.append(
+                (stage + "os.kill(os.getpid(), 9)\n", "by SIGKILL, .* memory runs out")
+            )
+        for code, reason in cases:
+            with (
+                self.subTest(reason=reason),
+                tempfile.TemporaryDirectory() as folder,
+                mock.patch("autopcb.layout.engine_path", return_value=Path(folder)),
+                self.assertRaisesRegex(RuntimeError, reason),
+            ):
+                (Path(folder) / "router.py").write_text(
+                    "import json, os, sys\n" + code, encoding="utf-8"
+                )
+                self.layout(folder)._invoke("router", [])
+
+    @unittest.skipIf(os.name == "nt", "Windows has no process groups")
+    def test_a_group_of_ended_processes_does_not_hide_the_result(self):
+        for refusal in (PermissionError, ProcessLookupError):
+            with (
+                self.subTest(refusal=refusal.__name__),
+                tempfile.TemporaryDirectory() as folder,
+                mock.patch("autopcb.layout.engine_path", return_value=Path(folder)),
+                mock.patch("os.killpg", side_effect=refusal),
+            ):
+                (Path(folder) / "router.py").write_text("print({})", encoding="utf-8")
+                self.assertEqual(self.layout(folder)._invoke("router", []), {})
+
+    def test_a_stop_also_ends_the_checks_that_the_router_started(self):
+        with tempfile.TemporaryDirectory() as folder:
+            beat = Path(folder) / "beat"
+            (Path(folder) / "check.py").write_text(
+                "import pathlib, time\n"
+                "while True: pathlib.Path('beat').touch(); time.sleep(0.02)\n",
+                encoding="utf-8",
+            )
+            (Path(folder) / "router.py").write_text(
+                "import subprocess, sys, time\n"
+                "subprocess.Popen([sys.executable, 'check.py'])\n"
+                "time.sleep(60)\n",
+                encoding="utf-8",
+            )
+
+            def interrupt(_):
+                """Interrupt the wait for the router once its check runs."""
+                while not beat.exists():
+                    time.sleep(0.02)
+                raise KeyboardInterrupt
+
+            with (
+                mock.patch("autopcb.layout.engine_path", return_value=Path(folder)),
+                mock.patch.object(subprocess.Popen, "communicate", interrupt),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                self.layout(folder)._invoke("router", [])
+            beat.unlink(missing_ok=True)
+            time.sleep(0.3)
+            self.assertFalse(beat.exists())
+
     def test_the_standard_budget_searches_with_two_workers(self):
         args = self.router_args(None)
         self.assertEqual(args[args.index("--workers") + 1], "2")
@@ -401,6 +666,81 @@ class MachineBudgetTests(unittest.TestCase):
         self.assertEqual(parser.parse_args(["route", "--budget", "low"]).budget, "low")
         with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
             parser.parse_args(["route", "--budget", "tiny"])
+
+
+@unittest.skipIf(os.name == "nt", "Windows cannot pause a command")
+class PausedRouterTests(unittest.TestCase):
+    """Tests for Ctrl-Z while the command waits for its router."""
+
+    def setUp(self):
+        """Write a router that notes its process ID until the file ``end`` exists."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.beat = self.folder / "beat"
+        (self.folder / "router.py").write_text(
+            "import os, pathlib, time\n"
+            "while not pathlib.Path('end').exists():\n"
+            "    pathlib.Path('beat').write_text(str(os.getpid())); time.sleep(0.02)\n"
+            "print({})\n",
+            encoding="utf-8",
+        )
+
+    def command(self, **group) -> subprocess.Popen:
+        """A command, in a process group or session of its own, whose router runs."""
+        code = (
+            "import sys; from pathlib import Path; from unittest import mock\n"
+            "from verification.test_product import MachineBudgetTests\n"
+            "with mock.patch('autopcb.layout.engine_path') as engine:\n"
+            "    engine.return_value = Path(sys.argv[1])\n"
+            "    print(MachineBudgetTests.layout(sys.argv[1])._invoke('router', []))"
+        )
+        command = subprocess.Popen(
+            [sys.executable, "-B", "-c", code, str(self.folder)],
+            cwd=Path(__file__).resolve().parents[1],
+            stdout=subprocess.PIPE,
+            text=True,
+            **group,
+        )
+        self.addCleanup(command.stdout.close)
+        self.addCleanup(command.wait, 30)
+        self.addCleanup(command.send_signal, signal.SIGCONT)
+        self.addCleanup((self.folder / "end").touch)
+        while not self.beat.exists():
+            time.sleep(0.05)
+        return command
+
+    def beating(self) -> bool:
+        """Whether the router writes its file again after the file is removed."""
+        time.sleep(0.2)
+        self.beat.unlink(missing_ok=True)
+        time.sleep(0.5)
+        return self.beat.exists()
+
+    def test_the_router_pauses_and_continues_with_its_command(self):
+        command = self.command(preexec_fn=os.setpgrp)
+        for _ in range(2):
+            command.send_signal(signal.SIGTSTP)
+            self.assertFalse(self.beating())
+            command.send_signal(signal.SIGCONT)
+            self.assertTrue(self.beating())
+        (self.folder / "end").touch()
+        self.assertEqual(command.communicate(timeout=30)[0], "{}\n")
+
+    def test_a_command_that_nobody_could_continue_does_not_pause(self):
+        self.command(start_new_session=True).send_signal(signal.SIGTSTP)
+        self.assertTrue(self.beating())
+
+    def test_a_paused_command_that_is_killed_leaves_no_router(self):
+        command = self.command(preexec_fn=os.setpgrp)
+        router = int(self.beat.read_text())
+        command.send_signal(signal.SIGTSTP)
+        self.assertFalse(self.beating())
+        command.kill()
+        with self.assertRaises(ProcessLookupError):
+            for _ in range(100):
+                os.kill(router, 0)
+                time.sleep(0.1)
 
 
 class ReferenceRoutingBudgetTests(unittest.TestCase):
@@ -630,7 +970,7 @@ class ElectricalEvidenceTests(unittest.TestCase):
                 encoding="utf-8",
             )
             path = Path(jobs.ReviewDraft.draft(project, storage)["file"])
-            with self.assertRaises(FileExistsError):
+            with self.assertRaisesRegex(FileExistsError, "Move it away"):
                 jobs.ReviewDraft.draft(project, storage)
             report = json.loads(path.read_text(encoding="utf-8"))
             self.assertNotIn(PROFILE_NAME, report["sources"])

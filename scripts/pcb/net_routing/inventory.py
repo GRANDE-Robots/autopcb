@@ -127,7 +127,16 @@ class InventoryReader:
             seen."""
             uid = item.m_Uuid.AsString()
             if not uid or uid in seen:
-                raise ValueError("Duplicate or missing copper UUID prevents inventory")
+                example = (
+                    f"pad {item.GetNumber()} of {item.GetParentFootprint().GetReference()}"
+                    if isinstance(item, pcbnew.PAD)
+                    else f"copper on net {item.GetNetname()}"
+                )
+                raise ValueError(
+                    f"The board gives several items the same ID, among them {example}. "
+                    "Open the board in KiCad's PCB editor, which gives each its own ID, "
+                    "then save it and retry."
+                )
             seen.add(uid)
             return uid
 

@@ -10,9 +10,8 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import json
-import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from autopcb import jobs
 from autopcb.layout import Budget, Layout
@@ -21,27 +20,24 @@ from autopcb.private_copy import PrivateCopy
 from core.paths import ProjectStorage
 from core.project import ProjectPaths
 
-MOVE_TOLERANCE_MM = 1e-3
-
 
 @dataclass(frozen=True)
 class BoardMetrics:
-    """Board area, track length, via count and part poses read from inspected geometry."""
+    """Board area, track length and via count read from inspected geometry."""
 
     area_mm2: float
     track_length_mm: float
     via_count: int
-    poses: dict = field(default_factory=dict)
 
     @classmethod
     def from_geometry(cls, geometry: dict) -> BoardMetrics:
         """Measure the geometry that ``inspect`` reports.
 
         Inputs:
-            geometry: Inspect geometry with bounds, tracks and footprints.
+            geometry: Inspect geometry with bounds and tracks.
         Outputs:
-            The area of the bounds, the length of the tracks that are not vias, the via
-            count, and the (x, y, layer) of every footprint by reference.
+            The area of the bounds, the length of the tracks that are not vias and the
+            via count.
         """
         (x0, y0), (x1, y1) = geometry["bounds"]
         tracks = geometry["tracks"]
@@ -49,40 +45,10 @@ class BoardMetrics:
             round(abs(x1 - x0) * abs(y1 - y0), 6),
             round(sum(t["length_mm"] for t in tracks if not t["via"]), 6),
             sum(1 for t in tracks if t["via"]),
-            {
-                f["ref"]: (f["at"][0], f["at"][1], f["layer"])
-                for f in geometry["footprints"]
-            },
         )
 
-    def moved_from(self, before: BoardMetrics) -> list[dict]:
-        """Find the parts that moved or changed side since an earlier measurement.
-
-        Inputs:
-            before: Metrics of the earlier board.
-        Outputs:
-            A record of reference, shift in mm and side change for every part whose shift
-            exceeds MOVE_TOLERANCE_MM or whose layer changed, sorted by reference. Parts
-            missing from the earlier board are skipped.
-        """
-        moved = []
-        for ref, (x, y, layer) in sorted(self.poses.items()):
-            old = before.poses.get(ref)
-            if old is None:
-                continue
-            shift = math.hypot(x - old[0], y - old[1])
-            if shift > MOVE_TOLERANCE_MM or layer != old[2]:
-                moved.append(
-                    {
-                        "ref": ref,
-                        "shift_mm": round(shift, 6),
-                        "side_changed": layer != old[2],
-                    }
-                )
-        return moved
-
     def as_dict(self) -> dict:
-        """The area, track length and via count as report fields, without poses."""
+        """The area, track length and via count as report fields."""
         return {
             "board_area_mm2": self.area_mm2,
             "track_length_mm": self.track_length_mm,
@@ -135,7 +101,7 @@ class ArmResult:
         }
 
     def as_dict(self) -> dict:
-        """The arm as a report record, with its metrics but not its part poses."""
+        """The arm as a report record, with its metrics."""
         return {
             "arm": self.name,
             "status": self.preview.get("status"),
@@ -255,9 +221,10 @@ class StudyArm:
                 isinstance(preview.get("run_id"), str)
                 and preview.get("best_preview_opens") is not None
             )
+            moved = []
             if applied:
                 try:
-                    routing.apply(preview["run_id"])
+                    moved = routing.apply(preview["run_id"])["moved_parts"]
                 except RuntimeError as error:
                     applied, preview = False, {**preview, "apply_error": str(error)}
             wall = time.perf_counter() - start
@@ -270,7 +237,7 @@ class StudyArm:
             self.name,
             preview,
             metrics,
-            metrics.moved_from(original) if applied else [],
+            moved,
             applied,
             opens,
             passed,

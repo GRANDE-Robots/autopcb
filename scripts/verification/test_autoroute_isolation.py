@@ -121,6 +121,26 @@ class NativeIsolationTests(unittest.TestCase):
         with self.assertRaises(NativeResourceError):
             run_native(NativeOperations.exhaust_memory)
 
+    def test_a_worker_that_waits_for_work_ends_with_its_parent(self):
+        code = (
+            "import multiprocessing, os, time\n"
+            "from concurrent.futures import ProcessPoolExecutor\n"
+            "from pcb.net_routing.isolation import end_with_parent\n"
+            "pool = ProcessPoolExecutor(1, multiprocessing.get_context('spawn'),\n"
+            "    initializer=end_with_parent)\n"
+            "print(pool.submit(os.getpid).result(), flush=True)\n"
+            "time.sleep(60)\n"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-B", "-c", code],
+            stdout=subprocess.PIPE,
+            cwd=Path(__file__).resolve().parents[1],
+        ) as router:
+            self.assertTrue(router.stdout.readline())
+            router.kill()
+            # The worker keeps the router's output open until it ends.
+            self.assertEqual(router.communicate(timeout=10)[0], b"")
+
     def test_interruption_reaps_the_owned_worker(self):
         before = {p.pid for p in multiprocessing.active_children()}
 

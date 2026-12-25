@@ -195,7 +195,7 @@ class ProtectedFootprintChanges:
                 raise ValueError("Expected a native KiCad PCB")
             result = {}
             for item in root.children("footprint"):
-                uid = ProtectedState.form_field(item, "uuid")
+                uid = ProtectedState.form_id(item)
                 if uid in result:
                     raise ValueError("Duplicate footprint UUID prevents comparison")
                 result[uid] = _canonical(item)
@@ -266,7 +266,7 @@ class ProtectedState:
         outline: dict[str, str] = {}
         for item in board.children():
             if item.name == "footprint":
-                uid = ProtectedState.form_field(item, "uuid")
+                uid = ProtectedState.form_id(item)
                 layer = ProtectedState.form_layer(item)
                 if layer not in {"F.Cu", "B.Cu"}:
                     raise ValueError(f"Unsupported footprint side: {layer}")
@@ -276,11 +276,11 @@ class ProtectedState:
                     ProtectedState.insert_unique(fixed, uid, _canonical(item))
             elif ProtectedState.form_layer(item) == "F.SilkS":
                 ProtectedState.insert_unique(
-                    silk, ProtectedState.form_field(item, "uuid"), _canonical(item)
+                    silk, ProtectedState.form_id(item), _canonical(item)
                 )
             elif ProtectedState.form_layer(item) == "Edge.Cuts":
                 ProtectedState.insert_unique(
-                    outline, ProtectedState.form_field(item, "uuid"), _canonical(item)
+                    outline, ProtectedState.form_id(item), _canonical(item)
                 )
         return cls(
             hashlib.sha256(schematic_bytes).hexdigest(),
@@ -319,21 +319,24 @@ class ProtectedState:
         return hashlib.sha256(repr(value).encode("utf-8")).hexdigest()
 
     @staticmethod
-    def form_field(form: Form, name: str) -> str:
-        """Return the value of the form's only child with this name; raise ValueError
-        unless there is exactly one with one value."""
-        children = form.children(name)
+    def form_id(form: Form) -> str:
+        """Return the UUID of a board item; raise ValueError unless it has exactly one."""
+        children = form.children("uuid")
+        if not children:
+            raise ValueError(
+                "The board has items without an ID, as older KiCad versions save them. "
+                "Open it in KiCad's PCB editor, save it and retry."
+            )
         if len(children) != 1 or len(children[0].atoms()) != 2:
-            raise ValueError(f"Expected one {name} in {form.name}")
+            raise ValueError(f"Expected one uuid in {form.name}")
         return children[0].atoms()[1].value
 
     @staticmethod
     def form_layer(form: Form) -> str | None:
         """Return the form's layer name, or None when it has no layer child."""
         values = form.children("layer")
-        if not values:
-            return None
-        return ProtectedState.form_field(form, "layer")
+        # Text cut out of its box has "knockout" after the layer name.
+        return values[0].atoms()[1].value if values else None
 
     @staticmethod
     def insert_unique(target: dict, key: object, value: object) -> None:

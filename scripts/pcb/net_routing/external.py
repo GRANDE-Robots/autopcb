@@ -738,8 +738,8 @@ class CandidateRetention:
             )
             if protected.differences(snapshot.board_path.read_bytes(), schematic):
                 raise RuntimeError("Native refill changed protected design items")
-            before_copper = read_copper(prior)
-            after_copper = read_copper(snapshot.board_path)
+            before_copper = read_copper(prior, compare=True)
+            after_copper = read_copper(snapshot.board_path, compare=True)
             verify_parity_copper_unchanged(baseline["drc"], before_copper, after_copper)
             from pcb.net_routing.via_guard import verify_files as verify_via_pad_files
 

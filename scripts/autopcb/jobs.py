@@ -25,7 +25,13 @@ from autopcb.policy import RoutingPolicy
 from core.export_helpers import sha
 from core.kicad_sexpr import quote
 from core.paths import ProjectStorage
-from core.project import PROFILE_NAME, ProjectPaths, ProjectProfile, SourceSnapshot
+from core.project import (
+    PROFILE_NAME,
+    ProjectPaths,
+    ProjectProfile,
+    SourceSnapshot,
+    share_libraries,
+)
 from core.replace_file import replace_file
 
 
@@ -140,12 +146,13 @@ class IsolatedCopy:
             for path, expected in snapshot.hashes.items():
                 copied = root / path
                 copied.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(paths.root / path, copied)
+                shutil.copyfile(paths.root / path, copied)
                 if sha(copied) != expected:
                     raise RuntimeError(
                         f"Source changed while preparing the job: {path}"
                     )
             snapshot.verify_unchanged()
+            share_libraries(root, paths.root)
             yield ProjectPaths(root / paths.entry.name)
             snapshot.verify_unchanged()
 
@@ -251,7 +258,7 @@ class NativeChecks:
                 {
                     "check": label,
                     "type": "ignored_check",
-                    "description": str(check),
+                    "description": f"Ignored in the project settings: {check['description']}",
                     "severity": "blocked",
                     "positions_mm": [],
                 }
@@ -592,6 +599,11 @@ class ReviewDraft:
                 "The saved sources changed since the last verify; run verify again."
             )
         target = storage.data / cls.FILE
+        if target.exists():
+            raise FileExistsError(
+                f"An electrical review already exists: {target}. "
+                "Move it away to draft a new one."
+            )
         target.parent.mkdir(parents=True, exist_ok=True)
         write_json(target, cls.template(verification, ProjectProfile.read(paths.root)))
         return {
@@ -665,11 +677,15 @@ class DesignChecks:
         proof, review_blocker = ElectricalReview.evidence(
             paths, snapshot, reference, storage
         )
-        blockers = (
-            []
-            if checks["passed"]
-            else ["Native DRC, ERC or schematic parity has findings."]
-        )
+        ignored = [i for i in checks["findings"] if i["type"] == "ignored_check"]
+        blockers = []
+        if len(checks["findings"]) > len(ignored):
+            blockers.append("Native DRC, ERC or schematic parity has findings.")
+        if ignored:
+            blockers.append(
+                f"The project settings ignore some KiCad checks ({len(ignored)}). "
+                "Set them to warning or error."
+            )
         blockers.extend(reference["blockers"])
         if review_blocker:
             blockers.append(review_blocker)

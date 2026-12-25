@@ -737,6 +737,16 @@ class CombinedBatchTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), before)
             self.assertFalse((project / "candidate.kicad_pcb").exists())
 
+    def test_a_search_outside_the_board_fails_alone(self):
+        from pcb.net_routing.checkpoint import CheckpointWindowUnavailable
+
+        api = self.api()
+        error = CheckpointWindowUnavailable("anchors are outside")
+        with mock.patch.object(api, "plan_nets", side_effect=error):
+            result = api._search(("project", self.requests()[0]))
+        self.assertEqual(result["status"], "checkpoint_exhausted")
+        self.assertEqual(result["reason"], "anchors are outside")
+
     def test_precomputed_search_is_bound_to_its_board_and_request(self):
         import inspect
 

@@ -70,7 +70,7 @@ class PrivateCopy:
             for name, source in self.inputs.items():
                 target = working.root / name
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, target)
+                shutil.copyfile(source, target)
             if recovery and self.policy in self.inputs:
                 policy = working.root / self.policy
                 values = json.loads(policy.read_text(encoding="utf-8-sig"))

@@ -62,6 +62,7 @@ from PySide6.QtWidgets import (
 
 from autopcb.native import Native
 from autopcb.workspace import Workspace
+from core.paths import CACHE_ENV
 
 
 class BoardView(QGraphicsView):
@@ -263,7 +264,9 @@ class Desktop(QMainWindow):
         self.setWindowTitle("AutoPCB")
         self.setWindowIcon(QIcon(str(Path(__file__).with_name("autopcb.svg"))))
         self.resize(self.SIZE)
-        self.temp = tempfile.TemporaryDirectory(prefix="autopcb-desktop-")
+        self.temp = tempfile.TemporaryDirectory(
+            prefix="autopcb-desktop-", ignore_cleanup_errors=True
+        )
         self.location = project.resolve()
         self.workspace = Workspace(
             workspace
@@ -271,6 +274,7 @@ class Desktop(QMainWindow):
         )
         self.cli, self.python = cli, python
         self.run_id = None
+        self.moves = ""
         self.proposal_file = None
         self.proposal_id = None
         self.schematic_draft = None
@@ -396,7 +400,11 @@ class Desktop(QMainWindow):
         self.button(
             "Create routing policy", lambda: self.start("configure-layout"), bar
         )
-        self.move_parts = QCheckBox("Allow eligible placement edits")
+        self.move_parts = QCheckBox("Let routing move parts, also locked ones")
+        self.move_parts.setToolTip(
+            "The placement setting of the routing policy can keep locked parts, "
+            "through-hole parts or a board side in place."
+        )
         bar.addWidget(self.move_parts)
         self.button("Preview routing", self.preview_route, bar)
         self.resume = self.button("Resume preview", self.resume_preview, bar)
@@ -485,6 +493,10 @@ class Desktop(QMainWindow):
         runtime = QProcessEnvironment.systemEnvironment()
         runtime.insert("PYTHONPATH", str(Path(__file__).resolve().parents[1]))
         runtime.insert("PYTHONDONTWRITEBYTECODE", "1")
+        # A job that Windows ends by force cannot delete its own temporary files.
+        runtime.insert(CACHE_ENV, tempfile.gettempdir())
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            runtime.insert(name, self.temp.name)
         self.process.setProcessEnvironment(runtime)
         program = Path(sys.executable)
         if program.stem == "AutoPCBw":
@@ -745,6 +757,7 @@ class Desktop(QMainWindow):
                 is compared with it. Otherwise the status explains why not.
         """
         self.run_id = result["run_id"]
+        self.moves = ""
         before, after = (
             result.get("saved_board_opens"),
             result.get("best_preview_opens"),
@@ -778,10 +791,24 @@ class Desktop(QMainWindow):
         self.before.show_board(result["before"])
         self.after.show_board(result["after"])
         self.apply_button.setEnabled(True)
+        self.moves = self.moved_parts(result["moved_parts"])
         self.status.setText(
             "Preview ready for review. Apply saves the checked changes to KiCad. "
-            + outcome
+            f"{outcome} {self.moves}".strip()
         )
+
+    @staticmethod
+    def moved_parts(parts: list) -> str:
+        """A sentence that names the parts a preview moves, or nothing without any.
+
+        Inputs:
+            parts: ``moved_parts`` of a comparison report.
+        """
+        names = ", ".join(
+            part["ref"] + (" (locked in KiCad)" if part["locked"] else "")
+            for part in parts
+        )
+        return f"Parts moved: {names}." if parts else ""
 
     def apply_preview(self):
         """After confirmation, save the previewed routing and reload the saved board."""
@@ -790,7 +817,7 @@ class Desktop(QMainWindow):
         choice = QMessageBox.question(
             self,
             "Apply routing preview",
-            "Save the independently checked routing improvement?",
+            f"Save the checked routing to the KiCad board? {self.moves}".strip(),
         )
         if choice == QMessageBox.StandardButton.Yes:
             self.start("apply", self.preview_saved, self.run_id)
@@ -930,7 +957,7 @@ class Desktop(QMainWindow):
 
 
 class SignalQuit:
-    """Ends the desktop, and its running job, on Ctrl+C or a termination signal.
+    """Ends the desktop and its running job on Ctrl+C, a termination signal or a hangup.
 
     Python runs signal handlers only between its own instructions, and there are none
     while Qt waits for events. So Python writes a byte for each signal to a socket, and
@@ -938,13 +965,15 @@ class SignalQuit:
     """
 
     def __init__(self, window: Desktop):
-        """Take over both signals until the program ends."""
+        """Take over the signals, unless the caller ignores them, until the program ends."""
         self.window = window
         self.received, self.sender = socket.socketpair()
         self.sender.setblocking(False)
         signal.set_wakeup_fd(self.sender.fileno())
-        for number in (signal.SIGINT, signal.SIGTERM):
-            signal.signal(number, lambda _signal, _frame: None)
+        for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+            number = getattr(signal, name, None)
+            if number and signal.getsignal(number) != signal.SIG_IGN:
+                signal.signal(number, lambda _signal, _frame: None)
         self.notifier = QSocketNotifier(
             self.received.fileno(), QSocketNotifier.Type.Read
         )

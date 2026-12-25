@@ -685,13 +685,14 @@ class PreviewComparison:
         """Rebuild the stored preview's board and read both boards' geometry.
 
         Outputs:
-            The geometry of the saved board (before) and of the preview (after). Raises
-            ValueError when the run record is invalid.
+            The geometry of the saved board (before) and of the preview (after), and the
+            parts that the preview moves. Raises ValueError when the run record is invalid.
         """
         from autopcb.layout import Layout
         from core.paths import asset_root, config_path, stored_result
         from core.project import ProjectPaths
         from pcb.checkpoints import read_config
+        from pcb.move_scope import moved_parts
         from pcb.net_routing.controller import decode_checkpoint
         from pcb.net_routing.native import Snapshot
         from pcb.net_routing.runner import _source_hashes
@@ -715,7 +716,8 @@ class PreviewComparison:
             before = BoardGeometry(baseline.board_path).as_dict()
             baseline.board_path.write_bytes(candidate)
             after = BoardGeometry(baseline.board_path).as_dict()
-        return {"before": before, "after": after}
+            moved = moved_parts(baseline.original, candidate)
+        return {"before": before, "after": after, "moved_parts": moved}
 
 
 class PlacementLimits:

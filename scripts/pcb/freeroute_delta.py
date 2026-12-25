@@ -92,6 +92,19 @@ class Via:
 
 
 @dataclass(frozen=True)
+class FixedCopper:
+    """Copper that routing only compares: an arc, or a via other than a plain through via.
+
+    Inputs:
+        net: Net name.
+        shape: Everything that identifies the item, with all lengths in nanometres.
+    """
+
+    net: str
+    shape: tuple
+
+
+@dataclass(frozen=True)
 class Delta:
     """A proposal of new copper that is not yet on the board.
 
@@ -681,7 +694,7 @@ class NativeFindings:
         """Only candidate-specific native violations may trigger a subset retry."""
         return isinstance(error, RuntimeError) and str(error).partition(":")[0] in {
             "Resumed candidate introduces native violations",
-            "Resumed candidate changes or worsens an existing native error",
+            "The preview adds, changes or worsens a KiCad error",
         }
 
     @staticmethod
@@ -3384,8 +3397,19 @@ native_anchor_checker = NativeAnchorChecker()
 class CopperReader:
     """Reads exact trace and via geometry from a saved board."""
 
-    def __call__(self, board_path: Path) -> list[Trace | Via]:
-        """Read exact nanometre geometry; refuse unsupported via padstacks."""
+    def __call__(
+        self, board_path: Path, *, compare: bool = False
+    ) -> list[Trace | Via | FixedCopper]:
+        """Read exact nanometre geometry.
+
+        Inputs:
+            board_path: Board file.
+            compare: Whether the copper is only compared, so that arcs and special vias
+                can be returned as FixedCopper.
+        Outputs:
+            Every track, arc and via that has a net. Raises ValueError for an arc or a
+            special via unless compare is set, and when KiCad cannot read the board.
+        """
         import pcbnew
 
         board = pcbnew.LoadBoard(str(board_path))
@@ -3409,9 +3433,12 @@ class CopperReader:
                     or layers != COPPER_LAYERS
                     or len(widths) != 1
                 ):
-                    raise ValueError(
-                        "External comparison contains an unsupported via padstack"
-                    )
+                    if not compare:
+                        raise ValueError(
+                            "External comparison contains an unsupported via padstack"
+                        )
+                    result.append(CopperReader.fixed_via(item, net))
+                    continue
                 point = item.GetPosition()
                 result.append(
                     Via(
@@ -3422,7 +3449,15 @@ class CopperReader:
                     )
                 )
             elif isinstance(item, pcbnew.PCB_ARC):
-                raise ValueError("External comparison contains arc copper")
+                if not compare:
+                    raise ValueError("External comparison contains arc copper")
+                points = (item.GetStart(), item.GetMid(), item.GetEnd())
+                shape = (
+                    item.GetLayer(),
+                    int(copper_width(item)),
+                    *((int(point.x), int(point.y)) for point in points),
+                )
+                result.append(FixedCopper(net, shape))
             else:
                 a, b = item.GetStart(), item.GetEnd()
                 result.append(
@@ -3435,6 +3470,19 @@ class CopperReader:
                     )
                 )
         return result
+
+    @staticmethod
+    def fixed_via(via, net: str) -> FixedCopper:
+        """Identify a via by its kind, position, layers, diameters and drill."""
+        layers = via.GetLayerSet().CuStack()
+        point = via.GetPosition()
+        shape = (
+            via.GetViaType(),
+            (int(point.x), int(point.y)),
+            tuple((layer, int(copper_width(via, layer=layer))) for layer in layers),
+            int(via.GetDrillValue()),
+        )
+        return FixedCopper(net, shape)
 
 
 read_copper = CopperReader()

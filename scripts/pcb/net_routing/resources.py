@@ -229,7 +229,8 @@ class ResourceLimit:
                 while not done.wait(0.5):
                     if ResourceLimit.resident_tree() > budget:
                         failures.append(
-                            "The sampled routing process tree exceeded its memory budget."
+                            f"Routing used more than its {budget / GIB:.2f} GiB memory "
+                            "budget. Give it more with --memory-gib, at most 6."
                         )
                         interrupt_main()
                         return

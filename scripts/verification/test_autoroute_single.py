@@ -155,7 +155,8 @@ class SingleNetSearchTests(unittest.TestCase):
             run_id, _ = self.stalled_run(project, status="running")
             entry = next(project.glob("*.kicad_pro"))
             result = PreviewComparison(entry, run_id).run()
-            self.assertEqual(set(result), {"before", "after"})
+            self.assertEqual(set(result), {"before", "after", "moved_parts"})
+            self.assertEqual(result["moved_parts"], [])
 
     def test_resume_can_rebatch_in_place_and_persist_fixed_placement(self):
         with tempfile.TemporaryDirectory() as temporary:

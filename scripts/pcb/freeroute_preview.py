@@ -9,7 +9,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-from core.project import native_path
+from core.project import native_path, share_libraries
 
 import argparse
 import hashlib
@@ -965,6 +965,7 @@ class ProjectSnapshot:
         )
         if copied != before:
             raise RuntimeError("The trial copy does not match the saved project inputs")
+        share_libraries(destination, board.parent)
         return before
 
 

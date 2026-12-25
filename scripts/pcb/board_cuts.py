@@ -19,6 +19,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from core.paths import CACHE_ENV
 from core.pcb_io import net_classes
 from pcb.cut_certificate import (
     Box,
@@ -532,7 +533,9 @@ class CutRelief:
     STEP = mm(0.05)
     MAX_MASK_CELLS = 4_000_000
     MAX_FILES = 512
-    FOLDER = Path(tempfile.gettempdir()) / "autopcb-cut-relief"
+    FOLDER = (
+        Path(os.environ.get(CACHE_ENV, tempfile.gettempdir())) / "autopcb-cut-relief"
+    )
 
     def key(self, board, policy) -> str:
         """A digest of everything the certificate depends on.

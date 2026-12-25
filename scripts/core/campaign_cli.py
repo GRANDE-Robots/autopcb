@@ -31,6 +31,7 @@ from core.kicad_campaign import CampaignFile, CampaignPlanner, Plan, digest
 from core.paths import library_directories, library_root
 from core.pcb_io import BoardSaveGuard
 from core.project import ProjectPaths
+from core.replace_file import replace_file
 from core.toolchain import kicad_cli
 
 
@@ -300,7 +301,7 @@ class CampaignApplier:
             if staged.read_bytes() != plan.after:
                 raise RuntimeError("Staged schematic failed readback")
             verify()
-            os.replace(staged, plan.source)
+            replace_file(staged, plan.source)
         finally:
             if staged.exists():
                 staged.unlink()

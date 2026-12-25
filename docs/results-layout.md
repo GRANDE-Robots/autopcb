@@ -129,7 +129,7 @@ Observed contents:
 | Entry | What it is |
 | --- | --- |
 | `gerbers/<board>-<layer>.<ext>` | One KiCad plot per copper layer, mask, paste and silkscreen side, and the board edge, plus `<board>-job.gbrjob`. |
-| `drills/<board>.drl` | The Excellon drill file. |
+| `drills/<board>-PTH.drl`, `drills/<board>-NPTH.drl` | The Excellon drill files of the plated and the unplated holes. |
 | `bom.csv` | The bill of materials with the fields Reference, Value, Footprint, Manufacturer, MPN and DNP. |
 | `placements.csv` | Part positions in mm, without parts marked DNP. |
 | `schematic.pdf`, `assembly.pdf` | The schematic and an assembly drawing. |

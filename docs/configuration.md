@@ -9,7 +9,7 @@ This page lists every key a user can set in the two routing configuration files,
 | Routing defaults | `<workspace>/config/routing.defaults.json` | The user. The repository ships one at [`config/routing.defaults.json`](../config/routing.defaults.json). | [`policy.py`](../scripts/autopcb/policy.py), through [`cli.py`](../scripts/autopcb/cli.py) |
 | Project routing policy | `<workspace>/config/projects/<project>/autopcb.json` | `configure-layout` and `create`, then the user | [`checkpoints.py`](../scripts/pcb/checkpoints.py) `read_config`, then the routing engine |
 
-The workspace is the folder given with `--workspace`, or the current folder. `<project>` is the board file name without its suffix when the board sits at `results/projects/<name>/`. For any other board it is the sanitized name, a hyphen and 16 hexadecimal digits of a hash of the board path, for example `My-Board-v2-2edcae959b804711` ([`paths.py`](../scripts/core/paths.py)).
+The workspace is the folder given with `--workspace`, or the default folder that [results layout](results-layout.md#workspace) names. `<project>` is the board file name without its suffix when the board sits at `results/projects/<name>/`. For any other board it is the sanitized name, a hyphen and 16 hexadecimal digits of a hash of the board path, for example `My-Board-v2-2edcae959b804711` ([`paths.py`](../scripts/core/paths.py)).
 
 A policy is looked up at the path above first. When only a legacy copy exists, `autopcb/config/autopcb.json` beside the KiCad files if that folder exists, otherwise `config/autopcb.json` beside them, that copy is used. `route` stops with "Create and review the project routing policy before running layout." when neither file exists ([`layout.py`](../scripts/autopcb/layout.py)).
 

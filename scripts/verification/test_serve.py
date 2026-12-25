@@ -451,6 +451,20 @@ globalThis.clearInterval = (id) => { timers[id - 1] = null; };
             timeout=60,
         ).stdout.strip()
 
+    def apply_buttons(self, jobs: list[dict]) -> int:
+        """Count the buttons on the page's job list.
+
+        Inputs:
+            jobs: jobs the server answers with, newest first.
+        """
+        tail = f"""
+globalThis.fetch = async () => ({{ ok: true, status: 200, json: async () => ({{ jobs: {json.dumps(jobs)} }}) }});
+const made = [];
+document.createElement = (tag) => {{ if (tag === "button") made.push(tag); return box(); }};
+loadJobs().then(() => console.log(made.length));
+"""
+        return int(self.page_output(tail).splitlines()[-1])
+
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_stops_asking_once_its_token_is_refused(self):
         tail = """
@@ -480,13 +494,21 @@ setTimeout(async () => {
             }
             for before, after in ((4, 0), (4, 2), (0, 0), (4, 4))
         ]
-        tail = f"""
-globalThis.fetch = async () => ({{ ok: true, status: 200, json: async () => ({{ jobs: {json.dumps(jobs)} }}) }});
-const made = [];
-document.createElement = (tag) => {{ if (tag === "button") made.push(tag); return box(); }};
-loadJobs().then(() => console.log(made.length));
-"""
-        self.assertEqual(self.page_output(tail).splitlines()[-1], "2")
+        self.assertEqual(self.apply_buttons(jobs), 2)
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_offers_a_saved_preview_no_more(self):
+        report = {"run_id": "r", "saved_board_opens": 4, "best_preview_opens": 0}
+        route = {"action": "route", "status": "preview_zero_opens", "finished": 1}
+        saved = {"action": "apply", "status": "saved_work_in_progress", "finished": 2}
+        for jobs, buttons in (
+            ([("a", saved), ("a", route)], 0),
+            ([("b", saved), ("a", route)], 1),
+            ([("a", route), ("a", saved)], 1),
+        ):
+            jobs = [{**job, "project": name, "report": report} for name, job in jobs]
+            with self.subTest(jobs=jobs):
+                self.assertEqual(self.apply_buttons(jobs), buttons)
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_says_once_why_nets_stay_open(self):

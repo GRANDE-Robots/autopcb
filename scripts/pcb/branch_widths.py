@@ -24,6 +24,7 @@ import tempfile
 
 from core.compat import file_sha256
 from core.paths import required_policy
+from core.replace_file import replace_file
 from core.toolchain import kicad_cli
 from core.pcb_io import (
     BoardSaveGuard,
@@ -981,7 +982,7 @@ class BranchWidthsCommand:
                 os.fsync(stream.fileno())
             guard.verify_unchanged()
             guard.verify_editor_unlocked()
-            os.replace(staged, target)
+            replace_file(staged, target)
         finally:
             staged.unlink(missing_ok=True)
 

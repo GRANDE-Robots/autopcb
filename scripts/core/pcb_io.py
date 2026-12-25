@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from core.compat import file_sha256
+from core.replace_file import replace_file
 
 
 class TypedCopper:
@@ -347,9 +348,7 @@ class BoardSaveGuard:
                         raise RuntimeError("Staged PCB failed readback.")
                     self.verify_unchanged()
                     self.verify_editor_unlocked()
-                    # A temporary file is private; the board keeps its own permissions.
-                    shutil.copymode(destination, staged)
-                    os.replace(staged, destination)
+                    replace_file(staged, destination)
                 finally:
                     if staged.exists():
                         staged.unlink()

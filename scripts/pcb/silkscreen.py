@@ -28,6 +28,7 @@ import tempfile
 from core.kicad_campaign import CampaignPlanner
 from core.kicad_sexpr import Form, parse, quote
 from core.paths import asset_root, required_policy
+from core.replace_file import replace_file
 from core.toolchain import kicad_cli
 from core.pcb_io import BoardSaveGuard, quiet_duplicate_image_handlers
 from pcb.route_validation import _canonical, _drc
@@ -1131,7 +1132,7 @@ class SilkscreenCleanup:
                 os.fsync(handle.fileno())
             if path.read_bytes() != expected:
                 raise RuntimeError("Source changed before silkscreen publication")
-            os.replace(staged, path)
+            replace_file(staged, path)
         finally:
             staged.unlink(missing_ok=True)
 

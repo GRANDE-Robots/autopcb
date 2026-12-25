@@ -17,7 +17,7 @@ Schematic presentation tools for KiCad schematics: labels, pin names, indentatio
 | [`repair_no_connects.py`](repair_no_connects.py) | Repair no-connect markers displaced one grid cell from a pin. | `schematic_io`, `standardize_block_symbols` | `core` (1), `pcb/net_routing` (1) |
 | [`resolve_label_collisions.py`](resolve_label_collisions.py) | Clear left-facing labels off neighboring block bodies. | `schematic_io`, `standardize_block_symbols` | `core` (1) |
 | [`restore_endpoint_labels.py`](restore_endpoint_labels.py) | Tag bare wire ends without duplicating visible labels. | `deduplicate_labels`, `schematic_io`, `standardize_block_symbols` | `core` (1) |
-| [`schematic_io.py`](schematic_io.py) | Exact reads, atomic writes and digests of KiCad text files. | None | 13 modules here |
+| [`schematic_io.py`](schematic_io.py) | Exact reads, atomic writes and digests of KiCad text files. | `core/replace_file` | 13 modules here |
 | [`standardize_block_symbols.py`](standardize_block_symbols.py) | Convert J/U/block-D symbols to a one-sided style. | `schematic_io` | 8 modules here, `core` (1), `pcb/net_routing` (1) |
 | [`sync_single_symbol.py`](sync_single_symbol.py) | Copy one normalized embedded symbol back to its library. | `schematic_io` | `core` (1) |
 | [`sync_symbol_libraries.py`](sync_symbol_libraries.py) | Copy accepted embedded artwork into project libraries. | `schematic_io`, `standardize_block_symbols` | `core` (1) |

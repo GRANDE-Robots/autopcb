@@ -686,7 +686,7 @@ class PreviewComparison:
 
         Outputs:
             The geometry of the saved board (before) and of the preview (after). Raises
-            ValueError when the run record is invalid or still running.
+            ValueError when the run record is invalid.
         """
         from autopcb.layout import Layout
         from core.paths import asset_root, config_path, stored_result
@@ -704,10 +704,6 @@ class PreviewComparison:
         )
         if state.get("schema") != 1 or state.get("run_id") != self.run_id:
             raise ValueError("Invalid layout preview record")
-        if state.get("status") == "running":
-            raise ValueError(
-                "Wait for the preview to finish or cancel it before comparing the result"
-            )
         _, policy = read_config(config_path(paths.root, "autopcb.json"))
         with Snapshot(paths.board) as baseline:
             candidate = decode_checkpoint(

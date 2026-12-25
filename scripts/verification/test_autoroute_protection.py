@@ -53,6 +53,18 @@ class ProtectedBoardTests(unittest.TestCase):
             )
         self.assertIn("schematic", baseline.differences(BOARD.encode(), b"changed"))
 
+    def test_a_board_of_an_older_kicad_says_to_save_it_again(self):
+        with self.assertRaisesRegex(ValueError, "older KiCad .* save it and retry"):
+            self.capture(board=BOARD.replace("(uuid ", "(tstamp "))
+
+    def test_text_cut_out_of_its_box_is_protected_like_other_text(self):
+        text = '(gr_text "REV A" (at 1 1) (layer "F.SilkS" knockout) (uuid "text"))'
+        board = BOARD.rstrip()[:-1] + text + ")"
+        baseline = self.capture(board=board)
+        self.assertEqual(baseline.differences(board.encode(), b"schematic"), ())
+        changed = board.replace("REV A", "REV B")
+        self.assertTrue(baseline.differences(changed.encode(), b"schematic"))
+
     def test_movable_parts_may_move_but_board_silkscreen_stays(self):
         from pcb.move_scope import MoveScope
 

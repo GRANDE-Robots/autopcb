@@ -52,6 +52,20 @@ class BoardInventoryTests(unittest.TestCase):
             self.assertEqual(len(nets["OTHER"].track_ids), 1)
             self.assertEqual(nets["OTHER"].pad_ids, ())
 
+    def test_a_repeated_pad_id_is_named_with_the_way_to_repair_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = route_fixtures.RouteOptimizerTests.make_board(Path(tmp))
+            first, second = (
+                part.Pads()[0].m_Uuid.AsString()
+                for part in pcbnew.LoadBoard(str(source)).GetFootprints()
+            )
+            text = source.read_text(encoding="utf-8").replace(second, first)
+            source.write_text(text, encoding="utf-8")
+            with self.assertRaisesRegex(
+                ValueError, "same ID, among them pad 1 of J2.*save it and retry"
+            ):
+                self.inventory(pcbnew.LoadBoard(str(source)))
+
     def test_connected_pad_islands_are_counted_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = route_fixtures.RouteOptimizerTests.make_board(Path(tmp))

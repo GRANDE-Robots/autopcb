@@ -232,9 +232,13 @@ class HighSpeedNets:
             )
         }
         for name, value in assignments.items():
-            if not isinstance(name, str) or not isinstance(value, str):
+            # KiCad 9 and later list every class of a net.
+            classes = [value] if isinstance(value, str) else value
+            if not isinstance(classes, list) or any(
+                not isinstance(item, str) for item in classes
+            ):
                 raise ValueError("Unsupported direct net-class assignment")
-            if value in critical and name in board_nets:
+            if critical.intersection(classes) and name in board_nets:
                 result.add(name)
         return result
 

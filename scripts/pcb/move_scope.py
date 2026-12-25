@@ -1,10 +1,11 @@
-"""move_scope.py: which footprints routing may move, as set by the placement policy.
+"""move_scope.py: which footprints routing may move, and which of them it moved.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -63,14 +64,18 @@ class MoveScope:
                 return atoms[2].value
         return None
 
+    @staticmethod
+    def is_locked(footprint: Form) -> bool:
+        """Whether a parsed footprint is locked in KiCad."""
+        lock = footprint.children("locked")
+        return any(atom.value == "locked" for atom in footprint.atoms()[2:]) or (
+            bool(lock) and lock[0].atoms()[-1].value != "no"
+        )
+
     def refusal(self, text: str, footprint: Form) -> str | None:
         """Why the footprint parsed from ``text`` may not move, or None if it may."""
         reference = self.reference(footprint) or "A footprint"
-        lock = footprint.children("locked")
-        if not self.locked and (
-            any(atom.value == "locked" for atom in footprint.atoms()[2:])
-            or (lock and lock[0].atoms()[-1].value != "no")
-        ):
+        if not self.locked and self.is_locked(footprint):
             return f"{reference} is locked, which the placement policy keeps fixed"
         layers = footprint.children("layer")
         side = SIDES.get(layers[0].atoms()[1].value) if layers else None
@@ -113,3 +118,55 @@ class MoveScope:
             reason = self.refusal(text, found[0])
             if reason:
                 raise ValueError(reason)
+
+
+class MovedParts:
+    """Lists the footprints that stand elsewhere on one board than on another."""
+
+    TOLERANCE_MM = 1e-3
+
+    def __call__(self, before: bytes, after: bytes) -> list[dict]:
+        """Compare the position and angle of every footprint.
+
+        Inputs:
+            before, after: Contents of two board files that share footprint UUIDs.
+        Outputs:
+            For every footprint that moved or turned, sorted by reference: ``ref``, the
+            shift in mm, the turn in degrees (0 to 360) and whether KiCad has it locked.
+        """
+        old, moved = self._footprints(before), []
+        for uuid, footprint in self._footprints(after).items():
+            if uuid not in old:
+                continue
+            x, y, angle = self._pose(footprint)
+            old_x, old_y, old_angle = self._pose(old[uuid])
+            shift, turn = math.hypot(x - old_x, y - old_y), (angle - old_angle) % 360
+            if shift > self.TOLERANCE_MM or turn:
+                moved.append(
+                    {
+                        "ref": MoveScope.reference(footprint) or "",
+                        "shift_mm": round(shift, 6),
+                        "turn_deg": round(turn, 3),
+                        "locked": MoveScope.is_locked(footprint),
+                    }
+                )
+        return sorted(moved, key=lambda part: part["ref"])
+
+    @staticmethod
+    def _footprints(board: bytes) -> dict[str, Form]:
+        """The parsed footprints of a board file by UUID."""
+        return {
+            footprint.children("uuid")[0].atoms()[1].value: footprint
+            for footprint in parse(board.decode("utf-8-sig")).children("footprint")
+        }
+
+    @staticmethod
+    def _pose(footprint: Form) -> tuple[float, float, float]:
+        """The x and y position in mm and the angle in degrees of a footprint."""
+        values = [
+            float(atom.value) for atom in footprint.children("at")[0].atoms()[1:4]
+        ]
+        return values[0], values[1], values[2] if len(values) > 2 else 0.0
+
+
+moved_parts = MovedParts()

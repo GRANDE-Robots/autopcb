@@ -17,6 +17,7 @@ import collections
 import hashlib
 import json
 import math
+import re
 import shutil
 import tempfile
 from dataclasses import asdict, dataclass
@@ -824,6 +825,55 @@ class ViolationKey:
 _key = ViolationKey()
 
 
+class ChangedErrors:
+    """Finds the native errors of a candidate that its baseline does not have."""
+
+    MEASURED = re.compile(r"(?<=actual )-?\d+(?:\.\d+)?")
+
+    def __call__(self, baseline: list[dict], candidate: list[dict]) -> list[dict]:
+        """Find errors that are new, changed or worse.
+
+        Inputs:
+            baseline, candidate: DRC findings of both boards, with items and descriptions.
+        Outputs:
+            The candidate's errors that match no baseline error one to one. Errors match
+            when they have the same items and the same text, wherever the items are now.
+            The measured gap of a clearance error may also have grown.
+        """
+        known = collections.defaultdict(list)
+        for finding in self._errors(baseline):
+            identity, gap = self._identity(finding)
+            known[identity].append(gap)
+        for gaps in known.values():
+            gaps.sort(reverse=True)
+        changed = []
+        errors = [(*self._identity(item), item) for item in self._errors(candidate)]
+        for identity, gap, finding in sorted(errors, key=lambda error: error[1]):
+            gaps = known[identity]
+            if gaps and gaps[-1] <= gap:
+                gaps.pop()
+            else:
+                changed.append(finding)
+        return changed
+
+    @staticmethod
+    def _errors(findings: list[dict]) -> list[dict]:
+        """The findings with severity error."""
+        return [item for item in findings if item.get("severity") == "error"]
+
+    @classmethod
+    def _identity(cls, finding: dict) -> tuple[tuple, Decimal]:
+        """What an error is about, and its measured gap in mm when it is a clearance."""
+        text = finding.get("description", "")
+        measured = cls.MEASURED.search(text)
+        if not finding.get("type", "").endswith("clearance") or not measured:
+            return (*_key(finding), text), Decimal(0)
+        return (*_key(finding), cls.MEASURED.sub("", text)), Decimal(measured[0])
+
+
+changed_errors = ChangedErrors()
+
+
 class NetIdentities:
     """Records which net each pad and track of a board belongs to."""
 
@@ -1299,6 +1349,7 @@ class RouteBatchValidation:
             added_keys = added_violation_keys(
                 old, new, stable_connection_items(original_bytes, candidate.after)
             )
+            worse = changed_errors(baseline["violations"], tested["violations"])
             added = []
             dangling_index = 0
             for item in tested["violations"]:
@@ -1310,6 +1361,7 @@ class RouteBatchValidation:
                     is_added = bool(added_keys[key])
                     if is_added:
                         added_keys[key] -= 1
+                    is_added = is_added or item in worse
                 if is_added:
                     added.append(
                         {

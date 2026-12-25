@@ -17,8 +17,12 @@ from core.kicad_campaign import CampaignPlanner
 from core.kicad_sexpr import parse
 from core.pcb_io import quiet_duplicate_image_handlers
 from pcb.net_routing.native import Snapshot, load_board, sha
-from pcb.net_routing.checkpoint import CheckpointExhausted
+from pcb.net_routing.checkpoint import (
+    CheckpointExhausted,
+    CheckpointWindowUnavailable,
+)
 from pcb.net_routing.culprits import Culprits, passing_nets
+from pcb.net_routing.isolation import end_with_parent
 from pcb.move_scope import MoveScope
 from pcb.net_routing.protection import ProtectedState
 from pcb.net_routing.recovery import search_key
@@ -39,16 +43,15 @@ class PlanSearch:
         Inputs:
             args: The snapshot folder as text and a net-planner request.
         Outputs:
-            The planner result plus request_fingerprint. An exhausted checkpoint becomes
-            a
-            checkpoint_exhausted result instead of an error.
+            The planner result plus request_fingerprint. An exhausted checkpoint, or one
+            outside the board, becomes a checkpoint_exhausted result instead of an error.
         """
         project, request = args
         try:
             result = plan_nets(
                 request, Path(project), validate=False, include_changes=True
             )
-        except CheckpointExhausted as error:
+        except (CheckpointExhausted, CheckpointWindowUnavailable) as error:
             result = {
                 "status": "checkpoint_exhausted",
                 "reason": str(error),
@@ -288,7 +291,9 @@ class PreviewRound:
             else:
                 context = multiprocessing.get_context("spawn")
                 with concurrent.futures.ProcessPoolExecutor(
-                    max_workers=min(workers, len(arguments)), mp_context=context
+                    max_workers=min(workers, len(arguments)),
+                    mp_context=context,
+                    initializer=end_with_parent,
                 ) as temporary_executor:
                     results = list(temporary_executor.map(_search, arguments))
             snapshot.check()

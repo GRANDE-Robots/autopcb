@@ -41,10 +41,10 @@ from pcb.net_routing.controller import (
     new_style_issues,
 )
 from pcb.net_routing.inventory import inventory_board
-from pcb.net_routing.isolation import run_native
+from pcb.net_routing.isolation import end_with_parent, run_native
 from pcb.net_routing.native import Snapshot, sha
 from pcb.net_routing.prepare import prepare_project
-from pcb.move_scope import MoveScope
+from pcb.move_scope import MoveScope, moved_parts
 from pcb.net_routing.protection import ProtectedState, unqualified_working_nets
 from pcb.net_routing.reference import reference_report
 from pcb.net_routing.reference_repair import compile_reference_repairs
@@ -65,6 +65,7 @@ from pcb.route_validation import (
     _new_dangling_indices,
     _segment_identities,
     added_violation_keys,
+    changed_errors,
 )
 from core.compat import strict_zip
 
@@ -1000,7 +1001,7 @@ class NativePreview:
             futures = [
                 stack.enter_context(
                     concurrent.futures.ProcessPoolExecutor(
-                        max_workers=1, mp_context=context
+                        max_workers=1, mp_context=context, initializer=end_with_parent
                     )
                 ).submit(_search, argument)
                 for argument in arguments
@@ -1588,10 +1589,11 @@ class NativeErrorCheck:
     """Compares the native errors of a resumed candidate with its baseline."""
 
     def __call__(self, baseline: dict, candidate: dict) -> None:
-        """Allow resolved errors but refuse changed, new or unidentified errors."""
+        """Allow resolved errors and clearances that have not shrunk; refuse changed, new
+        or unidentified errors."""
 
-        def error_evidence(summary: dict) -> collections.Counter:
-            """Return the error details of a DRC summary; raise RuntimeError when the
+        def error_evidence(summary: dict) -> list[dict]:
+            """Return the native errors of a DRC summary; raise RuntimeError when the
             evidence is incomplete."""
             try:
                 error_count = sum(
@@ -1603,9 +1605,10 @@ class NativeErrorCheck:
                 raise RuntimeError("Incomplete native error evidence")
             details = summary.get("error_details")
             if details is None and not error_count:
-                return collections.Counter()
+                return []
             if not isinstance(details, list) or len(details) != error_count:
                 raise RuntimeError("Incomplete native error evidence")
+            findings = []
             for detail in details:
                 try:
                     finding = json.loads(detail)
@@ -1626,11 +1629,14 @@ class NativeErrorCheck:
                         raise ValueError("unidentified finding")
                 except (TypeError, ValueError, AttributeError) as error:
                     raise RuntimeError("Incomplete native error evidence") from error
-            return collections.Counter(details)
+                findings.append(finding)
+            return findings
 
-        if error_evidence(candidate) - error_evidence(baseline):
+        changed = changed_errors(error_evidence(baseline), error_evidence(candidate))
+        if changed:
             raise RuntimeError(
-                "Resumed candidate changes or worsens an existing native error"
+                "The preview adds, changes or worsens a KiCad error: "
+                + changed[0]["description"]
             )
 
 
@@ -2715,6 +2721,9 @@ class RunSession:
         """Record the final status and progress, then save the run state."""
         state = self.state
         state["status"] = PreviewStatus.stopped(state)
+        state["moved_parts"] = moved_parts(
+            self.snapshot.original, self.snapshot.board_path.read_bytes()
+        )
         state["blockers"] = [
             "Checked manufacturing export requires independent design checks and a source-bound electrical review."
         ]

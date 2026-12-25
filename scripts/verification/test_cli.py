@@ -9,6 +9,7 @@ import io
 import json
 import plistlib
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -57,6 +58,39 @@ class CommandLineTests(unittest.TestCase):
                     yield f"{command.prog} {action.option_strings or action.dest}"
 
         self.assertEqual(list(undocumented(cli.parser())), [])
+
+    def test_a_reader_that_closes_early_is_not_an_error(self):
+        code = (
+            "from autopcb.cli import main; "
+            "raise SystemExit(main._print({'status': 'inspected', 'text': 'x' * 10**6}))"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-B", "-c", code],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=ROOT / "scripts",
+        ) as process:
+            process.stdout.read(1)
+            process.stdout.close()
+            self.assertEqual(process.stderr.read(), b"")
+        self.assertEqual(process.returncode, 0)
+
+    def test_a_stopped_route_names_the_run_that_can_be_resumed(self):
+        for error, status in (
+            (KeyboardInterrupt(), "cancelled"),
+            (RuntimeError("out of memory"), "blocked"),
+        ):
+            error.resume_run_id = "a" * 32
+            with (
+                self.subTest(status=status),
+                mock.patch.object(cli, "run_action", side_effect=error),
+                contextlib.redirect_stdout(io.StringIO()) as printed,
+            ):
+                cli.main(["route"])
+            report = json.loads(printed.getvalue())
+            self.assertEqual(
+                (report["status"], report["resume_run_id"]), (status, "a" * 32)
+            )
 
     def test_version_is_printed(self):
         with contextlib.redirect_stdout(io.StringIO()) as printed:

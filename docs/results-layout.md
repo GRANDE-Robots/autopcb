@@ -43,7 +43,7 @@ results/
 
 `serve` and `desktop` run these same commands, so their output lands in the same places. The desktop's Save requirements button also writes `data/requirements.txt`. `campaign` writes edit campaigns to `config/campaigns/<key>/`, outside `results/`.
 
-Every command prints one JSON report to standard output. It exits with 0 for a finished action, 2 for a blocked, stalled, interrupted, failed or incomplete one, and 130 for a cancelled one ([`cli.py`](../scripts/autopcb/cli.py)).
+Every command prints one JSON report to standard output. It exits with 0 for a finished action, 2 for a blocked, stalled, interrupted, failed or incomplete one, and 130 for a cancelled one ([`cli.py`](../scripts/autopcb/cli.py)). When a `route` that had started a run record is cancelled or fails, its report names the record in `resume_run_id`.
 
 ## results/proposals/
 
@@ -100,7 +100,7 @@ This folder holds the records of jobs run on one project. It is `ProjectStorage.
 
 #### Run record
 
-The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, `status`, `publication_enabled` (always `false`), `keep_placement`, `saved_board_opens`, `best_preview_opens`, `accepted_preview_batches`, `attempted_rounds`, `blocked_nets`, `baseline_blockers`, `queue`, `last_result`, `reference`, `elapsed_seconds`, `checkpoint`, `resource_limits`, `search_limits`, `progress_samples` and `target_attempts`. `status` is one of:
+The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, `status`, `publication_enabled` (always `false`), `keep_placement`, `saved_board_opens`, `best_preview_opens`, `accepted_preview_batches`, `attempted_rounds`, `blocked_nets`, `baseline_blockers`, `queue`, `last_result`, `reference`, `elapsed_seconds`, `checkpoint`, `moved_parts`, `resource_limits`, `search_limits`, `progress_samples` and `target_attempts`. `status` is one of:
 
 | Status | Meaning |
 | --- | --- |
@@ -108,7 +108,11 @@ The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, 
 | `paused` | The round limit was reached and work remains in `queue`. |
 | `preview_zero_opens` | The best preview has no open connections and no work is queued. |
 | `stalled` | The queue is empty and opens remain. `route` exits with 2. |
-| `interrupted` | The record said `running` but no process holds the lock. The last saved checkpoint is kept. |
+| `interrupted` | The run was stopped, on Linux and macOS also by its memory budget, or the record said `running` but no process holds the lock. The last saved checkpoint is kept. |
+| `resource_blocked` | A step ran out of memory. The last saved checkpoint is kept. |
+| `failed` | An error ended the run. The last saved checkpoint is kept. |
+
+`moved_parts` lists the parts whose place in the best preview differs from the saved board. Each has its `ref`, the distance `shift_mm` in mm, the turn `turn_deg` in degrees and `locked`, which tells whether it is locked in KiCad. The reports of `compare`, `apply` and `placement-study` use the same list.
 
 `last_result` holds the last round's `nets`, `outcome` and `attempts`. In an attempt, `joint_plan` reports the plan made for all nets of the request together ([`joint_plan.py`](../scripts/pcb/net_routing/joint_plan.py)): its `status` (`converged`, `partial`, `not_converged` or `skipped`), the net `order`, the `left_out` nets of a partial plan, `routed_all_nets`, which tells whether the detailed search connected all of them, and the contested nets and area when it did not settle. It is null when no plan was made. The first rounds of a new or renewed run plan the whole board this way, on a coarse grid and then on a finer one, and keep the connections that fit. Each is repeated until it no longer helps. They are left out when one net or fewer can be scheduled, when even one grid step per track over the whole board exceeds `max_cells`, and with `--single-net-search`. When native checks reject the tracks of such a round, the nets that pass together are kept and the last entry of `rejected_candidates` lists the `nets` left out. `cut_off` names the nets a first search failed on that parts, keepouts and their own copper leave no way through; they go straight to repairs.
 

@@ -1,4 +1,4 @@
-"""test_move_scope.py: check which footprints routing may move.
+"""test_move_scope.py: check which footprints routing may move and how moves are listed.
 
 The placement policy decides which footprints routing may move.
 
@@ -8,7 +8,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 import unittest
 
 from core.kicad_sexpr import parse
-from pcb.move_scope import MoveScope
+from pcb.move_scope import MoveScope, moved_parts
 
 
 class BoardText:
@@ -149,6 +149,31 @@ class MoveScopeTests(unittest.TestCase):
         ):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 MoveScope.from_config(raw)
+
+
+class MovedPartsTests(unittest.TestCase):
+    """Tests for the list of footprints that differ between two boards."""
+
+    def test_moved_and_turned_parts_are_listed_with_their_lock(self):
+        def board(resistor, header):
+            """A board with R1 and the locked J1 at the given positions."""
+            return BoardText.board(
+                BoardText.footprint("R1").replace("(at 1 2)", resistor),
+                BoardText.footprint("J1", extra="(locked yes) ").replace(
+                    "(at 1 2)", header
+                ),
+                BoardText.footprint("U1"),
+            ).encode()
+
+        before = board("(at 1 2)", "(at 5 5 90)")
+        self.assertEqual(moved_parts(before, before), [])
+        self.assertEqual(
+            moved_parts(before, board("(at 4 6)", "(at 5 5)")),
+            [
+                {"ref": "J1", "shift_mm": 0.0, "turn_deg": 270.0, "locked": True},
+                {"ref": "R1", "shift_mm": 5.0, "turn_deg": 0.0, "locked": False},
+            ],
+        )
 
 
 if __name__ == "__main__":

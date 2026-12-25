@@ -20,25 +20,19 @@ from autopcb import placement_study as study
 class GeometryBuilder:
     """Builds the board geometry that the placement study reads."""
 
-    def __call__(self, *, parts=None, lengths=(5.0,), vias=0):
+    def __call__(self, *, lengths=(5.0,), vias=0):
         """Build the geometry report that the placement study reads.
 
         The board spans 20 mm by 10 mm.
 
         Inputs:
-            parts: Mapping of reference to x in mm, y in mm and layer; two resistors on
-                F.Cu by default.
             lengths: Lengths in mm of the tracks.
             vias: Number of vias.
         Outputs:
-            The geometry report with bounds, footprints and tracks.
+            The geometry report with bounds and tracks.
         """
-        parts = parts or {"R1": (1, 1, "F.Cu"), "R2": (5, 5, "F.Cu")}
         return {
             "bounds": [[0, 0], [20, 10]],
-            "footprints": [
-                {"ref": r, "at": [x, y], "layer": s} for r, (x, y, s) in parts.items()
-            ],
             "tracks": [{"via": False, "length_mm": n} for n in lengths]
             + [{"via": True, "length_mm": 0}] * vias,
         }
@@ -126,20 +120,6 @@ class MetricsTests(unittest.TestCase):
             (5.5, 2, 200.0),
         )
 
-    def test_moves_report_shift_and_side_change(self):
-        before = study.BoardMetrics.from_geometry(geometry())
-        after = study.BoardMetrics.from_geometry(
-            geometry(parts={"R1": (1, 4, "F.Cu"), "R2": (5, 5, "B.Cu")})
-        )
-        self.assertEqual(
-            after.moved_from(before),
-            [
-                {"ref": "R1", "shift_mm": 3.0, "side_changed": False},
-                {"ref": "R2", "shift_mm": 0.0, "side_changed": True},
-            ],
-        )
-        self.assertEqual(before.moved_from(before), [])
-
 
 class VerdictTests(unittest.TestCase):
     """Checks which arm the verdict keeps and what moving cost."""
@@ -222,9 +202,11 @@ class ArmTests(unittest.TestCase):
             }
 
         def apply(self, run_id):
-            """Raise the requested error for the arm that keeps placement."""
-            if apply_error and not calls[-1]["allow_placement"]:
+            """Report a moved part, or raise the requested error in the fixed arm."""
+            moves = calls[-1]["allow_placement"]
+            if apply_error and not moves:
                 raise RuntimeError(apply_error)
+            return {"moved_parts": [{"ref": "R1"}] if moves else []}
 
         original = study.BoardMetrics.from_geometry(geometry())
         copy = SimpleNamespace(
@@ -253,12 +235,13 @@ class ArmTests(unittest.TestCase):
         return calls, results
 
     def test_arms_share_the_budget_and_differ_only_in_placement(self):
-        calls, _ = self.run_arms()
+        calls, results = self.run_arms()
         self.assertEqual(
             [(c["rounds"], c["seconds"], c["memory_gib"]) for c in calls],
             [(7, 11, 2.5)] * 2,
         )
         self.assertEqual([c["allow_placement"] for c in calls], [False, True])
+        self.assertEqual([arm.moved_parts for arm in results], [[], [{"ref": "R1"}]])
 
     def test_failed_apply_is_recorded_and_unverified(self):
         _, (fixed, moves) = self.run_arms("stale preview")

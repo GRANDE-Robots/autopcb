@@ -8,11 +8,14 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
+import shutil
+import signal
 import subprocess
 import tempfile
 
@@ -112,6 +115,33 @@ class Layout:
             "policy": str(target),
         }
 
+    @staticmethod
+    @contextmanager
+    def _scratch():
+        """A folder for the router's temporary files, deleted however the router ends."""
+        folder = tempfile.mkdtemp(prefix="autopcb-route-")
+        try:
+            yield folder
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    @staticmethod
+    def _end(process: subprocess.Popen) -> None:
+        """End what is left of a router, its workers and the KiCad checks they started."""
+        if os.name == "nt":
+            if process.poll() is None:
+                subprocess.call(
+                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+        else:
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=10)
+        process.stdout.close()
+
     def _invoke(self, module: str, arguments: list[str]) -> dict:
         """Run a routing module in KiCad's Python and read its JSON result.
 
@@ -122,7 +152,8 @@ class Layout:
             The JSON object the module printed. Raises RuntimeError with the last line of
             its error output when it printed nothing, and with its error output when the
             result is not an object or the exit status is not 0 or 2. An interrupt
-            terminates the child and is raised again.
+            ends the child and is raised again. The temporary files of the child
+            and its workers are deleted however it ends.
         """
         source_root = engine_path()
         env = {
@@ -132,7 +163,7 @@ class Layout:
             ENTRY_ENV: str(self.project.entry),
             **self.storage.environment(self.project.entry),
         }
-        with tempfile.TemporaryFile() as stderr:
+        with tempfile.TemporaryFile() as stderr, self._scratch() as scratch:
             process = subprocess.Popen(
                 [
                     str(self.native.python),
@@ -146,23 +177,20 @@ class Layout:
                 ],
                 stdout=subprocess.PIPE,
                 stderr=stderr,
-                env=env,
+                env={**env, "TMPDIR": scratch, "TEMP": scratch, "TMP": scratch},
                 cwd=source_root,
                 encoding="utf-8",
                 errors="replace",
                 **(
                     {"creationflags": subprocess.CREATE_NO_WINDOW}
                     if os.name == "nt"
-                    else {}
+                    else {"start_new_session": True}
                 ),
             )
             try:
                 output, _ = process.communicate()
-            except KeyboardInterrupt:
-                if process.poll() is None:
-                    process.terminate()
-                    process.wait(timeout=10)
-                raise
+            finally:
+                self._end(process)
             stderr.seek(0)
             detail = stderr.read().decode("utf-8", errors="replace").strip()
         if not output.strip():
@@ -208,7 +236,8 @@ class Layout:
             The router's result plus kind ``layout_preview`` and the path of the run
             record. Raises ValueError when the schematic, board or routing policy is not
             saved or an ID is malformed, and RuntimeError when the router did not retain a
-            run ID.
+            run ID. An error or interrupt that leaves a run to resume carries its ID as
+            ``resume_run_id``.
         """
         if not self.project.schematic.is_file() or not self.project.board.is_file():
             raise ValueError("Routing needs a saved schematic and PCB")
@@ -234,7 +263,15 @@ class Layout:
             args.extend(("--resume", self.check_id(resume)))
         if renew is not None:
             args.extend(("--renew", self.check_id(renew)))
-        result = self._invoke("pcb.net_routing.autoroute_cli", args)
+        earlier = self._records()
+        try:
+            result = self._invoke("pcb.net_routing.autoroute_cli", args)
+        except (KeyboardInterrupt, RuntimeError) as error:
+            left = self._records().items() - earlier.items()
+            error.resume_run_id = (
+                max(left, key=lambda item: item[1])[0] if left else None
+            )
+            raise
         if not isinstance(result.get("run_id"), str):
             raise RuntimeError("The router did not retain a source-bound run")
         return {
@@ -246,12 +283,21 @@ class Layout:
             ),
         }
 
+    def _records(self) -> dict[str, int]:
+        """The time of the last change, in ns, of each stored run, by its ID."""
+        return {
+            path.stem: path.stat().st_mtime_ns
+            for path in (self.storage.results / "autoroute").glob("*.json")
+            if re.fullmatch("[0-9a-f]{32}", path.stem)
+        }
+
     def compare(self, run_id: str) -> dict:
         """Read the saved board and a stored preview side by side.
 
         Outputs:
             A ``layout_compare`` report with the geometry of the saved board (before) and
-            of the preview (after). Raises ValueError for a malformed run ID.
+            of the preview (after), and the parts that the preview moves. Raises
+            ValueError for a malformed run ID.
         """
         self.check_id(run_id)
         with tempfile.TemporaryDirectory(prefix="autopcb-compare-") as working:

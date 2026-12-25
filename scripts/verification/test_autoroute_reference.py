@@ -295,6 +295,16 @@ class ReferenceCorridorTests(unittest.TestCase):
             ]
             self.assertTrue(guards)
 
+    def test_a_net_may_be_assigned_one_class_or_several(self):
+        from pcb.net_routing.reference import high_speed_nets
+
+        assigned = {"ONE": "USB_DATA", "TWO": ["Default", "ETH_DATA"], "SLOW": ["HV"]}
+        project = {"net_settings": {"netclass_assignments": assigned}}
+        self.assertEqual(
+            high_speed_nets(json.dumps(project).encode(), set(assigned)),
+            {"ONE", "TWO"},
+        )
+
     def test_missing_project_rules_are_not_claimed_as_verified(self):
         from pcb.route_native import read_native_obstacles
 

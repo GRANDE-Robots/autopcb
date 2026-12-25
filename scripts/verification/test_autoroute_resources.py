@@ -4,6 +4,8 @@ usable for native checks.
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+import sys
+import time
 import unittest
 from unittest import mock
 
@@ -11,6 +13,7 @@ from pcb.net_routing.resources import (
     AvailableMemory,
     GIB,
     MemoryBudget,
+    ResourceLimit,
     limit_resources,
 )
 
@@ -56,6 +59,20 @@ class ResourcePlanTests(unittest.TestCase):
         for value in (True, "3", 0, -1, 7, float("inf"), float("nan")):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 MemoryBudget.plan(AvailableMemory(8 * GIB, 20 * GIB), memory_gib=value)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows limits the job itself")
+    def test_a_job_that_outgrows_its_budget_says_how_to_give_it_more(self):
+        sizes = iter((GIB, 3 * GIB))
+        plan = {"job_commit_limit_bytes": 2 * GIB}
+        with (
+            mock.patch.object(
+                ResourceLimit, "resident_tree", side_effect=lambda: next(sizes)
+            ),
+            self.assertRaisesRegex(MemoryError, "2.00 GiB.*--memory-gib, at most 6"),
+            ResourceLimit.posix_limit(plan),
+        ):
+            for _ in range(200):
+                time.sleep(0.05)
 
     def test_memory_wait_is_bounded_and_never_starts_an_undersized_job(self):
         events = []

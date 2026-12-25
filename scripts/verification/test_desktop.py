@@ -204,7 +204,9 @@ class DesktopWorkflowTests(unittest.TestCase):
             answer = self.widgets.QMessageBox.StandardButton.Yes
             with (
                 patch.object(window, "start") as start,
-                patch.object(self.widgets.QMessageBox, "question", return_value=answer),
+                patch.object(
+                    self.widgets.QMessageBox, "question", return_value=answer
+                ) as question,
             ):
                 window.route_ready(
                     {
@@ -215,7 +217,10 @@ class DesktopWorkflowTests(unittest.TestCase):
                         "blocked_nets": {"GRID": reason},
                     }
                 )
-                start.call_args.args[1]({"before": {}, "after": {}})
+                moved = [{"ref": "C3", "locked": False}, {"ref": "J2", "locked": True}]
+                start.call_args.args[1](
+                    {"before": {}, "after": {}, "moved_parts": moved}
+                )
                 self.assertTrue(window.apply_button.isEnabled())
                 self.assertIn(
                     "Open connections: 13 before, 1 after", window.status.text()
@@ -223,6 +228,8 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.assertIn(reason, window.status.text())
 
                 window.apply_preview()
+                for text in (window.status.text(), question.call_args.args[2]):
+                    self.assertIn("Parts moved: C3, J2 (locked in KiCad).", text)
                 start.call_args.args[1]({"saved_opens": 13, "preview_opens": 1})
                 self.assertEqual(start.call_args.args[0], "inspect")
                 start.call_args.args[1]({"geometry": {}})

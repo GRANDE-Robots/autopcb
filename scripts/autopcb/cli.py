@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import importlib.util
 import json
 import os
@@ -180,7 +181,8 @@ class CommandParser:
         route.add_argument(
             "--allow-placement",
             action="store_true",
-            help="let the search move the parts that the placement policy permits",
+            help="let the search move the parts that the placement policy permits; "
+            "a new policy also permits parts locked in KiCad",
         )
         route.add_argument(
             "--budget",
@@ -682,23 +684,45 @@ class AutoPcbCommand:
             report = run_action(args)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
             report = self._blocked(args.action, error)
-        except KeyboardInterrupt:
-            report = {"schema_version": 1, "kind": args.action, "status": "cancelled"}
+        except KeyboardInterrupt as error:
+            report = {
+                "schema_version": 1,
+                "kind": args.action,
+                "status": "cancelled",
+                **self._resumable(error),
+            }
         return self._print(report)
 
     @staticmethod
-    def _blocked(action: str, error: Exception) -> dict:
+    def _resumable(error: BaseException) -> dict:
+        """The report field naming the routing run that ``error`` left to resume, if any."""
+        run_id = getattr(error, "resume_run_id", None)
+        return {"resume_run_id": run_id} if run_id else {}
+
+    @classmethod
+    def _blocked(cls, action: str, error: Exception) -> dict:
         """The report of an action that an error stopped."""
         return {
             "schema_version": 1,
             "kind": action,
             "status": "blocked",
             "error": str(error),
+            **cls._resumable(error),
         }
 
     def _print(self, report: dict) -> int:
         """Print a report and return the exit status that belongs to it."""
-        print(json.dumps(report, ensure_ascii=True, indent=2, allow_nan=False))
+        try:
+            print(
+                json.dumps(report, ensure_ascii=True, indent=2, allow_nan=False),
+                flush=True,
+            )
+        except OSError as error:
+            # The reader closed early, which Windows reports as an invalid argument.
+            if error.errno not in (errno.EPIPE, errno.EINVAL):
+                raise
+            # Python flushes again at exit, which must not fail.
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return self.EXIT_CODES.get(report["status"], 0)
 
     def __call__(self, argv: list[str] | None = None) -> int:
@@ -707,9 +731,13 @@ class AutoPcbCommand:
         Inputs:
             argv: Command-line arguments; the process arguments when None.
         Outputs:
-            The exit status of the action. A termination signal cancels the action.
+            The exit status of the action. A termination signal or a closed terminal
+            cancels the action.
         """
         signal.signal(signal.SIGTERM, self._stop)
+        hangup = getattr(signal, "SIGHUP", None)
+        if hangup and signal.getsignal(hangup) != signal.SIG_IGN:
+            signal.signal(hangup, self._stop)
         command = parser()
         args = command.parse_args(argv)
         if args.action == "desktop":

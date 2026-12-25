@@ -949,6 +949,62 @@ class RelocationTests(unittest.TestCase):
             # A part that already prints over the edge may still move along it.
             self.assertTrue(turned(0, x=4.0))
 
+    def test_a_pose_over_a_cutout_or_further_off_the_board_is_not_proposed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = pcbnew.LoadBoard(
+                str(boards.RouteOptimizerTests.make_board(Path(folder)))
+            )
+            board.GetDesignSettings().m_CopperEdgeClearance = mm(0.3)
+            slot = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_RECT)
+            slot.SetLayer(pcbnew.Edge_Cuts)
+            slot.SetWidth(mm(0.05))
+            slot.SetStart(pcbnew.VECTOR2I(mm(3), mm(4)))
+            slot.SetEnd(pcbnew.VECTOR2I(mm(6), mm(7)))
+            board.Add(slot)
+            part = fixture.NativeNetRoutingTests.add_pad(board, "R50", (5, 3))
+
+            def legal(x, y):
+                """Whether the part may move to a position in mm."""
+                selected = [(0, "R50", part, {"SIGNAL"})]
+                return PoseLegality(board)(
+                    selected, PoseSampler.copies(selected, (("R50", x, y, 0.0),))
+                )
+
+            self.assertTrue(legal(5, 2))
+            # KiCad reports nothing for a pad that lies wholly in the cutout.
+            self.assertFalse(legal(4.5, 5.5))
+            self.assertFalse(legal(20, 3))
+            # The 0.5 mm pad now breaks the 0.3 mm edge rule by 0.05 mm.
+            part.SetPosition(pcbnew.VECTOR2I(mm(9.5), mm(3)))
+            self.assertTrue(legal(9.5, 4))
+            self.assertTrue(legal(9.4, 3))
+            self.assertFalse(legal(9.6, 3))
+            self.assertFalse(legal(20, 3))
+
+    def test_a_part_without_a_courtyard_keeps_the_space_of_its_body(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = pcbnew.LoadBoard(
+                str(boards.RouteOptimizerTests.make_board(Path(folder)))
+            )
+            body = pcbnew.PCB_SHAPE(
+                board.FindFootprintByReference("J2"), pcbnew.SHAPE_T_RECT
+            )
+            body.SetLayer(pcbnew.F_Fab)
+            body.SetStart(pcbnew.VECTOR2I(mm(5), mm(3)))
+            body.SetEnd(pcbnew.VECTOR2I(mm(9), mm(7)))
+            body.GetParentFootprint().Add(body)
+            for bottom, on_the_body in ((False, False), (True, True)):
+                part = fixture.NativeNetRoutingTests.add_pad(
+                    board, "R50", (2, 5), bottom=bottom
+                )
+                selected = [(0, "R50", part, {"SIGNAL"})]
+                legal = PoseLegality(board)
+                for x, allowed in ((4, True), (6, on_the_body)):
+                    copies = PoseSampler.copies(selected, (("R50", x, 6.0, 0.0),))
+                    with self.subTest(bottom=bottom, x=x):
+                        self.assertEqual(legal(selected, copies), allowed)
+                board.Delete(part)
+
     def test_routing_diagnosis_moves_the_part_that_blocks_the_only_corridor(self):
         # Locked walls close the top layer and leave one bottom-layer gap,
         # which R50 fills. Two nearer bottom parts block nothing.

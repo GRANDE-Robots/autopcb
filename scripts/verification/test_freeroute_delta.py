@@ -310,6 +310,35 @@ class FreerouteDeltaTests(unittest.TestCase):
                 max_traces=1,
             )
 
+    def test_an_error_may_stay_or_shrink_but_not_change_or_multiply(self):
+        from pcb.route_validation import changed_errors
+
+        def finding(kind, gap, x=0.0, severity="error"):
+            """A finding of J1 with its measured gap in mm and the place of J1."""
+            return {
+                "type": kind,
+                "severity": severity,
+                "description": f"(rule 0.3000 mm; actual {gap:.4f} mm)",
+                "items": [{"uuid": "J1", "pos": {"x": x, "y": 0}}],
+            }
+
+        edge = "copper_edge_clearance"
+        drill = finding("drill_out_of_range", 0.2)
+        old = [finding(edge, 0.1), finding(edge, 0.2), drill]
+        for new, changed in (
+            (old[::-1], []),
+            ([finding(edge, 0.1, x=5)], []),
+            ([finding(edge, 0.05)], [0]),
+            ([finding(edge, 0.15), finding(edge, 0.15)], [1]),
+            ([finding(edge, 0.1)] * 3, [1, 2]),
+            ([finding("clearance", 0.2)], [0]),
+            ([finding("drill_out_of_range", 0.2, x=5)], []),
+            ([finding("drill_out_of_range", 0.25)], [0]),
+            ([finding("clearance", 0.2, severity="warning")], []),
+        ):
+            with self.subTest(new=new):
+                self.assertEqual(changed_errors(old, new), [new[i] for i in changed])
+
     def test_relocated_width_warning_needs_complete_same_net_proof_and_matching_count(
         self,
     ):

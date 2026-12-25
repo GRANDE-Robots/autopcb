@@ -393,6 +393,44 @@ class CoordinatedRepairTests(unittest.TestCase):
             self.assertEqual(plan.affected, ("SIGNAL", "Z_NEAR"))
             self.assertEqual(source.read_bytes(), original)
 
+    def test_arcs_and_special_vias_can_be_compared_but_not_routed(self):
+        import pcbnew
+        from pcb.freeroute_delta import FixedCopper, read_copper
+        from pcb.route_optimizer import mm
+        from verification.test_route_optimizer import RouteOptimizerTests
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = RouteOptimizerTests.make_board(Path(folder))
+            board = pcbnew.LoadBoard(str(source))
+            arc = pcbnew.PCB_ARC(board)
+            arc.SetStart(pcbnew.VECTOR2I(mm(3), mm(6)))
+            arc.SetMid(pcbnew.VECTOR2I(mm(4), mm(7)))
+            arc.SetEnd(pcbnew.VECTOR2I(mm(5), mm(6)))
+            arc.SetWidth(mm(0.2))
+            via = pcbnew.PCB_VIA(board)
+            via.SetViaType(pcbnew.VIATYPE_BLIND)
+            via.SetPosition(pcbnew.VECTOR2I(mm(3), mm(6)))
+            via.SetWidth(mm(0.6))
+            via.SetDrill(mm(0.3))
+            for item in (arc, via):
+                item.SetNetCode(board.FindNet("SIGNAL").GetNetCode())
+                board.Add(item)
+            pcbnew.SaveBoard(str(source), board)
+            with self.assertRaises(ValueError):
+                read_copper(source)
+            copper = read_copper(source, compare=True)
+            self.assertEqual([type(item) for item in copper], [FixedCopper] * 2)
+            self.assertEqual(copper, read_copper(source, compare=True))
+            for change in (
+                lambda: arc.SetMid(pcbnew.VECTOR2I(mm(4), mm(6.5))),
+                lambda: via.SetDrill(mm(0.2)),
+            ):
+                change()
+                pcbnew.SaveBoard(str(source), board)
+                changed = read_copper(source, compare=True)
+                self.assertNotEqual(set(copper), set(changed))
+                copper = changed
+
     def test_failed_tree_is_restored_but_a_completed_tree_survives(self):
         import pcbnew
         from pcb.freeroute_delta import read_copper

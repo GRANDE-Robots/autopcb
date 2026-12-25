@@ -1863,12 +1863,13 @@ class AutoControllerTests(unittest.TestCase):
         from pcb.net_routing.prepare import summarize_drc
         from pcb.net_routing.runner import verify_resume_reports
 
-        def summary(actual, opens):
+        def summary(actual, opens, place=0):
             """Return the DRC summary of a report with one copper-edge clearance error.
 
             Inputs:
                 actual: measured clearance in mm named in the error description.
                 opens: number of unconnected items in the report.
+                place: position of the pad.
             Outputs:
                 The summarized report.
             """
@@ -1876,7 +1877,7 @@ class AutoControllerTests(unittest.TestCase):
                 "type": "copper_edge_clearance",
                 "severity": "error",
                 "description": f"required 0.5 mm, actual {actual} mm",
-                "items": [{"uuid": "pad"}, {"uuid": "hole"}],
+                "items": [{"uuid": "pad", "pos": place}, {"uuid": "hole"}],
             }
             return summarize_drc(
                 {
@@ -1890,7 +1891,9 @@ class AutoControllerTests(unittest.TestCase):
 
         baseline = summary("0.4214", 10)
         verify_resume_reports(baseline, summary("0.4214", 9), expected_opens=9)
-        with self.assertRaisesRegex(RuntimeError, "error"):
+        # A part that moved along the edge keeps its error at another place.
+        verify_resume_reports(baseline, summary("0.45", 9, place=3), expected_opens=9)
+        with self.assertRaisesRegex(RuntimeError, "actual 0.3000 mm"):
             verify_resume_reports(baseline, summary("0.3000", 9), expected_opens=9)
 
     def test_resume_with_existing_errors_requires_detailed_evidence(self):

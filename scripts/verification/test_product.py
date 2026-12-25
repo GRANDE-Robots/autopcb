@@ -15,6 +15,7 @@ from core.compat import strict_zip
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from unittest import mock
@@ -477,6 +478,89 @@ class MachineBudgetTests(unittest.TestCase):
             ) as invoke:
                 layout.preview(rounds=3, seconds=30, machine=machine)
         return invoke.call_args.args[1]
+
+    @staticmethod
+    def layout(folder):
+        """A layout whose router is a module in ``folder``, run by this Python."""
+        storage = mock.Mock()
+        storage.environment.return_value = {}
+        return Layout(
+            mock.Mock(python=sys.executable, cli="kicad-cli"),
+            mock.Mock(root=folder, entry=Path(folder) / "p.kicad_pro"),
+            storage,
+        )
+
+    def test_a_stopped_preview_names_the_run_that_it_leaves(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runs = Path(folder) / "autoroute"
+            runs.mkdir()
+            (Path(folder) / "autopcb.json").write_text("{}", encoding="utf-8")
+            (runs / ("0" * 32 + ".json")).write_text("{}", encoding="utf-8")
+            storage = mock.Mock(results=Path(folder))
+            storage.config_file.return_value = Path(folder) / "autopcb.json"
+            layout = Layout(mock.Mock(), mock.Mock(), storage)
+            for error, written, named in (
+                (RuntimeError("no memory"), None, None),
+                (RuntimeError("no memory"), "1" * 32, "1" * 32),
+                (KeyboardInterrupt(), "2" * 32, "2" * 32),
+            ):
+
+                def stop(*_):
+                    """Write the record of a run, if any, and fail."""
+                    if written:
+                        (runs / f"{written}.json").write_text("{}", encoding="utf-8")
+                    raise error
+
+                with (
+                    self.subTest(named=named),
+                    mock.patch.object(Layout, "_invoke", side_effect=stop),
+                    self.assertRaises(type(error)) as raised,
+                ):
+                    layout.preview(rounds=1, seconds=1)
+                self.assertEqual(raised.exception.resume_run_id, named)
+
+    def test_the_router_leaves_no_temporary_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "leaves_a_copy.py"
+            script.write_text(
+                "import json, tempfile; print(json.dumps({'copy': tempfile.mkdtemp()}))",
+                encoding="utf-8",
+            )
+            with mock.patch("autopcb.layout.engine_path", return_value=Path(folder)):
+                copy = Path(self.layout(folder)._invoke("leaves_a_copy", [])["copy"])
+            self.assertIn("autopcb-route-", str(copy))
+            self.assertFalse(copy.exists())
+
+    def test_a_stop_also_ends_the_checks_that_the_router_started(self):
+        with tempfile.TemporaryDirectory() as folder:
+            beat = Path(folder) / "beat"
+            (Path(folder) / "check.py").write_text(
+                "import pathlib, time\n"
+                "while True: pathlib.Path('beat').touch(); time.sleep(0.02)\n",
+                encoding="utf-8",
+            )
+            (Path(folder) / "router.py").write_text(
+                "import subprocess, sys, time\n"
+                "subprocess.Popen([sys.executable, 'check.py'])\n"
+                "time.sleep(60)\n",
+                encoding="utf-8",
+            )
+
+            def interrupt(_):
+                """Interrupt the wait for the router once its check runs."""
+                while not beat.exists():
+                    time.sleep(0.02)
+                raise KeyboardInterrupt
+
+            with (
+                mock.patch("autopcb.layout.engine_path", return_value=Path(folder)),
+                mock.patch.object(subprocess.Popen, "communicate", interrupt),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                self.layout(folder)._invoke("router", [])
+            beat.unlink(missing_ok=True)
+            time.sleep(0.3)
+            self.assertFalse(beat.exists())
 
     def test_the_standard_budget_searches_with_two_workers(self):
         args = self.router_args(None)

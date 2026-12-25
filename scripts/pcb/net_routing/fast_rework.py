@@ -994,7 +994,9 @@ class CopperComparison:
         Outputs:
             True when their copper is the same.
         """
-        return CopperComparison.same_copper(read_copper(before), read_copper(after))
+        return CopperComparison.same_copper(
+            read_copper(before, compare=True), read_copper(after, compare=True)
+        )
 
     @staticmethod
     def dimensions_preserved_files(
@@ -1009,7 +1011,9 @@ class CopperComparison:
             True when no replacement is narrower or smaller than its floor.
         """
         return CopperComparison.dimensions_preserved(
-            read_copper(before), read_copper(after), floors
+            read_copper(before, compare=True),
+            read_copper(after, compare=True),
+            floors,
         )
 
     @staticmethod
@@ -1058,8 +1062,8 @@ class CopperComparison:
             True when the protected copper is unchanged.
         """
         return CopperComparison.rework_copper_preserved(
-            read_copper(before),
-            read_copper(after),
+            read_copper(before, compare=True),
+            read_copper(after, compare=True),
             excluded,
             additive_ground=additive_ground,
         )
@@ -2362,8 +2366,8 @@ class ReworkRun:
             if parity_nets:
                 verify_parity_copper_unchanged(
                     baseline["drc"],
-                    read_copper(prior),
-                    read_copper(snapshot.board_path),
+                    read_copper(prior, compare=True),
+                    read_copper(snapshot.board_path, compare=True),
                 )
             exported_nets = set(targets) | set(deferred)
             routing_excluded = tuple(sorted(set(plan.excluded) & exported_nets))

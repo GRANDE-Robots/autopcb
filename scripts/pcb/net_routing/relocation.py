@@ -1039,18 +1039,18 @@ class SupplyDistances:
 
     def __init__(self, board):
         """Find the capacitors of ``board`` and the chips that each may serve."""
-        self.pads = {
-            part.m_Uuid.AsString(): self._by_net(part) for part in board.GetFootprints()
-        }
-        on_net, powered = defaultdict(set), defaultdict(set)
-        for part, nets in self.pads.items():
-            for net, (supply, _) in nets.items():
-                on_net[net].add(part)
-                if supply:
-                    powered[net].add(part)
+        self.pads, on_net, powered = {}, defaultdict(set), defaultdict(set)
+        for part in board.GetFootprints():
+            uid = part.m_Uuid.AsString()
+            self.pads[uid] = self._by_net(part)
+            for net in self.pads[uid]:
+                on_net[net].add(uid)
+            for pad in part.Pads():
+                if pad.GetPinType().startswith("power_"):
+                    powered[pad.GetNetCode()].add(uid)
         self.chips, self.affected = {}, defaultdict(set)
         for part, nets in self.pads.items():
-            if [len(every) for _, every in nets.values()] != [1, 1]:
+            if [len(pins) for pins in nets.values()] != [1, 1]:
                 continue
             first, second = nets
             supplied = powered[first] | powered[second]
@@ -1061,7 +1061,7 @@ class SupplyDistances:
                     self.affected[uid].add(part)
 
     def __call__(self, copies: dict) -> bool:
-        """Whether a capacitor ends further from the chip that it serves.
+        """Whether a capacitor ends further from its chip, or nearer to another one.
 
         Inputs:
             copies: Moved copy of each moved part, by the UUID of the part.
@@ -1072,33 +1072,36 @@ class SupplyDistances:
                 (self._distance(self.pads, capacitor, chip), chip)
                 for chip in self.chips[capacitor]
             )
-            if self._distance(after, capacitor, chip) > before + self.ROUNDING_NM:
+            ends = {
+                other: self._distance(after, capacitor, other)
+                for other in self.chips[capacitor]
+            }
+            # The next round would take a nearer chip for the one it serves.
+            if ends[chip] > min(before, *ends.values()) + self.ROUNDING_NM:
                 return True
         return False
 
     @staticmethod
-    def _by_net(part) -> dict[int, tuple[list, list]]:
-        """The centres, in nm, of a part's power pins and of its power and passive pins.
+    def _by_net(part) -> dict[int, list[tuple[int, int]]]:
+        """The centres, in nm, of a part's power and passive pins, by net code.
 
-        The key is the net code.
+        KiCad types one of the stacked pins of a supply and calls the others passive.
         """
-        nets = {}
+        nets = defaultdict(list)
         for pad in part.Pads():
-            kind = pad.GetPinType()
-            if pad.GetNetCode() > 0 and kind.startswith(("power_", "passive")):
-                supply, every = nets.setdefault(pad.GetNetCode(), ([], []))
-                centre = (pad.GetPosition().x, pad.GetPosition().y)
-                every.append(centre)
-                if kind.startswith("power_"):
-                    supply.append(centre)
-        return nets
+            if pad.GetNetCode() > 0 and pad.GetPinType().startswith(
+                ("power_", "passive")
+            ):
+                centre = pad.GetPosition()
+                nets[pad.GetNetCode()].append((centre.x, centre.y))
+        return dict(nets)
 
     @staticmethod
     def _distance(pads: dict, capacitor: str, chip: str) -> float:
         """The way, in nm, from both pads of a capacitor to the chip's nearest pins."""
         return sum(
-            min(math.dist(pad, pin) for pin in pads[chip][net][0] or pads[chip][net][1])
-            for net, (_, (pad,)) in pads[capacitor].items()
+            min(math.dist(pad, pin) for pin in pads[chip][net])
+            for net, (pad,) in pads[capacitor].items()
         )
 
 

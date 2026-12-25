@@ -46,6 +46,7 @@ from pcb.net_routing.native import (
     load_board,
     pad_shapes,
 )
+from pcb.net_routing.runner import _same_snapshot_inputs
 from pcb.net_routing.schedule import net_orders, search_orders
 from pcb.net_routing.topology import EMPTY_ROUTE, whole_net
 from pcb.net_routing.workflow import (
@@ -2915,6 +2916,23 @@ class NativeNetRoutingTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "changed"):
                     snapshot.check()
                 rules.unlink()
+
+    def test_a_snapshot_reaches_the_libraries_beside_the_project(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder).resolve() / "board"
+            project.mkdir()
+            source = route_tests.RouteOptimizerTests.make_board(project)
+            entry = '(fp_lib_table (lib (uri "%s/../shared.pretty")))'
+            table = project / "fp-lib-table"
+            table.write_text(entry % "${KIPRJMOD}", encoding="utf-8")
+            with Snapshot(source) as snapshot:
+                copied = snapshot.directory / table.name
+                self.assertEqual(
+                    copied.read_text(encoding="utf-8"), entry % project.as_posix()
+                )
+                self.assertTrue(_same_snapshot_inputs(snapshot, snapshot.original))
+                copied.write_text("(fp_lib_table)", encoding="utf-8")
+                self.assertFalse(_same_snapshot_inputs(snapshot, snapshot.original))
 
     def test_current_limits_gate_campaign_save(self):
         with tempfile.TemporaryDirectory() as folder:

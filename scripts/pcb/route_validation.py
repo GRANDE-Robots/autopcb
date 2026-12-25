@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from core.project import native_path
 
-from core.project import SNAPSHOT_ENTRY, ProjectPaths
+from core.project import SNAPSHOT_ENTRY, ProjectPaths, share_libraries
 from core.toolchain import kicad_cli
 
 import collections
@@ -80,6 +80,7 @@ class ToolInputs:
             "pcb/net_routing/inventory.py",
             "pcb/net_routing/model.py",
             "pcb/net_routing/reference.py",
+            "pcb/net_routing/relocation.py",
             "pcb/net_routing/rules.py",
             "pcb/net_routing/smoothing.py",
             "pcb/net_routing/style.py",
@@ -147,7 +148,7 @@ class InputCopy:
                 else original.relative_to(source.parent)
             )
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(original, target)
+            shutil.copyfile(original, target)
         (destination / SNAPSHOT_ENTRY).write_text(source.name, encoding="utf-8")
 
 
@@ -1135,6 +1136,8 @@ class RouteBatchValidation:
                 raise RuntimeError(
                     "Saved board changed while copying validation inputs"
                 )
+            share_libraries(before, source.parent)
+            share_libraries(after, source.parent)
             original_bytes = (native_path(before, ".kicad_pcb")).read_bytes()
             original = pcbnew.LoadBoard(str(native_path(before, ".kicad_pcb")))
             move_scope.check(original_bytes.decode("utf-8"), moved)
@@ -1271,6 +1274,7 @@ class RouteBatchValidation:
                     )
             broken_islands = _broken_existing_connections(original, routed, removed_ids)
             from pcb.net_routing.controller import new_style_issues
+            from pcb.net_routing.relocation import misplaced_parts
             from pcb.net_routing.style import audit_style, normalize_segment_identities
 
             old_segment_ids = _segment_identities(original_bytes)
@@ -1326,6 +1330,7 @@ class RouteBatchValidation:
                     )
                 else:
                     reference_comparison["status"] = "no_high_speed_classification"
+            misplaced = misplaced_parts(original, routed)
             old_dangling = _dangling_track_identities(original, baseline, rebuild=False)
             new_dangling = _dangling_track_identities(routed, tested, rebuild=False)
             old_ends = _dangling_summary(baseline, old_dangling)
@@ -1417,6 +1422,7 @@ class RouteBatchValidation:
                 or broken_islands
                 or new_style
                 or new_via_pad
+                or misplaced
                 or after_count > before_count
                 or reference_comparison["status"] == "degraded"
                 else "no_new_drc_violations"
@@ -1435,6 +1441,7 @@ class RouteBatchValidation:
             ),
             "routes_validated": len(contracts),
             "footprint_moves": sorted(moved),
+            "misplaced_parts": misplaced,
             "baseline_violations": len(baseline["violations"]),
             "candidate_violations": len(tested["violations"]),
             "candidate_errors": sum(

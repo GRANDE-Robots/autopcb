@@ -689,15 +689,18 @@ class AutoPcbCommand:
                 "schema_version": 1,
                 "kind": args.action,
                 "status": "cancelled",
-                **self._resumable(error),
+                **self._resumable(args.action, error),
             }
         return self._print(report)
 
     @staticmethod
-    def _resumable(error: BaseException) -> dict:
-        """The report field naming the routing run that ``error`` left to resume, if any."""
+    def _resumable(action: str, error: BaseException) -> dict:
+        """The report field naming the routing run that ``error`` left to resume, if any.
+
+        Other actions route private copies, which are gone when they end.
+        """
         run_id = getattr(error, "resume_run_id", None)
-        return {"resume_run_id": run_id} if run_id else {}
+        return {"resume_run_id": run_id} if run_id and action == "route" else {}
 
     @classmethod
     def _blocked(cls, action: str, error: Exception) -> dict:
@@ -707,7 +710,7 @@ class AutoPcbCommand:
             "kind": action,
             "status": "blocked",
             "error": str(error),
-            **cls._resumable(error),
+            **cls._resumable(action, error),
         }
 
     def _print(self, report: dict) -> int:

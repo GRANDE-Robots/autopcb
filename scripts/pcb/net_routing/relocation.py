@@ -995,11 +995,17 @@ _courtyard_geometry = CourtyardGeometry()
 
 
 class CourtyardConflicts:
-    """Finds the courtyard overlaps that involve moved parts."""
+    """Measures the courtyard overlaps that involve moved parts."""
 
-    def __call__(self, moved, all_geometry):
-        """Return same-side polygon overlaps involving at least one moved part."""
-        conflicts = set()
+    def __call__(self, moved, all_geometry) -> dict[tuple, float]:
+        """The area, in nm squared, of each same-side overlap with a moved part.
+
+        The key is the layer and the UUIDs of both parts. Courtyards that only touch
+        overlap by 0.
+        """
+        import pcbnew
+
+        conflicts = {}
         for identifier, geometry in moved.items():
             for other_id, original in all_geometry.items():
                 if other_id == identifier:
@@ -1009,7 +1015,10 @@ class CourtyardConflicts:
                     first, first_box = geometry[layer]
                     second, second_box = other[layer]
                     if first_box.Intersects(second_box) and first.Collide(second):
-                        conflicts.add((layer, *sorted((identifier, other_id))))
+                        shared = pcbnew.SHAPE_POLY_SET(first)
+                        shared.BooleanIntersection(second)
+                        pair = (layer, *sorted((identifier, other_id)))
+                        conflicts[pair] = shared.Area()
         return conflicts
 
 
@@ -1237,11 +1246,16 @@ class AnchorRequests:
 class PoseLegality:
     """Whether detached copies of parts keep courtyards and both board-edge rules legal."""
 
-    def __init__(self, board):
-        """Cache the courtyards of ``board``, its outline and where pads may lie in it."""
+    def __init__(self, board, tolerance: float = 0):
+        """Cache the courtyards of ``board``, its outline and where pads may lie in it.
+
+        Inputs:
+            board: Native board with the parts where they are now.
+            tolerance: Area, in nm squared, by which an overlap may grow.
+        """
         import pcbnew
 
-        self.board = board
+        self.board, self.tolerance = board, tolerance
         self.inside = pcbnew.SHAPE_POLY_SET()
         board.GetBoardPolygonOutlines(self.inside, True)
         self.inside.Deflate(
@@ -1262,8 +1276,8 @@ class PoseLegality:
     def __call__(self, selected, copies) -> bool:
         """Say whether moving ``selected`` parts to ``copies`` adds no overlap or edge breach.
 
-        Existing overlaps stay baseline findings for native checks; only new
-        ones make a pose illegal.
+        An overlap that exists may stay or shrink. KiCad gives no measure for it, so
+        its own check does not tell when it grows.
         """
         moved = {
             item[2].m_Uuid.AsString(): _courtyard_geometry(copy)
@@ -1272,12 +1286,15 @@ class PoseLegality:
         before = _courtyard_conflicts(
             {uid: self.geometry[uid] for uid in moved}, self.geometry
         )
-        if _courtyard_conflicts(moved, self.geometry) - before:
+        if any(
+            area > before.get(pair, -1) + self.tolerance
+            for pair, area in _courtyard_conflicts(moved, self.geometry).items()
+        ):
             return False
         # KiCad does not report a pad that lies wholly off the board or in a cutout.
         parts = [item[2] for item in selected]
         return all(
-            after <= before
+            after <= before + self.tolerance
             for part, copy in strict_zip(parts, copies)
             for before, after in strict_zip(self._beyond(part), self._beyond(copy))
         ) and (self._silk_on_edge(parts) or not self._silk_on_edge(copies))
@@ -1310,3 +1327,36 @@ class PoseLegality:
             copper.BooleanSubtract(self.inside)
             areas.append(copper.Area())
         return areas
+
+
+class MisplacedParts:
+    """Checks a finished board for moved parts that stand where no move may put them."""
+
+    # A saved position is a whole number of nanometres, so a turned part can differ
+    # from the pose that the search checked by about 1 nm along each of its edges.
+    TOLERANCE_NM2 = 1e8
+
+    def __call__(self, original, candidate) -> bool:
+        """Whether a part that moved adds or deepens an overlap or an edge breach.
+
+        Inputs:
+            original, candidate: Native boards before and after the moves, whose
+                parts share UUIDs.
+        """
+        placed = {part.m_Uuid.AsString(): part for part in candidate.GetFootprints()}
+        pairs = [
+            (part, placed[part.m_Uuid.AsString()]) for part in original.GetFootprints()
+        ]
+        moved = [
+            (part, copy)
+            for part, copy in pairs
+            if part.GetPosition() != copy.GetPosition()
+            or part.GetOrientation() != copy.GetOrientation()
+        ]
+        return bool(moved) and not PoseLegality(original, self.TOLERANCE_NM2)(
+            [(0, part.GetReference(), part, frozenset()) for part, _ in moved],
+            [copy for _, copy in moved],
+        )
+
+
+misplaced_parts = MisplacedParts()

@@ -691,6 +691,8 @@ class AttemptSummary:
                 reasons.append(f"open connections increased from {before} to {after}")
             if validation.get("reference_comparison", {}).get("status") == "degraded":
                 reasons.append("reference copper degraded")
+            if validation.get("misplaced_parts"):
+                reasons.append("a moved part stands on another part or off the board")
             summaries.append(
                 {
                     "status": "native_validation_rejected",
@@ -1771,7 +1773,7 @@ class SameSnapshotInputs:
         try:
             if snapshot.board_path.read_bytes() != original:
                 return False
-            for source, expected in snapshot.fingerprints.items():
+            for source, expected in snapshot.copies.items():
                 target = (
                     snapshot.board_path
                     if source == snapshot.source

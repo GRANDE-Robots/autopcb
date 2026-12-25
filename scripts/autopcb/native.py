@@ -90,7 +90,9 @@ class Native:
             except locale.Error:
                 missing = True
             if missing:
-                os.environ["LC_CTYPE"] = "C.UTF-8"
+                # LC_ALL, when set, overrides LC_CTYPE.
+                name = "LC_ALL" if os.environ.get("LC_ALL") else "LC_CTYPE"
+                os.environ[name] = "C.UTF-8"
         root = Path(bundle)
         for name in cls.SEARCH_PATHS:
             if name not in os.environ:

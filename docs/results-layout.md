@@ -104,15 +104,15 @@ The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, 
 
 | Status | Meaning |
 | --- | --- |
-| `running` | A run holds the lock. |
+| `running` | A run holds the lock, or was stopped before it could write another status. |
 | `paused` | The round limit was reached and work remains in `queue`. |
 | `preview_zero_opens` | The best preview has no open connections and no work is queued. |
 | `stalled` | The queue is empty and opens remain. `route` exits with 2. |
-| `interrupted` | The run was stopped, on Linux and macOS also by its memory budget, or the record said `running` but no process holds the lock. The last saved checkpoint is kept. |
+| `interrupted` | The run was stopped, on Linux and macOS also by its memory budget. The last saved checkpoint is kept. |
 | `resource_blocked` | A step ran out of memory. The last saved checkpoint is kept. |
 | `failed` | An error ended the run. The last saved checkpoint is kept. |
 
-`moved_parts` lists the parts whose place in the best preview differs from the saved board. Each has its `ref`, the distance `shift_mm` in mm, the turn `turn_deg` in degrees and `locked`, which tells whether it is locked in KiCad. The reports of `compare`, `apply` and `placement-study` use the same list.
+`moved_parts` lists the parts whose place in the best preview differs from the saved board. A run writes it when it ends, so the record of a stopped run can lack it. Each has its `ref`, the distance `shift_mm` in mm, the turn `turn_deg` in degrees and `locked`, which tells whether it is locked in KiCad. The reports of `compare`, `apply` and `placement-study` use the same list.
 
 `last_result` holds the last round's `nets`, `outcome` and `attempts`. In an attempt, `joint_plan` reports the plan made for all nets of the request together ([`joint_plan.py`](../scripts/pcb/net_routing/joint_plan.py)): its `status` (`converged`, `partial`, `not_converged` or `skipped`), the net `order`, the `left_out` nets of a partial plan, `routed_all_nets`, which tells whether the detailed search connected all of them, and the contested nets and area when it did not settle. It is null when no plan was made. The first rounds of a new or renewed run plan the whole board this way, on a coarse grid and then on a finer one, and keep the connections that fit. Each is repeated until it no longer helps. They are left out when one net or fewer can be scheduled, when even one grid step per track over the whole board exceeds `max_cells`, and with `--single-net-search`. When native checks reject the tracks of such a round, the nets that pass together are kept and the last entry of `rejected_candidates` lists the `nets` left out. `cut_off` names the nets a first search failed on that parts, keepouts and their own copper leave no way through; they go straight to repairs.
 
@@ -195,7 +195,9 @@ While a command runs you may see these. They are removed or replaced when it fin
 | `.autopcb-stage-*` | Beside the target folder | `create`, `export`, `lookup-sources` |
 | `.autopcb-report-*` | Beside the target report | `verify`, `qualify` |
 | `.autoroute-*.tmp` | `results/jobs/<project>/autoroute/` | `route` |
-| `autopcb-route-*` | The system temporary folder | `route` and `apply`, for the private copies of the project |
+| `autopcb-route-*` | The system temporary folder | `route`, `placement-study` and `qualify`, for the search and its private copies of the project |
+| Other `autopcb-*` folders, such as `autopcb-net-plan-*` | The system temporary folder | Every command, for its private copies of the project and its results |
+| `autopcb-desktop-*` | The system temporary folder | The desktop, for its jobs, until it closes |
 
 One folder outlives the run. `autopcb-cut-relief/` in the system temporary folder holds the router's cut relief, one JSON file per placement, so later recovery processes skip the search. It keeps the 512 most recently used files, and deleting it is always safe.
 

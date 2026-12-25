@@ -21,7 +21,11 @@ from pcb.net_routing.model import Site
 from pcb.net_routing.obstructions import ObstructionScan, diagnose
 from pcb.net_routing.recovery import RecoveryPolicy
 from pcb.net_routing.pose_sampler import PoseSampler
-from pcb.net_routing.relocation import PoseLegality, placement_requests
+from pcb.net_routing.relocation import (
+    PoseLegality,
+    misplaced_parts,
+    placement_requests,
+)
 from pcb.net_routing.reroute import Obstruction
 from pcb.net_routing.rework import ReworkWeights, placement_cost
 from pcb.route_optimizer import (
@@ -980,6 +984,24 @@ class RelocationTests(unittest.TestCase):
             self.assertTrue(legal(9.4, 3))
             self.assertFalse(legal(9.6, 3))
             self.assertFalse(legal(20, 3))
+
+    def test_parts_that_overlap_may_not_be_pushed_further_together(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = boards.RouteOptimizerTests.make_board(Path(folder))
+            board = pcbnew.LoadBoard(str(source))
+            # J2's 1 mm pad reaches 7.5 mm; this 0.5 mm pad reaches 7.6 mm.
+            part = fixture.NativeNetRoutingTests.add_pad(board, "R50", (7.35, 5))
+            pcbnew.SaveBoard(str(source), board)
+            selected = [(0, "R50", part, {"SIGNAL"})]
+            for x, allowed in ((7.35, True), (7.25, True), (7.45, False), (8, False)):
+                moved = pcbnew.LoadBoard(str(source))
+                moved.FindFootprintByReference("R50").SetPosition(
+                    pcbnew.VECTOR2I(mm(x), mm(5))
+                )
+                copies = PoseSampler.copies(selected, (("R50", x, 5.0, 0.0),))
+                with self.subTest(x=x):
+                    self.assertEqual(PoseLegality(board)(selected, copies), allowed)
+                    self.assertEqual(misplaced_parts(board, moved), not allowed)
 
     def test_a_part_without_a_courtyard_keeps_the_space_of_its_body(self):
         with tempfile.TemporaryDirectory() as folder:

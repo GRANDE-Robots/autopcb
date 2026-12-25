@@ -266,11 +266,11 @@ class ProjectPaths:
             drawing sheets beside them, the library tables and every symbol,
             footprint and worksheet file in the project's libraries. A library
             that a table names and that does not exist is left out, because KiCad's
-            own checks report it, and so is one outside the project.
+            own checks report it, and so is one outside the project. A drawing sheet
+            may be a link to a file outside the project.
         """
         paths = {path for path in self.sources if path.is_file()}
         paths.update(self.sheets())
-        paths.update(self.root.glob("*.kicad_wks"))
         directories = set(library_directories(self.root))
         profile = self.root / PROFILE_NAME
         if profile.is_file():
@@ -302,29 +302,35 @@ class ProjectPaths:
             if path.is_file()
             and path.suffix.lower() in {".kicad_sym", ".kicad_mod", ".kicad_wks"}
         )
-        return tuple(sorted(self.contained(self.root, path) for path in paths))
+        inputs = {self.contained(self.root, path) for path in paths}
+        inputs.update(path for path in self.root.glob("*.kicad_wks") if path.is_file())
+        return tuple(sorted(inputs))
 
 
 class SharedLibraries:
-    """Keeps the libraries beside a project within reach of its private copy."""
+    """Keeps the libraries outside a project within reach of its private copy."""
+
+    ENTRY = re.compile(rf'(?<="){PROJECT_FOLDER}[^"]*|{PROJECT_FOLDER}[^\s()"]*')
 
     def __call__(self, copy: Path, original: Path) -> None:
         """Point the copy's library tables at the shared libraries of the original.
 
         Inputs:
             copy: Folder of the private copy; its tables are changed in place.
-            original: Project folder whose ``${KIPRJMOD}/..`` the tables mean.
+            original: Resolved project folder that ``${KIPRJMOD}`` means in the tables.
         """
+
+        def reachable(entry: re.Match) -> str:
+            """The full path of a library outside the project; others stay as they are."""
+            path = Path(original.as_posix() + entry[0][len("${KIPRJMOD}") :])
+            inside = path.resolve().is_relative_to(original)
+            return entry[0] if inside else path.as_posix()
+
         for name in LIBRARY_TABLES:
             table = copy / name
             if table.is_file():
                 text = table.read_text(encoding="utf-8")
-                shared = re.sub(
-                    PROJECT_FOLDER + r"(?=.\.\.[/\\])",
-                    lambda _: original.as_posix(),
-                    text,
-                )
-                table.write_text(shared, encoding="utf-8")
+                table.write_text(self.ENTRY.sub(reachable, text), encoding="utf-8")
 
 
 share_libraries = SharedLibraries()

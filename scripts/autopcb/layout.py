@@ -137,21 +137,60 @@ class Layout:
                     creationflags=subprocess.CREATE_NO_WINDOW,
                 )
         else:
-            with suppress(ProcessLookupError):
+            # macOS answers with a permission error when only ended processes are left.
+            with suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=10)
         process.stdout.close()
 
     @staticmethod
-    def _reported(detail: str) -> str:
-        """The error that a router reported, or else the last line it wrote."""
-        lines = detail.splitlines() or [""]
-        for line in reversed(lines):
-            with suppress(ValueError):
+    @contextmanager
+    def _paused_together(process: subprocess.Popen):
+        """Pause and continue a router with this command, as Ctrl-Z in a terminal does.
+
+        The router has a session of its own, which the terminal does not signal.
+        """
+        if os.name == "nt":
+            yield
+            return
+
+        def pause(_signal, _frame):
+            """Stop the router and this command until the command is continued."""
+            os.killpg(process.pid, signal.SIGSTOP)
+            os.kill(os.getpid(), signal.SIGSTOP)
+            os.killpg(process.pid, signal.SIGCONT)
+
+        previous = signal.signal(signal.SIGTSTP, pause)
+        try:
+            yield
+        finally:
+            signal.signal(signal.SIGTSTP, previous)
+
+    @staticmethod
+    def _failure(detail: str, code: int) -> str:
+        """Why a router ended without a result.
+
+        Inputs:
+            detail: Its error output, with one JSON record for each step of the search.
+            code: Its exit status, negative for the signal that ended it.
+        Outputs:
+            The error that it reported, else the signal, else the last line that is
+            not a record.
+        """
+        plain = ""
+        for line in reversed(detail.splitlines()):
+            try:
                 record = json.loads(line)
-                if isinstance(record, dict) and record.get("event") == "error":
-                    return record["message"]
-        return lines[-1]
+            except ValueError:
+                plain = plain or line
+                continue
+            if isinstance(record, dict) and record.get("event") == "error":
+                return record["message"]
+        if code < 0:
+            name = signal.Signals(-code).name
+            hint = ", as the system does when memory runs out" if code == -9 else ""
+            return f"The routing process was ended by {name}{hint}."
+        return plain or f"The routing process ended with exit status {code}."
 
     def _invoke(self, module: str, arguments: list[str]) -> dict:
         """Run a routing module in KiCad's Python and read its JSON result.
@@ -160,19 +199,18 @@ class Layout:
             module: Dotted module name, run with ``-m`` from the engine folder.
             arguments: Arguments placed after ``--project``; ``--json`` is appended.
         Outputs:
-            The JSON object the module printed. Raises RuntimeError with the error it
-            reported when it printed nothing, and with its error output when the
-            result is not an object or the exit status is not 0 or 2. An interrupt
-            ends the child and is raised again. The temporary files of the child
+            The JSON object the module printed. Raises RuntimeError with the reason
+            when it printed nothing, the result is not an object or the exit status is
+            not 0 or 2. An interrupt ends the child and is raised again. The temporary files of the child
             and its workers are deleted however it ends.
         """
         source_root = engine_path()
         env = {
+            CACHE_ENV: tempfile.gettempdir(),
             **os.environ,
             "PYTHONPATH": str(source_root),
             "KICAD_CLI": str(self.native.cli),
             ENTRY_ENV: str(self.project.entry),
-            CACHE_ENV: tempfile.gettempdir(),
             **self.storage.environment(self.project.entry),
         }
         with tempfile.TemporaryFile() as stderr, self._scratch() as scratch:
@@ -200,20 +238,15 @@ class Layout:
                 ),
             )
             try:
-                output, _ = process.communicate()
+                with self._paused_together(process):
+                    output, _ = process.communicate()
             finally:
                 self._end(process)
             stderr.seek(0)
             detail = stderr.read().decode("utf-8", errors="replace").strip()
-        if not output.strip():
-            raise RuntimeError(
-                self._reported(detail) or f"Layout process exited {process.returncode}"
-            )
-        result = json.loads(output)
+        result = json.loads(output) if output.strip() else None
         if not isinstance(result, dict) or process.returncode not in (0, 2):
-            raise RuntimeError(
-                detail or "The routing worker returned an invalid result"
-            )
+            raise RuntimeError(self._failure(detail, process.returncode))
         return result
 
     def preview(
@@ -274,7 +307,7 @@ class Layout:
         except (KeyboardInterrupt, RuntimeError) as error:
             left = self._records().items() - earlier.items()
             error.resume_run_id = (
-                max(left, key=lambda item: item[1])[0] if left else None
+                max(left, key=lambda item: item[1])[0] if left else resume
             )
             raise
         if not isinstance(result.get("run_id"), str):

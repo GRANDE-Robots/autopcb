@@ -29,10 +29,10 @@ class DesktopSignalTests(unittest.TestCase):
 
     DESKTOP = """
 import sys
-from pathlib import Path
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
-from autopcb.desktop import Desktop, main
+from autopcb.cli import main
+from autopcb.desktop import Desktop
 
 app = QApplication(["autopcb-qa", "-platform", "offscreen"])
 
@@ -43,11 +43,11 @@ def start_job():
     job.start(sys.executable, ["-c", "import time; time.sleep(60)"])
 
 QTimer.singleShot(0, start_job)
-raise SystemExit(main(Path(sys.argv[1]), None, None))
+raise SystemExit(main(["--workspace", sys.argv[1], "desktop"]))
 """
 
     def test_a_signal_ends_the_desktop_and_its_job(self):
-        for number in (signal.SIGTERM, signal.SIGINT):
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             with (
                 self.subTest(signal=number.name),
                 tempfile.TemporaryDirectory(prefix="autopcb-signal-") as folder,
@@ -275,6 +275,8 @@ class DesktopWorkflowTests(unittest.TestCase):
                 )
 
                 self._click(window, "Preview routing")
+                temporary = window.process.processEnvironment().value("TEMP")
+                self.assertEqual(temporary, window.temp.name)
                 self.assertTrue(window.apply_button.isEnabled(), window.status.text())
                 self.assertFalse(window.resume.isEnabled())
                 state_file = storage.results / "autoroute" / (window.run_id + ".json")

@@ -389,6 +389,7 @@ class WorkingSave:
                     raise RuntimeError(
                         "KiCad could not inspect the preview board's net roles"
                     )
+                from pcb.net_routing.relocation import misplaced_parts
                 from pcb.net_routing.via_guard import verify_no_new_via_pad_overlaps
 
                 verify_no_new_via_pad_overlaps(original_board, candidate_board)
@@ -408,6 +409,10 @@ class WorkingSave:
                         baseline["reference_copper"]["high_speed_nets"]
                     ),
                 )
+                if misplaced_parts(original_board, candidate_board):
+                    raise RuntimeError(
+                        "The preview puts a moved part onto another part or off the board"
+                    )
                 changed_parts = protected_footprint_changes(
                     original_board,
                     candidate_board,

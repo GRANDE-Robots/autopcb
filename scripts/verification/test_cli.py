@@ -76,21 +76,23 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0)
 
     def test_a_stopped_route_names_the_run_that_can_be_resumed(self):
-        for error, status in (
-            (KeyboardInterrupt(), "cancelled"),
-            (RuntimeError("out of memory"), "blocked"),
-        ):
-            error.resume_run_id = "a" * 32
-            with (
-                self.subTest(status=status),
-                mock.patch.object(cli, "run_action", side_effect=error),
-                contextlib.redirect_stdout(io.StringIO()) as printed,
+        # A study routes a private copy, which is gone when the study ends.
+        for action, named in (("route", "a" * 32), ("placement-study", None)):
+            for error, status in (
+                (KeyboardInterrupt(), "cancelled"),
+                (RuntimeError("out of memory"), "blocked"),
             ):
-                cli.main(["route"])
-            report = json.loads(printed.getvalue())
-            self.assertEqual(
-                (report["status"], report["resume_run_id"]), (status, "a" * 32)
-            )
+                error.resume_run_id = "a" * 32
+                with (
+                    self.subTest(action=action, status=status),
+                    mock.patch.object(cli, "run_action", side_effect=error),
+                    contextlib.redirect_stdout(io.StringIO()) as printed,
+                ):
+                    cli.main([action])
+                report = json.loads(printed.getvalue())
+                self.assertEqual(
+                    (report["status"], report.get("resume_run_id")), (status, named)
+                )
 
     def test_version_is_printed(self):
         with contextlib.redirect_stdout(io.StringIO()) as printed:

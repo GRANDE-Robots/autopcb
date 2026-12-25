@@ -3454,6 +3454,54 @@ class RouteOptimizerTests(unittest.TestCase):
             self.assertEqual(result["endpoint_connectivity"], "connected")
             self.assertEqual(source.read_bytes(), original)
 
+    def test_routing_rejects_a_move_that_deepens_a_courtyard_overlap(self):
+        import pcbnew
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-overlap-") as directory:
+            project = Path(directory)
+            source = self.make_board(project)
+            board = pcbnew.LoadBoard(str(source))
+            neighbour = pcbnew.FOOTPRINT(board)
+            neighbour.SetReference("R9")
+            board.Add(neighbour)
+            # The two courtyards overlap by 0.1 mm before the move and 1.1 mm after it.
+            for part, top, bottom in (
+                (board.FindFootprintByReference("J1"), 1.4, 2.6),
+                (neighbour, 2.5, 5.0),
+            ):
+                courtyard = pcbnew.PCB_SHAPE(part, pcbnew.SHAPE_T_RECT)
+                courtyard.SetLayer(pcbnew.F_CrtYd)
+                courtyard.SetWidth(mm(0.05))
+                courtyard.SetStart(pcbnew.VECTOR2I(mm(1.4), mm(top)))
+                courtyard.SetEnd(pcbnew.VECTOR2I(mm(2.6), mm(bottom)))
+                part.Add(courtyard)
+            pcbnew.SaveBoard(str(source), board)
+            changes = [CampaignFile.move("pcb", "footprint", "J1", 2, 3)]
+            for index, (start, end) in enumerate((("2 3", "6 3"), ("6 3", "8 5"))):
+                changes.append(
+                    {
+                        "document": "pcb",
+                        "target": {"kind": "root"},
+                        "op": "insert",
+                        "path": [],
+                        "expression": (
+                            f"(segment (start {start}) (end {end}) (width 0.2) "
+                            '(layer "F.Cu") (net "SIGNAL") '
+                            f'(uuid "00000000-0000-4000-8000-{index + 1:012d}"))'
+                        ),
+                    }
+                )
+            result = validate_routes(
+                source,
+                digest(source.read_bytes()),
+                changes,
+                [RouteContract("SIGNAL", point(2, 2), "F.Cu", point(8, 5), "F.Cu")],
+                footprint_moves=("J1",),
+            )
+            self.assertEqual(result["new_violations"], [])
+            self.assertTrue(result["misplaced_parts"])
+            self.assertEqual(result["status"], "rejected")
+
     def test_routing_rejects_locked_parts_and_moves_the_policy_fixes(self):
         import pcbnew
 

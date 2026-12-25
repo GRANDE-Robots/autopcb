@@ -6,7 +6,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-from core.project import native_path
+from core.project import native_path, share_libraries
 
 import itertools
 import math
@@ -90,8 +90,9 @@ class Snapshot:
         """Copy the inputs into a disposable folder.
 
         Outputs:
-            The snapshot, with fingerprints, tool_hashes, directory, board_path and
-            original set. Raises ValueError unless the source is a saved .kicad_pcb
+            The snapshot, with fingerprints, tool_hashes, directory, board_path,
+            original and copies set. Copies holds the digest of each copied file, which
+            for a library table can differ from its source. Raises ValueError unless the source is a saved .kicad_pcb
             or when two sources would share a name, and RuntimeError when a source
             changes while it is copied.
         """
@@ -115,6 +116,10 @@ class Snapshot:
                     raise RuntimeError(
                         "A source changed while copying the routing snapshot"
                     )
+            share_libraries(self.directory, self.source.parent)
+            self.copies = {
+                path: sha(self.directory / name) for path, name in names.items()
+            }
             self.original = self.board_path.read_bytes()
             self.check()
         except BaseException:

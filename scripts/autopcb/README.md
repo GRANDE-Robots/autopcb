@@ -13,7 +13,7 @@ The product: the installed `autopcb` command, the Qt desktop app, and a small se
 | [`catalog.json`](catalog.json) | The offline engineering component catalog that `design.py` reads when a workspace has no `data/catalog.json`. | None | `design` |
 | [`cli.py`](cli.py) | The installed AutoPCB command and its machine-readable job interface. | `__init__`, `benchmark`, `core/launcher`, `core/project`, `design`, `desktop`, `jobs`, `layout`, `native`, `placement_study`, 4 more | `__main__` |
 | [`design.py`](design.py) | Turn requirements and a local engineering catalog into a reviewable proposal. | `__init__`, `core/compat`, `core/kicad_sexpr` | `cli`, `jobs`, `qualification` |
-| [`desktop.py`](desktop.py) | Local desktop surface for the jobs that the AutoPCB command runs. | `__init__`, `workspace`, `PySide6` | `cli`, `verification/test_desktop.py` |
+| [`desktop.py`](desktop.py) | Local desktop surface for the jobs that the AutoPCB command runs. | `__init__`, `core/paths`, `native`, `workspace`, `PySide6` | `cli`, `verification/test_desktop.py` |
 | [`jobs.py`](jobs.py) | Source-bound jobs shared by the desktop app and the terminal. | `__init__`, `core/compat`, `core/export_helpers`, `core/kicad_sexpr`, `core/paths`, `core/project`, `core/replace_file`, `design`, `native`, `pcb`, `policy`, 1 more | 6 modules here |
 | [`layout.py`](layout.py) | Preview, compare and apply routing for one native project. | `core/paths`, `core/project`, `jobs`, `native`, `pcb/net_routing/autoroute_cli`, `policy`, `run` | `benchmark`, `cli`, `native_worker`, `placement_study`, `qualification` |
 | [`native.py`](native.py) | Capability-checked, process-isolated adapter to KiCad. | `core/native_command`, `core/paths`, `core/toolchain` | 8 modules here |

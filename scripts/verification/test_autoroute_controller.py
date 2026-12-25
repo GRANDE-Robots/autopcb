@@ -1774,7 +1774,7 @@ class AutoControllerTests(unittest.TestCase):
                 (copied / name).parent.mkdir(parents=True, exist_ok=True)
                 (source / name).write_bytes(data)
                 (copied / name).write_bytes(data)
-            fingerprints = {
+            copies = {
                 source / name: hashlib.sha256((source / name).read_bytes()).hexdigest()
                 for name in files
             }
@@ -1782,7 +1782,7 @@ class AutoControllerTests(unittest.TestCase):
                 source=source / "Board.kicad_pcb",
                 directory=copied,
                 board_path=copied / "Board.kicad_pcb",
-                fingerprints=fingerprints,
+                copies=copies,
                 input_name=lambda path: path.relative_to(source),
             )
             self.assertTrue(helper(snapshot, b"board"))

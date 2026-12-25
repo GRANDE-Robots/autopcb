@@ -19,6 +19,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from autopcb.native import engine_path
 from core.compat import file_sha256
 from core.paths import asset_root, data_path, default_project
 from core.console import Console, add_output_arguments
@@ -28,7 +29,7 @@ from core.project import ENTRY_ENV, ProjectPaths
 from core.toolchain import kicad_cli, native_python_candidates
 from review.refresh_gallery import ACTIVE as REVIEW_FILES
 
-SCRIPTS = Path(__file__).resolve().parent.parent
+SCRIPTS = engine_path()
 DEFAULT_PROJECT = default_project(__file__)
 
 
@@ -652,9 +653,9 @@ class CommandFor:
             defaults = []
         else:
             raise ValueError(f"Unsupported action mode: {mode}")
-        executable = str(
-            args.kicad_python if runtime == "kicad" else Path(sys.executable)
-        )
+        # An installed AutoPCB is a program, not a Python that can run a module.
+        kicad = runtime == "kicad" or getattr(sys, "frozen", False)
+        executable = str(args.kicad_python if kicad else Path(sys.executable))
         return [executable, "-B", "-m", module, *defaults, *forwarded]
 
 

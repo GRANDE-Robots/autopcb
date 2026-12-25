@@ -13,6 +13,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from core.replace_file import replace_file
+
 
 class ExactText:
     """Reads a text file without translating its line endings."""
@@ -61,7 +63,7 @@ class AtomicTextWriter:
                 handle.write(content)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, path)
+            replace_file(temporary, path)
         finally:
             if temporary.exists():
                 temporary.unlink()
@@ -85,4 +87,4 @@ class SiblingTempWriter:
         ) as handle:
             handle.write(content)
             temporary = Path(handle.name)
-        os.replace(temporary, path)
+        replace_file(temporary, path)

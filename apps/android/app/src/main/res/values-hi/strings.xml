@@ -6,7 +6,7 @@
   Copyright: GRANDE Robots and Aaron John Sabu
 -->
 <resources>
-    <string name="pair_intro">अपने कंप्यूटर पर autopcb serve चलाएँ, फिर उसका दिखाया हुआ QR कोड स्कैन करें या उसका दिया हुआ लिंक चिपकाएँ। इसका उपयोग केवल भरोसेमंद नेटवर्क पर करें।</string>
+    <string name="pair_intro">अपने कंप्यूटर पर autopcb serve --host ADDRESS चलाएँ, जहाँ ADDRESS कंप्यूटर का LAN या Tailscale पता है, फिर उसका दिखाया हुआ QR कोड स्कैन करें या उसका दिया हुआ लिंक चिपकाएँ। इसका उपयोग केवल भरोसेमंद नेटवर्क पर करें।</string>
     <string name="scan_button">QR कोड स्कैन करें</string>
     <string name="pair_button">पेयर करें</string>
     <string name="retry">पुनः प्रयास करें</string>

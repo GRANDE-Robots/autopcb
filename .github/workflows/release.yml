@@ -12,7 +12,7 @@ permissions:
 
 # Without this, an older run that waited for a machine could replace a newer draft.
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -32,7 +32,10 @@ jobs:
     uses: ./.github/workflows/android.yml
 
   publish:
-    if: github.ref == 'refs/heads/master'
+    # always(): a newer run does not stop an upload that has begun.
+    if: >-
+      always() && github.ref == 'refs/heads/master'
+      && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     needs: [rules, tests, ios, installers, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15

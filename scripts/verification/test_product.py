@@ -817,6 +817,13 @@ class NativeProductTests(unittest.TestCase):
                     self.assertEqual(report["blockers"], findings["blockers"])
                     self.assertIn("evidence/reference.json", report["artifacts"])
                     self.assertEqual(
+                        {path.name for path in (fabrication / "drills").iterdir()},
+                        {
+                            f"{project.board.stem}-{kind}.drl"
+                            for kind in ("PTH", "NPTH")
+                        },
+                    )
+                    self.assertEqual(
                         report,
                         json.loads(
                             (fabrication / "manifest.json").read_text(encoding="utf-8")

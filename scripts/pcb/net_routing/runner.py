@@ -2389,8 +2389,7 @@ class RunSession:
                     else MoveScope.from_config(self.policy.get("placement")),
                 )
                 if self.resume or self.renew:
-                    if not self.restore():
-                        return read_status(self.project, self.run_id)
+                    self.restore()
                 else:
                     self.begin()
                 self.prepare_search()
@@ -2398,12 +2397,11 @@ class RunSession:
                 self.finish()
         return read_status(self.project, self.run_id)
 
-    def restore(self) -> bool:
+    def restore(self) -> None:
         """Load a saved run, recheck its candidate and rebuild its queue when needed.
 
-        Outputs:
-            False when a stalled run has no further work to plan, so the saved
-            status is the result; True when the search should continue.
+        A run with open nets and an empty queue gets a new plan. When that has no work
+        either, the queue stays empty and the run ends as stalled.
         """
         snapshot = self.snapshot
         self.stage(
@@ -2487,7 +2485,7 @@ class RunSession:
                 if mode_changed
                 else "Preview renewed; pending recovery stages retained and requests rebuilt with current code"
             )
-        if state["status"] == "stalled":
+        if not state["queue"] and state["best_preview_opens"]:
             plan = _replan(
                 snapshot,
                 self.policy,
@@ -2496,9 +2494,8 @@ class RunSession:
                 single=True,
                 offset=state.get("resume_count", 0) + 1,
             )
-            if not resume_stalled(state, plan):
-                return False
-        return True
+            if resume_stalled(state, plan):
+                _save(self.state_path, state)
 
     def rebuild_queue(
         self, previous_id: str, mode_changed: bool, candidate: bytes
@@ -3134,7 +3131,7 @@ class SearchRound:
         """Plan the open nets again once the queue is empty.
 
         A sweep that connected nothing is followed by at most two others, which search
-        one net at a time and start with another net.
+        one net at a time and start with the next choice of each net's copper islands.
         """
         run = self.run
         state = run.state

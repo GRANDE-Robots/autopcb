@@ -27,6 +27,7 @@ from core.kicad_campaign import CampaignFile, Plan, digest
 from core.compat import file_sha256
 from core.library_edits import LibraryInputs, library_path, plan_library
 from core.library_validation import validate_library
+from core.replace_file import replace_file
 from core.toolchain import kicad_cli
 
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -224,7 +225,7 @@ class LibraryCampaign:
                 raise RuntimeError("Staged library failed readback")
             edit.verify()
             cls.verify_editor_unlocked(edit)
-            os.replace(staged, target)
+            replace_file(staged, target)
             if digest(target.read_bytes()) != edit.plan.result_sha256:
                 raise RuntimeError("Saved library failed readback")
         finally:

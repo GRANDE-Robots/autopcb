@@ -8,9 +8,11 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pcbnew
 
+from autopcb.native_worker import PreviewComparison
 from pcb.net_routing.runner import run_project
 from pcb.net_routing.working_save import save_working
 from verification import test_autoroute_batch as batch_fixtures
@@ -51,6 +53,23 @@ class SingleNetSearchTests(unittest.TestCase):
         )
         return source
 
+    def stalled_run(self, project, status="stalled"):
+        """Create a project with a saved run that has open nets and no planned rounds.
+
+        Inputs:
+            project: Folder that receives the project files.
+            status: Status to record for the run.
+        Outputs:
+            The run ID and the path of the run's record.
+        """
+        self.project(project)
+        run_id = run_project(project, max_rounds=0, workers=2)["run_id"]
+        path = project / "results" / "autoroute" / f"{run_id}.json"
+        state = json.loads(path.read_text())
+        state.update(status=status, queue=[], failed_sweeps=3)
+        path.write_text(json.dumps(state), encoding="utf-8")
+        return run_id, path
+
     def test_single_net_planning_is_resumable_and_keeps_saved_board(self):
         with tempfile.TemporaryDirectory() as temporary:
             project = Path(temporary)
@@ -80,6 +99,7 @@ class SingleNetSearchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             project = Path(temporary)
             source = self.project(project)
+            before = source.read_bytes()
             result = run_project(project, max_rounds=1, workers=2)
             self.assertEqual(
                 (result["saved_board_opens"], result["best_preview_opens"]), (2, 0)
@@ -88,6 +108,8 @@ class SingleNetSearchTests(unittest.TestCase):
                 project, result["run_id"], apply=True, progress=lambda _: None
             )
             self.assertEqual(saved["status"], "saved_work_in_progress")
+            self.assertRegex(saved["preimage"], r"\d{8}T\d{6}Z-v4\.1\.kicad_pcb$")
+            self.assertEqual(Path(saved["preimage"]).read_bytes(), before)
             tracks = pcbnew.LoadBoard(str(source)).GetTracks()
             self.assertEqual(
                 {str(track.GetNetname()) for track in tracks}, {"SIGNAL", "OTHER"}
@@ -101,6 +123,39 @@ class SingleNetSearchTests(unittest.TestCase):
             self.assertEqual(result["status"], "preview_zero_opens")
             (attempt,) = result["last_result"]["attempts"]
             self.assertTrue(attempt["joint_plan"]["routed_all_nets"])
+
+    def test_a_stalled_run_searches_again_after_its_resume_was_interrupted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            run_id, path = self.stalled_run(project)
+            search = "SearchRound.execute"
+            for step in ("verify_resume_board", search, search):
+                with (
+                    self.subTest(interrupted=step),
+                    patch(
+                        f"pcb.net_routing.runner.{step}", side_effect=KeyboardInterrupt
+                    ),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    run_project(project, resume=run_id, max_rounds=1, workers=2)
+                self.assertEqual(json.loads(path.read_text())["status"], "interrupted")
+
+    def test_an_interrupted_run_without_work_left_ends_as_stalled(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            run_id, _ = self.stalled_run(project, status="interrupted")
+            nothing = {"rounds": [], "blocked_nets": {}, "island_counts": {}}
+            with patch("pcb.net_routing.runner._replan", return_value=nothing):
+                result = run_project(project, resume=run_id, max_rounds=1, workers=2)
+            self.assertEqual(result["status"], "stalled")
+
+    def test_a_cancelled_run_can_be_compared(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            run_id, _ = self.stalled_run(project, status="running")
+            entry = next(project.glob("*.kicad_pro"))
+            result = PreviewComparison(entry, run_id).run()
+            self.assertEqual(set(result), {"before", "after"})
 
     def test_resume_can_rebatch_in_place_and_persist_fixed_placement(self):
         with tempfile.TemporaryDirectory() as temporary:

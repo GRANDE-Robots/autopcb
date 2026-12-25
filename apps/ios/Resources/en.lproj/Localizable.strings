@@ -2,7 +2,7 @@
    Generated from apps/texts.json by scripts/utils/app_texts.py; edit the catalogue.
 
    Copyright: GRANDE Robots and Aaron John Sabu */
-"pair_intro" = "On your computer run autopcb serve, then scan the QR code it shows or paste the link it prints. Use this only on a network you trust.";
+"pair_intro" = "On your computer run autopcb serve --host ADDRESS, with the computer's LAN or Tailscale address, then scan the QR code it shows or paste the link it prints. Use this only on a network you trust.";
 "scan_button" = "Scan QR code";
 "pair_button" = "Pair";
 "retry" = "Retry";

@@ -11,6 +11,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import itertools
 import json
@@ -634,11 +635,13 @@ class CutRelief:
             os.utime(path)
         except (OSError, ValueError):
             known = self.regions(board, policy)
-            self.FOLDER.mkdir(parents=True, exist_ok=True)
-            partial = path.with_suffix(f".{os.getpid()}.tmp")
-            partial.write_text(json.dumps(known), encoding="utf-8")
-            os.replace(partial, path)
-            self.prune()
+            # On a shared computer the folder can belong to another account.
+            with contextlib.suppress(OSError):
+                self.FOLDER.mkdir(parents=True, exist_ok=True)
+                partial = path.with_suffix(f".{os.getpid()}.tmp")
+                partial.write_text(json.dumps(known), encoding="utf-8")
+                os.replace(partial, path)
+                self.prune()
         return frozenset(
             ref for item in known if net in item["crossing"] for ref in item["parts"]
         )

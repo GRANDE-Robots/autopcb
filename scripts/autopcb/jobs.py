@@ -26,6 +26,7 @@ from core.export_helpers import sha
 from core.kicad_sexpr import quote
 from core.paths import ProjectStorage
 from core.project import PROFILE_NAME, ProjectPaths, ProjectProfile, SourceSnapshot
+from core.replace_file import replace_file
 
 
 class JsonRecordWriter:
@@ -75,7 +76,7 @@ class ReportPublisher:
                 staged = Path(handle.name)
                 json.dump(record, handle, indent=2, ensure_ascii=False, allow_nan=False)
                 handle.write("\n")
-            os.replace(staged, target)
+            replace_file(staged, target)
         finally:
             if staged is not None:
                 staged.unlink(missing_ok=True)
@@ -1062,7 +1063,15 @@ class ManufacturingExport:
                 gerbers,
                 working.board,
             )
-            native.call("pcb", "export", "drill", "--output", drills, working.board)
+            native.call(
+                "pcb",
+                "export",
+                "drill",
+                "--excellon-separate-th",
+                "--output",
+                drills,
+                working.board,
+            )
             self._check_gerbers(gerbers, len(layers))
             if not any(
                 path.is_file() and path.stat().st_size for path in drills.glob("*.drl")

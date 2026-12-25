@@ -27,6 +27,7 @@ from core.paths import ProjectStorage
 from typing import Any
 
 from core.kicad_sexpr import Form, parse, quote
+from core.replace_file import replace_file
 
 SCHEMA = 1
 CAMPAIGN_NAME = re.compile(r"^\d{8}_\d{6}\.json$")
@@ -597,7 +598,7 @@ class CampaignFile:
                 raise RuntimeError(
                     "Campaign changed while editing; refusing to overwrite it"
                 )
-            os.replace(staged, path)
+            replace_file(staged, path)
         finally:
             if staged.exists():
                 staged.unlink()

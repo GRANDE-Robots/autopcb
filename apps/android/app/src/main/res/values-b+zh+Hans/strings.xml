@@ -6,7 +6,7 @@
   Copyright: GRANDE Robots and Aaron John Sabu
 -->
 <resources>
-    <string name="pair_intro">在电脑上运行 autopcb serve，然后扫描它显示的二维码，或粘贴它输出的链接。请仅在您信任的网络上使用。</string>
+    <string name="pair_intro">在电脑上运行 autopcb serve --host ADDRESS（ADDRESS 是电脑的局域网或 Tailscale 地址），然后扫描它显示的二维码，或粘贴它输出的链接。请仅在您信任的网络上使用。</string>
     <string name="scan_button">扫描二维码</string>
     <string name="pair_button">配对</string>
     <string name="retry">重试</string>

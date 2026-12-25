@@ -12,10 +12,10 @@
   },
   "shared": {
     "pair_intro": {
-      "en": "On your computer run autopcb serve, then scan the QR code it shows or paste the link it prints. Use this only on a network you trust.",
-      "es": "En su computadora ejecute autopcb serve; luego escanee el código QR que muestra o pegue el enlace que imprime. Úselo solo en una red de confianza.",
-      "hi": "अपने कंप्यूटर पर autopcb serve चलाएँ, फिर उसका दिखाया हुआ QR कोड स्कैन करें या उसका दिया हुआ लिंक चिपकाएँ। इसका उपयोग केवल भरोसेमंद नेटवर्क पर करें।",
-      "zh-Hans": "在电脑上运行 autopcb serve，然后扫描它显示的二维码，或粘贴它输出的链接。请仅在您信任的网络上使用。"
+      "en": "On your computer run autopcb serve --host ADDRESS, with the computer's LAN or Tailscale address, then scan the QR code it shows or paste the link it prints. Use this only on a network you trust.",
+      "es": "En su computadora ejecute autopcb serve --host DIRECCIÓN, con la dirección de la computadora en la red local o en Tailscale; luego escanee el código QR que muestra o pegue el enlace que imprime. Úselo solo en una red de confianza.",
+      "hi": "अपने कंप्यूटर पर autopcb serve --host ADDRESS चलाएँ, जहाँ ADDRESS कंप्यूटर का LAN या Tailscale पता है, फिर उसका दिखाया हुआ QR कोड स्कैन करें या उसका दिया हुआ लिंक चिपकाएँ। इसका उपयोग केवल भरोसेमंद नेटवर्क पर करें।",
+      "zh-Hans": "在电脑上运行 autopcb serve --host ADDRESS（ADDRESS 是电脑的局域网或 Tailscale 地址），然后扫描它显示的二维码，或粘贴它输出的链接。请仅在您信任的网络上使用。"
     },
     "scan_button": {
       "en": "Scan QR code",

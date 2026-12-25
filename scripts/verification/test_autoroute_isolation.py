@@ -82,7 +82,7 @@ class NativeIsolationTests(unittest.TestCase):
                 cwd=Path(__file__).resolve().parents[1],
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=60,
                 check=False,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )

@@ -15,6 +15,7 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 from xml.etree import ElementTree as ET
 
 import pcbnew as pcb
@@ -685,7 +686,7 @@ class PreviewComparison:
 
         Outputs:
             The geometry of the saved board (before) and of the preview (after). Raises
-            ValueError when the run record is invalid or still running.
+            ValueError when the run record is invalid.
         """
         from autopcb.layout import Layout
         from core.paths import asset_root, config_path, stored_result
@@ -703,10 +704,6 @@ class PreviewComparison:
         )
         if state.get("schema") != 1 or state.get("run_id") != self.run_id:
             raise ValueError("Invalid layout preview record")
-        if state.get("status") == "running":
-            raise ValueError(
-                "Wait for the preview to finish or cancel it before comparing the result"
-            )
         _, policy = read_config(config_path(paths.root, "autopcb.json"))
         with Snapshot(paths.board) as baseline:
             candidate = decode_checkpoint(
@@ -820,10 +817,15 @@ class NativeWorker:
         """Run the operation and write its record.
 
         Outputs:
-            Exit status 0. The record file is written when the operation returned one.
+            Exit status 0, or 1 with the reason on standard error when the operation
+            refused. The record file is written when the operation returned one.
         """
-        with quiet_duplicate_image_handlers():
-            result = self._result()
+        try:
+            with quiet_duplicate_image_handlers():
+                result = self._result()
+        except (OSError, RuntimeError, ValueError) as error:
+            print(error, file=sys.stderr)
+            return 1
         if result is not None:
             self.args.record.write_text(
                 json.dumps(result, allow_nan=False), encoding="utf-8"

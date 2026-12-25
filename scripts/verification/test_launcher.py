@@ -157,6 +157,20 @@ class LauncherTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "read-only"):
             run.command_for(self.args("check", "nets"), ["--apply"])
 
+    def test_an_installed_launcher_runs_modules_from_its_engine_with_kicad_python(self):
+        script = (
+            "import sys; sys.path.insert(0, sys.argv[1]); sys._MEIPASS = 'bundle'; "
+            "from core import launcher; print(launcher.SCRIPTS.as_posix())"
+        )
+        found = subprocess.check_output(
+            [sys.executable, "-B", "-c", script, str(SCRIPTS)], text=True
+        )
+        self.assertEqual(found.strip(), "bundle/engine")
+        args = self.args("check", "code")
+        with mock.patch.object(sys, "frozen", True, create=True):
+            command = run.command_for(args, [])
+        self.assertEqual(command[0], str(args.kicad_python))
+
     def test_code_health_action_uses_the_project_without_opening_a_design(self):
         command = run.command_for(self.args("check", "code"), [])
         self.assertIn("verification.audit_code_health", command)

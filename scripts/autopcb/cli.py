@@ -10,6 +10,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
 import json
 import os
@@ -25,12 +26,12 @@ from autopcb.workspace import UserData, Workspace
 from core.project import ProjectPaths
 
 
-class DesktopWorkspace:
-    """Chooses the workspace folder that the desktop application opens."""
+class DefaultWorkspace:
+    """Chooses the workspace folder that the desktop and the phone server open."""
 
     @staticmethod
     def select(requested: Path | None) -> Path:
-        """The workspace folder for the desktop application.
+        """The workspace folder for the desktop and the phone server.
 
         Inputs:
             requested: Workspace the user gave, or None.
@@ -513,7 +514,7 @@ class AutoPcbCommand:
                 f'The desktop application needs "autopcb[desktop]": {error}'
             ) from error
         try:
-            workspace = DesktopWorkspace.select(args.workspace)
+            workspace = DefaultWorkspace.select(args.workspace)
         except ValueError as error:
             command.error(str(error))
         return launch(
@@ -595,7 +596,7 @@ class AutoPcbCommand:
             Server,
         )
 
-        workspace = Workspace(args.workspace)
+        workspace = Workspace(DefaultWorkspace.select(args.workspace))
         extra = tuple(
             item
             for flag, value in (
@@ -627,8 +628,15 @@ class AutoPcbCommand:
                     server.http.server_close()
                     raise
                 lifetime += f" Its access token could not be kept: {error}"
+        reader = (
+            "this computer. A phone needs --host with this computer's LAN or "
+            "Tailscale address"
+            if local
+            else "your phone"
+        )
         print(
-            f"AutoPCB is serving {workspace.root}. Open this link on your phone:\n{server.url}",
+            f"AutoPCB is serving {workspace.root}. Open this link on {reader}:\n"
+            f"{server.url}",
             flush=True,
         )
         if server.pin:
@@ -645,11 +653,15 @@ class AutoPcbCommand:
                 flush=True,
             )
         print(lifetime, flush=True)
-        code = PairingCode.draw(server.url)
-        print(
-            code or 'Install "autopcb[phone]" to also print this link as a QR code.',
-            flush=True,
-        )
+        if not local:
+            code = PairingCode.draw(server.url)
+            # A redirected output on Windows cannot hold the code's block characters.
+            with contextlib.suppress(UnicodeEncodeError):
+                print(
+                    code
+                    or 'Install "autopcb[phone]" to also print this link as a QR code.',
+                    flush=True,
+                )
         try:
             server.run()
         except KeyboardInterrupt:
@@ -709,16 +721,16 @@ class AutoPcbCommand:
             Native.prepare_tools()
         except OSError as error:
             command.error(f"Could not restore Windows library search paths: {error}")
-        args.workspace = args.workspace or Path(".")
-        if args.action == "campaign":
-            return self._campaign(args)
-        if args.action == "legacy":
-            return self._legacy(args)
         if args.action == "serve":
             try:
                 return self._serve(args)
             except (OSError, ValueError) as error:
                 return self._print(self._blocked("serve", error))
+        args.workspace = args.workspace or Path(".")
+        if args.action == "campaign":
+            return self._campaign(args)
+        if args.action == "legacy":
+            return self._legacy(args)
         return self._report(args)
 
 

@@ -41,6 +41,16 @@ sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt update
 sudo apt install ./autopcb_*_amd64.deb
 ```
 
+The installers contain the command line of the [Usage](#usage) section too. On Linux it is `autopcb`. On Windows and macOS, use the program's full path in place of `autopcb`:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\AutoPCB\AutoPCB.exe" --help
+```
+
+```bash
+/Applications/AutoPCB.app/Contents/Resources/AutoPCB/AutoPCB --help
+```
+
 To run from this source tree, install it in a virtual environment, because the wheel also installs top-level packages named `core`, `utils`, `release` and `review`:
 
 ```bash
@@ -80,12 +90,12 @@ Omit `--iscc` to search for the compiler on PATH and in the standard Inno Setup 
 | `docs/` | Product documentation. |
 | `scripts/` | Shared jobs, KiCad adapters, and verification tools. |
 
-Requirements default to `data/requirements.txt`. Use [the example requirements](data/requirements.example.txt) or supply a text file. A custom catalog can go in `data/catalog.json`; a catalog part placed with `"side": "bottom"` is generated on the bottom layer. See [project inputs](data/README.md) for the expected engineering files and migration from `design/`. Generated results and local campaigns are Git-ignored.
+Requirements default to `data/requirements.txt`. Use [the example requirements](data/requirements.example.txt) or supply a text file; the installers do not contain the example. A custom catalog can go in `data/catalog.json`; a catalog part placed with `"side": "bottom"` is generated on the bottom layer. See [project inputs](data/README.md) for the expected engineering files and migration from `design/`. Generated results and local campaigns are Git-ignored.
 
 ### Start from requirements
 
 ```bash
-autopcb propose
+autopcb propose data/requirements.example.txt
 autopcb create results/proposals/PROPOSAL_ID.json --approve PROPOSAL_ID --name "Control Board"
 autopcb verify
 ```
@@ -118,7 +128,7 @@ The ordinary router preserves declared differential copper. Pair seeding current
 
 On a machine with 2 cores, add `--budget low` to `route`: the search runs one worker process instead of two and gives each batch twice the `--seconds`. The automatic memory budget is half of the available memory and at least 2 GiB; routing does not start with less than 2.25 GiB available. On a machine with 4 GB of memory, `--budget low --memory-gib 2` starts it as long as physical memory and swap together have that much left. A machine with only 4 GB of memory has not been tested.
 
-A preview with zero measured opens and no queued work has the status `preview_zero_opens`. Pending work can be resumed. An exhausted search with opens reports `stalled` and exits with code 2. Apply saves a validated improvement, also on a board whose parts differ from the schematic, and Verify independently checks the saved board. Checked manufacturing export also requires a source-bound electrical review.
+A preview with zero measured opens and no queued work has the status `preview_zero_opens`. Pending work can be resumed. An exhausted search with opens reports `stalled` and exits with code 2. Apply saves a validated improvement, also on a board whose parts differ from the schematic, and Verify independently checks the saved board. Before it saves, Apply copies the board to `results/jobs/<project>/autoroute/preimages/`, and its report names the copy in `preimage`. To undo an Apply, close KiCad and copy that file over the board. Checked manufacturing export also requires a source-bound electrical review.
 
 In the desktop Layout tab, the saved and preview boards show native pad outlines, drill holes, curved tracks, and front footprint markings. Copper fills are hidden in this view. In Verify, activate a reference-gap row to locate an uncovered sample on the saved board. Separate gaps along one trace have separate rows. A pin label identifies a plated through-hole pad touched at a trace endpoint. The JSON report records the first and last uncovered sampling stations in millimetres measured along the trace from its start. Each gap still requires electrical review.
 
@@ -128,9 +138,11 @@ In the desktop Layout tab, the saved and preview boards show native pad outlines
 
 KiCad runs on Windows, macOS and Linux, so phones drive a computer that has it. On that computer run `autopcb serve --host ADDRESS`, using its LAN or Tailscale address. With the `phone` extra installed (`python -m pip install ".[phone]"`) it serves HTTPS, prints a pairing link `https://ADDRESS:8765/#token=...&pin=...` and draws the same link as a QR code. Scan the QR code or open the link on an Android phone or iPhone. The page lists the workspace's projects, shows each board, runs verify, route preview, apply and draft export, and shows every job's result. Without `--host` the page is reachable only from the same computer.
 
+`serve` shows the projects of one workspace: the folder given with `--workspace` before `serve`, else the per-user workspace of an installed AutoPCB, or the current folder in a source tree. Copy a project folder into the workspace's `results/projects/`. Route needs a routing policy, which the page cannot create. AutoPCB writes one for a board that it creates; for any other board, use Create routing policy in the desktop's Layout tab or `configure-layout` first, with the same workspace.
+
 The token travels in the link's fragment, which a browser never sends to the server, and in the `Authorization` header of every API call. The server rejects a token in the URL. `GET /api/info` needs no token and reports the product, version, API level and whether the request's token is right, so an app can check a server before it stores anything. Anyone holding the link can run jobs, so show it only on your own screen.
 
-The server signs its own TLS certificate (EC P-256) on first use and keeps it, with a key only you can read, in the per-user AutoPCB folder (`%LOCALAPPDATA%\AutoPCB\serve`, `~/Library/Application Support/AutoPCB/serve` or `~/.local/share/AutoPCB/serve`), so a paired phone keeps trusting it across restarts. `pin` is the certificate's SHA-256 fingerprint. The Android and iOS apps trust that certificate and no other; a server that presents a different one is reported as untrusted, not opened. A browser warns about the self-signed certificate; compare the fingerprint `autopcb serve` prints before accepting it. Without the `phone` extra an address beyond this computer is served over plain HTTP with a warning, and the token crosses the network unencrypted. Addresses of this computer (`127.0.0.1`, `::1`, `localhost`) always stay on plain HTTP, since the traffic never leaves it.
+The server signs its own TLS certificate (EC P-256) on first use and keeps it, with a key only you can read, in the per-user AutoPCB folder (`%LOCALAPPDATA%\AutoPCB\serve`, `~/Library/Application Support/AutoPCB/serve` or `~/.local/share/AutoPCB/serve`), so a paired phone keeps trusting it across restarts. `pin` is the certificate's SHA-256 fingerprint. The Android and iOS apps trust that certificate and no other; a server that presents a different one is reported as untrusted, not opened. A browser warns about the self-signed certificate; compare the fingerprint `autopcb serve` prints before accepting it. Without the `phone` extra an address beyond this computer is served over plain HTTP with a warning, and the token crosses the network unencrypted. Addresses of this computer (`127.0.0.1`, `localhost`) always stay on plain HTTP, since the traffic never leaves it.
 
 The access token is 128 random bits, kept in the file `token` beside the certificate, so paired phones stay paired when the server restarts. One token opens every `autopcb serve` you run. The file is readable only by you; on Windows that rests on the permissions of your per-user folder. `autopcb serve --new-token` replaces the token and leaves the certificate alone: every phone must then pair again, and a server that is already running keeps its old token until it is restarted. The link and the QR code stay valid until then, so use `--new-token` if someone else may have seen them, and remember that output redirected to a file holds the link. Over plain HTTP beyond this computer, or when the per-user folder cannot be written, each run makes a token of its own and leaves the kept one alone.
 

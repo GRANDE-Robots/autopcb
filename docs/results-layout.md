@@ -4,7 +4,7 @@ This page lists the folders and files AutoPCB writes under a workspace's `result
 
 ## Workspace
 
-A workspace is one folder with `config/`, `data/` and `results/` beneath it. It is the folder given with `--workspace`, or the current folder. Commands keep their results inside it, except for the paths you pass with `--output` ([`workspace.py`](../scripts/autopcb/workspace.py), [`paths.py`](../scripts/core/paths.py)). Two other places are used: private working copies go in folders named `autopcb-*` in the system's temporary directory and are removed afterwards, and `serve` keeps its certificate and access token in the per-user AutoPCB folder.
+A workspace is one folder with `config/`, `data/` and `results/` beneath it. It is the folder given with `--workspace`, or the current folder. The desktop and `serve` of an installed AutoPCB use the per-user workspace instead of the current folder. Commands keep their results inside it, except for the paths you pass with `--output` ([`workspace.py`](../scripts/autopcb/workspace.py), [`paths.py`](../scripts/core/paths.py)). Two other places are used: private working copies go in folders named `autopcb-*` in the system's temporary directory and are removed afterwards, and `serve` keeps its certificate and access token in the per-user AutoPCB folder.
 
 In this repository `.gitignore` lists `/results/` and `/config/campaigns/`. The patterns are anchored to the repository root, so they cover a workspace only when the workspace is the repository root. `config/projects/`, where the routing policies live, is not ignored.
 
@@ -93,7 +93,7 @@ This folder holds the records of jobs run on one project. It is `ProjectStorage.
 | --- | --- |
 | `<run_id>.json` | The run record. The ID is 32 lowercase hexadecimal digits. The `route` report names the file in `record`. |
 | `active.lock` | A lock file. A run holds it while it writes. A second run, or a repair tool, that still finds it held when its wait time ends stops with "Another AutoPCB run is active". |
-| `preimages/working-save.json` | The recovery copy that `apply` writes before it changes the board. |
+| `preimages/<UTC time>-<name>.kicad_pcb` | The board as it was before an `apply`, one file for each. |
 | `preimages/net-alias-<32 hex digits>.json` | The recovery copy of a net-alias reconciliation, written by `run.py pcb sync-net-aliases`. |
 
 `route --resume RUN_ID` continues the same record. `route --renew RUN_ID` rechecks the preview and rebuilds its queue in a new record with a new ID and leaves the old one. The record is replaced atomically through a temporary file named `.autoroute-*.tmp` in the same folder ([`runner.py`](../scripts/pcb/net_routing/runner.py)).
@@ -118,7 +118,7 @@ The `route` command exits with 0 for `paused` and `preview_zero_opens` and with 
 
 The `checkpoint` object inside the record is the retained candidate board. It holds `candidate_sha256`, `candidate_zlib_base64` (the whole candidate board, zlib-compressed and base64 encoded, at most 128 MiB before compression), `inputs` (the SHA-256 of every source file), `tools` (the SHA-256 of the tool files) and `policy` (the SHA-256 of the routing policy). A resume refuses a checkpoint whose inputs or policy differ from the files on disk. A renew accepts changed tool hashes and revalidates the board ([`controller.py`](../scripts/pcb/net_routing/controller.py)).
 
-`apply` is the only step that changes the board. It rechecks the files, the protected geometry and the KiCad editor lock, writes `preimages/working-save.json` with `kind` `pre_working_pcb_save` and the previous board as a checkpoint, then saves. The file is replaced on each apply, so it holds the board from just before the latest apply.
+`apply` is the only step that changes the board. It rechecks the files, the protected geometry and the KiCad editor lock, copies the board to `preimages/<UTC time>-<name>.kicad_pcb`, for example `20261225T100603Z-board.kicad_pcb`, then saves. The report names the copy in `preimage`. To undo an apply, close KiCad and copy that file over the board.
 
 ## results/exports/
 
@@ -129,7 +129,7 @@ Observed contents:
 | Entry | What it is |
 | --- | --- |
 | `gerbers/<board>-<layer>.<ext>` | One KiCad plot per copper layer, mask, paste and silkscreen side, and the board edge, plus `<board>-job.gbrjob`. |
-| `drills/<board>.drl` | The Excellon drill file. |
+| `drills/<board>-PTH.drl`, `drills/<board>-NPTH.drl` | The Excellon drill files of the plated and the unplated holes. |
 | `bom.csv` | The bill of materials with the fields Reference, Value, Footprint, Manufacturer, MPN and DNP. |
 | `placements.csv` | Part positions in mm, without parts marked DNP. |
 | `schematic.pdf`, `assembly.pdf` | The schematic and an assembly drawing. |

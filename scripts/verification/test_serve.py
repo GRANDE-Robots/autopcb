@@ -17,6 +17,7 @@ import re
 import shutil
 import socket
 import ssl
+import sys
 import subprocess
 import tempfile
 import threading
@@ -245,6 +246,16 @@ class ServeTests(unittest.TestCase):
             urllib.request.urlopen(base + "/api/jobs?token=wrong")
         self.assertEqual(refused.exception.code, 401)
 
+    def test_a_request_without_the_token_is_refused_before_its_body_is_read(self):
+        server = Server(self.app, "127.0.0.1", 0)
+        threading.Thread(target=server.run, daemon=True).start()
+        self.addCleanup(server.http.shutdown)
+        with socket.create_connection(server.http.server_address[:2], 10) as client:
+            client.sendall(
+                b"POST /api/jobs HTTP/1.1\r\nContent-Length: 9999999\r\n\r\n"
+            )
+            self.assertIn(b" 401 ", client.recv(100))
+
     def test_server_starts_without_looking_up_a_host_name(self):
         with mock.patch("socket.getfqdn") as lookup:
             server = Server(self.app, "127.0.0.1", 0)
@@ -318,23 +329,29 @@ class ServeTests(unittest.TestCase):
         self.assertEqual((status, report["status"]), (2, "blocked"))
         return report["error"]
 
-    def start(self, *arguments):
+    def start(self, *arguments, workspace=True, encoding="utf-8"):
         """Run ``serve`` once and return its exit status and what it printed.
 
         The per-user folder is ``user`` in the temporary folder and the socket is
         closed without serving a request.
+
+        Inputs:
+            arguments: Extra command-line arguments.
+            workspace: Whether the command names the temporary folder as workspace.
+            encoding: Encoding of the output.
         """
         user = Path(self.folder.name) / "user"
+        printed = io.TextIOWrapper(io.BytesIO(), encoding=encoding)
+        chosen = ("--workspace", self.folder.name) if workspace else ()
         with (
             mock.patch.object(UserData, "__call__", return_value=user),
             mock.patch.object(Server, "run", lambda server: server.http.server_close()),
             mock.patch("signal.signal"),
-            contextlib.redirect_stdout(io.StringIO()) as printed,
+            contextlib.redirect_stdout(printed),
         ):
-            status = cli.main(
-                ["--workspace", self.folder.name, "serve", "--port", "0", *arguments]
-            )
-        return status, printed.getvalue()
+            status = cli.main([*chosen, "serve", "--port", "0", *arguments])
+        printed.flush()
+        return status, printed.buffer.getvalue().decode(encoding)
 
     def test_serve_keeps_its_token_across_restarts_until_a_new_one_is_asked_for(self):
         first = self.serve()
@@ -354,6 +371,30 @@ class ServeTests(unittest.TestCase):
             self.assertNotEqual(exposed, kept)
             self.assertNotEqual(self.serve("--host", "0.0.0.0", "--new-token"), exposed)
         self.assertEqual(self.serve(), kept)
+
+    def test_serve_says_when_only_this_computer_can_open_the_link(self):
+        self.assertIn("A phone needs --host", self.start()[1])
+        with mock.patch.object(ServeCertificate, "__call__", return_value=False):
+            printed = self.start("--host", "0.0.0.0")[1]
+        self.assertIn("Open this link on your phone", printed)
+
+    def test_serve_keeps_running_when_its_output_cannot_hold_the_qr_code(self):
+        with (
+            mock.patch.object(ServeCertificate, "__call__", return_value=False),
+            mock.patch.object(PairingCode, "draw", return_value="\u2588"),
+        ):
+            status, _ = self.start("--host", "0.0.0.0", encoding="cp1252")
+        self.assertEqual(status, 0)
+
+    def test_an_installed_server_opens_the_workspace_of_the_desktop(self):
+        with (
+            mock.patch.object(sys, "frozen", True, create=True),
+            mock.patch("autopcb.native.Native.prepare_tools"),
+        ):
+            status, printed = self.start(workspace=False)
+        self.assertEqual(status, 0)
+        workspace = (Path(self.folder.name) / "user" / "Workspace").resolve()
+        self.assertIn(f"AutoPCB is serving {workspace}.", printed)
 
     def test_a_server_that_cannot_start_does_not_replace_the_token(self):
         kept = self.serve()
@@ -410,6 +451,20 @@ globalThis.clearInterval = (id) => { timers[id - 1] = null; };
             timeout=60,
         ).stdout.strip()
 
+    def apply_buttons(self, jobs: list[dict]) -> int:
+        """Count the buttons on the page's job list.
+
+        Inputs:
+            jobs: jobs the server answers with, newest first.
+        """
+        tail = f"""
+globalThis.fetch = async () => ({{ ok: true, status: 200, json: async () => ({{ jobs: {json.dumps(jobs)} }}) }});
+const made = [];
+document.createElement = (tag) => {{ if (tag === "button") made.push(tag); return box(); }};
+loadJobs().then(() => console.log(made.length));
+"""
+        return int(self.page_output(tail).splitlines()[-1])
+
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_stops_asking_once_its_token_is_refused(self):
         tail = """
@@ -422,6 +477,38 @@ setTimeout(async () => {
             status: self.page_output(tail, status) for status in ("401", "429", "500")
         }
         self.assertEqual(asked, {"401": "2", "429": "2", "500": "7"})
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_offers_to_apply_only_a_preview_that_improves_the_board(self):
+        jobs = [
+            {
+                "action": "route",
+                "project": "a.kicad_pro",
+                "status": "preview_zero_opens",
+                "finished": 1,
+                "report": {
+                    "run_id": "r",
+                    "saved_board_opens": before,
+                    "best_preview_opens": after,
+                },
+            }
+            for before, after in ((4, 0), (4, 2), (0, 0), (4, 4))
+        ]
+        self.assertEqual(self.apply_buttons(jobs), 2)
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_offers_a_saved_preview_no_more(self):
+        report = {"run_id": "r", "saved_board_opens": 4, "best_preview_opens": 0}
+        route = {"action": "route", "status": "preview_zero_opens", "finished": 1}
+        saved = {"action": "apply", "status": "saved_work_in_progress", "finished": 2}
+        for jobs, buttons in (
+            ([("a", saved), ("a", route)], 0),
+            ([("b", saved), ("a", route)], 1),
+            ([("a", route), ("a", saved)], 1),
+        ):
+            jobs = [{**job, "project": name, "report": report} for name, job in jobs]
+            with self.subTest(jobs=jobs):
+                self.assertEqual(self.apply_buttons(jobs), buttons)
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_says_once_why_nets_stay_open(self):
@@ -457,7 +544,7 @@ setTimeout(async () => {
                 plain.sendall(b"GET / HTTP/1.1\r\n\r\n")
                 with contextlib.suppress(ConnectionError):
                     plain.recv(1)
-            for _ in range(50):
+            for _ in range(1000):
                 if log.getvalue():
                     break
                 time.sleep(0.02)

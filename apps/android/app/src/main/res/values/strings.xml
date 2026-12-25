@@ -8,7 +8,7 @@
 <resources>
     <string name="app_name" translatable="false">AutoPCB</string>
     <string name="link_hint" translatable="false">https://HOST:PORT/#token=TOKEN&amp;pin=SHA256</string>
-    <string name="pair_intro">On your computer run autopcb serve, then scan the QR code it shows or paste the link it prints. Use this only on a network you trust.</string>
+    <string name="pair_intro">On your computer run autopcb serve --host ADDRESS, with the computer\'s LAN or Tailscale address, then scan the QR code it shows or paste the link it prints. Use this only on a network you trust.</string>
     <string name="scan_button">Scan QR code</string>
     <string name="pair_button">Pair</string>
     <string name="retry">Retry</string>

@@ -312,7 +312,9 @@ async function loadJobs() {
     const { jobs } = await api("/api/jobs");
     if (!jobs.length) return;
     box.replaceChildren();
-    for (const job of jobs) {
+    const saved = new Set();
+    for (const job of jobs) {  // newest first
+      if (job.status === "saved_work_in_progress") saved.add(job.project);
       const item = document.createElement("div");
       item.className = "job";
       const row = document.createElement("div");
@@ -321,8 +323,9 @@ async function loadJobs() {
       const ok = ["native_passed", "preview_zero_opens", "created", "draft", "saved_work_in_progress", "measured"].includes(job.status);
       row.append(text("span", local.textOr("status_" + job.status, job.status), "pill " + (["running", "paused"].includes(job.status) ? "" : ok ? "ok" : "bad")));
       item.append(row, text("div", summary(job), "detail"));
-      const runId = job.report && job.report.run_id;
-      if (job.action === "route" && runId && job.finished) {
+      const report = job.report || {}, runId = report.run_id;
+      const improved = !saved.has(job.project) && report.best_preview_opens < report.saved_board_opens;
+      if (job.action === "route" && runId && improved && job.finished) {
         const apply = text("button", local.text("apply_preview"), "act");
         apply.onclick = () => start("apply", { run_id: runId }, job.project);
         item.append(apply);

@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   ios:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -39,7 +39,7 @@ jobs:
       - name: Start the pairing servers
         shell: bash
         run: |
-          python -m pip install --only-binary cryptography cryptography
+          python -m pip install cryptography
           bash apps/pairing_servers.sh "$RUNNER_TEMP/pairing" | sed 's/^/TEST_RUNNER_/' >> "$GITHUB_ENV"
       - name: Test
         run: |

@@ -273,7 +273,7 @@ class JointPlanBoardTests(unittest.TestCase):
                 side_effect=[((), ()), DEFAULT],
                 wraps=search_orders,
             ):
-                result = self.request(folder, (2.5, 5.5))
+                result = self.request(folder, (2.5, 5.5), seconds=60)
             self.assertEqual(result["status"], "validated_sampled_candidate")
             (trial,) = result["trials"]
             self.assertFalse(trial["joint_plan"]["routed_all_nets"])

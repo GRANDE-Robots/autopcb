@@ -304,6 +304,17 @@ class NewStyleIssues:
             if set(getattr(after, name)) - set(getattr(before, name))
         )
 
+    @staticmethod
+    def nets(before, after) -> list[str]:
+        """The nets with new bends, joints or staircases against the style rules."""
+        return sorted(
+            {
+                item.net
+                for name in ("invalid_bends", "redundant_joints", "staircases")
+                for item in set(getattr(after, name)) - set(getattr(before, name))
+            }
+        )
+
 
 new_style_issues = NewStyleIssues()
 

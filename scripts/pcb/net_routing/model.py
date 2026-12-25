@@ -9,6 +9,7 @@ import math
 import time
 from dataclasses import dataclass, field, fields
 from contextlib import contextmanager
+from functools import cached_property
 
 from pcb.route_optimizer import PadCopper, Point, Route, SearchBudgetExceeded, Segment
 
@@ -93,7 +94,7 @@ class NetPlan:
         """Route cost plus rework cost."""
         return self.route.cost + self.rework_cost
 
-    @property
+    @cached_property
     def signature(self) -> tuple:
         """A hashable description of the plan's net, segments, via positions and
         restored widths."""

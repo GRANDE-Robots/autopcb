@@ -13,7 +13,7 @@ import hashlib
 import math
 import tempfile
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import chain
 from pathlib import Path
 
@@ -483,16 +483,28 @@ class DrawingObstacles:
         if item.IsAnyFill():
             return [_box(item, layers, item.GetNetname(), "copper")]
         width = item.GetWidth()
-        if item.GetShape() in (pcbnew.SHAPE_T_ARC, pcbnew.SHAPE_T_CIRCLE):
+        return self.stroke(item, width, layers)
+
+    def stroke(self, shape, width: int, layers: tuple[str, ...]) -> list[Obstacle]:
+        """Cover the line of a drawing.
+
+        Inputs:
+            shape: Native KiCad drawing.
+            width: width to cover in nanometres, half on each side of the line.
+            layers: Copper layers to cover.
+        """
+        import pcbnew
+
+        if shape.GetShape() in (pcbnew.SHAPE_T_ARC, pcbnew.SHAPE_T_CIRCLE):
             # The arc bulges out between two of its points.
-            bulge = item.GetRadius() * (1 - math.cos(self.ARC_STEP / 2))
+            bulge = shape.GetRadius() * (1 - math.cos(self.ARC_STEP / 2))
             width += 2 * math.ceil(bulge)
-        points = self._points(item)
+        points = self._points(shape)
         return [
             obstacle
             for start, end in zip(points, points[1:])
             for obstacle in _track_boxes.between(
-                start, end, width, layers, item.GetNetname()
+                start, end, width, layers, shape.GetNetname()
             )
         ]
 
@@ -528,6 +540,36 @@ class DrawingObstacles:
 
 
 drawing_obstacles = DrawingObstacles()
+
+
+class EdgeObstacles:
+    """Builds the obstacles that keep copper off the board's outline and cut-outs."""
+
+    def __call__(self, board, layers: tuple[str, ...]) -> list[Obstacle]:
+        """Cover the edge clearance on both sides of every edge.
+
+        KiCad measures it from the middle of the drawn line, whatever the line's width.
+
+        Inputs:
+            board: Loaded KiCad board.
+            layers: Copper layers of the board.
+        """
+        import pcbnew
+
+        clearance = max(0, int(board.GetDesignSettings().m_CopperEdgeClearance))
+        return [
+            replace(obstacle, kind="keepout", boundary_only=True)
+            for item in chain(
+                board.GetDrawings(),
+                *(part.GraphicalItems() for part in board.GetFootprints()),
+            )
+            if isinstance(item, pcbnew.PCB_SHAPE)
+            and item.GetLayer() == pcbnew.Edge_Cuts
+            for obstacle in drawing_obstacles.stroke(item, 2 * clearance, layers)
+        ]
+
+
+edge_obstacles = EdgeObstacles()
 
 
 class CopperDrawings:
@@ -620,6 +662,8 @@ class NativeObstacleReader:
         with tempfile.TemporaryDirectory(prefix="autopcb-route-read-") as directory:
             snapshot = Path(directory) / source.name
             snapshot.write_bytes(original)
+            if rules_bytes is not None:
+                snapshot.with_suffix(rules_path.suffix).write_bytes(rules_bytes)
             board = pcbnew.LoadBoard(str(snapshot))
             if board is None or board.FindNet(net) is None:
                 raise ValueError(f"Net is not present on the saved PCB: {net}")
@@ -637,7 +681,7 @@ class NativeObstacleReader:
                 raise ValueError(
                     "The saved board has no supported enabled copper layers"
                 )
-            obstacles: list[Obstacle] = []
+            obstacles = edge_obstacles(board, enabled_layers)
             vias: list[ExistingVia] = []
             for pad in board.GetPads():
                 layers = tuple(

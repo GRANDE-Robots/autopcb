@@ -7,9 +7,9 @@ from __future__ import annotations
 
 from core.project import native_path
 
-from collections.abc import Callable
 import concurrent.futures
 import multiprocessing
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -18,6 +18,7 @@ from core.kicad_sexpr import parse
 from core.pcb_io import quiet_duplicate_image_handlers
 from pcb.net_routing.native import Snapshot, load_board, sha
 from pcb.net_routing.checkpoint import CheckpointExhausted
+from pcb.net_routing.culprits import Culprits, passing_nets
 from pcb.move_scope import MoveScope
 from pcb.net_routing.protection import ProtectedState
 from pcb.net_routing.recovery import search_key
@@ -57,52 +58,6 @@ class PlanSearch:
 
 
 _search = PlanSearch()
-
-
-class PassingNets:
-    """Finds nets of a rejected batch that pass the checks together, by halving it."""
-
-    CHECKS = 24
-
-    def __call__(
-        self, names: tuple[str, ...], check: Callable[[tuple[str, ...]], dict | None]
-    ) -> tuple[tuple[str, ...], dict | None]:
-        """Add groups of nets to those that passed; halve each group that fails.
-
-        Inputs:
-            names: the nets that failed together, in routing order.
-            check: returns the evidence for a group of nets, or None when it fails.
-        Outputs:
-            The nets that passed together and the evidence for them. CHECKS bounds the
-            number of checks; a net whose group was still open then is left out.
-        """
-        kept: tuple[str, ...] = ()
-        evidence = None
-        failed = {frozenset(names)}
-        pending = self._halves(names)
-        checks = 0
-        while pending and checks < self.CHECKS:
-            group = pending.pop(0)
-            trial = (*kept, *group)
-            answer = None
-            if frozenset(trial) not in failed:
-                answer = check(trial)
-                checks += 1
-            if answer is not None:
-                kept, evidence = trial, answer
-                continue
-            failed.add(frozenset(trial))
-            pending[:0] = self._halves(group)
-        return kept, evidence
-
-    @staticmethod
-    def _halves(group: tuple[str, ...]) -> list[tuple[str, ...]]:
-        """The two halves of a group; none for a single net."""
-        middle = len(group) // 2
-        return [group[:middle], group[middle:]] if middle else []
-
-
-passing_nets = PassingNets()
 
 
 class BatchCopper:
@@ -197,6 +152,38 @@ class BatchCopper:
         except CandidateRejected:
             return None
         return evidence if evidence["status"] == "no_new_drc_violations" else None
+
+    def salvage(self, evidence: dict | None) -> tuple[tuple[str, ...], dict | None]:
+        """Leave out nets of a failed round until the others pass together.
+
+        Inputs:
+            evidence: what the check of every net found; None when it found no more than
+                a reason to reject them.
+        Outputs:
+            The nets that pass and the evidence for them; no nets and None without any.
+        """
+        names = tuple(name for name in self.names if self.part((name,)))
+        added = all(change.get("op") == "insert" for _, change in self.changes)
+        if evidence and added:
+            with tempfile.TemporaryDirectory(prefix="autopcb-round-") as directory:
+                candidate = Path(directory) / self.snapshot.board_path.name
+                candidate.write_bytes(
+                    CampaignPlanner(self.snapshot.directory)
+                    .plan("pcb", self.part(names))
+                    .after
+                )
+                culprits = Culprits(self.snapshot.board_path, candidate)
+            while left_out := culprits(names, evidence):
+                names = tuple(name for name in names if name not in left_out)
+                if not names:
+                    return (), None
+                try:
+                    evidence = self.evidence(names)
+                except CandidateRejected:
+                    break
+                if evidence["status"] == "no_new_drc_violations":
+                    return names, evidence
+        return passing_nets(names, self.passing)
 
 
 class PreviewRound:
@@ -335,7 +322,7 @@ class PreviewRound:
                 rejection = {"reason": str(error)}
             if rejection and requests[0].get("joint"):
                 changed = tuple(name for name in names if copper.part((name,)))
-                names, evidence = passing_nets(changed, copper.passing)
+                names, evidence = copper.salvage(rejection.get("validation"))
                 snapshot.check()
                 if names:
                     left_out = [name for name in changed if name not in names]

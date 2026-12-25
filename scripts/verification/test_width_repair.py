@@ -294,7 +294,9 @@ class WidthRepairTests(unittest.TestCase):
             original = source.read_bytes()
             native = read_native_obstacles(source, "SIGNAL", assume_refill=True)
             keepouts = [
-                o for o in native.obstacles if o.kind == "keepout" and o.boundary_only
+                item
+                for item in native.obstacles
+                if item.kind == "keepout" and item.centerline is None
             ]
             self.assertEqual(len(keepouts), 1)
             self.assertEqual(keepouts[0].lower.x, 3000000)

@@ -72,7 +72,8 @@ class PlanningGrid:
         """Copy one net's router masks and mark the cells of its islands."""
         settings, shape = backend.settings[net.name], self.shape
         router = settings.router(
-            tuple(backend.clearance_envelope(o, settings) for o in backend.obstacles)
+            tuple(backend.clearance_envelope(o, settings) for o in backend.obstacles),
+            coverage=backend.coverage(settings),
         )
         blocked = bytearray(b"\1" * (shape.area * shape.layers))
         via_blocked = bytearray(b"\1" * shape.area)

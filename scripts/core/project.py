@@ -321,10 +321,11 @@ class SharedLibraries:
         """
 
         def reachable(entry: re.Match) -> str:
-            """The full path of a library outside the project; others stay as they are."""
+            """The place of a library in the copy, or its full path outside the project."""
             path = Path(original.as_posix() + entry[0][len("${KIPRJMOD}") :])
-            inside = path.resolve().is_relative_to(original)
-            return entry[0] if inside else path.as_posix()
+            if not path.resolve().is_relative_to(original):
+                return path.as_posix()
+            return "${KIPRJMOD}/" + path.resolve().relative_to(original).as_posix()
 
         for name in LIBRARY_TABLES:
             table = copy / name

@@ -148,17 +148,25 @@ class Layout:
     def _paused_together(process: subprocess.Popen):
         """Pause and continue a router with this command, as Ctrl-Z in a terminal does.
 
-        The router has a session of its own, which the terminal does not signal.
+        The router has a process group of its own, which the terminal does not signal.
         """
         if os.name == "nt":
             yield
             return
 
         def pause(_signal, _frame):
-            """Stop the router and this command until the command is continued."""
-            os.killpg(process.pid, signal.SIGSTOP)
-            os.kill(os.getpid(), signal.SIGSTOP)
-            os.killpg(process.pid, signal.SIGCONT)
+            """Stop the router and this command until the command is continued.
+
+            The system ignores its own stop signal where nobody could continue the
+            command, and ends a stopped router whose command is killed.
+            """
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, signal.SIGSTOP)
+            signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+            os.kill(os.getpid(), signal.SIGTSTP)
+            signal.signal(signal.SIGTSTP, pause)
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, signal.SIGCONT)
 
         previous = signal.signal(signal.SIGTSTP, pause)
         try:
@@ -201,8 +209,8 @@ class Layout:
         Outputs:
             The JSON object the module printed. Raises RuntimeError with the reason
             when it printed nothing, the result is not an object or the exit status is
-            not 0 or 2. An interrupt ends the child and is raised again. The temporary files of the child
-            and its workers are deleted however it ends.
+            not 0 or 2. An interrupt ends the child and is raised again. The temporary
+            files of the child and its workers are deleted however it ends.
         """
         source_root = engine_path()
         env = {
@@ -225,6 +233,7 @@ class Layout:
                     *arguments,
                     "--json",
                 ],
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=stderr,
                 env={**env, "TMPDIR": scratch, "TEMP": scratch, "TMP": scratch},
@@ -234,7 +243,7 @@ class Layout:
                 **(
                     {"creationflags": subprocess.CREATE_NO_WINDOW}
                     if os.name == "nt"
-                    else {"start_new_session": True}
+                    else {"preexec_fn": os.setpgrp}
                 ),
             )
             try:
@@ -306,9 +315,11 @@ class Layout:
             result = self._invoke("pcb.net_routing.autoroute_cli", args)
         except (KeyboardInterrupt, RuntimeError) as error:
             left = self._records().items() - earlier.items()
-            error.resume_run_id = (
-                max(left, key=lambda item: item[1])[0] if left else resume
-            )
+            error.resume_run_id = None
+            if left:
+                error.resume_run_id = max(left, key=lambda item: item[1])[0]
+            elif isinstance(error, KeyboardInterrupt):
+                error.resume_run_id = resume
             raise
         if not isinstance(result.get("run_id"), str):
             raise RuntimeError("The router did not retain a source-bound run")

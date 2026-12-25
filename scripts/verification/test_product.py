@@ -92,6 +92,7 @@ class ProjectIntakeTests(unittest.TestCase):
                 (root / name).write_text("{}")
             (root / "sym-lib-table").write_text(
                 '(sym_lib_table (lib (uri "$(KIPRJMOD)/own.kicad_sym"))'
+                ' (lib (uri "${KIPRJMOD}/../project/own.kicad_sym"))'
                 ' (lib (uri "${KIPRJMOD}/../shared.kicad_sym")))'
             )
             with jobs.IsolatedCopy.open(ProjectPaths(root)) as copy:
@@ -101,7 +102,8 @@ class ProjectIntakeTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     (copy.root / "sym-lib-table").read_text(),
-                    '(sym_lib_table (lib (uri "$(KIPRJMOD)/own.kicad_sym"))'
+                    '(sym_lib_table (lib (uri "${KIPRJMOD}/own.kicad_sym"))'
+                    ' (lib (uri "${KIPRJMOD}/own.kicad_sym"))'
                     f' (lib (uri "{root.as_posix()}/../shared.kicad_sym")))',
                 )
 
@@ -535,6 +537,7 @@ class MachineBudgetTests(unittest.TestCase):
                 (RuntimeError("no memory"), None, "1" * 32, "1" * 32),
                 (KeyboardInterrupt(), None, "2" * 32, "2" * 32),
                 (KeyboardInterrupt(), "0" * 32, None, "0" * 32),
+                (RuntimeError("Routing inputs changed"), "0" * 32, None, None),
             ):
 
                 def stop(*_):
@@ -648,51 +651,6 @@ class MachineBudgetTests(unittest.TestCase):
             time.sleep(0.3)
             self.assertFalse(beat.exists())
 
-    @unittest.skipIf(os.name == "nt", "Windows cannot pause a command")
-    def test_a_paused_command_pauses_its_router(self):
-        with tempfile.TemporaryDirectory() as folder:
-            beat = Path(folder) / "beat"
-            (Path(folder) / "router.py").write_text(
-                "import pathlib, time\n"
-                "while not pathlib.Path('end').exists():\n"
-                "    pathlib.Path('beat').touch(); time.sleep(0.02)\n"
-                "print({})\n",
-                encoding="utf-8",
-            )
-
-            def beating():
-                """Whether the router writes its file again after the file is removed."""
-                time.sleep(0.2)
-                beat.unlink(missing_ok=True)
-                time.sleep(0.5)
-                return beat.exists()
-
-            code = (
-                "import sys; from pathlib import Path; from unittest import mock\n"
-                "from verification.test_product import MachineBudgetTests\n"
-                "with mock.patch('autopcb.layout.engine_path') as engine:\n"
-                "    engine.return_value = Path(sys.argv[1])\n"
-                "    print(MachineBudgetTests.layout(sys.argv[1])._invoke('router', []))"
-            )
-            command = subprocess.Popen(
-                [sys.executable, "-B", "-c", code, folder],
-                cwd=Path(__file__).resolve().parents[1],
-                stdout=subprocess.PIPE,
-                text=True,
-            )
-            try:
-                while not beat.exists():
-                    time.sleep(0.05)
-                command.send_signal(signal.SIGTSTP)
-                self.assertFalse(beating())
-                command.send_signal(signal.SIGCONT)
-                self.assertTrue(beating())
-            finally:
-                (Path(folder) / "end").touch()
-                command.send_signal(signal.SIGCONT)
-                output = command.communicate(timeout=30)[0]
-            self.assertEqual(output, "{}\n")
-
     def test_the_standard_budget_searches_with_two_workers(self):
         args = self.router_args(None)
         self.assertEqual(args[args.index("--workers") + 1], "2")
@@ -708,6 +666,81 @@ class MachineBudgetTests(unittest.TestCase):
         self.assertEqual(parser.parse_args(["route", "--budget", "low"]).budget, "low")
         with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
             parser.parse_args(["route", "--budget", "tiny"])
+
+
+@unittest.skipIf(os.name == "nt", "Windows cannot pause a command")
+class PausedRouterTests(unittest.TestCase):
+    """Tests for Ctrl-Z while the command waits for its router."""
+
+    def setUp(self):
+        """Write a router that notes its process ID until the file ``end`` exists."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.beat = self.folder / "beat"
+        (self.folder / "router.py").write_text(
+            "import os, pathlib, time\n"
+            "while not pathlib.Path('end').exists():\n"
+            "    pathlib.Path('beat').write_text(str(os.getpid())); time.sleep(0.02)\n"
+            "print({})\n",
+            encoding="utf-8",
+        )
+
+    def command(self, **group) -> subprocess.Popen:
+        """A command, in a process group or session of its own, whose router runs."""
+        code = (
+            "import sys; from pathlib import Path; from unittest import mock\n"
+            "from verification.test_product import MachineBudgetTests\n"
+            "with mock.patch('autopcb.layout.engine_path') as engine:\n"
+            "    engine.return_value = Path(sys.argv[1])\n"
+            "    print(MachineBudgetTests.layout(sys.argv[1])._invoke('router', []))"
+        )
+        command = subprocess.Popen(
+            [sys.executable, "-B", "-c", code, str(self.folder)],
+            cwd=Path(__file__).resolve().parents[1],
+            stdout=subprocess.PIPE,
+            text=True,
+            **group,
+        )
+        self.addCleanup(command.stdout.close)
+        self.addCleanup(command.wait, 30)
+        self.addCleanup(command.send_signal, signal.SIGCONT)
+        self.addCleanup((self.folder / "end").touch)
+        while not self.beat.exists():
+            time.sleep(0.05)
+        return command
+
+    def beating(self) -> bool:
+        """Whether the router writes its file again after the file is removed."""
+        time.sleep(0.2)
+        self.beat.unlink(missing_ok=True)
+        time.sleep(0.5)
+        return self.beat.exists()
+
+    def test_the_router_pauses_and_continues_with_its_command(self):
+        command = self.command(preexec_fn=os.setpgrp)
+        for _ in range(2):
+            command.send_signal(signal.SIGTSTP)
+            self.assertFalse(self.beating())
+            command.send_signal(signal.SIGCONT)
+            self.assertTrue(self.beating())
+        (self.folder / "end").touch()
+        self.assertEqual(command.communicate(timeout=30)[0], "{}\n")
+
+    def test_a_command_that_nobody_could_continue_does_not_pause(self):
+        self.command(start_new_session=True).send_signal(signal.SIGTSTP)
+        self.assertTrue(self.beating())
+
+    def test_a_paused_command_that_is_killed_leaves_no_router(self):
+        command = self.command(preexec_fn=os.setpgrp)
+        router = int(self.beat.read_text())
+        command.send_signal(signal.SIGTSTP)
+        self.assertFalse(self.beating())
+        command.kill()
+        with self.assertRaises(ProcessLookupError):
+            for _ in range(100):
+                os.kill(router, 0)
+                time.sleep(0.1)
 
 
 class ReferenceRoutingBudgetTests(unittest.TestCase):

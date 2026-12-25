@@ -82,7 +82,7 @@ class WorkingQualification:
             return
         remaining = dict(protected.fixed_footprints)
         for footprint in board.children("footprint"):
-            uid = protected.form_field(footprint, "uuid")
+            uid = protected.form_id(footprint)
             if uid not in remaining:
                 raise RuntimeError("The placement preview adds a footprint")
             if remaining.pop(uid) == protected.digest(_canonical(footprint)):

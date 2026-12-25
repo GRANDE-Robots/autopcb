@@ -195,6 +195,7 @@ While a command runs you may see these. They are removed or replaced when it fin
 | `.autopcb-stage-*` | Beside the target folder | `create`, `export`, `lookup-sources` |
 | `.autopcb-report-*` | Beside the target report | `verify`, `qualify` |
 | `.autoroute-*.tmp` | `results/jobs/<project>/autoroute/` | `route` |
+| `autopcb-route-*` | The system temporary folder | `route` and `apply`, for the private copies of the project |
 
 One folder outlives the run. `autopcb-cut-relief/` in the system temporary folder holds the router's cut relief, one JSON file per placement, so later recovery processes skip the search. It keeps the 512 most recently used files, and deleting it is always safe.
 

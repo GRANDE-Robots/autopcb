@@ -22,7 +22,7 @@ import tempfile
 from autopcb.jobs import inspect, write_json
 from autopcb.native import Native, engine_path
 from autopcb.policy import RoutingPolicy
-from core.paths import ProjectStorage
+from core.paths import CACHE_ENV, ProjectStorage
 from core.project import ENTRY_ENV, ProjectPaths
 
 
@@ -142,6 +142,17 @@ class Layout:
         process.wait(timeout=10)
         process.stdout.close()
 
+    @staticmethod
+    def _reported(detail: str) -> str:
+        """The error that a router reported, or else the last line it wrote."""
+        lines = detail.splitlines() or [""]
+        for line in reversed(lines):
+            with suppress(ValueError):
+                record = json.loads(line)
+                if isinstance(record, dict) and record.get("event") == "error":
+                    return record["message"]
+        return lines[-1]
+
     def _invoke(self, module: str, arguments: list[str]) -> dict:
         """Run a routing module in KiCad's Python and read its JSON result.
 
@@ -149,8 +160,8 @@ class Layout:
             module: Dotted module name, run with ``-m`` from the engine folder.
             arguments: Arguments placed after ``--project``; ``--json`` is appended.
         Outputs:
-            The JSON object the module printed. Raises RuntimeError with the last line of
-            its error output when it printed nothing, and with its error output when the
+            The JSON object the module printed. Raises RuntimeError with the error it
+            reported when it printed nothing, and with its error output when the
             result is not an object or the exit status is not 0 or 2. An interrupt
             ends the child and is raised again. The temporary files of the child
             and its workers are deleted however it ends.
@@ -161,6 +172,7 @@ class Layout:
             "PYTHONPATH": str(source_root),
             "KICAD_CLI": str(self.native.cli),
             ENTRY_ENV: str(self.project.entry),
+            CACHE_ENV: tempfile.gettempdir(),
             **self.storage.environment(self.project.entry),
         }
         with tempfile.TemporaryFile() as stderr, self._scratch() as scratch:
@@ -194,16 +206,9 @@ class Layout:
             stderr.seek(0)
             detail = stderr.read().decode("utf-8", errors="replace").strip()
         if not output.strip():
-            message = (
-                detail.splitlines()[-1]
-                if detail
-                else f"Layout process exited {process.returncode}"
+            raise RuntimeError(
+                self._reported(detail) or f"Layout process exited {process.returncode}"
             )
-            try:
-                message = json.loads(message).get("message", message)
-            except (ValueError, AttributeError):
-                pass
-            raise RuntimeError(message)
         result = json.loads(output)
         if not isinstance(result, dict) or process.returncode not in (0, 2):
             raise RuntimeError(

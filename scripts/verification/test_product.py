@@ -531,6 +531,34 @@ class MachineBudgetTests(unittest.TestCase):
             self.assertIn("autopcb-route-", str(copy))
             self.assertFalse(copy.exists())
 
+    def test_the_router_keeps_its_cache_for_later_runs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "router.py").write_text(
+                "import json, sys\n"
+                f"sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})\n"
+                "from pcb.board_cuts import CutRelief\n"
+                "print(json.dumps({'cache': str(CutRelief.FOLDER)}))\n",
+                encoding="utf-8",
+            )
+            with mock.patch("autopcb.layout.engine_path", return_value=Path(folder)):
+                cache = self.layout(folder)._invoke("router", [])["cache"]
+            self.assertEqual(Path(cache).parent, Path(tempfile.gettempdir()))
+
+    def test_the_error_of_the_router_is_told_without_later_warnings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "router.py").write_text(
+                "import json, sys\n"
+                "error = {'event': 'error', 'message': 'Too little memory.'}\n"
+                "print(json.dumps(error), file=sys.stderr)\n"
+                "sys.exit('UserWarning: leaked objects\\n  warnings.warn(')\n",
+                encoding="utf-8",
+            )
+            with (
+                mock.patch("autopcb.layout.engine_path", return_value=Path(folder)),
+                self.assertRaisesRegex(RuntimeError, "^Too little memory.$"),
+            ):
+                self.layout(folder)._invoke("router", [])
+
     def test_a_stop_also_ends_the_checks_that_the_router_started(self):
         with tempfile.TemporaryDirectory() as folder:
             beat = Path(folder) / "beat"

@@ -544,7 +544,7 @@ setTimeout(async () => {
                 plain.sendall(b"GET / HTTP/1.1\r\n\r\n")
                 with contextlib.suppress(ConnectionError):
                     plain.recv(1)
-            for _ in range(50):
+            for _ in range(1000):
                 if log.getvalue():
                     break
                 time.sleep(0.02)

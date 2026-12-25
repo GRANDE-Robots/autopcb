@@ -7,7 +7,6 @@ Copyright: GRANDE Robots and Aaron John Sabu
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -64,31 +63,32 @@ class LockWaitTests(unittest.TestCase):
                 RunLock.acquire(lambda: None, wait_seconds=value)
 
     def test_independent_processes_take_turns_on_the_real_lock(self):
+        code = (
+            "import sys; from pathlib import Path; "
+            "from pcb.net_routing.runner import _exclusive\n"
+            "with _exclusive(Path(sys.argv[1])):\n"
+            "    print('ready', flush=True); sys.stdin.readline()"
+        )
+        waits = []
         with tempfile.TemporaryDirectory() as temporary:
             lock = Path(temporary) / "active.lock"
-            ready = Path(temporary) / "ready"
-            code = (
-                "from pathlib import Path; import sys,time; "
-                "from pcb.net_routing.runner import _exclusive; "
-                "lock=_exclusive(Path(sys.argv[1])); lock.__enter__(); "
-                "Path(sys.argv[2]).write_text('ready'); time.sleep(1); lock.__exit__(None,None,None)"
-            )
-            child = subprocess.Popen(
-                [sys.executable, "-B", "-c", code, str(lock), str(ready)]
-            )
-            try:
-                deadline = time.monotonic() + 8
-                while not ready.exists() and time.monotonic() < deadline:
-                    time.sleep(0.05)
-                self.assertTrue(ready.exists(), "Lock-holder process did not start")
-                start = time.monotonic()
-                with _exclusive(lock, wait_seconds=4):
-                    self.assertGreater(time.monotonic() - start, 0.1)
-                self.assertEqual(child.wait(timeout=4), 0)
-            finally:
-                if child.poll() is None:
-                    child.terminate()
-                    child.wait(timeout=4)
+            with subprocess.Popen(
+                [sys.executable, "-B", "-c", code, str(lock)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            ) as holder:
+
+                def release(message):
+                    """Let the other process give up the lock that this one waits for."""
+                    waits.append(message)
+                    holder.stdin.write("\n")
+                    holder.stdin.flush()
+
+                self.assertIn("ready\n", iter(holder.stdout.readline, ""))
+                with _exclusive(lock, wait_seconds=60, progress=release):
+                    self.assertEqual(len(waits), 1)
+            self.assertEqual(holder.returncode, 0)
 
 
 if __name__ == "__main__":

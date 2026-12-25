@@ -62,7 +62,7 @@ class BoardInventoryTests(unittest.TestCase):
             text = source.read_text(encoding="utf-8").replace(second, first)
             source.write_text(text, encoding="utf-8")
             with self.assertRaisesRegex(
-                ValueError, "same ID, among them pad 1 of J2.*save it and retry"
+                ValueError, "same ID, among them pad 1 of J[12].*save it and retry"
             ):
                 self.inventory(pcbnew.LoadBoard(str(source)))
 

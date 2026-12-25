@@ -1003,6 +1003,69 @@ class RelocationTests(unittest.TestCase):
                     self.assertEqual(PoseLegality(board)(selected, copies), allowed)
                     self.assertEqual(misplaced_parts(board, moved), not allowed)
 
+    def test_a_supply_capacitor_stays_as_near_to_its_chip_as_it_is(self):
+        def part(board, reference, at, supply_pin, net="GND"):
+            """Add a part with a VDD pad at ``at`` and a pad of ``net`` 1 mm below it."""
+            footprint = fixture.NativeNetRoutingTests.add_pad(
+                board, reference, at, net_name="VDD"
+            )
+            supply = next(iter(footprint.Pads()))
+            supply.SetPinType(supply_pin)
+            ground = pcbnew.PAD(supply)
+            ground.SetNumber("2")
+            ground.SetPinType("passive")
+            ground.SetPosition(pcbnew.VECTOR2I(mm(at[0]), mm(at[1] + 1)))
+            ground.SetNetCode(board.FindNet(net).GetNetCode())
+            footprint.Add(ground)
+            return footprint
+
+        for supply_pin, kept in (("power_in", True), ("passive", False)):
+            with tempfile.TemporaryDirectory() as folder:
+                source = boards.RouteOptimizerTests.make_board(Path(folder))
+                board = pcbnew.LoadBoard(str(source))
+                for name in ("VDD", "GND"):
+                    board.Add(pcbnew.NETINFO_ITEM(board, name))
+                # The ground pin of U1 is passive, as KiCad saves stacked pins.
+                chip = part(board, "U1", (4, 2.5), supply_pin)
+                part(board, "U2", (4, 5.5), supply_pin)
+                part(board, "C1", (5, 2.5), "passive")
+                # R1 pulls a signal of U1 up, so it may stand anywhere.
+                signal = pcbnew.PAD(next(iter(chip.Pads())))
+                signal.SetPinType("input")
+                signal.SetPosition(pcbnew.VECTOR2I(mm(4), mm(1.5)))
+                signal.SetNetCode(board.FindNet("SIGNAL").GetNetCode())
+                chip.Add(signal)
+                part(board, "R1", (6.7, 2.5), "passive", net="SIGNAL")
+                pcbnew.SaveBoard(str(source), board)
+                board = pcbnew.LoadBoard(str(source))
+                for poses, near in (
+                    ({"C1": (4.8, 2.5)}, True),
+                    ({"C1": (5.5, 2.5)}, False),
+                    # Next to another chip, but further from the one it serves.
+                    ({"C1": (5, 5.5)}, False),
+                    ({"U1": (3.5, 2.5)}, False),
+                    ({"U1": (4.5, 3), "C1": (5.5, 3)}, True),
+                    ({"U2": (5, 5.5)}, True),
+                    ({"R1": (6, 5.5)}, True),
+                ):
+                    moved = pcbnew.LoadBoard(str(source))
+                    for reference, (x, y) in poses.items():
+                        moved.FindFootprintByReference(reference).SetPosition(
+                            pcbnew.VECTOR2I(mm(x), mm(y))
+                        )
+                    selected = [
+                        (0, name, board.FindFootprintByReference(name), {"VDD"})
+                        for name in poses
+                    ]
+                    copies = PoseSampler.copies(
+                        selected,
+                        tuple((name, x, y, 0.0) for name, (x, y) in poses.items()),
+                    )
+                    with self.subTest(supply_pin=supply_pin, poses=poses):
+                        allowed = near or not kept
+                        self.assertEqual(PoseLegality(board)(selected, copies), allowed)
+                        self.assertEqual(misplaced_parts(board, moved), not allowed)
+
     def test_a_part_without_a_courtyard_keeps_the_space_of_its_body(self):
         with tempfile.TemporaryDirectory() as folder:
             board = pcbnew.LoadBoard(

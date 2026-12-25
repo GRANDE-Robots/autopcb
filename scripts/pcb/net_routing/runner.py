@@ -692,7 +692,10 @@ class AttemptSummary:
             if validation.get("reference_comparison", {}).get("status") == "degraded":
                 reasons.append("reference copper degraded")
             if validation.get("misplaced_parts"):
-                reasons.append("a moved part stands on another part or off the board")
+                reasons.append(
+                    "a moved part stands on another part, off the board or further "
+                    "from the chip it supplies"
+                )
             summaries.append(
                 {
                     "status": "native_validation_rejected",

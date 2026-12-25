@@ -32,6 +32,7 @@ from core.kicad_campaign import CampaignPlanner
 from core.paths import asset_root, config_path, data_path, results_path, stored_result
 from pcb.checkpoints import read_config
 from pcb.net_routing.batch import _search, preview_round
+from pcb.net_routing.class_dimensions import board_policy
 from pcb.net_routing.controller import (
     decode_checkpoint,
     encode_checkpoint,
@@ -1350,6 +1351,8 @@ class RoundQueue:
     def drop_connected(queue: list, open_nets) -> None:
         """Remove connected nets, and work left without a net, from the queue.
 
+        A plan for the whole board needs two nets; its last one has a round of its own.
+
         Inputs:
             queue: Queued rounds without compiled repairs, changed in place.
             open_nets: Names of the nets that still have an open connection.
@@ -1363,7 +1366,11 @@ class RoundQueue:
                 }
                 for request in batch
             ]
-            if remaining := [request for request in remaining if request["nets"]]:
+            if remaining := [
+                request
+                for request in remaining
+                if len(request["nets"]) > int(request.get("joint", False))
+            ]:
                 result.append(remaining)
         queue[:] = result
 
@@ -2368,6 +2375,7 @@ class RunSession:
             self.stage("Preparing a private routing board; saved PCB stays unchanged")
             with Snapshot(native_path(self.project, ".kicad_pcb")) as snapshot:
                 self.snapshot = snapshot
+                self.policy = board_policy(self.policy, snapshot.board_path)
                 self.inputs = _source_hashes(snapshot, self.project, self.assets)
                 self.schematic = (
                     native_path(snapshot.directory, ".kicad_sch")
@@ -3070,7 +3078,11 @@ class SearchRound:
 
     def requeue_accepted(self) -> None:
         """After an accepted preview, requeue unused work and drop work for connected
-        nets."""
+        nets.
+
+        A plan for the whole board that helped is made again with the nets still open:
+        beside the copper that is there now, more of them may fit.
+        """
         run = self.run
         state = run.state
         # Previous failures refer to different copper now; they
@@ -3078,6 +3090,8 @@ class SearchRound:
         # Preserve the fairness counters: they control order,
         # not whether those searches may be tried again.
         run.attempted.clear()
+        if any(request.get("joint") for request in self.requests):
+            state["queue"].insert(0, self.requests)
         if self.parallel_ordinary and not self.combined_ordinary:
             for index, request in enumerate(self.requests):
                 if index != self.selected_index:

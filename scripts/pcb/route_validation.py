@@ -339,11 +339,16 @@ class ZoneIndex:
         Inputs:
             source: Board file text.
         Outputs:
-            The zone forms keyed by UUID. Raises RuntimeError when a zone does not
-            have exactly one UUID or two zones share one.
+            The zone forms keyed by UUID, without teardrops: KiCad derives those from
+            pads and tracks and saves them without a UUID. Raises RuntimeError when
+            another zone does not have exactly one UUID or two zones share one.
         """
         result = {}
         for zone in parse(source).children("zone"):
+            if any(
+                attribute.children("teardrop") for attribute in zone.children("attr")
+            ):
+                continue
             ids = zone.children("uuid")
             if len(ids) != 1 or len(ids[0].atoms()) != 2:
                 raise RuntimeError("Each copper zone must have exactly one UUID")
@@ -695,7 +700,7 @@ class DanglingTrackIdentities:
                         break
                     fields = [
                         track.GetNetname(),
-                        board.GetLayerName(track.GetLayer()),
+                        board.GetStandardLayerName(track.GetLayer()),
                         *point,
                         int(copper_width(track)),
                         dx // divisor,

@@ -98,6 +98,18 @@ class ProtectedBoardTests(unittest.TestCase):
             ),
         )
 
+    def test_a_board_without_a_stackup_must_stay_without_one(self):
+        stack = '(stackup (layer "F.Cu" (type "copper") (thickness 0.035)))'
+        self.assertIn(stack, BOARD)
+        bare = BOARD.replace(stack, "")
+        baseline = self.capture(bare)
+        self.assertEqual(baseline.differences(bare.encode(), b"schematic"), ())
+        self.assertEqual(
+            baseline.differences(BOARD.encode(), b"schematic"), ("stackup",)
+        )
+        with self.assertRaisesRegex(ValueError, "stackup"):
+            self.capture(BOARD.replace(stack, stack * 2))
+
     def test_outline_and_stackup_are_protected(self):
         baseline = self.capture()
         changed_edge = BOARD.replace(

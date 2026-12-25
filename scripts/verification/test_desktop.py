@@ -202,7 +202,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         )
         name = "USB Desktop QA"
         with tempfile.TemporaryDirectory(prefix="autopcb-desktop-qa-") as folder:
-            workspace = Path(folder)
+            workspace = Path(folder).resolve()
             window = Desktop(workspace, self.native.cli, self.native.python)
             window.show()
             try:

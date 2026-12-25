@@ -205,6 +205,12 @@ class ProjectPreparation:
     project."""
 
     @staticmethod
+    def format_version(board: bytes) -> bytes | None:
+        """The file format version that a board's header names."""
+        match = re.search(rb"\(version (\d+)\)", board)
+        return match and match[1]
+
+    @staticmethod
     def review_current(project: Path, source_hashes: dict[str, str]) -> bool:
         """Say whether the saved review gallery matches the saved sources.
 
@@ -289,10 +295,17 @@ class ProjectPreparation:
                 save_refill=True,
                 schematic_parity=True,
             )
-            differences = protected.differences(
-                snapshot.board_path.read_bytes(), schematic_bytes
-            )
+            refilled = snapshot.board_path.read_bytes()
+            differences = protected.differences(refilled, schematic_bytes)
             if differences:
+                if self.format_version(refilled) != self.format_version(
+                    snapshot.original
+                ):
+                    raise RuntimeError(
+                        "An older KiCad saved this board, and routing cannot tell the new "
+                        "file format from a change. Save the board once with the installed "
+                        f"KiCad, or run: kicad-cli pcb upgrade {source.name}"
+                    )
                 raise RuntimeError(
                     f"Native refill changed protected items: {', '.join(differences)}"
                 )

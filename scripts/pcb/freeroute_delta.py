@@ -2141,10 +2141,12 @@ class NativeShortcutObstacles:
             _track_boxes,
             _via_obstacle,
             native_zones,
+            rule_area_obstacles,
         )
 
         physical = tuple(
-            board.GetLayerName(layer) for layer in board.GetEnabledLayers().CuStack()
+            board.GetStandardLayerName(layer)
+            for layer in board.GetEnabledLayers().CuStack()
         )
         for pad in board.GetPads():
             drill = pad.GetDrillSize()
@@ -2180,7 +2182,8 @@ class NativeShortcutObstacles:
                     if zone.IsOnLayer(board.GetLayerID(layer))
                 )
                 if layers:
-                    yield _box(zone, layers, "", "keepout"), zone
+                    for obstacle in rule_area_obstacles(zone, layers):
+                        yield obstacle, zone
 
 
 native_shortcut_obstacles = NativeShortcutObstacles()
@@ -2209,7 +2212,8 @@ class NativeClearanceChecker:
             raise ValueError("Native rule lookup must be callable")
         sources = tuple(NativeShortcutObstacles.sources(board))
         layers = tuple(
-            board.GetLayerName(layer) for layer in board.GetEnabledLayers().CuStack()
+            board.GetStandardLayerName(layer)
+            for layer in board.GetEnabledLayers().CuStack()
         )
         by_layer = {
             layer: [(obs, part) for obs, part in sources if layer in obs.layers]
@@ -3010,7 +3014,7 @@ class LocalRepair:
                         (y + radius) / 1e6,
                     ],
                     "layers": [
-                        board.GetLayerName(layer)
+                        board.GetStandardLayerName(layer)
                         for layer in board.GetEnabledLayers().CuStack()
                     ],
                     "net": via.net,
@@ -3190,7 +3194,7 @@ class LocalRepair:
             "layers": [layer]
             if same_layer_only
             else [
-                board.GetLayerName(identifier)
+                board.GetStandardLayerName(identifier)
                 for identifier in board.GetEnabledLayers().CuStack()
             ],
             "width_mm": width / 1e6,
@@ -3424,7 +3428,7 @@ class CopperReader:
                 result.append(
                     Trace(
                         net,
-                        board.GetLayerName(item.GetLayer()),
+                        board.GetStandardLayerName(item.GetLayer()),
                         int(copper_width(item)),
                         (int(a.x), int(a.y)),
                         (int(b.x), int(b.y)),

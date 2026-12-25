@@ -43,7 +43,7 @@ class StaircaseTracks:
         start, end = item.GetStart(), item.GetEnd()
         return Trace(
             str(item.GetNetname()),
-            board.GetLayerName(item.GetLayer()),
+            board.GetStandardLayerName(item.GetLayer()),
             int(copper_width(item)),
             (int(start.x), int(start.y)),
             (int(end.x), int(end.y)),

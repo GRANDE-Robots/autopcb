@@ -426,7 +426,7 @@ class KrtAdapterTests(unittest.TestCase):
                 (project / f"v4.1{suffix}").write_text(suffix, encoding="utf8")
             native = MagicMock()
             native.GetEnabledLayers.return_value.CuStack.return_value = (0, 2)
-            native.GetLayerName.side_effect = {0: "F.Cu", 2: "B.Cu"}.get
+            native.GetStandardLayerName.side_effect = {0: "F.Cu", 2: "B.Cu"}.get
             process = MagicMock()
             process.wait.return_value = 0
 
@@ -466,7 +466,7 @@ class KrtAdapterTests(unittest.TestCase):
                 (project / f"v4.1{suffix}").write_text(suffix, encoding="utf8")
             native = MagicMock()
             native.GetEnabledLayers.return_value.CuStack.return_value = (0, 2)
-            native.GetLayerName.side_effect = {0: "F.Cu", 2: "B.Cu"}.get
+            native.GetStandardLayerName.side_effect = {0: "F.Cu", 2: "B.Cu"}.get
             process = MagicMock()
             process.wait.return_value = 3
 
@@ -512,7 +512,7 @@ class KrtAdapterTests(unittest.TestCase):
                 (project / f"v4.1{suffix}").write_text(suffix, encoding="utf8")
             native = MagicMock()
             native.GetEnabledLayers.return_value.CuStack.return_value = (0, 2)
-            native.GetLayerName.side_effect = {0: "F.Cu", 2: "B.Cu"}.get
+            native.GetStandardLayerName.side_effect = {0: "F.Cu", 2: "B.Cu"}.get
             # KiCad's in-memory codes need not equal the router's synthetic IDs.
             native.FindNet.side_effect = lambda name: MagicMock(
                 GetNetCode=lambda: {"A": 107, "B": 109}[name]
@@ -594,7 +594,7 @@ class KrtAdapterTests(unittest.TestCase):
             (project / "py_router" / "route_diff.py").touch()
             native = MagicMock()
             native.GetEnabledLayers.return_value.CuStack.return_value = (0, 2)
-            native.GetLayerName.side_effect = {0: "F.Cu", 2: "B.Cu"}.get
+            native.GetStandardLayerName.side_effect = {0: "F.Cu", 2: "B.Cu"}.get
             process = MagicMock()
             process.wait.return_value = 0
             settings = {}
@@ -641,7 +641,7 @@ class KrtAdapterTests(unittest.TestCase):
                 (project / f"v4.1{suffix}").write_text(suffix, encoding="utf8")
             native = MagicMock()
             native.GetEnabledLayers.return_value.CuStack.return_value = (0, 2)
-            native.GetLayerName.side_effect = {0: "F.Cu", 2: "B.Cu"}.get
+            native.GetStandardLayerName.side_effect = {0: "F.Cu", 2: "B.Cu"}.get
             process = MagicMock()
             process.wait.side_effect = subprocess.TimeoutExpired("router", 1)
             with (

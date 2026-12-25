@@ -279,14 +279,19 @@ class CommandParser:
             "--seconds",
             type=int,
             default=seconds,
-            help="search seconds per batch of nets (default: %(default)s)",
+            help="search seconds per batch of nets; a round that plans the whole "
+            "board gets them for every 15 nets (default: %(default)s)",
         )
         command.add_argument(
             "--memory-gib",
             type=float,
             default=memory_gib,
             help="memory limit in GiB, from 2 to 6 (default: "
-            + ("%(default)s)" if memory_gib else "half of the available memory)"),
+            + (
+                "%(default)s)"
+                if memory_gib
+                else "half of the available memory, at least 2)"
+            ),
         )
 
 

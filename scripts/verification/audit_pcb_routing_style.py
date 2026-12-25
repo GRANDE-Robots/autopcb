@@ -56,7 +56,7 @@ class RoutingStyleAudit:
                     dict(
                         uuid=t.m_Uuid.AsString(),
                         net=t.GetNetname(),
-                        layer=b.GetLayerName(t.GetLayer()),
+                        layer=b.GetStandardLayerName(t.GetLayer()),
                         length_mm=t.GetLength() / 1e6,
                         angle=math.degrees(math.atan2(dy, dx)),
                     )
@@ -95,7 +95,7 @@ class RoutingStyleAudit:
             )
             row = dict(
                 net=ts[0].GetNetname(),
-                layer=b.GetLayerName(layer),
+                layer=b.GetStandardLayerName(layer),
                 at_mm=[x / 1e6, y / 1e6],
                 angle=angle,
                 uuids=[t.m_Uuid.AsString() for t in ts],
@@ -109,7 +109,9 @@ class RoutingStyleAudit:
             raise RuntimeError("PCB changed while checking routing; discard the result")
         layer_lengths = collections.defaultdict(float)
         for track in tracks:
-            layer_lengths[b.GetLayerName(track.GetLayer())] += track.GetLength() / 1e6
+            layer_lengths[b.GetStandardLayerName(track.GetLayer())] += (
+                track.GetLength() / 1e6
+            )
         metrics = {
             "track_segments": len(tracks),
             "straight_segments": len(segments),

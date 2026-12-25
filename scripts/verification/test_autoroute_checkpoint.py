@@ -176,6 +176,14 @@ class CheckpointRoutingTests(unittest.TestCase):
         small = Net("N", net.islands[:3])
         self.assertEqual(choose_checkpoint(small, maximum=3).count, 1)
 
+    def test_a_checkpoint_can_hold_all_islands_of_a_large_net(self):
+        from pcb.net_routing.checkpoint import choose_checkpoint
+
+        net = fixtures.make_net("VCC", [(x, y) for x in range(5) for y in range(5)])
+        selection = choose_checkpoint(net, maximum=25)
+        self.assertEqual(len(selection.anchors), 25)
+        self.assertEqual((selection.index, selection.count), (0, 1))
+
     def test_partial_tree_is_native_checked_without_claiming_the_whole_net(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)

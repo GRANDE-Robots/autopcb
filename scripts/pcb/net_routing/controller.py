@@ -117,7 +117,8 @@ class WorkPlan:
             or checkpoint_offset < 0
         ):
             raise ValueError("Checkpoint offset must be a nonnegative integer")
-        work = preparation.get("work", {}).get("items", [])
+        board_work = preparation.get("work", {})
+        work = board_work.get("items", [])
         critical = set(
             preparation.get("reference_copper", {}).get("high_speed_nets", [])
         )
@@ -153,12 +154,14 @@ class WorkPlan:
                 blocked[item.name] = "excluded by routing policy"
             elif item.name in unqualified:
                 blocked[item.name] = (
-                    "electrical qualification or protected-net review required"
+                    "protected: its net class is not in the policy's working_scope"
                 )
             else:
                 items.append(item)
         if len({item.name for item in items}) + len(blocked) != len(work):
             raise ValueError("Board work contains duplicate net names")
+        for name, parts in board_work.get("unplaced", {}).items():
+            blocked[name] = "place these parts on the board first: " + ", ".join(parts)
         rounds = []
         # Preserve subsystem priority even when unrelated windows happen to overlap.
         for priority in sorted({item.priority for item in items}):

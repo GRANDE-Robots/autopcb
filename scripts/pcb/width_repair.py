@@ -154,7 +154,7 @@ class SeriesRuns:
         from core.pcb_io import copper_width
 
         source = chain[0].GetLayer()
-        name = str(board.GetLayerName(source))
+        name = str(board.GetStandardLayerName(source))
         original = (name,)
         net = chain[0].GetNetCode()
         if copper.get(name, 0) <= 0 or any(
@@ -225,10 +225,10 @@ class SeriesRuns:
             ):
                 return original
         choices = [
-            str(board.GetLayerName(layer))
+            str(board.GetStandardLayerName(layer))
             for layer in stack
             if layer in limits - exterior - {source}
-            and copper.get(str(board.GetLayerName(layer)), 0) >= copper[name]
+            and copper.get(str(board.GetStandardLayerName(layer)), 0) >= copper[name]
             and all(
                 v.IsOnLayer(layer)
                 and copper_width(v, layer=layer) >= copper_width(v, layer=source)
@@ -454,7 +454,7 @@ class SeriesRuns:
             members = {item.m_Uuid.AsString() for item in chain}
             seen.update(members)
             layers = (
-                (str(board.GetLayerName(track.GetLayer())),)
+                (str(board.GetStandardLayerName(track.GetLayer())),)
                 if same_layer
                 else SeriesRuns.layers(
                     board, chain, start, end, copper, connection=connection
@@ -763,7 +763,7 @@ class WidthReroute:
             return False
         self.chain, self.a, self.b = series
         self.copper = dict(_configured_copper_thicknesses(self.original))
-        self.source_layer = str(board.GetLayerName(track.GetLayer()))
+        self.source_layer = str(board.GetStandardLayerName(track.GetLayer()))
         eligible_layers = (
             (self.source_layer,)
             if self.same_layer_series
@@ -1133,7 +1133,7 @@ class ShiftedWidening:
             nx, ny = (dy < 0) - (dy > 0), (dx > 0) - (dx < 0)
             net, layer = (
                 str(track.GetNetname()),
-                str(board.GetLayerName(track.GetLayer())),
+                str(board.GetStandardLayerName(track.GetLayer())),
             )
             profiles[net] = rules.profile(net, minimum, 0, width_floor=minimum)
             count = 0

@@ -93,8 +93,29 @@ class NetClasses:
     """Reads a board's net classes."""
 
     def __call__(self, board: Any) -> dict[str, Any]:
-        """Normalize native wxString keys before ordinary Python dictionary lookup."""
-        return {str(name): value for name, value in board.GetAllNetClasses().items()}
+        """The net classes of a board by name.
+
+        A class that nets use holds the values KiCad applies to them: a value the class
+        leaves out comes from Default. A net in several classes uses their combination,
+        whose name lists them with commas.
+        """
+        classes = {str(name): item for name, item in board.GetAllNetClasses().items()}
+        for net in board.GetNetsByName().values():
+            classes[str(net.GetNetClassName())] = net.GetNetClassSlow()
+        return classes
+
+
+class AssignedNetClasses:
+    """Lists the net classes a net is assigned to."""
+
+    def __call__(self, net: Any) -> frozenset[str]:
+        """The names of a net's classes.
+
+        KiCad joins the names of several classes with commas and appends Default when
+        they leave a value to it. That Default is not an assignment and is left out.
+        """
+        names = str(net.GetNetClassName()).split(",")
+        return frozenset(names) - ({"Default"} if len(names) > 1 else set())
 
 
 class EnabledCopperLayers:
@@ -103,7 +124,7 @@ class EnabledCopperLayers:
     def __call__(self, board: Any) -> tuple[str, ...]:
         """Return only enabled physical copper layers, in stack order."""
         return tuple(
-            str(board.GetLayerName(layer))
+            str(board.GetStandardLayerName(layer))
             for layer in board.GetEnabledLayers().CuStack()
         )
 
@@ -350,5 +371,6 @@ class BoardSaveGuard:
 copper_width = CopperWidth()
 copper_boundary = CopperBoundary()
 net_classes = NetClasses()
+assigned_net_classes = AssignedNetClasses()
 enabled_copper_layers = EnabledCopperLayers()
 quiet_duplicate_image_handlers = DuplicateImageHandlerFilter()

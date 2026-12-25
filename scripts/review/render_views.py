@@ -117,7 +117,7 @@ class ViewRender:
         version = run(["version"])
         b = pcbnew.LoadBoard(str(self.board))
         layers = [
-            b.GetLayerName(i)
+            b.GetStandardLayerName(i)
             for i in b.GetEnabledLayers().Seq()
             if pcbnew.IsCopperLayer(i)
         ]

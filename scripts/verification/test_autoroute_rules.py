@@ -223,10 +223,15 @@ class RuleConsistencyTests(unittest.TestCase):
                 """Return the net name POWER."""
                 return "POWER"
 
-        value = object()
-        board = Mock()
+        value, effective = object(), object()
+        board, net = Mock(), Mock()
         board.GetAllNetClasses.return_value = {NativeName(): value}
-        self.assertIs(net_classes(board)["POWER"], value)
+        board.GetNetsByName.return_value = {}
+        self.assertEqual(net_classes(board), {"POWER": value})
+        net.GetNetClassName.return_value = NativeName()
+        net.GetNetClassSlow.return_value = effective
+        board.GetNetsByName.return_value = {"/VDD": net}
+        self.assertEqual(net_classes(board), {"POWER": effective})
 
     def test_local_neck_restores_trunk_width_at_actual_boundary(self):
         profile = compiler().profile("S", mm(0.25), mm(0.2))
@@ -600,6 +605,7 @@ class RuleConsistencyTests(unittest.TestCase):
 
         board, footprint, shape, empty, netclass, design = (Mock() for _ in range(6))
         board.GetAllNetClasses.return_value = {"Default": netclass}
+        board.GetNetsByName.return_value = {}
         netclass.GetTrackWidth.return_value = mm(0.25)
         netclass.GetClearance.return_value = mm(0.2)
         board.GetPads.return_value = []

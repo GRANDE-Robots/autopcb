@@ -753,9 +753,8 @@ class Desktop(QMainWindow):
                 "The preview has zero open connections. Verify checks the saved board."
             )
         else:
-            details = (
-                result.get("blocked_nets") or result.get("failure") or result["status"]
-            )
+            reasons = "; ".join(sorted(set(result.get("blocked_nets", {}).values())))
+            details = result.get("failure") or reasons or result["status"]
             self.status.setText(f"{after} preview opens. {details}")
 
     def comparison_ready(self, result):
@@ -955,11 +954,12 @@ class DesktopLauncher:
         Outputs:
             The application's exit status.
         """
-        app = QApplication.instance() or QApplication([])
+        # Linux docks look up the name and icon of the window by this name.
+        app = QApplication.instance() or QApplication(["autopcb"])
         app.setDesktopFileName("autopcb")
         app.setFont(QFont("Inter", 10))
         app.setStyleSheet("""
-        QMainWindow, QWidget { background: #eef1eb; color: #152621; }
+        QMainWindow, QWidget { background: #eef1eb; color: #152621; font-size: 13px; }
         QLabel#title { font-size: 28px; font-weight: 750; padding-right: 16px; }
         QLabel#projectLabel { color: #46635a; }
         QLabel[section="true"] { font-size: 15px; font-weight: 660; padding: 6px 0; }

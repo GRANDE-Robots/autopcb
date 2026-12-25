@@ -28,6 +28,7 @@ from core.paths import asset_root, config_path, results_path
 from core.pcb_io import copper_width, quiet_duplicate_image_handlers
 from pcb.checkpoints import read_config
 from pcb.freeroute_delta import router_class
+from pcb.net_routing.class_dimensions import class_dimensions
 from pcb.net_routing.controller import decode_checkpoint
 from pcb.net_routing.external import retain_candidate
 from pcb.net_routing.fast import record_unimproved_batch
@@ -577,7 +578,7 @@ class TailChamfer:
             return Segment(
                 point(item.GetStart()),
                 point(item.GetEnd()),
-                board.GetLayerName(item.GetLayer()),
+                board.GetStandardLayerName(item.GetLayer()),
             )
 
         def plain(item):
@@ -599,7 +600,10 @@ class TailChamfer:
             if isinstance(other, pcbnew.PCB_VIA):
                 at = point(other.GetPosition())
                 return {at} if on_segment(at, first) else set()
-            if not plain(other) or board.GetLayerName(other.GetLayer()) != first.layer:
+            if (
+                not plain(other)
+                or board.GetStandardLayerName(other.GetLayer()) != first.layer
+            ):
                 return set()
             return _contacts(first, segment(other))
 
@@ -1410,17 +1414,17 @@ class StaircaseRepairRun:
                     *native_shortcut_obstacles(board),
                     *reference_corridors(board, high_speed).obstacles,
                 )
+                settings = class_dimensions(policy, board)
                 profiles = {}
 
                 def profile(trace):
                     """Return the cached clearance profile for a trace's net and width."""
                     key = (trace.net, trace.width)
                     if key not in profiles:
-                        default = policy.get("route", {}).get("clearance_mm", 0.2)
                         setting = (
-                            policy.get("net_overrides", {})
+                            settings.get("net_overrides", {})
                             .get(trace.net, {})
-                            .get("clearance_mm", default)
+                            .get("clearance_mm", settings["route"]["clearance_mm"])
                         )
                         profiles[key] = rules.profile(
                             trace.net, trace.width, mm(setting)

@@ -157,7 +157,7 @@ class StyleAuditor:
             if not (dx or dy) or (dx and dy and abs(dx) != abs(dy)):
                 non_octilinear.append(uid)
                 continue
-            layer = board.GetLayerName(track.GetLayer())
+            layer = board.GetStandardLayerName(track.GetLayer())
             segment = Segment(
                 Point(int(start.x), int(start.y)), Point(int(end.x), int(end.y)), layer
             )

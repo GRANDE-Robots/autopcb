@@ -333,7 +333,7 @@ class PairAudit:
         for zone in self.board.Zones():
             if not zone.GetIsRuleArea() and zone.GetNetname() == reference:
                 for layer in zone.GetLayerSet().CuStack():
-                    self.planes[self.board.GetLayerName(layer)].append(
+                    self.planes[self.board.GetStandardLayerName(layer)].append(
                         zone.GetFilledPolysList(layer)
                     )
         self.traces = defaultdict(lambda: defaultdict(list))
@@ -348,9 +348,9 @@ class PairAudit:
             elif isinstance(item, pcbnew.PCB_ARC):
                 self.unsupported.append(item.m_Uuid.AsString())
             else:
-                self.traces[net][self.board.GetLayerName(item.GetLayer())].append(
-                    Trace.from_item(item)
-                )
+                self.traces[net][
+                    self.board.GetStandardLayerName(item.GetLayer())
+                ].append(Trace.from_item(item))
 
     def covered(self, layers, points):
         """Say whether every listed layer has reference copper under all points.

@@ -572,6 +572,123 @@ class CombinedBatchTests(unittest.TestCase):
                 self.assertGreater(attempt["search"]["elapsed_seconds"], 0)
                 self.assertNotIn("unvalidated_campaign_changes", attempt)
 
+    def test_a_rejected_joint_batch_keeps_the_nets_that_pass(self):
+        api = self.api()
+        request = self.requests()[0]
+        request = {
+            **request,
+            "joint": True,
+            "shared": {**request["shared"], "bounds_mm": [0, 0, 30, 8]},
+            "nets": [{"name": "SIGNAL"}, {"name": "OTHER"}],
+        }
+        validated = api.validate_routes
+
+        def reject(bad):
+            """Validate for real, then reject each proposal with a bad net."""
+
+            def validate(source, digest, changes, contracts, **options):
+                """Return the real evidence, with a violation for a bad net."""
+                evidence = validated(source, digest, changes, contracts, **options)
+                if bad.intersection(contract.net for contract in contracts):
+                    return {**evidence, "status": "new_drc_violations"}
+                return evidence
+
+            return mock.patch.object(api, "validate_routes", side_effect=validate)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            source = self.project(project)
+            with reject({"OTHER"}):
+                result = api.preview_round(project, [request], workers=1)
+            self.assertEqual(result["status"], "validated_preview", result)
+            self.assertEqual(result["nets"], ["SIGNAL"])
+            self.assertEqual(result["validation"]["candidate_unconnected"], 1)
+            self.assertEqual(
+                result["attempts"][0]["rejected_candidates"][-1]["nets"], ["OTHER"]
+            )
+            self.assertIn(
+                "OTHER", result["attempts"][0]["rejected_candidates"][-1]["reason"]
+            )
+            with reject({"SIGNAL", "OTHER"}):
+                result = api.preview_round(project, [request], workers=1)
+            self.assertEqual(result["status"], "rejected")
+            board = pcbnew.LoadBoard(str(source))
+            for start, end in (((2, 2), (5, 5)), ((5, 5), (8, 5))):
+                track = pcbnew.PCB_TRACK(board)
+                track.SetStart(pcbnew.VECTOR2I(mm(start[0]), mm(start[1])))
+                track.SetEnd(pcbnew.VECTOR2I(mm(end[0]), mm(end[1])))
+                track.SetWidth(mm(0.2))
+                track.SetNet(board.FindNet("SIGNAL"))
+                board.Add(track)
+            board.Add(pcbnew.NETINFO_ITEM(board, "THIRD"))
+            for part, at in (("J5", (12, 2)), ("J6", (16, 5))):
+                net_fixtures.NativeNetRoutingTests.add_pad(
+                    board, part, at, net_name="THIRD"
+                )
+            pcbnew.SaveBoard(str(source), board)
+            request["nets"].append({"name": "THIRD"})
+            with reject({"OTHER", "THIRD"}):
+                result = api.preview_round(project, [request], workers=1)
+            self.assertEqual(result["status"], "rejected")
+
+    def test_a_board_with_renamed_copper_layers_is_routed(self):
+        api = self.api()
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            source = self.project(project)
+            board = pcbnew.LoadBoard(str(source))
+            board.SetLayerName(pcbnew.F_Cu, "Top")
+            board.SetLayerName(pcbnew.B_Cu, "Bottom")
+            pcbnew.SaveBoard(str(source), board)
+            result = api.preview_round(project, self.requests(), workers=1)
+            self.assertEqual(result["status"], "validated_preview", result)
+            self.assertEqual(result["validation"]["candidate_unconnected"], 0)
+
+    def test_text_on_a_copper_layer_is_routed_around(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = self.project(Path(tmp))
+            board = pcbnew.LoadBoard(str(source))
+            text = pcbnew.PCB_TEXT(board)
+            text.SetText("1=>>")
+            text.SetLayer(pcbnew.F_Cu)
+            text.SetPosition(pcbnew.VECTOR2I(mm(5), mm(3.5)))
+            board.Add(text)
+            pcbnew.SaveBoard(str(source), board)
+            result = self.api().preview_round(
+                Path(tmp), [self.requests()[0]], workers=1
+            )
+        self.assertEqual(result["status"], "validated_preview", result)
+
+    def test_sources_ask_kicad_for_the_standard_layer_name(self):
+        scripts = Path(__file__).parents[1]
+        self.assertEqual(
+            [
+                str(path.relative_to(scripts))
+                for path in sorted(scripts.rglob("*.py"))
+                if path != Path(__file__)
+                and ".GetLayerName(" in path.read_text("utf-8")
+            ],
+            [],
+        )
+
+    def test_the_nets_that_pass_are_found_with_few_checks(self):
+        names = tuple(f"N{index}" for index in range(34))
+        for bad, most in (({"N0"}, 11), ({"N33"}, 11), ({"N3", "N20"}, 20)):
+            checked = []
+
+            def check(group):
+                """Pass a group without a bad net."""
+                checked.append(group)
+                return None if bad.intersection(group) else {"nets": group}
+
+            with self.subTest(bad=sorted(bad)):
+                kept, evidence = self.api().passing_nets(names, check)
+                self.assertFalse(bad.intersection(kept))
+                self.assertEqual(evidence, {"nets": kept})
+                self.assertGreaterEqual(len(kept), 30)
+                self.assertLessEqual(len(checked), most)
+                self.assertNotIn(names, checked)
+
     def test_overlapping_parallel_windows_are_rejected_before_search(self):
         api = self.api()
         requests = self.requests()

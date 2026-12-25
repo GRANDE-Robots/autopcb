@@ -98,17 +98,10 @@ class Layout:
             values = json.loads(existing.read_text(encoding="utf-8-sig"))
         else:
             geometry = inspect(self.native, self.project)["geometry"]
-            path = self.project.settings
-            settings = (
-                json.loads(path.read_text(encoding="utf-8-sig"))
-                if path.is_file()
-                else {}
-            )
-            rules = (
-                settings.get("board", {}).get("design_settings", {}).get("rules", {})
-            )
             values = RoutingPolicy.compile(
-                geometry["copper_layers"], defaults=defaults, minima=rules
+                geometry["copper_layers"],
+                defaults=defaults,
+                classes=geometry["net_classes"],
             )
         write_json(target, values)
         return {
@@ -213,9 +206,12 @@ class Layout:
             machine: Worker count and search-time scale; ``standard`` when None.
         Outputs:
             The router's result plus kind ``layout_preview`` and the path of the run
-            record. Raises ValueError when the project has no routing policy or an ID is
-            malformed, and RuntimeError when the router did not retain a run ID.
+            record. Raises ValueError when the schematic, board or routing policy is not
+            saved or an ID is malformed, and RuntimeError when the router did not retain a
+            run ID.
         """
+        if not self.project.schematic.is_file() or not self.project.board.is_file():
+            raise ValueError("Routing needs a saved schematic and PCB")
         if not self.storage.config_file("autopcb.json").is_file():
             raise ValueError(
                 "Create and review the project routing policy before running layout."
@@ -293,7 +289,6 @@ class Layout:
                 output,
                 run_id,
                 output=output,
-                timeout=300,
                 storage=self.storage,
             )
             result = json.loads(output.read_text(encoding="utf-8"))

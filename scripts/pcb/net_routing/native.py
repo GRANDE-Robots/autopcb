@@ -436,7 +436,7 @@ class NativeNetDiscovery:
         ):
             raise ValueError("zone_via_margin must be a nonnegative integer")
         layer_ids = {
-            board.GetLayerName(layer): layer
+            board.GetStandardLayerName(layer): layer
             for layer in board.GetEnabledLayers().CuStack()
         }
         if not set(layers) <= layer_ids.keys():
@@ -491,7 +491,7 @@ class NativeNetDiscovery:
                     segment = Segment(
                         Point(int(a.x), int(a.y)),
                         Point(int(b.x), int(b.y)),
-                        board.GetLayerName(item.GetLayer()),
+                        board.GetStandardLayerName(item.GetLayer()),
                     )
                     sites.update(
                         Site(p, layer)
@@ -549,7 +549,7 @@ class NativeNetDiscovery:
                         Segment(
                             Point(int(a.x), int(a.y)),
                             Point(int(b.x), int(b.y)),
-                            board.GetLayerName(item.GetLayer()),
+                            board.GetStandardLayerName(item.GetLayer()),
                         ),
                         copper_width(item),
                     )
@@ -589,7 +589,7 @@ class NetContracts:
                 layer = next(
                     layer
                     for layer in (
-                        board.GetLayerName(identifier)
+                        board.GetStandardLayerName(identifier)
                         for identifier in board.GetEnabledLayers().CuStack()
                     )
                     if pad.IsOnLayer(board.GetLayerID(layer))
@@ -615,6 +615,25 @@ class NetContracts:
 
 
 contracts = NetContracts()
+
+
+class JoinedContracts:
+    """Builds the contracts of a plan that leaves some islands of its net open."""
+
+    def __call__(self, net: Net, left_open: frozenset[int]) -> list[RouteContract]:
+        """Tie one saved access site of each joined island to that of the first."""
+        first, *others = (
+            dict(island.zone_anchors).get(island.sites[0], island.sites[0])
+            for index, island in enumerate(net.islands)
+            if index not in left_open
+        )
+        return [
+            RouteContract(net.name, first.point, first.layer, site.point, site.layer)
+            for site in others
+        ]
+
+
+joined_contracts = JoinedContracts()
 
 
 class PlacementTrials:

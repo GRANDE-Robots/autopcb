@@ -637,7 +637,7 @@ class KrtPreview:
             if native is None:
                 raise RuntimeError("KiCad could not load the private router input")
             layers = tuple(
-                str(native.GetLayerName(layer))
+                str(native.GetStandardLayerName(layer))
                 for layer in native.GetEnabledLayers().CuStack()
             )
             original_zones, temporary_zones, reservations = {}, frozenset(), {}

@@ -59,7 +59,7 @@ class NativeCommand:
         *,
         operation: str,
         output: Path | None = None,
-        timeout: float = 180,
+        timeout: float = 1800,
         env: Mapping[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Run without opening an editor; require both success and a fresh output.
@@ -71,7 +71,8 @@ class NativeCommand:
             command: Program and arguments.
             operation: Name used in error messages.
             output: File the tool must create, which must not exist beforehand.
-            timeout: Seconds before the run is abandoned.
+            timeout: Seconds before the run is abandoned as hung. KiCad's checks take
+                minutes on a large board.
             env: Environment for the process, or None to inherit.
         Outputs:
             The completed process. Raises NativeResourceError for an exhausted

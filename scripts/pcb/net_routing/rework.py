@@ -424,7 +424,7 @@ class RepairContacts:
                         other = Segment(
                             Point(start.x, start.y),
                             Point(end.x, end.y),
-                            board.GetLayerName(item.GetLayer()),
+                            board.GetStandardLayerName(item.GetLayer()),
                         )
                         try:
                             crossing = intersection(segment, other)
@@ -504,7 +504,7 @@ class RemovalCapture:
                 sizes = tuple(
                     (layer, copper_width(item, layer=board.GetLayerID(layer)))
                     for layer in (
-                        board.GetLayerName(identifier)
+                        board.GetStandardLayerName(identifier)
                         for identifier in board.GetEnabledLayers().CuStack()
                     )
                     if item.IsOnLayer(board.GetLayerID(layer))
@@ -523,7 +523,7 @@ class RemovalCapture:
                 segment = Segment(
                     Point(item.GetStart().x, item.GetStart().y),
                     Point(item.GetEnd().x, item.GetEnd().y),
-                    board.GetLayerName(item.GetLayer()),
+                    board.GetStandardLayerName(item.GetLayer()),
                 )
                 # Legacy non-octilinear tracks cannot be reproduced by this router.
                 try:

@@ -72,7 +72,7 @@ class CheckpointChooser:
             not isinstance(net, Net)
             or isinstance(maximum, bool)
             or not isinstance(maximum, int)
-            or not 2 <= maximum <= 20
+            or maximum < 2
             or isinstance(offset, bool)
             or not isinstance(offset, int)
             or offset < 0
@@ -95,6 +95,9 @@ class CheckpointChooser:
                 for i, j in itertools.combinations(range(len(net.islands)), 2)
             ),
         )
+        if maximum >= len(net.islands):
+            # Every pair grows to the same set of all islands.
+            pairs = pairs[:1]
         seen = set()
         options = []
         for _, first, second in pairs:

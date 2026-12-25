@@ -666,7 +666,7 @@ class BoardExports:
         b = board
         # Export all enabled copper, not a fixed number of layers.
         copper = [
-            b.GetLayerName(i)
+            b.GetStandardLayerName(i)
             for i in b.GetEnabledLayers().Seq()
             if pcbnew.IsCopperLayer(i)
         ]

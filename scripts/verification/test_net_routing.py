@@ -1941,6 +1941,27 @@ class NetSearchTests(unittest.TestCase):
                     [planned] if planned else [],
                 )
 
+    def test_a_net_that_uses_up_its_time_does_not_stop_the_nets_after_it(self):
+        nets = tuple(make_net(n, [(0, y), (1, y)]) for y, n in enumerate("ABC"))
+        budget = Budget(Limits())
+
+        def solver(net, _prior):
+            """Route each net but A, whose share of the time runs out."""
+            if net.name == "A":
+                budget.slice_deadline = 0.0
+                budget.check()
+            y = "ABC".find(net.name)
+            return (NetPlan(net.name, route(segment((0, y), (1, y)))),)
+
+        for skip_failed, planned in ((True, [["B", "C"]]), (False, [])):
+            with self.subTest(skip_failed=skip_failed):
+                boards, _ = search_orders(
+                    nets, budget, solver, [["A", "B", "C"]], skip_failed=skip_failed
+                )
+                self.assertEqual(
+                    [[plan.net for plan in board.plans] for board in boards], planned
+                )
+
     def test_seeded_orders_repeat_and_explicit_order_is_preserved(self):
         nets = tuple(make_net(n, [(0, 0), (1, 0)]) for n in "ABCD")
         self.assertEqual(
@@ -2114,6 +2135,19 @@ class NetSearchTests(unittest.TestCase):
     def test_unknown_configuration_keys_rejected(self):
         with self.assertRaises(ValueError):
             configurations({"nets": [{"name": "A"}], "move_top": True})
+
+    def test_a_whole_board_round_gets_time_for_its_number_of_nets(self):
+        def limits(count, joint):
+            """The time and the path searches of a request for a number of nets."""
+            nets = [{"name": str(index)} for index in range(count)]
+            search = {"seconds": 30, "path_calls": 100}
+            request = {"nets": nets, "search": search, "joint": joint}
+            result = configurations(request)[2]
+            return result.seconds, result.path_calls
+
+        self.assertEqual(limits(3, True), (30, 100))
+        self.assertEqual(limits(60, False), (30, 100))
+        self.assertEqual(limits(60, True), (120, 400))
 
     def test_electrical_screen_requires_total_net_current(self):
         net = make_net("A", [(0, 0), (8, 0)])

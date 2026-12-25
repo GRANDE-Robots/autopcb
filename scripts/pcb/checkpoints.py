@@ -30,6 +30,7 @@ from typing import Any, Callable
 import pcbnew
 
 from pcb.net_routing.backend import NativeBackend, Settings, route_payload
+from pcb.net_routing.class_dimensions import class_dimensions
 from pcb.net_routing.model import Budget, BudgetExhausted, Limits, Net, Site
 from pcb.net_routing.native import Snapshot, discover, load_board, obstacles, sha
 from pcb.net_routing.rework import ReworkWeights, junction_tail_cost
@@ -531,6 +532,7 @@ class CreatePlan:
             if board is None:
                 raise RuntimeError("KiCad could not load the temporary planning board")
             board.GetConnectivity().Build(board)
+            config = class_dimensions(config, board)
             bounds = PlanGeometry.board_bounds(board)
             nets = sorted(
                 {
@@ -821,6 +823,7 @@ class CheckpointAttempt:
                     "Board, design inputs or tools changed; create a fresh plan"
                 )
             board = load_board(snapshot.board_path)
+            policy = class_dimensions(policy, board)
             layers = tuple(route.get("layers", list(COPPER_LAYERS)))
             native = discover(board, name, layers, budget)
             island_indexes = {

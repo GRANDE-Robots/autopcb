@@ -1126,7 +1126,7 @@ class FreerouteDeltaTests(unittest.TestCase):
             pcbnew.B_Cu,
         )
         board.GetEnabledLayers.return_value.CuStack.return_value = stack
-        board.GetLayerName.side_effect = dict(
+        board.GetStandardLayerName.side_effect = dict(
             zip(stack, ("F.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "B.Cu"))
         ).__getitem__
         board.FindNet.return_value.GetNetClassName.return_value = "SIGNAL"
@@ -1187,7 +1187,7 @@ class FreerouteDeltaTests(unittest.TestCase):
             pcbnew.B_Cu,
         )
         board.GetEnabledLayers.return_value.CuStack.return_value = stack
-        board.GetLayerName.side_effect = dict(
+        board.GetStandardLayerName.side_effect = dict(
             zip(stack, ("F.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "B.Cu"))
         ).__getitem__
         board.FindNet.return_value.GetNetClassName.return_value = "SIGNAL"
@@ -1272,7 +1272,7 @@ class FreerouteDeltaTests(unittest.TestCase):
             board,
             native,
             tuple(
-                board.GetLayerName(layer)
+                board.GetStandardLayerName(layer)
                 for layer in board.GetEnabledLayers().CuStack()
             ),
         )
@@ -1625,7 +1625,7 @@ class FreerouteDeltaTests(unittest.TestCase):
             item.SetNetCode(net.GetNetCode())
             board.Add(item)
             record = Trace(
-                "A", board.GetLayerName(layer), 200_000, (start, 0), (end, 0)
+                "A", board.GetStandardLayerName(layer), 200_000, (start, 0), (end, 0)
             )
             if is_new:
                 proposed[item.m_Uuid.AsString()] = record

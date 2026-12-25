@@ -130,14 +130,16 @@ class ManufacturingAudit:
             d = {
                 "uuid": t.m_Uuid.AsString(),
                 "net": t.GetNetname(),
-                "layer": b.GetLayerName(t.GetLayer()),
+                "layer": b.GetStandardLayerName(t.GetLayer()),
                 "at": PcbUnits.xy(t.GetPosition()),
                 "width": PcbUnits.mm(copper_width(t, layer=pcbnew.F_Cu)),
             }
             if isinstance(t, pcbnew.PCB_VIA):
                 d.update(
                     drill=PcbUnits.mm(t.GetDrillValue()),
-                    layers=[b.GetLayerName(i) for i in t.GetLayerSet().CuStack()],
+                    layers=[
+                        b.GetStandardLayerName(i) for i in t.GetLayerSet().CuStack()
+                    ],
                 )
                 vs.append(d)
             else:
@@ -159,7 +161,7 @@ class ManufacturingAudit:
                         "drill": PcbUnits.xy(p.GetDrillSize()),
                         "attribute": int(p.GetAttribute()),
                         "layers": [
-                            b.GetLayerName(i) for i in p.GetLayerSet().CuStack()
+                            b.GetStandardLayerName(i) for i in p.GetLayerSet().CuStack()
                         ],
                     }
                 )
@@ -173,7 +175,9 @@ class ManufacturingAudit:
             zones.append(
                 {
                     "net": z.GetNetname(),
-                    "layers": [b.GetLayerName(i) for i in z.GetLayerSet().CuStack()],
+                    "layers": [
+                        b.GetStandardLayerName(i) for i in z.GetLayerSet().CuStack()
+                    ],
                     "filled": z.IsFilled(),
                     "pad_connection": int(z.GetPadConnection()),
                     "thermal_spoke_width": PcbUnits.mm(z.GetThermalReliefSpokeWidth()),
@@ -341,7 +345,7 @@ class ManufacturingAudit:
                         {
                             "ref": f.GetReference(),
                             "text": t.GetText(),
-                            "layer": b.GetLayerName(t.GetLayer()),
+                            "layer": b.GetStandardLayerName(t.GetLayer()),
                             "height": PcbUnits.mm(t.GetTextHeight()),
                             "thickness": PcbUnits.mm(t.GetTextThickness()),
                             "at": PcbUnits.xy(t.GetPosition()),
@@ -356,7 +360,7 @@ class ManufacturingAudit:
                     {
                         "ref": "board",
                         "text": t.GetText(),
-                        "layer": b.GetLayerName(t.GetLayer()),
+                        "layer": b.GetStandardLayerName(t.GetLayer()),
                         "height": PcbUnits.mm(t.GetTextHeight()),
                         "thickness": PcbUnits.mm(t.GetTextThickness()),
                         "at": PcbUnits.xy(t.GetPosition()),
@@ -455,7 +459,7 @@ class ManufacturingAudit:
                 r: {
                     "value": f.GetValue(),
                     "at": PcbUnits.xy(f.GetPosition()),
-                    "side": b.GetLayerName(f.GetLayer()),
+                    "side": b.GetStandardLayerName(f.GetLayer()),
                     "rotation": f.GetOrientationDegrees(),
                     "id": str(f.GetFPID()),
                 }

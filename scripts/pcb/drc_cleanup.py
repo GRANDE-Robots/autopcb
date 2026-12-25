@@ -382,7 +382,7 @@ class KeepoutRepair:
                 for item in physical
             )
             obstacles += reference_corridors(board, critical - {net}).obstacles
-            layer, width = str(board.GetLayerName(layer_id)), track.GetWidth()
+            layer, width = str(board.GetStandardLayerName(layer_id)), track.GetWidth()
             profile = rules.profile(net, width, mm(0.2), width_floor=width)
             initial, final = RouteEnds.headings(
                 board, track, removed_ids=removed, endpoints=(a, b)

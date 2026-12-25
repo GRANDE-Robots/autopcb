@@ -36,6 +36,16 @@ class BoardPlan:
         boards."""
         return tuple(sorted(p.signature for p in self.plans))
 
+    @property
+    def left_open(self) -> int:
+        """Number of islands that the plans of the nets do not join."""
+        return sum(len(p.left_open) for p in self.plans)
+
+    @property
+    def rank(self) -> tuple:
+        """Sort key: the fewest islands left open, then the lowest cost."""
+        return self.left_open, self.cost, self.signature
+
 
 class NetOrders:
     """Chooses the net orders to try."""
@@ -123,8 +133,8 @@ class OrderSearch:
             nets, budget, requested: As for NetOrders.
             solve: Returns the candidate plans of a net beside the nets planned so far.
             preferred_first: Nets that generated orders start with.
-            skip_failed: Go on without a net that has no candidate, and return the
-                boards that join at least one net.
+            skip_failed: Go on without a net that has no candidate or that used up its
+                share of the time, and return the boards that join at least one net.
         Outputs:
             The best boards, with every net unless skip_failed is set, and a record of
             each order tried.
@@ -167,8 +177,15 @@ class OrderSearch:
                             if cached:
                                 candidates = independent[name]
                             else:
-                                with budget.net_slice(len(order) - position):
-                                    candidates = solve(by_name[name], board.plans)
+                                try:
+                                    with budget.net_slice(len(order) - position):
+                                        candidates = solve(by_name[name], board.plans)
+                                except BudgetExhausted:
+                                    if not skip_failed:
+                                        raise
+                                    # The check above ends the order once all the
+                                    # time is used up, not only this net's share.
+                                    candidates = ()
                                 if (
                                     not board.plans
                                     and budget.limit_events == prior_limits
@@ -199,9 +216,9 @@ class OrderSearch:
                         budget.pruned += max(
                             0, len(proposed) - budget.limits.board_beam
                         )
-                        frontier = sorted(
-                            proposed.values(), key=lambda b: (b.cost, b.signature)
-                        )[: budget.limits.board_beam]
+                        frontier = sorted(proposed.values(), key=lambda b: b.rank)[
+                            : budget.limits.board_beam
+                        ]
                         if not frontier:
                             break
                         reached += 1
@@ -228,14 +245,12 @@ class OrderSearch:
                 break
             # Bound retained complete boards across order trials as well.
             complete = dict(
-                sorted(complete.items(), key=lambda item: item[1].cost)[
+                sorted(complete.items(), key=lambda item: item[1].rank)[
                     : budget.limits.board_beam
                 ]
             )
         return tuple(
-            sorted(complete.values(), key=lambda b: (b.cost, b.signature))[
-                : budget.limits.board_beam
-            ]
+            sorted(complete.values(), key=lambda b: b.rank)[: budget.limits.board_beam]
         ), tuple(trials)
 
 

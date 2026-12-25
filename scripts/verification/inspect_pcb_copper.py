@@ -78,7 +78,7 @@ class NearbyTracks:
                             "at_mm": [px, py],
                             "diameter_mm": diameter,
                             "drill_mm": BoardUnits.mm(item.GetDrillValue()),
-                            "layers": [board.GetLayerName(i) for i in layers],
+                            "layers": [board.GetStandardLayerName(i) for i in layers],
                             "uuid": item.m_Uuid.AsString(),
                         }
                     )
@@ -89,7 +89,7 @@ class NearbyTracks:
                 payload = {
                     "kind": "arc" if isinstance(item, pcbnew.PCB_ARC) else "track",
                     "net": item.GetNetname(),
-                    "layer": board.GetLayerName(item.GetLayer()),
+                    "layer": board.GetStandardLayerName(item.GetLayer()),
                     "start_mm": [ax, ay],
                     "end_mm": [bx, by],
                     "width_mm": BoardUnits.mm(copper_width(item)),
@@ -136,7 +136,8 @@ class PointInspection:
                 "Coordinates and tolerance must be finite; tolerance cannot be negative"
             )
         enabled = {
-            board.GetLayerName(i): int(i) for i in board.GetEnabledLayers().CuStack()
+            board.GetStandardLayerName(i): int(i)
+            for i in board.GetEnabledLayers().CuStack()
         }
         if layer is not None and layer not in enabled:
             raise ValueError(f"Not an enabled copper layer: {layer}")
@@ -160,7 +161,7 @@ class PointInspection:
                             "at_mm": list(BoardUnits.mm_point(pad.GetPosition())),
                             "drill_mm": list(BoardUnits.mm_point(pad.GetDrillSize())),
                             "layers": [
-                                board.GetLayerName(layer)
+                                board.GetStandardLayerName(layer)
                                 for layer in pad.GetLayerSet().CuStack()
                             ],
                         }

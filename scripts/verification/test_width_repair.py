@@ -751,7 +751,7 @@ class WidthRepairTests(unittest.TestCase):
             self.assertTrue(new_tracks)
             self.assertTrue(
                 all(
-                    routed.GetLayerName(t.GetLayer()) in {"In3.Cu", "In4.Cu"}
+                    routed.GetStandardLayerName(t.GetLayer()) in {"In3.Cu", "In4.Cu"}
                     and t.GetWidth() >= 600000
                     for t in new_tracks
                 )

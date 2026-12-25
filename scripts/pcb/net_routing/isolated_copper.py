@@ -77,7 +77,7 @@ class IsolatedFragments:
             start, end = item.GetStart(), item.GetEnd()
             result[uid] = Trace(
                 net,
-                board.GetLayerName(item.GetLayer()),
+                board.GetStandardLayerName(item.GetLayer()),
                 int(copper_width(item)),
                 (int(start.x), int(start.y)),
                 (int(end.x), int(end.y)),

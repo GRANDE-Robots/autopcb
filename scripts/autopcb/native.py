@@ -47,6 +47,8 @@ class Native:
         "LD_LIBRARY_PATH",
         "DYLD_LIBRARY_PATH",
     )
+    # Starting KiCad can take well over 10 s on a loaded Mac.
+    START_SECONDS: ClassVar = 120
 
     cli: Path
     python: Path
@@ -110,7 +112,9 @@ class Native:
         executable = kicad_cli(cli)
         version = cls._version(
             run_checked(
-                [str(executable), "version"], operation="KiCad version", timeout=10
+                [str(executable), "version"],
+                operation="KiCad version",
+                timeout=cls.START_SECONDS,
             ).stdout
         )
         candidates = (
@@ -129,7 +133,7 @@ class Native:
                         "import pcbnew; print(pcbnew.GetBuildVersion())",
                     ],
                     operation="KiCad Python probe",
-                    timeout=10,
+                    timeout=cls.START_SECONDS,
                 )
                 found = cls._version(output.stdout)
                 if found == version:
@@ -144,7 +148,7 @@ class Native:
         )
 
     def call(
-        self, *args: str | Path, output: Path | None = None, timeout: float = 180
+        self, *args: str | Path, output: Path | None = None, timeout: float = 1800
     ) -> None:
         """Run one KiCad CLI command.
 
@@ -167,7 +171,7 @@ class Native:
         operation: str,
         *args: str | Path,
         output: Path | None = None,
-        timeout: float = 180,
+        timeout: float = 1800,
         storage: ProjectStorage | None = None,
     ):
         """Run one native worker operation in KiCad's Python.

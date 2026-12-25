@@ -252,7 +252,7 @@ class RerouteCompiler:
                     Segment(
                         Point(start.x, start.y),
                         Point(end.x, end.y),
-                        board.GetLayerName(item.GetLayer()),
+                        board.GetStandardLayerName(item.GetLayer()),
                     ),
                 )
             if name in excluded or name.startswith("unconnected-"):

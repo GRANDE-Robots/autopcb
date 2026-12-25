@@ -106,6 +106,20 @@ class SchedulerTests(unittest.TestCase):
                 [("SIGNAL", 2)],
             )
             self.assertEqual(result.blockers, ())
+            self.assertEqual(result.unplaced, {})
+
+    def test_a_net_of_a_part_beside_the_board_waits_for_its_placement(self):
+        from pcb.net_routing.inventory import inventory_board
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = route_fixtures.RouteOptimizerTests.make_board(Path(tmp))
+            board = pcbnew.LoadBoard(str(source))
+            board.FindFootprintByReference("J1").SetPosition(
+                pcbnew.VECTOR2I(mm(-40), mm(5))
+            )
+            result = self.api().work_from_board(board, inventory_board(board), {})
+        self.assertEqual(result.items, ())
+        self.assertEqual(result.unplaced, {"SIGNAL": ("J1",)})
 
 
 if __name__ == "__main__":

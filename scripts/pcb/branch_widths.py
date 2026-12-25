@@ -639,7 +639,7 @@ class WidthRules:
         limits = WidthRules.limits
         return (
             f"A.Type == 'Track' && A.NetName == '{RuleText.quoted(str(track.GetNetname()))}' && "
-            f"A.Layer == '{RuleText.quoted(str(board.GetLayerName(track.GetLayer())))}' && "
+            f"A.Layer == '{RuleText.quoted(str(board.GetStandardLayerName(track.GetLayer())))}' && "
             f"(({limits(start)}) || ({limits(reverse)}))"
         )
 

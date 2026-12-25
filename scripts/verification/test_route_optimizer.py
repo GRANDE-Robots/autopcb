@@ -2952,6 +2952,21 @@ class RouteOptimizerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "non-copper zone"):
             _zone_refill_changes(before, after)
 
+    def test_a_refill_leaves_teardrops_to_kicad(self):
+        zone = '(zone (layer "F.Cu") %s (fill yes) (filled_polygon (pts (xy %d 1))))'
+        teardrop, named = "(attr (teardrop (type padvia)))", '(uuid "Z")'
+        before, after = (
+            f"(kicad_pcb {zone % (teardrop, x)} {zone % (named, x)})".encode()
+            for x in (1, 2)
+        )
+        self.assertEqual(
+            [change["target"] for change in _zone_refill_changes(before, after)],
+            [{"kind": "zone", "uuid": "Z"}],
+        )
+        plain = f"(kicad_pcb {zone % ('', 1)})".encode()
+        with self.assertRaisesRegex(RuntimeError, "exactly one UUID"):
+            _zone_refill_changes(plain, plain)
+
     @staticmethod
     def config() -> dict:
         """Build a route plan configuration for the net SIGNAL.
@@ -3171,6 +3186,41 @@ class RouteOptimizerTests(unittest.TestCase):
             candidate = CampaignPlanner(project).plan("pcb", changes)
             self.assertIn(b'(footprint "X" (layer "F.Cu") (at 1 1))', candidate.after)
             self.assertEqual(board.read_text(), original)
+
+    def test_only_a_rule_area_that_forbids_tracks_or_vias_is_an_obstacle(self):
+        import pcbnew
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = self.make_board(Path(directory))
+            for name, tracks, vias in (
+                ("placement", False, False),
+                ("tracks", True, False),
+                ("vias", False, True),
+            ):
+                board = pcbnew.LoadBoard(str(source))
+                area = pcbnew.ZONE(board)
+                area.SetIsRuleArea(True)
+                area.SetDoNotAllowTracks(tracks)
+                area.SetDoNotAllowVias(vias)
+                area.SetDoNotAllowZoneFills(True)
+                area.SetLayerSet(pcbnew.LSET.AllCuMask())
+                area.AddPolygon(
+                    pcbnew.VECTOR_VECTOR2I(
+                        [
+                            pcbnew.VECTOR2I(mm(x), mm(y))
+                            for x, y in ((3, 3), (5, 3), (5, 5), (3, 5))
+                        ]
+                    )
+                )
+                board.Add(area)
+                path = source.with_name(f"{name}.kicad_pcb")
+                board.Save(str(path))
+                kinds = [
+                    item.kind
+                    for item in read_native_obstacles(path, "SIGNAL").obstacles
+                ]
+                with self.subTest(area=name):
+                    self.assertEqual("keepout" in kinds, tracks or vias)
 
     @staticmethod
     def make_board(project: Path, *, crossing: bool = False) -> Path:

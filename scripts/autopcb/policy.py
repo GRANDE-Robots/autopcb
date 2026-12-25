@@ -66,19 +66,18 @@ class RoutingPolicy:
         layers,
         *,
         defaults: Path | None = None,
-        minima: dict | None = None,
+        classes=None,
         excluded=(),
         refill: bool = True,
     ) -> dict:
-        """Compile a routing policy that respects the board's own limits.
+        """Compile a starter routing policy.
 
         Inputs:
             layers: Copper layer names the router may use.
             defaults: Routing defaults file; see ``_dimensions``.
-            minima: Board design-rule minima in mm: ``min_clearance``,
-                ``min_track_width``, ``min_through_hole_diameter``,
-                ``min_via_annular_width`` and ``min_via_diameter``. A default
-                dimension below its minimum is raised to it.
+            classes: Names of an existing board's net classes that routing may
+                change. The policy then leaves the track width, clearance and via to
+                them. None for a board that ``create`` builds from the defaults.
             excluded: Net names the router must leave alone.
             refill: Whether routing assumes zones are refilled afterwards.
         Outputs:
@@ -87,33 +86,30 @@ class RoutingPolicy:
             Raises ValueError for invalid defaults.
         """
         dimensions = cls._dimensions(defaults)
-        native = minima or {}
-        clearance = max(dimensions["clearance_mm"], native.get("min_clearance", 0))
-        width = max(dimensions["width_mm"], native.get("min_track_width", 0))
-        hole = max(
-            dimensions["via_drill_mm"], native.get("min_through_hole_diameter", 0)
-        )
-        annulus = max(0.15, native.get("min_via_annular_width", 0))
-        size = max(
-            dimensions["via_size_mm"],
-            hole + 2 * annulus,
-            native.get("min_via_diameter", 0),
-        )
+        own = {}
+        if classes is None:
+            hole = dimensions["via_drill_mm"]
+            own = {
+                "width_mm": dimensions["width_mm"],
+                "clearance_mm": dimensions["clearance_mm"],
+                "via": {
+                    "size_mm": max(dimensions["via_size_mm"], hole + 2 * 0.15),
+                    "drill_mm": hole,
+                },
+            }
         return {
             "schema": 1,
             "max_pins": 3,
             "search_margin_mm": dimensions["search_margin_mm"],
             "route": {
                 "layers": list(layers),
-                "width_mm": width,
-                "clearance_mm": clearance,
+                **own,
                 "step_mm": dimensions["step_mm"],
-                "via": {"size_mm": size, "drill_mm": hole},
                 "assume_zone_refill": refill,
             },
             "working_scope": {
                 "kind": "connectivity",
-                "classes": ["Default"],
+                "classes": ["Default"] if classes is None else list(classes),
                 "manufacturing_approved": False,
             },
             "exclude_nets": sorted(set(excluded)),

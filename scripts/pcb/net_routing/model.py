@@ -78,6 +78,7 @@ class NetPlan:
         rework_cost: cost of the existing copper the plan changes.
         restored_widths: (segment, width in nm) pairs of restored source copper.
         source_modified: True when the restored copper was changed, not kept as it was.
+        left_open: indices of the net's islands that the route does not join.
     """
 
     net: str
@@ -85,6 +86,7 @@ class NetPlan:
     rework_cost: float = 0.0
     restored_widths: tuple[tuple[Segment, int], ...] = ()
     source_modified: bool = False
+    left_open: frozenset[int] = frozenset()
 
     @property
     def cost(self) -> float:

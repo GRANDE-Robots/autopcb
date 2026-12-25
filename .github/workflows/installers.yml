@@ -33,6 +33,12 @@ jobs:
           }
       - name: Install KiCad 10
         run: choco install kicad -y --no-progress
+      - name: Test the desktop
+        shell: bash
+        working-directory: scripts
+        run: |
+          python -B -m unittest -v verification.test_desktop.DesktopWorkflowTests 2>&1 | tee "$RUNNER_TEMP/desktop-tests.txt"
+          ! grep -i skipped "$RUNNER_TEMP/desktop-tests.txt"
       - name: Check installer
         run: |
           $installer = (Get-Item "$env:RUNNER_TEMP\installer\*.exe").FullName
@@ -129,6 +135,12 @@ jobs:
           for image in *.dmg; do shasum -a 256 "$image" | tee "$image.sha256"; done
       - name: Install KiCad 10
         run: brew install --cask kicad
+      - name: Test the desktop
+        shell: bash
+        working-directory: scripts
+        run: |
+          python -B -m unittest -v verification.test_desktop.DesktopWorkflowTests 2>&1 | tee "$RUNNER_TEMP/desktop-tests.txt"
+          ! grep -i skipped "$RUNNER_TEMP/desktop-tests.txt"
       - name: Check disk image
         run: |
           hdiutil attach "$RUNNER_TEMP"/installer/*.dmg -mountpoint "$RUNNER_TEMP/image"

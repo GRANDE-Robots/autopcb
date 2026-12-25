@@ -307,10 +307,10 @@ class ReferenceCorridorReserver:
                 continue
             if pad.IsOnLayer(pcbnew.F_Cu):
                 for layer in adjacent[pcbnew.F_Cu]:
-                    reserve(pad, box(pad, board.GetLayerName(layer)))
+                    reserve(pad, box(pad, board.GetStandardLayerName(layer)))
             if pad.IsOnLayer(pcbnew.B_Cu):
                 for layer in adjacent[pcbnew.B_Cu]:
-                    reserve(pad, box(pad, board.GetLayerName(layer)))
+                    reserve(pad, box(pad, board.GetStandardLayerName(layer)))
         for item in board.GetTracks():
             if item.GetNetname() not in high_speed_nets:
                 continue
@@ -322,7 +322,9 @@ class ReferenceCorridorReserver:
                         radius = (copper_width(item, layer=layer) + 1) // 2 + margin
                         reserve(
                             item,
-                            capsule(point, point, radius, board.GetLayerName(layer)),
+                            capsule(
+                                point, point, radius, board.GetStandardLayerName(layer)
+                            ),
                         )
                 continue
             references = adjacent.get(item.GetLayer())
@@ -331,13 +333,15 @@ class ReferenceCorridorReserver:
                 continue
             if isinstance(item, pcbnew.PCB_ARC):
                 for reference in references:
-                    reserve(item, box(item, board.GetLayerName(reference)))
+                    reserve(item, box(item, board.GetStandardLayerName(reference)))
                 continue
             start, end = item.GetStart(), item.GetEnd()
             a, b = Point(int(start.x), int(start.y)), Point(int(end.x), int(end.y))
             radius = (copper_width(item) + 1) // 2 + margin
             for reference in references:
-                reserve(item, capsule(a, b, radius, board.GetLayerName(reference)))
+                reserve(
+                    item, capsule(a, b, radius, board.GetStandardLayerName(reference))
+                )
         return ReferenceCorridors(
             tuple(obstacles), tuple(sorted(unsupported)), tuple(sources)
         )
@@ -363,7 +367,7 @@ class ReferenceConflictFinder:
         if clearance < 0:
             raise ValueError("Reference clearance must be nonnegative")
         layers = {
-            board.GetLayerName(layer): layer
+            board.GetStandardLayerName(layer): layer
             for layer in board.GetEnabledLayers().CuStack()
         }
         return_net = ReturnNet.default(board)
@@ -532,8 +536,8 @@ class ReferenceSampler:
                 TrackReference(
                     uid,
                     item.GetNetname(),
-                    board.GetLayerName(layer),
-                    board.GetLayerName(reference),
+                    board.GetStandardLayerName(layer),
+                    board.GetStandardLayerName(reference),
                     (int(start.x), int(start.y), int(end.x), int(end.y), width),
                     samples,
                     missing,
@@ -682,7 +686,7 @@ class LaunchReferenceLayer:
                     missing = pcbnew.SHAPE_POLY_SET(remaining)
                     missing.BooleanSubtract(plane.UnitSet(index))
                     if missing.Area() == 0:
-                        return str(after.GetLayerName(reference))
+                        return str(after.GetStandardLayerName(reference))
         return None
 
 

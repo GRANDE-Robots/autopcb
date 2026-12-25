@@ -1227,10 +1227,11 @@ class RouteBatchValidation:
             new_segment_ids = _segment_identities(
                 (native_path(after, ".kicad_pcb")).read_bytes()
             )
-            new_style = new_style_issues(
+            styles = (
                 normalize_segment_identities(audit_style(original), old_segment_ids),
                 normalize_segment_identities(audit_style(routed), new_segment_ids),
             )
+            new_style = new_style_issues(*styles)
             from pcb.net_routing.via_guard import via_pad_overlaps
 
             new_via_pad = sorted(
@@ -1402,6 +1403,7 @@ class RouteBatchValidation:
             "net_identity_changes": changed_nets,
             "broken_existing_connections": broken_islands,
             "new_style_issues": list(new_style),
+            "new_style_nets": new_style_issues.nets(*styles),
             "new_via_in_pad": [
                 f"{item.reference}.{item.pad_number}" for item in new_via_pad
             ],

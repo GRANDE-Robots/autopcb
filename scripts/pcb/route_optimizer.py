@@ -306,7 +306,7 @@ class Obstacle:
             self.boundary_only and self.kind != "keepout"
         ):
             raise ValueError(
-                "Only a native rule area can use its boundary without a copper gap"
+                "Only a rule area or a board edge can go without a copper gap"
             )
         if (
             isinstance(self.copper_radius, bool)
@@ -338,7 +338,7 @@ class Obstacle:
                 raise ValueError("Copper radius requires a trace centerline")
             return
         if (
-            self.kind not in {"copper", "pad"}
+            self.kind not in {"copper", "pad", "keepout"}
             or not isinstance(self.centerline, tuple)
             or len(self.centerline) != 2
             or any(not isinstance(point, Point) for point in self.centerline)
@@ -358,7 +358,7 @@ class Obstacle:
             raise ValueError("Trace bounds must include the whole copper capsule")
 
     def gap(self, clearance: int, *, via: bool = False) -> int:
-        """Native rule areas already define where the copper edge must stop."""
+        """Rule areas and board edges already define where the copper must stop."""
         if self.boundary_only:
             return 0
         return max(

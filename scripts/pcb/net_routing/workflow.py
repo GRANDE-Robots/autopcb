@@ -806,7 +806,7 @@ class NetPlanner:
                     ),
                     "Supplied electrical ratings are not independently established by this planner.",
                     "Signal integrity, reference copper, component ratings and manufacturing readiness require review.",
-                    "Search clips to the board extent and saved edge allowance; exact outlines and custom rules are checked by native DRC.",
+                    "Search keeps the saved edge clearance to the outline and cut-outs; custom rules are checked by native DRC.",
                 ],
             }
             rejected = []

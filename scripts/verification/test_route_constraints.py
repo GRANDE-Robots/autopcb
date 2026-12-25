@@ -33,6 +33,25 @@ class RouteConstraintTests(unittest.TestCase):
     """Tests of the electrical limits that screen routes and vias during planning."""
 
     @staticmethod
+    def save_rules(source: Path, **rules) -> None:
+        """Save a project beside a board with the given design rules in mm."""
+        default = {
+            "name": "Default",
+            "clearance": 0.2,
+            "track_width": 0.2,
+            "via_diameter": 0.6,
+            "via_drill": 0.3,
+        }
+        source.with_suffix(".kicad_pro").write_text(
+            json.dumps(
+                {
+                    "board": {"design_settings": {"rules": rules}},
+                    "net_settings": {"classes": [default]},
+                }
+            )
+        )
+
+    @staticmethod
     def config() -> dict:
         """Return a route planning configuration that carries the electrical limits."""
         data = fixtures.RouteOptimizerTests.config()
@@ -285,6 +304,84 @@ class RouteConstraintTests(unittest.TestCase):
                     for o in boxes
                 )
             )
+
+    def test_tracks_keep_the_edge_clearance_of_the_project_inside_any_outline(self):
+        import pcbnew
+
+        def at(x, y):
+            """A KiCad position from millimetres."""
+            return pcbnew.VECTOR2I(mm(x), mm(y))
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-outline-") as directory:
+            source = fixtures.RouteOptimizerTests.make_board(Path(directory))
+            board = pcbnew.LoadBoard(str(source))
+            for item in list(board.GetDrawings()):
+                if item.GetLayer() == pcbnew.Edge_Cuts:
+                    board.Delete(item)
+            # An L shape, with a round hole that a footprint cuts out.
+            corners = ((0, 0), (20, 0), (20, 10), (10, 10), (10, 20), (0, 20))
+            for first, last in zip(corners, (*corners[1:], corners[0])):
+                edge = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_SEGMENT)
+                edge.SetStart(at(*first))
+                edge.SetEnd(at(*last))
+                edge.SetLayer(pcbnew.Edge_Cuts)
+                edge.SetWidth(mm(0.1))
+                board.Add(edge)
+            part = board.FindFootprintByReference("J1")
+            hole = pcbnew.PCB_SHAPE(part, pcbnew.SHAPE_T_CIRCLE)
+            hole.SetCenter(at(15, 5))
+            hole.SetEnd(at(17, 5))
+            hole.SetLayer(pcbnew.Edge_Cuts)
+            part.Add(hole)
+            pcbnew.SaveBoard(str(source), board)
+            self.save_rules(source, min_copper_edge_clearance=0.3)
+            outline = tuple(
+                item
+                for item in read_native_obstacles(source, "SIGNAL").obstacles
+                if item.kind == "keepout"
+            )
+        model = fixtures.router(
+            lower=Point(0, 0),
+            upper=Point(mm(20), mm(20)),
+            clearance=mm(0.5),
+            obstacles=outline,
+        )
+        # Half the 0.2 mm track and 0.3 mm of clearance; the net's own clearance is for
+        # copper.
+        for ends, clear in (
+            (((5, 9.59), (15, 9.59)), True),
+            (((11, 9.61), (15, 9.61)), False),
+            (((5, 15), (15, 5)), False),
+            (((9, 11), (11, 9)), False),
+            (((15, 2.55), (15, 1)), True),
+            (((15, 2.65), (15, 1)), False),
+            (((14, 5), (16, 5)), True),
+            (((12, 5), (16, 5)), False),
+        ):
+            for layer in ("F.Cu", "B.Cu"):
+                with self.subTest(ends=ends, layer=layer):
+                    first, last = (Point.from_mm(end) for end in ends)
+                    self.assertEqual(model.edge_clear(first, last, layer), clear)
+
+    def test_hole_clearance_comes_from_the_project(self):
+        import pcbnew
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-hole-rule-") as directory:
+            source = fixtures.RouteOptimizerTests.make_board(Path(directory))
+            board = pcbnew.LoadBoard(str(source))
+            pad = next(iter(board.GetPads()))
+            pad.SetAttribute(pcbnew.PAD_ATTRIB_NPTH)
+            pad.SetSize(pcbnew.VECTOR2I(mm(0.4), mm(0.4)))
+            pad.SetDrillSize(pad.GetSize())
+            pcbnew.SaveBoard(str(source), board)
+            found = []
+            for clearance in (0.1, 0.4):
+                self.save_rules(
+                    source, min_hole_clearance=clearance, min_copper_edge_clearance=0
+                )
+                obstacles = read_native_obstacles(source, "SIGNAL").obstacles
+                found.append(max(item.min_track_clearance for item in obstacles))
+        self.assertEqual(found, [mm(0.1), mm(0.4)])
 
     def test_text_and_drawings_on_copper_layers_are_obstacles(self):
         import pcbnew

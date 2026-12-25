@@ -274,7 +274,7 @@ class Settings:
         if self.board_bounds is not None and self.step > 0:
             # Local pad escapes may use less clearance than the net default.
             # Account for that smaller value when clipping the grid to the
-            # board edge; exact nonrectangular edges remain a native DRC gate.
+            # board's extent; its outline and cut-outs are obstacles.
             minimum = (
                 min(self.clearance, self.profile.minimum_clearance)
                 if self.profile

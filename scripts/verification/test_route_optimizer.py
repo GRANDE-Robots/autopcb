@@ -3244,12 +3244,13 @@ class RouteOptimizerTests(unittest.TestCase):
                 board.Add(area)
                 path = source.with_name(f"{name}.kicad_pcb")
                 board.Save(str(path))
-                kinds = [
-                    item.kind
+                areas = [
+                    item
                     for item in read_native_obstacles(path, "SIGNAL").obstacles
+                    if item.kind == "keepout" and item.centerline is None
                 ]
                 with self.subTest(area=name):
-                    self.assertEqual("keepout" in kinds, tracks or vias)
+                    self.assertEqual(len(areas), tracks or vias)
 
     @staticmethod
     def make_board(project: Path, *, crossing: bool = False) -> Path:
@@ -3326,7 +3327,9 @@ class RouteOptimizerTests(unittest.TestCase):
             source = self.make_board(project)
             original = source.read_bytes()
             snapshot = read_native_obstacles(source, "SIGNAL")
-            self.assertEqual(len(snapshot.obstacles), 2)
+            self.assertEqual(
+                collections.Counter(item.kind for item in snapshot.obstacles)["pad"], 2
+            )
             data = self.config()
             data["board_snapshot"] = "pcb"
             result = plan(data, project, include_changes=True, validate=True)

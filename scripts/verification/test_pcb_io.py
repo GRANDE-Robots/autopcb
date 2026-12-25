@@ -8,6 +8,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import hashlib
+import os
 import tempfile
 import types
 import unittest
@@ -155,6 +156,15 @@ class BoardSaveGuardTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), b"updated")
             self.assertEqual(result, self.digest(source))
             self.assertEqual(list(Path(directory).glob(".board-save-*")), [])
+
+    @unittest.skipIf(os.name == "nt", "Windows has no group permissions")
+    def test_in_place_save_keeps_the_board_readable_for_others(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = self.board_file(directory)
+            source.chmod(0o664)
+            guard = BoardSaveGuard.capture(source, self.digest(source))
+            guard.save(object(), source, self.save_new)
+            self.assertEqual(source.stat().st_mode & 0o777, 0o664)
 
     def test_external_board_change_is_never_overwritten(self):
         with tempfile.TemporaryDirectory(prefix="jessie-pcb-test-") as directory:

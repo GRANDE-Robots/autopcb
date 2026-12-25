@@ -4,6 +4,8 @@ pass validation.
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+import contextlib
+import io
 import subprocess
 import tempfile
 import unittest
@@ -32,6 +34,17 @@ class NativeCommandTests(unittest.TestCase):
             with self.assertRaises(NativeCommandError) as caught:
                 run_checked(["tool"], operation="Native check")
         self.assertIn("what\nwhy", str(caught.exception))
+
+    def test_a_refused_operation_gives_its_reason_without_a_traceback(self):
+        from autopcb.native_worker import NativeWorker
+
+        worker = NativeWorker(["apply", "board.kicad_pro", "record.json", "run"])
+        with (
+            mock.patch.object(worker, "_result", side_effect=RuntimeError("locked")),
+            contextlib.redirect_stderr(io.StringIO()) as printed,
+        ):
+            self.assertEqual(worker.run(), 1)
+        self.assertEqual(printed.getvalue(), "locked\n")
 
     def test_native_commit_exhaustion_is_distinct_from_a_design_failure(self):
         with mock.patch(

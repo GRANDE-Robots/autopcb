@@ -26,7 +26,6 @@ from pcb.freeroute_delta import read_copper
 from pcb.move_scope import MoveScope
 from pcb.net_routing.controller import (
     decode_checkpoint,
-    encode_checkpoint,
     rebind_exact_saved_checkpoint,
 )
 from pcb.net_routing.external import PreviewQualification
@@ -527,23 +526,11 @@ class WorkingSave:
                     }
                 backup_dir = results_path(project, "autoroute") / "preimages"
                 backup_dir.mkdir(parents=True, exist_ok=True)
-                backup = backup_dir / "working-save.json"
-                journal = {
-                    "kind": "pre_working_pcb_save",
-                    "created_utc": datetime.now(timezone.utc).isoformat(),
-                    "preview_run": run_id,
-                    "manufacturing_approved": False,
-                    "board_before": encode_checkpoint(
-                        expected_source, inputs, tools, policy_hash
-                    ),
-                }
-                _save(backup, journal)
-                copied = json.loads(backup.read_bytes())["board_before"]
-                if (
-                    decode_checkpoint(copied, inputs, tools, policy_hash)
-                    != expected_source
-                ):
-                    raise RuntimeError("The recovery checkpoint did not verify")
+                taken = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                backup = backup_dir / f"{taken}-{board_path.name}"
+                backup.write_bytes(expected_source)
+                if backup.read_bytes() != expected_source:
+                    raise RuntimeError("The recovery copy did not verify")
                 _check_sources(
                     snapshot, project, assets, inputs, policy_path, policy_hash
                 )
@@ -792,9 +779,7 @@ class WorkingSaveCommand:
                 flush=True,
             )
             if "preimage" in result:
-                print(
-                    "Recoverable pre-save checkpoint:", result["preimage"], flush=True
-                )
+                print("The board before this save:", result["preimage"], flush=True)
             print(
                 "Electrical, high-speed and manufacturing qualification remain incomplete.",
                 flush=True,

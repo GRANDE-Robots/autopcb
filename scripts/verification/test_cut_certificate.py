@@ -591,6 +591,15 @@ class BoardCutTests(unittest.TestCase):
                     [path.stem for path in Path(cache).glob("*.json")], [newest]
                 )
 
+    def test_relief_is_found_when_it_cannot_be_kept_on_disk(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.walled(folder, (3.2, 4.8))
+            taken = Path(folder) / "taken"
+            taken.write_text("a file where the folder should be", encoding="utf-8")
+            with mock.patch.object(CutRelief, "FOLDER", taken):
+                relief = CutRelief()(board, {"route": {"layers": ["F.Cu"]}}, "SIGNAL")
+        self.assertEqual(len(relief), 8)
+
     def test_relief_covers_every_region_of_the_family(self):
         one_layer = {"route": {"layers": ["F.Cu"]}}
         ring = [

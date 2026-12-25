@@ -8,6 +8,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pcbnew
 
@@ -80,6 +81,7 @@ class SingleNetSearchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             project = Path(temporary)
             source = self.project(project)
+            before = source.read_bytes()
             result = run_project(project, max_rounds=1, workers=2)
             self.assertEqual(
                 (result["saved_board_opens"], result["best_preview_opens"]), (2, 0)
@@ -88,6 +90,8 @@ class SingleNetSearchTests(unittest.TestCase):
                 project, result["run_id"], apply=True, progress=lambda _: None
             )
             self.assertEqual(saved["status"], "saved_work_in_progress")
+            self.assertRegex(saved["preimage"], r"\d{8}T\d{6}Z-v4\.1\.kicad_pcb$")
+            self.assertEqual(Path(saved["preimage"]).read_bytes(), before)
             tracks = pcbnew.LoadBoard(str(source)).GetTracks()
             self.assertEqual(
                 {str(track.GetNetname()) for track in tracks}, {"SIGNAL", "OTHER"}
@@ -101,6 +105,27 @@ class SingleNetSearchTests(unittest.TestCase):
             self.assertEqual(result["status"], "preview_zero_opens")
             (attempt,) = result["last_result"]["attempts"]
             self.assertTrue(attempt["joint_plan"]["routed_all_nets"])
+
+    def test_a_stalled_run_searches_again_after_its_resume_was_interrupted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            self.project(project)
+            run_id = run_project(project, max_rounds=0, workers=2)["run_id"]
+            path = project / "results" / "autoroute" / f"{run_id}.json"
+            state = json.loads(path.read_text())
+            state.update(status="stalled", queue=[], failed_sweeps=3)
+            path.write_text(json.dumps(state), encoding="utf-8")
+            with (
+                patch(
+                    "pcb.net_routing.runner.SearchRound.execute",
+                    side_effect=KeyboardInterrupt,
+                ),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                run_project(project, resume=run_id, max_rounds=1, workers=2)
+            state = json.loads(path.read_text())
+            self.assertEqual(state["status"], "interrupted")
+            self.assertTrue(state["queue"])
 
     def test_resume_can_rebatch_in_place_and_persist_fixed_placement(self):
         with tempfile.TemporaryDirectory() as temporary:

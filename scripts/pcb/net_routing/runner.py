@@ -2498,6 +2498,7 @@ class RunSession:
             )
             if not resume_stalled(state, plan):
                 return False
+            _save(self.state_path, state)
         return True
 
     def rebuild_queue(
@@ -3134,7 +3135,7 @@ class SearchRound:
         """Plan the open nets again once the queue is empty.
 
         A sweep that connected nothing is followed by at most two others, which search
-        one net at a time and start with another net.
+        one net at a time and start with the next choice of each net's copper islands.
         """
         run = self.run
         state = run.state

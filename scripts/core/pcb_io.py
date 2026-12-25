@@ -347,6 +347,8 @@ class BoardSaveGuard:
                         raise RuntimeError("Staged PCB failed readback.")
                     self.verify_unchanged()
                     self.verify_editor_unlocked()
+                    # A temporary file is private; the board keeps its own permissions.
+                    shutil.copymode(destination, staged)
                     os.replace(staged, destination)
                 finally:
                     if staged.exists():

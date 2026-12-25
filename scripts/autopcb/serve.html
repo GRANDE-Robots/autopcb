@@ -270,6 +270,7 @@ function summary(job) {
   const parts = [];
   if (r.native) parts.push(local.text(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
   if (r.best_preview_opens !== undefined) parts.push(local.text("preview_open", { open: r.best_preview_opens }));
+  parts.push(...new Set(Object.values(r.blocked_nets || {})));
   if (r.package) parts.push(r.package);
   return parts.join(" · ");
 }

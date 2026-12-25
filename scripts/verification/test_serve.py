@@ -366,12 +366,7 @@ class ServeTests(unittest.TestCase):
             self.assertRegex(self.serve(), r"^[A-Za-z0-9_-]{22}$")
             self.assertEqual(self.refused("--new-token"), "read-only")
 
-    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
-    def test_page_stops_asking_once_its_token_is_refused(self):
-        page = PAGE.read_text("utf-8")
-        script = re.search(r"<script>(.*)</script>", page, re.S)
-        texts = re.search(r'<script id="texts".*?>(.*?)</script>', page, re.S)
-        harness = """
+    BROWSER = """
 const box = () => ({ textContent: process.argv.at(-2), replaceChildren() {}, append() {}, setAttribute() {} });
 globalThis.document = {
   documentElement: {}, getElementById: box, createElement: box, querySelector: box, querySelectorAll: () => [],
@@ -389,28 +384,50 @@ const timers = [];
 globalThis.setInterval = (callback) => timers.push(callback);
 globalThis.clearInterval = (id) => { timers[id - 1] = null; };
 """
+
+    def page_output(self, tail: str, status: str = "200") -> str:
+        """Run the page's script in Node.js and return what it prints.
+
+        Inputs:
+            tail: script to run after the page's own.
+            status: HTTP status of every answer the page gets.
+        """
+        page = PAGE.read_text("utf-8")
+        script = re.search(r"<script>(.*)</script>", page, re.S)
+        texts = re.search(r'<script id="texts".*?>(.*?)</script>', page, re.S)
+        return subprocess.run(
+            [
+                "node",
+                "-e",
+                self.BROWSER + script.group(1) + tail,
+                texts.group(1),
+                status,
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            timeout=60,
+        ).stdout.strip()
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_stops_asking_once_its_token_is_refused(self):
         tail = """
 setTimeout(async () => {
   for (let tick = 0; tick < 5; tick += 1) { for (const timer of timers) if (timer) await timer(); }
   console.log(asked);
 }, 0);
 """
-        asked = {}
-        for status in ("401", "429", "500"):
-            asked[status] = subprocess.run(
-                [
-                    "node",
-                    "-e",
-                    harness + script.group(1) + tail,
-                    texts.group(1),
-                    status,
-                ],
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=60,
-            ).stdout.strip()
+        asked = {
+            status: self.page_output(tail, status) for status in ("401", "429", "500")
+        }
         self.assertEqual(asked, {"401": "2", "429": "2", "500": "7"})
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_says_once_why_nets_stay_open(self):
+        report = {"best_preview_opens": 2, "blocked_nets": {"A": "why", "B": "why"}}
+        tail = f"console.log(summary({{ report: {json.dumps(report)} }}));"
+        self.assertEqual(self.page_output(tail).split(" · ")[1:], ["why"])
 
     @unittest.skipUnless(
         importlib.util.find_spec("cryptography"), "needs autopcb[phone]"

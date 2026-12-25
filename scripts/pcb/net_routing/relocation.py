@@ -9,7 +9,7 @@ from core.pcb_io import enabled_copper_layers
 
 import itertools
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -1025,6 +1025,86 @@ class CourtyardConflicts:
 _courtyard_conflicts = CourtyardConflicts()
 
 
+class SupplyDistances:
+    """Measures how far the capacitors across a chip's supply are from its pins.
+
+    A capacitor here is any part with two pads whose nets reach a power pin and another
+    power or passive pin of a chip. It serves the nearest such chip. KiCad does not
+    report one that moves away.
+    """
+
+    # A saved position is a whole number of nanometres, which shifts each pad by
+    # about 1 nm.
+    ROUNDING_NM = 10
+
+    def __init__(self, board):
+        """Find the capacitors of ``board`` and the chips that each may serve."""
+        self.pads, on_net, powered = {}, defaultdict(set), defaultdict(set)
+        for part in board.GetFootprints():
+            uid = part.m_Uuid.AsString()
+            self.pads[uid] = self._by_net(part)
+            for net in self.pads[uid]:
+                on_net[net].add(uid)
+            for pad in part.Pads():
+                if pad.GetPinType().startswith("power_"):
+                    powered[pad.GetNetCode()].add(uid)
+        self.chips, self.affected = {}, defaultdict(set)
+        for part, nets in self.pads.items():
+            if [len(pins) for pins in nets.values()] != [1, 1]:
+                continue
+            first, second = nets
+            supplied = powered[first] | powered[second]
+            chips = supplied & on_net[first] & on_net[second]
+            if chips and part not in supplied:
+                self.chips[part] = chips
+                for uid in (part, *chips):
+                    self.affected[uid].add(part)
+
+    def __call__(self, copies: dict) -> bool:
+        """Whether a capacitor ends further from its chip, or nearer to another one.
+
+        Inputs:
+            copies: Moved copy of each moved part, by the UUID of the part.
+        """
+        after = self.pads | {uid: self._by_net(copy) for uid, copy in copies.items()}
+        for capacitor in set().union(*(self.affected[uid] for uid in copies)):
+            before, chip = min(
+                (self._distance(self.pads, capacitor, chip), chip)
+                for chip in self.chips[capacitor]
+            )
+            ends = {
+                other: self._distance(after, capacitor, other)
+                for other in self.chips[capacitor]
+            }
+            # The next round would take a nearer chip for the one it serves.
+            if ends[chip] > min(before, *ends.values()) + self.ROUNDING_NM:
+                return True
+        return False
+
+    @staticmethod
+    def _by_net(part) -> dict[int, list[tuple[int, int]]]:
+        """The centres, in nm, of a part's power and passive pins, by net code.
+
+        KiCad types one of the stacked pins of a supply and calls the others passive.
+        """
+        nets = defaultdict(list)
+        for pad in part.Pads():
+            if pad.GetNetCode() > 0 and pad.GetPinType().startswith(
+                ("power_", "passive")
+            ):
+                centre = pad.GetPosition()
+                nets[pad.GetNetCode()].append((centre.x, centre.y))
+        return dict(nets)
+
+    @staticmethod
+    def _distance(pads: dict, capacitor: str, chip: str) -> float:
+        """The way, in nm, from both pads of a capacitor to the chip's nearest pins."""
+        return sum(
+            min(math.dist(pad, pin) for pin in pads[chip][net])
+            for net, (pad,) in pads[capacitor].items()
+        )
+
+
 class SingletonFootprintGroups:
     """Finds the groups that hold exactly one board item."""
 
@@ -1244,10 +1324,10 @@ class AnchorRequests:
 
 
 class PoseLegality:
-    """Whether detached copies of parts keep courtyards and both board-edge rules legal."""
+    """Whether detached copies of parts keep courtyards, edges and supplies as they should."""
 
     def __init__(self, board, tolerance: float = 0):
-        """Cache the courtyards of ``board``, its outline and where pads may lie in it.
+        """Cache the courtyards and supplies of ``board`` and where pads may lie in it.
 
         Inputs:
             board: Native board with the parts where they are now.
@@ -1272,12 +1352,14 @@ class PoseLegality:
             part.m_Uuid.AsString(): _courtyard_geometry(part)
             for part in board.GetFootprints()
         }
+        self.supplies_stretch = SupplyDistances(board)
 
     def __call__(self, selected, copies) -> bool:
-        """Say whether moving ``selected`` parts to ``copies`` adds no overlap or edge breach.
+        """Say whether moving ``selected`` parts to ``copies`` harms no placement rule.
 
         An overlap that exists may stay or shrink. KiCad gives no measure for it, so
-        its own check does not tell when it grows.
+        its own check does not tell when it grows. A capacitor stays as near to the
+        supply pins of its chip as it is.
         """
         moved = {
             item[2].m_Uuid.AsString(): _courtyard_geometry(copy)
@@ -1289,7 +1371,7 @@ class PoseLegality:
         if any(
             area > before.get(pair, -1) + self.tolerance
             for pair, area in _courtyard_conflicts(moved, self.geometry).items()
-        ):
+        ) or self.supplies_stretch(dict(zip(moved, copies))):
             return False
         # KiCad does not report a pad that lies wholly off the board or in a cutout.
         parts = [item[2] for item in selected]
@@ -1337,7 +1419,7 @@ class MisplacedParts:
     TOLERANCE_NM2 = 1e8
 
     def __call__(self, original, candidate) -> bool:
-        """Whether a part that moved adds or deepens an overlap or an edge breach.
+        """Whether a part that moved breaks a rule that ``PoseLegality`` checks.
 
         Inputs:
             original, candidate: Native boards before and after the moves, whose

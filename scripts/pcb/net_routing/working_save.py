@@ -411,7 +411,8 @@ class WorkingSave:
                 )
                 if misplaced_parts(original_board, candidate_board):
                     raise RuntimeError(
-                        "The preview puts a moved part onto another part or off the board"
+                        "The preview puts a moved part onto another part, off the board "
+                        "or further from the chip it supplies"
                     )
                 changed_parts = protected_footprint_changes(
                     original_board,

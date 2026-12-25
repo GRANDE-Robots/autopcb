@@ -194,6 +194,43 @@ class DesktopWorkflowTests(unittest.TestCase):
                 window.open()
                 self.assertFalse(window.isMaximized())
 
+    def test_the_window_says_what_stays_open_and_that_the_routing_was_saved(self):
+        from autopcb.desktop import Desktop
+
+        reason = "the schematic gives one of its pads another net"
+        with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
+            window = Desktop(Path(folder), None, None)
+            self.addCleanup(window.close)
+            answer = self.widgets.QMessageBox.StandardButton.Yes
+            with (
+                patch.object(window, "start") as start,
+                patch.object(self.widgets.QMessageBox, "question", return_value=answer),
+            ):
+                window.route_ready(
+                    {
+                        "run_id": "run",
+                        "status": "stalled",
+                        "saved_board_opens": 13,
+                        "best_preview_opens": 1,
+                        "blocked_nets": {"GRID": reason},
+                    }
+                )
+                start.call_args.args[1]({"before": {}, "after": {}})
+                self.assertTrue(window.apply_button.isEnabled())
+                self.assertIn(
+                    "Open connections: 13 before, 1 after", window.status.text()
+                )
+                self.assertIn(reason, window.status.text())
+
+                window.apply_preview()
+                start.call_args.args[1]({"saved_opens": 13, "preview_opens": 1})
+                self.assertEqual(start.call_args.args[0], "inspect")
+                start.call_args.args[1]({"geometry": {}})
+                self.assertIn("Saved to the KiCad board", window.status.text())
+                self.assertIn(
+                    "Open connections: 13 before, 1 after", window.status.text()
+                )
+
     def test_requirements_to_verified_draft_package(self):
         from autopcb.desktop import Desktop
 

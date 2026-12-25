@@ -575,11 +575,12 @@ class Desktop(QMainWindow):
         if target:
             self.select_project(Path(target))
 
-    def select_project(self, target: Path):
+    def select_project(self, target: Path, loaded=None):
         """Select a project, clear the views and load its saved board.
 
         Inputs:
             target: KiCad file of the project.
+            loaded: Called with the inspect report instead of ``show_saved``.
         """
         self.location = target.resolve()
         self.project_label.setText(self.location.name)
@@ -590,7 +591,7 @@ class Desktop(QMainWindow):
         self.before.show_board({})
         self.after.show_board({})
         self.tabs.setCurrentIndex(2)
-        self.start("inspect", self.show_saved)
+        self.start("inspect", loaded or self.show_saved)
 
     def show_saved(self, result):
         """Show the saved board in the left view.
@@ -599,6 +600,11 @@ class Desktop(QMainWindow):
             result: Inspect report.
         """
         self.before.show_board(result["geometry"])
+
+    @staticmethod
+    def open_connections(before: int, after: int) -> str:
+        """Describe how many connections a preview or a save leaves open."""
+        return f"Open connections: {before} before, {after} after."
 
     def save_requirements(self):
         """Save the requirements text to the workspace, asking before it replaces a file."""
@@ -743,31 +749,38 @@ class Desktop(QMainWindow):
             result.get("saved_board_opens"),
             result.get("best_preview_opens"),
         )
+        reasons = "; ".join(sorted(set(result.get("blocked_nets", {}).values())))
         zero_open_preview = result["status"] == "preview_zero_opens"
         self.resume.setEnabled(not zero_open_preview)
         self.apply_button.setEnabled(False)
         if isinstance(before, int) and isinstance(after, int) and after < before:
-            self.start("compare", self.comparison_ready, self.run_id)
+            outcome = f"{self.open_connections(before, after)} {reasons}".strip()
+            self.start(
+                "compare",
+                lambda comparison: self.comparison_ready(comparison, outcome),
+                self.run_id,
+            )
         elif zero_open_preview:
             self.status.setText(
                 "The preview has zero open connections. Verify checks the saved board."
             )
         else:
-            reasons = "; ".join(sorted(set(result.get("blocked_nets", {}).values())))
             details = result.get("failure") or reasons or result["status"]
             self.status.setText(f"{after} preview opens. {details}")
 
-    def comparison_ready(self, result):
+    def comparison_ready(self, result, outcome: str):
         """Show the saved and previewed boards and allow applying the preview.
 
         Inputs:
             result: Comparison report with the geometry before and after.
+            outcome: What the preview leaves open, and why.
         """
         self.before.show_board(result["before"])
         self.after.show_board(result["after"])
         self.apply_button.setEnabled(True)
         self.status.setText(
-            "Preview ready for review. Apply saves the checked changes to KiCad."
+            "Preview ready for review. Apply saves the checked changes to KiCad. "
+            + outcome
         )
 
     def apply_preview(self):
@@ -780,9 +793,22 @@ class Desktop(QMainWindow):
             "Save the independently checked routing improvement?",
         )
         if choice == QMessageBox.StandardButton.Yes:
-            self.start(
-                "apply", lambda _: self.select_project(self.location), self.run_id
-            )
+            self.start("apply", self.preview_saved, self.run_id)
+
+    def preview_saved(self, result):
+        """Reload the saved board and say what the save changed.
+
+        Inputs:
+            result: Apply report with the open connections before and after.
+        """
+        outcome = self.open_connections(result["saved_opens"], result["preview_opens"])
+
+        def loaded(inspected):
+            """Show the reloaded board and the outcome of the save."""
+            self.show_saved(inspected)
+            self.status.setText(f"Saved to the KiCad board. {outcome}")
+
+        self.select_project(self.location, loaded)
 
     def findings_ready(self, result):
         """List verification findings in the Verify tab.

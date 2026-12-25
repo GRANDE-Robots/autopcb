@@ -12,36 +12,24 @@ on:
 permissions:
   actions: write
 
-# The job below also sees the later attempts of its run to their end.
-concurrency:
-  group: requeue-${{ github.event.workflow_run.id }}
-
 jobs:
   requeue:
     # A run that a person or a newer push stopped ends as cancelled, not as failure.
-    if: github.event.workflow_run.conclusion == 'failure'
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 10
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - name: Queue the jobs again while none of them ran and failed
+      - name: Queue the jobs again when none of them ran and failed
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
         run: |
-          while true; do
-            run=$(gh api "$RUN" --jq '"\(.status) \(.conclusion) \(.run_attempt)"') || run=unknown
-            read -r status conclusion attempt <<< "$run"
-            if [ "$status" = completed ]; then
-              echo "Attempt $attempt: $conclusion"
-              [ "$conclusion" = failure ] && [ "$attempt" -lt 10 ] || break
-              # A job that got no machine is cancelled without a single step.
-              failed=$(gh api "$RUN/jobs?per_page=100" --jq '[.jobs[]
-                | select(.conclusion != "success" and .conclusion != "skipped")
-                | select(.conclusion != "cancelled" or (.steps | length) > 0) | .name] | join(", ")')
-              if [ -n "$failed" ]; then
-                echo "Left alone, because these jobs ran: $failed"
-                break
-              fi
-              gh api -X POST "$RUN/rerun-failed-jobs"
-            fi
-            sleep 10
-          done
+          # A job that got no machine is cancelled without a single step.
+          failed=$(gh api "$RUN/jobs?per_page=100" --jq '[.jobs[]
+            | select(.conclusion != "success" and .conclusion != "skipped")
+            | select(.conclusion != "cancelled" or (.steps | length) > 0) | .name] | join(", ")')
+          if [ -n "$failed" ]; then
+            echo "Left alone, because these jobs ran: $failed"
+          else
+            gh api -X POST "$RUN/rerun-failed-jobs"
+          fi

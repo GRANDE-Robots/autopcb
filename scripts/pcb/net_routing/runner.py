@@ -2745,12 +2745,14 @@ class SearchRound:
     def execute(self) -> None:
         """Run one round and update the session's state, board and saved run.
 
-        A round whose requests were all tried before ends without counting.
+        A round whose requests were all tried before ends without counting. The next
+        sweep still follows when it was the last one queued.
         """
         run = self.run
         self.started = time.monotonic()
         run.check_sources()
         if not self.select():
+            self.next_sweep()
             return
         self.recover()
         self.announce()
@@ -3128,6 +3130,36 @@ class SearchRound:
         state["island_counts"] = plan["island_counts"]
         state["attempted_board_sha256"] = sha(run.snapshot.board_path)
 
+    def next_sweep(self) -> None:
+        """Plan the open nets again once the queue is empty.
+
+        A sweep that connected nothing is followed by at most two others, which search
+        one net at a time and start with another net.
+        """
+        run = self.run
+        state = run.state
+        if state["queue"]:
+            return
+        if state["best_preview_opens"] < state["sweep_start_opens"]:
+            state["failed_sweeps"] = 0
+        else:
+            state["failed_sweeps"] += 1
+        if state["failed_sweeps"] < 3:
+            plan = _replan(
+                run.snapshot,
+                run.policy,
+                state["reference"],
+                workers=run.workers,
+                single=state.get("single_net_search", False)
+                or state["failed_sweeps"] > 0,
+                offset=state["failed_sweeps"],
+            )
+            state["queue"] = plan["rounds"]
+            state["blocked_nets"] = plan["blocked_nets"]
+            state["island_counts"] = plan["island_counts"]
+            state["sweep_start_opens"] = state["best_preview_opens"]
+            run.target_attempts.clear()
+
     def record(self) -> None:
         """Save the round: counters, last result, sweep replanning, checkpoint and
         progress."""
@@ -3143,26 +3175,7 @@ class SearchRound:
             "outcome": "accepted_preview" if self.accepted else self.reason,
             "attempts": summarize_attempts(self.result),
         }
-        if not state["queue"]:
-            if state["best_preview_opens"] < state["sweep_start_opens"]:
-                state["failed_sweeps"] = 0
-            else:
-                state["failed_sweeps"] += 1
-            if state["failed_sweeps"] < 3:
-                plan = _replan(
-                    run.snapshot,
-                    run.policy,
-                    state["reference"],
-                    workers=run.workers,
-                    single=state.get("single_net_search", False)
-                    or state["failed_sweeps"] > 0,
-                    offset=state["failed_sweeps"],
-                )
-                state["queue"] = plan["rounds"]
-                state["blocked_nets"] = plan["blocked_nets"]
-                state["island_counts"] = plan["island_counts"]
-                state["sweep_start_opens"] = state["best_preview_opens"]
-                run.target_attempts.clear()
+        self.next_sweep()
         state["checkpoint"] = encode_checkpoint(
             run.snapshot.board_path.read_bytes(),
             run.inputs,

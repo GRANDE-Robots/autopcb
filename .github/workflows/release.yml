@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# Without this, an older run that waited for a machine could replace a newer draft.
+concurrency:
+  group: release
+  cancel-in-progress: true
+
 jobs:
   rules:
     uses: ./.github/workflows/rules.yml

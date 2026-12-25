@@ -250,8 +250,8 @@ _solve_with_terminal_refinement = TerminalRefinement()
 class Configurations:
     """Validates a net-planner request and merges shared settings into each net.
 
-    A round that plans the whole board gets the search time of one batch for every
-    ``NETS_PER_BATCH`` nets.
+    A round that plans the whole board gets the search time and path searches of one
+    batch for every ``NETS_PER_BATCH`` nets.
     """
 
     NETS_PER_BATCH: ClassVar = 15

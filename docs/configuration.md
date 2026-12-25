@@ -208,7 +208,7 @@ All keys are optional. An unknown key, a boolean, or a value outside the range f
 | `branch_sites` | integer, 1 or more | sites | `32` | Branch sites sampled on tree copper. |
 | `order_trials` | integer, 1 or more | orders | `4` | Net orders tried. |
 | `placement_trials` | integer, 1 or more | combinations | `8` | Explicit placement combinations allowed. |
-| `path_calls` | integer, 1 or more | searches | `400` | Path searches allowed per batch. |
+| `path_calls` | integer, 1 or more | searches | `400` | Path searches allowed per batch. A round that plans the whole board gets this number for every 15 nets, and at least once. |
 | `net_path_calls` | integer, 1 or more | searches | `120` | Path searches allowed per net. |
 | `endpoint_seconds` | integer, 1 or more | s | `5` | Time share for one access point. It must be a whole number. |
 | `cache_entries` | integer, 1 or more | entries | `128` | Path results cached. |

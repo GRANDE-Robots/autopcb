@@ -12,6 +12,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from verification import test_route_optimizer as route_fixtures
 from pcb.route_validation import _drc
@@ -45,6 +46,68 @@ class PrepareTests(unittest.TestCase):
         ):
             with self.subTest(report=report, pads=pads), self.assertRaises(ValueError):
                 helper(report, pads)
+
+    def test_a_through_hole_pad_and_a_pad_without_its_net_are_conflicts_too(self):
+        report = {
+            "schematic_parity": [
+                {
+                    "type": "net_conflict",
+                    "description": description,
+                    "items": [{"uuid": pad, "description": f"PTH pad 1 [{net}] of R1"}],
+                }
+                for pad, net, description in (
+                    (
+                        "pad-1",
+                        "OLD",
+                        "Pad net (OLD) doesn't match net given by schematic (NEW)",
+                    ),
+                    (
+                        "pad-2",
+                        "<no net>",
+                        "Pad missing net given by schematic (Net-(U1A-G))",
+                    ),
+                )
+            ]
+        }
+        self.assertEqual(
+            self.api().parity_blocked_nets(report, {"pad-1": "OLD", "pad-2": ""}),
+            ("NEW", "Net-(U1A-G)", "OLD"),
+        )
+
+    def test_differences_about_parts_and_pins_leave_every_net_free(self):
+        part = {"uuid": "part-1", "description": "Footprint R1"}
+        report = {
+            "schematic_parity": [
+                {"type": kind, "description": description, "items": items}
+                for kind, description, items in (
+                    ("extra_footprint", "Extra footprint", [part]),
+                    ("missing_footprint", "Missing footprint R2 (1.5K)", []),
+                    ("duplicate_footprints", "Duplicate footprints", [part, part]),
+                    (
+                        "footprint_symbol_mismatch",
+                        "A:R doesn't match footprint given by symbol (B:R)",
+                        [part],
+                    ),
+                    (
+                        "net_conflict",
+                        "No corresponding pin found in schematic",
+                        [{"uuid": "pad-1", "description": "PTH pad 77 [GND] of R1"}],
+                    ),
+                    (
+                        "net_conflict",
+                        "No pad found for pin 1 (GND) in schematic",
+                        [part],
+                    ),
+                )
+            ]
+        }
+        api = self.api()
+        self.assertEqual(api.parity_blocked_nets(report, {"pad-1": "GND"}), ())
+        api.verify_parity_copper_unchanged(
+            {"parity_findings": 6, "parity_blocked_nets": []},
+            [SimpleNamespace(net="GND")],
+            [],
+        )
 
     def test_existing_parity_conflict_nets_cannot_be_rerouted(self):
         from collections import namedtuple

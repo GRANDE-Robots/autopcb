@@ -87,6 +87,32 @@ class StepBound:
 bounded_step = StepBound()
 
 
+class ConflictPolicy:
+    """Keeps a run off the nets on which the board contradicts its schematic."""
+
+    def __call__(self, policy: dict, checks: dict) -> dict:
+        """Exclude the nets of known conflicts from a run.
+
+        Inputs:
+            policy: routing policy.
+            checks: native checks of the board, with ``parity_blocked_nets``.
+        Outputs:
+            The policy with the nets in ``exclude_nets``, and in ``conflict_nets`` for
+            the reason that the work plan gives.
+        """
+        nets = checks.get("parity_blocked_nets")
+        if not nets:
+            return policy
+        return {
+            **policy,
+            "exclude_nets": sorted({*policy.get("exclude_nets", ()), *nets}),
+            "conflict_nets": nets,
+        }
+
+
+conflict_policy = ConflictPolicy()
+
+
 class WorkPlan:
     """Builds search requests from a board preparation and a routing policy."""
 
@@ -149,6 +175,11 @@ class WorkPlan:
             if item.name in critical:
                 blocked[item.name] = (
                     "needs a coupled route; the ordinary router preserves differential copper"
+                )
+            elif item.name in policy.get("conflict_nets", ()):
+                blocked[item.name] = (
+                    "the schematic gives one of its pads another net; "
+                    "update the board from the schematic first"
                 )
             elif item.name in excluded:
                 blocked[item.name] = "excluded by routing policy"

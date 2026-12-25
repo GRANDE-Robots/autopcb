@@ -82,6 +82,71 @@ class ProjectIntakeTests(unittest.TestCase):
                 (root / "board.kicad_pro", root / "kept.kicad_sym", table),
             )
 
+    def test_libraries_and_drawing_sheets_reach_the_private_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve() / "project"
+            root.mkdir()
+            for name in ("board.kicad_pro", "logo.kicad_wks", "own.kicad_sym"):
+                (root / name).write_text("{}")
+            (root / "sym-lib-table").write_text(
+                '(sym_lib_table (lib (uri "$(KIPRJMOD)/own.kicad_sym"))'
+                ' (lib (uri "${KIPRJMOD}/../shared.kicad_sym")))'
+            )
+            with jobs.IsolatedCopy.open(ProjectPaths(root)) as copy:
+                self.assertEqual(
+                    {path.name for path in copy.root.iterdir()},
+                    {path.name for path in root.iterdir()},
+                )
+                self.assertEqual(
+                    (copy.root / "sym-lib-table").read_text(),
+                    '(sym_lib_table (lib (uri "$(KIPRJMOD)/own.kicad_sym"))'
+                    f' (lib (uri "{root.as_posix()}/../shared.kicad_sym")))',
+                )
+
+    def test_checks_that_the_project_ignores_are_named_as_such(self):
+        ignored = [{"description": "Courtyards overlap", "key": "courtyards_overlap"}]
+        clash = {"type": "clearance", "description": "Too close", "severity": "error"}
+        native = mock.Mock()
+        native.worker.side_effect = lambda *_, output: output.write_text(
+            '{"blockers": []}', encoding="utf-8"
+        )
+        for violations, blockers in (([], 1), ([clash], 2)):
+            native.report.side_effect = (
+                {"sheets": []},
+                {
+                    "violations": violations,
+                    "unconnected_items": [],
+                    "schematic_parity": [],
+                    "ignored_checks": ignored,
+                },
+            )
+            with (
+                self.subTest(violations=violations),
+                tempfile.TemporaryDirectory() as directory,
+                mock.patch.object(
+                    jobs.ElectricalReview, "evidence", return_value=(None, None)
+                ),
+            ):
+                root = Path(directory)
+                for name in ("board.kicad_pcb", "board.kicad_sch"):
+                    (root / name).write_text("(kicad)")
+                paths = ProjectPaths(root)
+                checks, *_, found = jobs.DesignChecks.run(
+                    native,
+                    paths,
+                    paths,
+                    root / "reports",
+                    mock.Mock(),
+                    None,
+                    save_zones=False,
+                )
+                self.assertEqual(len(found), blockers)
+                self.assertIn("ignore some KiCad checks (1)", found[-1])
+                self.assertEqual(
+                    checks["findings"][-1]["description"],
+                    "Ignored in the project settings: Courtyards overlap",
+                )
+
     def test_routing_a_board_without_a_schematic_says_so(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -202,6 +267,33 @@ assert os.environ["QML2_IMPORT_PATH"] == sys.argv[2]
                     os.environ[name] = inside
                     Native.prepare_tools()
                     self.assertNotIn(name, os.environ)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux locales")
+    def test_kicad_gets_a_locale_that_opens_every_path(self):
+        probe = (
+            "import os, sys; from autopcb.native import Native; "
+            "sys._MEIPASS = '/nowhere'; Native.prepare_tools(); "
+            "print(os.environ.get('LC_CTYPE'))"
+        )
+        for variables, expected in (
+            ({}, "C.UTF-8"),
+            ({"LANG": "xx_XX.UTF-8"}, "C.UTF-8"),
+            ({"LANG": "C.UTF-8"}, "None"),
+        ):
+            with self.subTest(variables=variables):
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c", probe],
+                    cwd=Path(__file__).resolve().parents[1],
+                    env={
+                        "PATH": os.environ["PATH"],
+                        "PYTHONCOERCECLOCALE": "0",
+                        **variables,
+                    },
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(result.stdout.strip(), expected)
 
     def test_windows_shortcut_uses_the_user_workspace(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -630,7 +722,7 @@ class ElectricalEvidenceTests(unittest.TestCase):
                 encoding="utf-8",
             )
             path = Path(jobs.ReviewDraft.draft(project, storage)["file"])
-            with self.assertRaises(FileExistsError):
+            with self.assertRaisesRegex(FileExistsError, "Move it away"):
                 jobs.ReviewDraft.draft(project, storage)
             report = json.loads(path.read_text(encoding="utf-8"))
             self.assertNotIn(PROFILE_NAME, report["sources"])

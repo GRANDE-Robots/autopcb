@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import locale
 import os
 from pathlib import Path
 import re
@@ -71,7 +72,8 @@ class Native:
         """Keep the libraries of an installed AutoPCB out of the tools it starts.
 
         PyInstaller points the search paths at the bundle and child processes inherit
-        them. On macOS, KiCad's Python would then load AutoPCB's Python framework. Call
+        them. On macOS, KiCad's Python would then load AutoPCB's Python framework. On
+        Linux, KiCad opens only ASCII paths without a locale, so the tools get one. Call
         this before the first tool, and in the desktop after Qt has read the paths.
         """
         bundle = getattr(sys, "_MEIPASS", None)
@@ -82,6 +84,13 @@ class Native:
 
             if not ctypes.windll.kernel32.SetDllDirectoryW(None):
                 raise ctypes.WinError()
+        if sys.platform == "linux":
+            try:
+                missing = locale.setlocale(locale.LC_CTYPE, "") == "C"
+            except locale.Error:
+                missing = True
+            if missing:
+                os.environ["LC_CTYPE"] = "C.UTF-8"
         root = Path(bundle)
         for name in cls.SEARCH_PATHS:
             if name not in os.environ:

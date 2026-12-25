@@ -129,7 +129,7 @@ Observed contents:
 | Entry | What it is |
 | --- | --- |
 | `gerbers/<board>-<layer>.<ext>` | One KiCad plot per copper layer, mask, paste and silkscreen side, and the board edge, plus `<board>-job.gbrjob`. |
-| `drills/<board>-PTH.drl`, `drills/<board>-NPTH.drl` | The Excellon drill files of the plated and the unplated holes. |
+| `drills/<board>-PTH.drl`, `drills/<board>-NPTH.drl` | The Excellon drill files of the plated and the unplated holes. A board with blind or buried vias has one more for each pair of layers, for example `<board>-front-in1.drl`. |
 | `bom.csv` | The bill of materials with the fields Reference, Value, Footprint, Manufacturer, MPN and DNP. |
 | `placements.csv` | Part positions in mm, without parts marked DNP. |
 | `schematic.pdf`, `assembly.pdf` | The schematic and an assembly drawing. |
@@ -137,7 +137,7 @@ Observed contents:
 | `evidence/electrical.json` | Present only when the project's electrical review report is accepted. |
 | `manifest.json` | The manifest. |
 
-`manifest.json` has `kind` `manufacturing_package`, `status` of `draft` or `design_checked`, the `blockers`, the `inputs` hashes, `manufacturing_board_sha256`, the `toolchain` and an `artifacts` map from each file's path to its SHA-256. `hardware_validation` is `pending` and `production_approved` is `false`. The manifest does not list itself.
+`manifest.json` has `kind` `manufacturing_package`, `status` of `draft` or `design_checked`, the `blockers`, the `inputs` hashes, `manufacturing_board_sha256`, the `toolchain` and an `artifacts` map from each file's path to its SHA-256. `hardware_validation` is `pending` and `production_approved` is `false`. The manifest does not list itself. KiCad refills the copper zones of a private copy before it plots, so the copper can differ from old fills in the saved board; `manufacturing_board_sha256` is the hash of that copy.
 
 ## Output folders you choose
 

@@ -1523,6 +1523,47 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(queue_after("A"), [("A", False)])
         self.assertEqual(queue_after("AC", joint=False), [("A", False), ("C", False)])
 
+    def test_a_queue_of_repeated_searches_goes_on_to_the_next_sweep(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from pcb.net_routing import runner
+        from pcb.net_routing.recovery import search_key
+
+        def work():
+            """A queue with one search that was tried before."""
+            return [[{"nets": [{"name": "A"}], "shared": {}}]]
+
+        state = {
+            "queue": work(),
+            "reference": {},
+            "best_preview_opens": 6,
+            "sweep_start_opens": 6,
+            "failed_sweeps": 0,
+        }
+        run = SimpleNamespace(
+            state=state,
+            policy={},
+            snapshot=None,
+            attempted={search_key(work()[0][0])},
+            target_attempts={},
+            search_limits={},
+            seconds_per_batch=None,
+            workers=1,
+            check_sources=lambda: None,
+        )
+        sweeps = []
+
+        def replan(_snapshot, _policy, _reference, single, offset, **_options):
+            """Record the kind of sweep and plan the same search again."""
+            sweeps.append((single, offset))
+            return {"rounds": work(), "blocked_nets": {}, "island_counts": {"A": 2}}
+
+        with patch.object(runner, "_replan", side_effect=replan):
+            while state["queue"]:
+                runner.SearchRound(run).execute()
+        self.assertEqual(sweeps, [(True, 1), (True, 2)])
+        self.assertEqual(state["skipped_duplicate_batches"], 3)
+
     def test_failed_checkpoint_tries_distinct_island_combinations_then_stops(self):
         from pcb.net_routing.runner import RoundQueue
         from pcb.net_routing.recovery import RecoveryPolicy

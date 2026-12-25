@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from autopcb.cli import DesktopWorkspace
+from autopcb.cli import DefaultWorkspace
 
 
 class DesktopWorkspaceTests(unittest.TestCase):
@@ -34,11 +34,11 @@ class DesktopWorkspaceTests(unittest.TestCase):
             patches.enter_context(
                 mock.patch.dict("autopcb.cli.os.environ", environment, clear=True)
             )
-            return DesktopWorkspace.select(None)
+            return DefaultWorkspace.select(None)
 
     def test_a_requested_workspace_is_used_as_given(self):
         requested = self.home / "mine"
-        self.assertEqual(DesktopWorkspace.select(requested), requested)
+        self.assertEqual(DefaultWorkspace.select(requested), requested)
         self.assertFalse(requested.exists())
 
     def test_a_source_run_opens_the_current_folder(self):

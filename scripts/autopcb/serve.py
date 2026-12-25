@@ -616,12 +616,15 @@ class Server:
 
             def _reply(self, method: str) -> None:
                 """Pass one request to the app and send its response, never cached."""
+                # Nobody without the token can make the server hold a request body.
                 length = int(self.headers.get("Content-Length") or 0)
                 status, kind, payload = app_ref.handle(
                     method,
                     self.path,
                     self.headers,
-                    self.rfile.read(length),
+                    self.rfile.read(length)
+                    if app_ref.authorized(self.headers)
+                    else b"",
                     self.client_address[0],
                 )
                 self.send_response(status)

@@ -163,7 +163,7 @@ class InstalledProgramCheck:
         self.expect(title in ("", "AutoPCB"), f"The desktop shows {title!r}.")
 
     def qualify(self) -> None:
-        """Run both reference projects and check their boards and draft packages."""
+        """Run both reference projects, check their boards and packages, start a campaign."""
         folder = self.evidence / "reference-projects"
         code, _ = self.run(
             "qualify",
@@ -196,6 +196,11 @@ class InstalledProgramCheck:
         self.expect(len(manifests) == 2, f"Expected 2 draft packages: {manifests}")
         for manifest in manifests:
             self.package(manifest)
+        entry = next((folder / "results" / "projects").rglob("*.kicad_pro"))
+        code, text = self.run(
+            "campaign", "--project", entry, "campaign", "new", "--name", "Check"
+        )
+        self.expect(code == 0, f"campaign new failed: {text}")
 
     def package(self, path: Path) -> None:
         """Check that one draft package is complete and matches its manifest's checksums."""

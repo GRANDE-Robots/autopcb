@@ -294,8 +294,9 @@ class DesktopBuildCommand:
         if args.iscc is not None and (not on_windows or args.bundle_only):
             parser.error("--iscc applies only to a Windows installer build")
         output = args.output.resolve()
-        if output.exists() or not output.parent.is_dir():
-            parser.error("--output must be a new directory under an existing parent")
+        if output.exists():
+            parser.error("--output must be a new directory")
+        output.parent.mkdir(parents=True, exist_ok=True)
         if on_windows and not args.bundle_only:
             try:
                 compiler = WindowsInstaller.compiler(args.iscc)

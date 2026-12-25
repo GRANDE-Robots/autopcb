@@ -2,7 +2,7 @@
    Generated from apps/texts.json by scripts/utils/app_texts.py; edit the catalogue.
 
    Copyright: GRANDE Robots and Aaron John Sabu */
-"pair_intro" = "在电脑上运行 autopcb serve，然后扫描它显示的二维码，或粘贴它输出的链接。请仅在您信任的网络上使用。";
+"pair_intro" = "在电脑上运行 autopcb serve --host ADDRESS（ADDRESS 是电脑的局域网或 Tailscale 地址），然后扫描它显示的二维码，或粘贴它输出的链接。请仅在您信任的网络上使用。";
 "scan_button" = "扫描二维码";
 "pair_button" = "配对";
 "retry" = "重试";

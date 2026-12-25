@@ -71,15 +71,15 @@ class ProjectIntakeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             (root / "board.kicad_pro").write_text("{}")
-            (root / "Kept.kicad_sym").write_text("(kicad_symbol_lib)")
+            (root / "kept.kicad_sym").write_text("(kicad_symbol_lib)")
             table = root / "sym-lib-table"
             table.write_text(
                 '(sym_lib_table (lib (uri "${KIPRJMOD}/Gone.kicad_sym"))'
-                ' (lib (uri "${KIPRJMOD}/Kept.kicad_sym")))'
+                ' (lib (uri "${KIPRJMOD}/kept.kicad_sym")))'
             )
             self.assertEqual(
                 ProjectPaths(root).audit_inputs(),
-                (root / "Kept.kicad_sym", root / "board.kicad_pro", table),
+                (root / "board.kicad_pro", root / "kept.kicad_sym", table),
             )
 
     def test_routing_a_board_without_a_schematic_says_so(self):

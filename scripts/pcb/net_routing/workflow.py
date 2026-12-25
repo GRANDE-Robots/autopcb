@@ -354,7 +354,11 @@ class Configurations:
         limits = Limits.from_config(data.get("search", {}))
         if data.get("joint"):
             batches = max(1, len(nets) / self.NETS_PER_BATCH)
-            limits = replace(limits, seconds=limits.seconds * batches)
+            limits = replace(
+                limits,
+                seconds=limits.seconds * batches,
+                path_calls=math.ceil(limits.path_calls * batches),
+            )
         return data, nets, limits
 
 

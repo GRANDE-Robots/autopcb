@@ -18,6 +18,9 @@ import math
 
 from pcb.route_optimizer import DIRECTIONS
 
+# What a diagonal step costs beyond a straight one of the same number of columns.
+DIAGONAL = math.sqrt(2) - 1
+
 
 @dataclass(frozen=True)
 class GridShape:
@@ -464,7 +467,7 @@ class NegotiatedPlan:
     def _path(
         self, net, starts, goals, terminals, claims, prices, expired
     ) -> tuple[int, ...] | None:
-        """The cheapest path from any start to any goal, by Dijkstra's method.
+        """The cheapest path from any start to any goal, by the A* method.
 
         Outputs:
             The states of the path in order; None without one or when the time is up.
@@ -476,13 +479,22 @@ class NegotiatedPlan:
         parent = [-1] * len(blocked)
         for state in starts:
             cost[state] = 0.0
+        across, down = self._remaining(goals, min(net.layer_cost))
+        done = bytearray(len(blocked))
         # Starting in a fixed order keeps the plan the same from run to run.
-        queue = [(0.0, state) for state in sorted(starts)]
+        queue = []
+        for state in sorted(starts):
+            row, column = divmod(state % area, columns)
+            a, b = across[column], down[row]
+            queue.append((a + DIAGONAL * b if a > b else b + DIAGONAL * a, state))
+        heapq.heapify(queue)
         settled = 0
         while queue:
-            value, state = heapq.heappop(queue)
-            if value > cost[state]:
+            _, state = heapq.heappop(queue)
+            if done[state]:
                 continue
+            done[state] = 1
+            value = cost[state]
             if state in goals:
                 return self._backtrack(state, cost, parent)
             if settled % 1024 == 0 and expired():
@@ -506,6 +518,8 @@ class NegotiatedPlan:
                 if updated < cost[following]:
                     cost[following] = updated
                     parent[following] = state
+                    a, b = across[column + dx], down[row + dy]
+                    updated += a + DIAGONAL * b if a > b else b + DIAGONAL * a
                     heapq.heappush(queue, (updated, following))
             if self.shape.layers == 1 or net.via_blocked[cell]:
                 continue
@@ -514,9 +528,34 @@ class NegotiatedPlan:
                 * (1.0 + via_history[cell])
                 * (1.0 + price * claims.vias[cell])
             )
+            a, b = across[column], down[row]
+            ahead = a + DIAGONAL * b if a > b else b + DIAGONAL * a
             for following in range(cell, len(blocked), area):
                 if not blocked[following] and updated < cost[following]:
                     cost[following] = updated
                     parent[following] = state
-                    heapq.heappush(queue, (updated, following))
+                    heapq.heappush(queue, (updated + ahead, following))
         return None
+
+    def _remaining(self, goals, travel: float) -> tuple[list[float], list[float]]:
+        """The least cost of the way to the box around the goals.
+
+        Inputs:
+            goals: states to reach.
+            travel: lowest cost per cell of travel.
+        Outputs:
+            The cost of the way along the rows by column, and of that along the columns
+            by row. The larger of the two and ``DIAGONAL`` times the smaller never
+            exceed the cost of a path.
+        """
+        cells = [divmod(state % self.shape.area, self.shape.columns) for state in goals]
+        costs = []
+        for places, size in (
+            ([column for _, column in cells], self.shape.columns),
+            ([row for row, _ in cells], self.shape.rows),
+        ):
+            low, high = min(places), max(places)
+            costs.append(
+                [travel * max(low - place, 0, place - high) for place in range(size)]
+            )
+        return tuple(costs)

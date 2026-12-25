@@ -34,6 +34,7 @@ from pcb.route_validation import (
     verify_validation_evidence,
 )
 from pcb.route_optimizer import (
+    Coverage,
     DIRECTIONS,
     GridRouter,
     NoGridRoute,
@@ -1848,6 +1849,34 @@ class RouteOptimizerTests(unittest.TestCase):
                         (ix, iy) in mask,
                         GridRouter._intersects_box(p, p, obstacle, margin),
                     )
+
+    def test_routers_on_one_grid_share_the_cells_of_an_obstacle(self):
+        pad = Obstacle(point(0, 0), point(1, 1), ("F.Cu",), "OTHER", "pad")
+        track = Obstacle(point(3, 3), point(6, 3), ("B.Cu",), "THIRD", "copper")
+        coverage = Coverage()
+        with mock.patch.object(
+            GridRouter, "_covered", autospec=True, side_effect=GridRouter._covered
+        ) as covered:
+            first = router(obstacles=(pad,), coverage=coverage)
+            alone = covered.call_count
+            second = router(obstacles=(pad, track), coverage=coverage)
+            self.assertEqual(covered.call_count, 2 * alone)
+        fresh = router(obstacles=(pad, track))
+        self.assertEqual(second.blocked, fresh.blocked)
+        self.assertEqual(second.via_blocked, fresh.via_blocked)
+        self.assertEqual(first.blocked, router(obstacles=(pad,)).blocked)
+
+    def test_kept_cells_stay_within_their_limit(self):
+        obstacles = tuple(
+            Obstacle(point(x, 0), point(x + 1, 6), ("F.Cu",), f"N{x}", "pad")
+            for x in range(0, 9, 3)
+        )
+        coverage = Coverage()
+        with mock.patch.object(Coverage, "MAX_CELLS", 40):
+            limited = router(obstacles=obstacles, coverage=coverage)
+        self.assertLessEqual(sum(map(len, coverage.cells.values())), 40)
+        self.assertEqual(coverage.size, sum(map(len, coverage.cells.values())))
+        self.assertEqual(limited.blocked, router(obstacles=obstacles).blocked)
 
     def test_rectangular_pad_corner_clearance_matches_native_drc(self):
         import pcbnew

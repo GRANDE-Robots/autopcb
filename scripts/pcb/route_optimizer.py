@@ -14,7 +14,7 @@ import math
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
-from typing import Callable, Iterable, Iterator
+from typing import Callable, ClassVar, Iterable, Iterator
 from core.compat import strict_zip
 
 NM_PER_MM = 1_000_000
@@ -686,6 +686,41 @@ class GuideDistance:
 _guide_distance = GuideDistance()
 
 
+class Coverage:
+    """The cells that obstacles cover, kept for every router on the same grid."""
+
+    MAX_CELLS: ClassVar = 2_000_000
+
+    def __init__(self):
+        """Start without obstacles."""
+        self.cells: OrderedDict[tuple[Obstacle, int], set[tuple[int, int]]] = (
+            OrderedDict()
+        )
+        self.size = 0
+
+    def __call__(
+        self,
+        obstacle: Obstacle,
+        margin: int,
+        rasterize: Callable[[Obstacle, int], set[tuple[int, int]]],
+    ) -> set[tuple[int, int]]:
+        """The cells within a margin of an obstacle, which the caller must not change.
+
+        Inputs:
+            obstacle: copper or keepout.
+            margin: distance beyond the copper edge in nanometres.
+            rasterize: finds the cells of an obstacle that is new.
+        """
+        key = obstacle, margin
+        cells = self.cells.get(key)
+        if cells is None:
+            cells = self.cells[key] = rasterize(obstacle, margin)
+            self.size += len(cells)
+            while self.size > self.MAX_CELLS:
+                self.size -= len(self.cells.popitem(last=False)[1])
+        return cells
+
+
 class GridRouter:
     """Search one net over a bounded grid; every layer transition is a through via."""
 
@@ -720,6 +755,7 @@ class GridRouter:
         profile=None,
         first_feasible: bool = False,
         pad_copper: PadCopper = PadCopper(),
+        coverage: Coverage | None = None,
     ) -> None:
         """Build the grid and mark the cells the obstacles block.
 
@@ -759,6 +795,7 @@ class GridRouter:
             first_feasible: Prefer a feasible route found quickly, by direct paths
                 and without cost refinement off the grid, over the cheapest one.
             pad_copper: Same-net pad copper boxes.
+            coverage: Cells found by earlier routers with the same bounds and step.
         Outputs:
             Raises ValueError for an invalid dimension, option, layer or bounds, or a
             grid larger than max_cells.
@@ -894,6 +931,8 @@ class GridRouter:
         self.max_obstacle_track_clearance = max(
             (item.min_track_clearance for item in obstacles), default=0
         )
+        if coverage is None:
+            coverage = Coverage()
         for index, obstacle in enumerate(obstacles):
             if index % 32 == 0:
                 self.check_budget()
@@ -904,7 +943,7 @@ class GridRouter:
             )
             affected = set(obstacle.layers).intersection(layers)
             if same_net and obstacle.kind != "pad":
-                cells = self._covered(obstacle, 0)
+                cells = coverage(obstacle, 0, self._covered)
                 self._net_copper_cells.update(
                     (layers.index(layer), x, y) for layer in affected for x, y in cells
                 )
@@ -932,14 +971,14 @@ class GridRouter:
                 track_margin = math.ceil(track_width / 2) + obstacle.gap(
                     track_clearance
                 )
-                cells = self._covered(obstacle, track_margin)
+                cells = coverage(obstacle, track_margin, self._covered)
                 for layer in affected:
                     self.blocked[layer].update(cells)
             # Through vias cross every layer, including layers not selected for
             # routing. The caller must include obstacles on all copper layers.
             if not same_net or obstacle.kind in {"pad", "via"}:
                 via_margin = math.ceil(via_size / 2) + obstacle.gap(clearance, via=True)
-                self.via_blocked.update(self._covered(obstacle, via_margin))
+                self.via_blocked.update(coverage(obstacle, via_margin, self._covered))
 
     def _spatial_cells(self, first: Point, last: Point, margin: int = 0):
         """Yield the spatial index cells that a box touches.

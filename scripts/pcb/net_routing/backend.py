@@ -18,6 +18,7 @@ from pcb.route_constraints import (
     via_sizes_meet,
 )
 from pcb.route_optimizer import (
+    Coverage,
     COPPER_LAYERS,
     GridRouter,
     NoGridRoute,
@@ -309,6 +310,7 @@ class Settings:
         obstacles: tuple[Obstacle, ...],
         proposed_vias: frozenset[Point] = frozenset(),
         budget: Budget | None = None,
+        coverage: Coverage | None = None,
     ) -> GridRouter:
         """Build a grid router over this net's settings.
 
@@ -316,6 +318,7 @@ class Settings:
             obstacles: obstacles from the board and from other nets' plans.
             proposed_vias: via positions the net may reuse as through vias.
             budget: optional budget whose check bounds the search time.
+            coverage: cells found by earlier routers on the same grid.
         """
         c = self.constraints
         headings = {
@@ -379,6 +382,7 @@ class Settings:
             self.profile,
             first_feasible=self.raw.get("first_feasible", False),
             pad_copper=self.native.net.pad_copper,
+            coverage=coverage,
         )
 
     def assessment(self, route: Route) -> dict:
@@ -474,6 +478,13 @@ class NativeBackend:
         self.path_candidates = path_candidates or budget.limits.path_candidates
         self.cache: OrderedDict[tuple, tuple[Route, ...]] = OrderedDict()
         self.routers: OrderedDict[tuple, GridRouter] = OrderedDict()
+        self.plan_copper: OrderedDict[tuple, tuple[Obstacle, ...]] = OrderedDict()
+        self.coverages: dict[tuple, Coverage] = {}
+
+    def coverage(self, settings: Settings) -> Coverage:
+        """The cells found so far on the grid of a net's settings."""
+        grid = settings.lower, settings.upper, settings.step
+        return self.coverages.setdefault(grid, Coverage())
 
     def combine(self, net: Net, routes: tuple[Route, ...]) -> Route:
         """Merge routes of one net into one measured route using the net's settings."""
@@ -1329,7 +1340,10 @@ class NativeBackend:
         )
         try:
             router = settings.router(
-                obstacles, frozenset(v.at for v in route.vias), self.budget
+                obstacles,
+                frozenset(v.at for v in route.vias),
+                self.budget,
+                self.coverage(settings),
             )
             if (
                 router.initial_directions is not None
@@ -1389,11 +1403,19 @@ class NativeBackend:
             plans: plans of other nets.
             current: settings of the net being routed.
         """
-        result = []
-        for plan in plans:
+        return tuple(
+            self.clearance_envelope(obstacle, current)
+            for plan in plans
+            for obstacle in self._copper(plan)
+        )
+
+    def _copper(self, plan: NetPlan) -> tuple[Obstacle, ...]:
+        """Obstacles that represent one plan, kept for the searches that follow."""
+        key = plan.signature
+        if key not in self.plan_copper:
             s = self.settings[plan.net]
-            result.extend(
-                self.clearance_envelope(_obstacle(o), current)
+            self.plan_copper[key] = tuple(
+                _obstacle(o)
                 for o in _previous_obstacles(
                     route_payload(
                         plan.route,
@@ -1406,7 +1428,12 @@ class NativeBackend:
                     )
                 )
             )
-        return tuple(result)
+            # Room for the planned and the routed copper of every net.
+            room = self.budget.limits.cache_entries + 2 * len(self.settings)
+            if len(self.plan_copper) > room:
+                self.plan_copper.popitem(last=False)
+        self.plan_copper.move_to_end(key)
+        return self.plan_copper[key]
 
     @staticmethod
     def _plane_via_clear(
@@ -1573,7 +1600,10 @@ class NativeBackend:
         )
         if context not in self.routers:
             self.routers[context] = settings.router(
-                obstacles, frozenset(v.at for v in tree.vias), self.budget
+                obstacles,
+                frozenset(v.at for v in tree.vias),
+                self.budget,
+                self.coverage(settings),
             )
             if len(self.routers) > 2:
                 self.routers.popitem(last=False)
@@ -1599,6 +1629,7 @@ class NativeBackend:
                         (*obstacles, exclusion),
                         frozenset(v.at for v in tree.vias),
                         self.budget,
+                        self.coverage(settings),
                     )
                 )
                 route, refinement_limited = self._path_with_context(

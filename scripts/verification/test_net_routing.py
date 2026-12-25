@@ -53,6 +53,7 @@ from pcb.net_routing.workflow import (
     configurations,
     plan_nets,
 )
+from pcb.route_batch import _previous_obstacles
 from pcb.route_optimizer import (
     COPPER_LAYERS,
     Point,
@@ -236,6 +237,24 @@ class NetGeometryTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "unexpected combination failure"):
             whole_net(net, (), BrokenBackend(), budget)
+
+    def test_the_copper_of_a_plan_is_converted_once(self):
+        net = make_net("SIGNAL", [(0, 0), (5, 0)])
+        backend = synthetic_backend(net, Budget(Limits(seconds=30)))
+        setting = backend.settings["SIGNAL"]
+        with patch(
+            "pcb.net_routing.backend._previous_obstacles",
+            side_effect=_previous_obstacles,
+        ) as converted:
+            short, same, long = (
+                backend.envelopes(
+                    (NetPlan("SIGNAL", route(segment((0, 0), (x, 0)))),), setting
+                )
+                for x in (1, 1, 5)
+            )
+        self.assertEqual(converted.call_count, 2)
+        self.assertEqual(short, same)
+        self.assertLess(len(short), len(long))
 
     def test_direct_plane_join_does_not_hide_unexpected_value_errors(self):
         pad = site(0, 0, "B.Cu")

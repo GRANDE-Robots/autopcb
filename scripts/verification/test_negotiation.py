@@ -6,9 +6,12 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import itertools
+import math
+import random
 import unittest
 
 from pcb.net_routing.negotiation import (
+    Claims,
     GridShape,
     NegotiatedPlan,
     PlanningNet,
@@ -114,6 +117,86 @@ class NegotiationTests(unittest.TestCase):
         bends = sum(first != last for first, last in zip(steps, steps[1:]))
         self.assertEqual((len(steps), bends), (9, 1))
 
+    def test_a_path_is_the_cheapest_beside_contested_places(self):
+        generator = random.Random(5)
+        for _ in range(40):
+            case = PlanningCase(*(("." * 9,) * 7,) * 2)
+            shape, states = case.shape, range(2 * case.shape.area)
+            start, goal = generator.sample(states, 2)
+            net = PlanningNet(
+                "A",
+                bytearray(generator.random() < 0.3 for _ in states),
+                bytearray(generator.random() < 0.3 for _ in range(shape.area)),
+                (frozenset((start,)), frozenset((goal,))),
+                (1.0, 1.5),
+                4.0,
+            )
+            claims, prices = Claims(shape), Prices(shape, 2.0)
+            claims.tracks = [int(generator.random() < 0.2) for _ in states]
+            prices.tracks = [generator.choice((0.0, 0.0, 1.5)) for _ in states]
+            path = NegotiatedPlan(shape)._path(
+                net, {start}, {goal: 1}, {start, goal}, claims, prices, lambda: False
+            )
+            costs = {start: 0.0}
+            links = tuple(self.links(net, shape, {start, goal}, claims, prices))
+            before = None
+            while before != costs:
+                before = dict(costs)
+                for first, last, cost in links:
+                    if first in costs:
+                        costs[last] = min(
+                            costs.get(last, math.inf), costs[first] + cost
+                        )
+            if path is None:
+                self.assertNotIn(goal, costs)
+                continue
+            lengths = {(first, last): cost for first, last, cost in links}
+            self.assertAlmostEqual(
+                sum(lengths[link] for link in zip(path, path[1:])), costs[goal]
+            )
+
+    @staticmethod
+    def links(net, shape, ends, claims, prices):
+        """Yield every allowed step on a grid with its cost.
+
+        Inputs:
+            net: the net to plan.
+            shape: the grid.
+            ends: states the net may enter although they are blocked.
+            claims, prices: what other nets hold and what it costs.
+        """
+        for state in range(shape.layers * shape.area):
+            layer, cell = divmod(state, shape.area)
+            row, column = divmod(cell, shape.columns)
+            for dx, dy in itertools.product((-1, 0, 1), repeat=2):
+                x, y = column + dx, row + dy
+                last = state + dy * shape.columns + dx
+                if (
+                    last != state
+                    and 0 <= x < shape.columns
+                    and 0 <= y < shape.rows
+                    and (last in ends or not net.blocked[last])
+                ):
+                    yield (
+                        state,
+                        last,
+                        math.hypot(dx, dy)
+                        * net.layer_cost[layer]
+                        * (1 + prices.tracks[last])
+                        * (1 + prices.present * claims.tracks[last]),
+                    )
+            other = (state + shape.area) % (2 * shape.area)
+            if not net.via_blocked[cell] and not net.blocked[other]:
+                yield state, other, net.via_cost
+
+    def test_a_search_keeps_to_the_way_to_its_goal(self):
+        rows = ("." * 200,) * 90
+        drawing = (*rows, "." * 60 + "A" + "." * 80 + "A" + "." * 58, *rows)
+        checks = []
+        PlanningCase(drawing)(lambda: checks.append(1))
+        # The time is checked every 1024 places.
+        self.assertEqual(len(checks), 1)
+
     def test_the_net_that_gave_way_is_routed_last(self):
         self.assertEqual(PlanningCase(self.TWO_GAPS)().order, ("A", "B"))
 
@@ -144,7 +227,8 @@ class NegotiationTests(unittest.TestCase):
             for states in result.contested.values()
             for state in states
         }
-        self.assertLessEqual(max(abs(column - 6) for column in columns), 3)
+        self.assertIn(6, columns)
+        self.assertLessEqual(max(abs(column - 6) for column in columns), 4)
 
     def test_the_nets_that_fit_are_planned_when_one_may_be_left_out(self):
         case = PlanningCase(self.GAP_FOR_TWO)
@@ -195,9 +279,10 @@ class NegotiationTests(unittest.TestCase):
         )
 
     def test_planning_stops_when_the_time_is_up(self):
-        rows = ("." * 60,) * 58
+        wall = "." * 50 + "#" + "." * 9
         for drawing, checks in (
-            (("A" + "." * 59, *rows, "." * 59 + "A"), 1),
+            # The way round the wall is found after many wrong turns.
+            (("A" + wall[1:], *(wall,) * 57, wall[:-1] + "A", "." * 60), 1),
             # Two short searches: the time is checked before each one.
             (("A...A", ".....", "B...B"), 1),
         ):

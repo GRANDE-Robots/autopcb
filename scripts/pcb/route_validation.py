@@ -834,6 +834,33 @@ class ViolationKey:
 _key = ViolationKey()
 
 
+class FindingParts:
+    """Copies what KiCad tells about the board items of a DRC finding."""
+
+    def __call__(self, finding: dict) -> list[dict]:
+        """The UUID, description and position in mm of each item, as far as given."""
+        return [
+            {key: part[key] for key in ("uuid", "description", "pos") if key in part}
+            for part in finding.get("items", [])
+            if isinstance(part, dict)
+        ]
+
+
+_parts = FindingParts()
+
+
+class OpenItems:
+    """Lists what each open connection of a KiCad DRC report would join."""
+
+    def __call__(self, report: dict) -> list[list[dict]]:
+        """The two ends of each open connection, each as its item's UUID, description
+        and position in mm."""
+        return [_parts(finding) for finding in report["unconnected_items"]]
+
+
+open_items = OpenItems()
+
+
 class ChangedErrors:
     """Finds the native errors of a candidate that its baseline does not have."""
 
@@ -1386,15 +1413,7 @@ class RouteBatchValidation:
                             "type": item.get("type"),
                             "severity": item.get("severity"),
                             "description": item.get("description"),
-                            "items": [
-                                {
-                                    key: part[key]
-                                    for key in ("uuid", "description", "pos")
-                                    if key in part
-                                }
-                                for part in item.get("items", [])
-                                if isinstance(part, dict)
-                            ],
+                            "items": _parts(item),
                         }
                     )
             added_parity_keys = (
@@ -1473,6 +1492,7 @@ class RouteBatchValidation:
             "new_schematic_parity": added_parity,
             "baseline_unconnected": before_count,
             "candidate_unconnected": after_count,
+            "candidate_open_items": open_items(tested),
             "ignored_checks": ignored_after,
             "new_violations": added,
             "net_identity_changes": changed_nets,

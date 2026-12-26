@@ -2371,6 +2371,27 @@ class AutoControllerTests(unittest.TestCase):
         self.assertNotIn("Reference conflict a", output.getvalue())
         self.assertEqual(report["reference_repair_blockers"], reasons)
 
+    def test_the_summary_names_the_connections_that_stay_open(self):
+        from io import StringIO
+        from core.console import Console
+        from pcb.net_routing.presentation import show_run
+
+        report = {
+            "status": "stalled",
+            "open_items": [
+                [{"description": f"Pad 1 of R{i}"}, {"description": f"Pad 2 of C{i}"}]
+                for i in range(12)
+            ],
+        }
+        for verbose, named in ((False, 10), (True, 12)):
+            output = StringIO()
+            show_run(Console(verbose=verbose, stream=output), report)
+            with self.subTest(verbose=verbose):
+                text = output.getvalue()
+                self.assertIn("Open: Pad 1 of R0 to Pad 2 of C0", text)
+                self.assertEqual(text.count("Pad 1 of R"), named)
+                self.assertEqual("Open: 2 more" in text, not verbose)
+
     def test_heartbeat_reports_during_a_long_search_and_stops(self):
         from queue import Queue
         from threading import current_thread

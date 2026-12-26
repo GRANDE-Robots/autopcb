@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from itertools import product
 import json
 import math
 import os
@@ -128,6 +129,45 @@ class BoardGeometry:
         elif result["arc"]:
             result["contours"] = self.drawn(track, layer)
         return result
+
+    def open_connections(self, items: list) -> list[dict]:
+        """The open connections of the board as lines between their nearest ends.
+
+        Inputs:
+            items: For each connection, its two ends as KiCad's DRC report lists them.
+        Outputs:
+            For each connection its ``start`` and ``end`` in mm and its ``label``. They
+            coincide when an end is a zone, which has no place of its own, and a
+            connection of two zones is left out.
+        """
+        board_items = {
+            item.m_Uuid.AsString(): item
+            for item in (*self.board.GetPads(), *self.board.GetTracks())
+        }
+        lines = []
+        for ends in items:
+            places = []
+            for end in ends:
+                item = board_items.get(end["uuid"])
+                if isinstance(item, pcb.PCB_TRACK) and not isinstance(
+                    item, pcb.PCB_VIA
+                ):
+                    places.append([item.GetStart(), item.GetEnd()])
+                elif item is not None:
+                    places.append([item.GetPosition()])
+            if places:
+                start, end = min(
+                    product(places[0], places[-1]),
+                    key=lambda pair: (pair[0] - pair[1]).EuclideanNorm(),
+                )
+                lines.append(
+                    {
+                        "start": self.point(start),
+                        "end": self.point(end),
+                        "label": " to ".join(end["description"] for end in ends),
+                    }
+                )
+        return lines
 
     def ordinary_classes(self) -> list[str]:
         """The names of Default and of every net class without a differential pair."""
@@ -685,8 +725,9 @@ class PreviewComparison:
         """Rebuild the stored preview's board and read both boards' geometry.
 
         Outputs:
-            The geometry of the saved board (before) and of the preview (after), and the
-            parts that the preview moves. Raises ValueError when the run record is invalid.
+            The geometry of the saved board (before) and of the preview (after) with its
+            connections that are still ``open``, and the parts that the preview moves.
+            Raises ValueError when the run record is invalid.
         """
         from autopcb.layout import Layout
         from core.paths import asset_root, config_path, stored_result
@@ -715,7 +756,11 @@ class PreviewComparison:
             )
             before = BoardGeometry(baseline.board_path).as_dict()
             baseline.board_path.write_bytes(candidate)
-            after = BoardGeometry(baseline.board_path).as_dict()
+            preview = BoardGeometry(baseline.board_path)
+            after = {
+                **preview.as_dict(),
+                "open": preview.open_connections(state.get("open_items", [])),
+            }
             moved = moved_parts(baseline.original, candidate)
         return {"before": before, "after": after, "moved_parts": moved}
 

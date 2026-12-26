@@ -152,10 +152,16 @@ class SingleNetSearchTests(unittest.TestCase):
     def test_a_cancelled_run_can_be_compared(self):
         with tempfile.TemporaryDirectory() as temporary:
             project = Path(temporary)
-            run_id, _ = self.stalled_run(project, status="running")
+            run_id, path = self.stalled_run(project, status="running")
             entry = next(project.glob("*.kicad_pro"))
             result = PreviewComparison(entry, run_id).run()
             self.assertEqual(set(result), {"before", "after", "moved_parts"})
+            missing = result["after"]["open"]
+            opens = json.loads(path.read_text())["best_preview_opens"]
+            self.assertEqual(len(missing), opens)
+            self.assertNotEqual(missing[0]["start"], missing[0]["end"])
+            self.assertIn(" to ", missing[0]["label"])
+            self.assertNotIn("open", result["before"])
             self.assertEqual(result["moved_parts"], [])
 
     def test_resume_can_rebatch_in_place_and_persist_fixed_placement(self):

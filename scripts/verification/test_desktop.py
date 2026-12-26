@@ -149,7 +149,8 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.native.worker("inspect", board, report, output=report)
             geometry = json.loads(report.read_text(encoding="utf-8"))
         view = BoardView()
-        view.show_board(geometry)
+        missing = {"start": [10, 10], "end": [16, 10], "label": "J1.1 to a via"}
+        view.show_board({**geometry, "open": [missing]})
         point = self.qt.QPointF
         items = view.scene().items()
         outline = next(item for item in items if item.zValue() == 0).path()
@@ -176,6 +177,8 @@ class DesktopWorkflowTests(unittest.TestCase):
             if item.toolTip() == "S · F.Cu" and item.zValue() == 6
         )
         self.assertAlmostEqual(via_drill.rect().width(), 0.30)
+        marked = [item for item in items if item.toolTip() == "Open: J1.1 to a via"]
+        self.assertEqual(len(marked), 3)
 
     def test_the_window_has_its_icon_and_fills_a_screen_that_is_too_small(self):
         from autopcb.desktop import Desktop

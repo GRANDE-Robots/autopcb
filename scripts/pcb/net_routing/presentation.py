@@ -340,6 +340,9 @@ _attempts = AttemptDisplay()
 class RunDisplay:
     """Prints the summary of a routing preview run."""
 
+    # Open connections listed without the verbose option.
+    OPEN = 10
+
     def __call__(self, console: Console, report: dict) -> None:
         """Print the summary of a routing preview run.
 
@@ -371,6 +374,14 @@ class RunDisplay:
         )
         if report.get("failure"):
             console.line(report["failure"], prefix="  Failure: ")
+        still_open = report.get("open_items", [])
+        shown = still_open if console.verbose else still_open[: self.OPEN]
+        for ends in shown:
+            console.line(
+                " to ".join(end["description"] for end in ends), prefix="  Open: "
+            )
+        if len(still_open) > len(shown):
+            console.line(f"{len(still_open) - len(shown)} more", prefix="  Open: ")
         last = report.get("last_result")
         if last:
             console.line("Last result: " + last["outcome"].replace("_", " "))

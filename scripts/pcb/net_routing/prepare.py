@@ -179,7 +179,7 @@ class DrcSummary:
         errors = sum(item["severity"] == "error" for item in issues)
         warnings = sum(item["severity"] == "warning" for item in issues)
         exclusions = sum(item["severity"] == "exclusion" for item in issues)
-        from pcb.route_validation import _dangling_summary, _key
+        from pcb.route_validation import _dangling_summary, _key, open_items
 
         if any(not isinstance(item, dict) for item in report["schematic_parity"]):
             raise ValueError("KiCad DRC returned invalid schematic-parity records")
@@ -210,6 +210,7 @@ class DrcSummary:
                 ]
             ),
             "open_connections": len(report["unconnected_items"]),
+            "open_items": open_items(report),
             "errors": errors,
             "warnings": warnings,
             "exclusions": exclusions,

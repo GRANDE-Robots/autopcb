@@ -2109,6 +2109,7 @@ class NeutralLookahead:
                     "validation": {
                         **validation,
                         "candidate_unconnected": native["open_connections"],
+                        "candidate_open_items": native["open_items"],
                         "candidate_errors": native["errors"],
                         "candidate_warnings": native["warnings"],
                         "candidate_schematic_parity": native["parity_findings"],
@@ -2497,6 +2498,7 @@ class RunSession:
         self.check_sources()
         state.pop("failure", None)
         state["reference"] = verified["reference_copper"]
+        state["open_items"] = verified["drc"]["open_items"]
         self.measured = verified
         if self.renew or mode_changed:
             _save(self.state_path, state)
@@ -2649,6 +2651,7 @@ class RunSession:
             "reference_repair_blockers": repairs["blockers"],
             "saved_board_opens": preparation["drc"]["open_connections"],
             "best_preview_opens": preparation["drc"]["open_connections"],
+            "open_items": preparation["drc"]["open_items"],
             "accepted_preview_batches": 0,
             "attempted_rounds": 0,
             "failed_sweeps": 0,
@@ -3058,6 +3061,7 @@ class SearchRound:
         state["accepted_preview_batches"] += 1
         state["reference"] = self.result["candidate_reference"]
         validation = self.result["validation"]
+        state["open_items"] = validation["candidate_open_items"]
         _progress_sample(
             state,
             sha(run.snapshot.board_path),

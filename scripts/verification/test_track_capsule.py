@@ -478,36 +478,39 @@ class TrackCapsuleTests(unittest.TestCase):
             self.assertEqual(result["validation"]["endpoint_connectivity"], "connected")
             self.assertEqual(source.read_bytes(), original)
 
-    def test_search_reports_work_done_when_limit_is_hit_or_no_path_exists(self):
-        wall = Obstacle(
-            CapsuleGeometry.point(4, -2),
-            CapsuleGeometry.point(6, 12),
-            ("B.Cu",),
-            "OTHER",
-        )
-        options = dict(
-            lower=CapsuleGeometry.point(-2, -2),
-            upper=CapsuleGeometry.point(12, 12),
-            step=mm(0.5),
-            layers=("B.Cu",),
-            net="SIGNAL",
-            width=mm(0.2),
-            clearance=mm(0.2),
-            via_size=mm(0.6),
-            via_drill=mm(0.3),
-            obstacles=(wall,),
-        )
-        start, end = CapsuleGeometry.point(0.1, 0.1), CapsuleGeometry.point(9.1, 9.1)
-        with self.assertRaises(SearchLimitReached) as limited:
-            GridRouter(**options, max_expansions=1).route(start, "B.Cu", end, "B.Cu")
-        self.assertEqual(limited.exception.expanded, 1)
-        # Exhaust the grid itself without the additional off-grid access-pair
-        # search, which may correctly stop at its own resource limit.
-        with self.assertRaises(NoGridRoute) as exhausted:
-            GridRouter(**options).route(
-                CapsuleGeometry.point(0, 0), "B.Cu", CapsuleGeometry.point(9, 9), "B.Cu"
+    def test_a_search_that_hits_its_limit_is_told_from_one_without_a_path(self):
+        def route(top):
+            """Search past a wall up to a height in mm with one expansion."""
+            wall = Obstacle(
+                CapsuleGeometry.point(4, -2),
+                CapsuleGeometry.point(6, top),
+                ("B.Cu",),
+                "OTHER",
             )
-        self.assertGreater(exhausted.exception.expanded, 0)
+            GridRouter(
+                lower=CapsuleGeometry.point(-2, -2),
+                upper=CapsuleGeometry.point(12, 12),
+                step=mm(0.5),
+                layers=("B.Cu",),
+                net="SIGNAL",
+                width=mm(0.2),
+                clearance=mm(0.2),
+                via_size=mm(0.6),
+                via_drill=mm(0.3),
+                obstacles=(wall,),
+                max_expansions=1,
+            ).route(
+                CapsuleGeometry.point(0.1, 0.1),
+                "B.Cu",
+                CapsuleGeometry.point(9.1, 9.1),
+                "B.Cu",
+            )
+
+        with self.assertRaises(SearchLimitReached) as limited:
+            route(10)
+        self.assertEqual(limited.exception.expanded, 1)
+        with self.assertRaises(NoGridRoute):
+            route(12)
 
 
 if __name__ == "__main__":

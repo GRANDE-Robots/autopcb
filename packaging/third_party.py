@@ -24,7 +24,12 @@ TEXTS = ROOT / "packaging" / "licenses"
 class ThirdPartyLicenses:
     """Writes the ``licenses`` folder of one bundle."""
 
-    QT = re.compile(r"pyside6|shiboken6", re.IGNORECASE)
+    # Texts that a distribution needs and does not bring itself.
+    ADDED = {
+        "PySide6_Essentials": ("LGPL-3.0.txt", "qt.txt"),
+        "shiboken6": ("LGPL-3.0.txt", "qt.txt"),
+        "cryptography": ("cryptography.txt",),
+    }
     TEXT = re.compile(
         r"\.dist-info/(sboms/|.*(licen[cs]e|copying|notice)[^/]*$)", re.IGNORECASE
     )
@@ -76,8 +81,7 @@ https://download.qt.io/official_releases/ (folders qt and QtForPython).
                 for file in part.files or ()
                 if self.TEXT.search(file.as_posix())
             ]
-            if self.QT.match(name):
-                texts += [TEXTS / "LGPL-3.0.txt", TEXTS / "qt.txt"]
+            texts += [TEXTS / text for text in self.ADDED.get(name, ())]
             if not texts:
                 raise ValueError(f"{name} is bundled but has no license text.")
             self._copy(texts, target / name)

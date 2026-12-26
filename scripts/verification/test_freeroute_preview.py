@@ -637,10 +637,15 @@ class FreerouteSnapshotTests(unittest.TestCase):
             "ETH_P": 3,
             "OTHER": 4,
         }
-        self.assertEqual(
-            freeroute_preview.DsnNetClasses.high_speed_reservations(rules, native),
-            ("ETH_P", "USB_DM", "USB_DP"),
-        )
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder) / "board.kicad_pro"
+            project.write_bytes(rules)
+            self.assertEqual(
+                freeroute_preview.DsnNetClasses.high_speed_reservations(
+                    project, native
+                ),
+                ("ETH_P", "USB_DM", "USB_DP"),
+            )
 
     def test_routing_session_omits_only_top_level_placement(self):
         helper = getattr(freeroute_preview.RouterSessions, "routing_only_session", None)

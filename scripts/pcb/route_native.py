@@ -19,6 +19,8 @@ from pathlib import Path
 
 from core.kicad_sexpr import parse, select_direct_children
 from core.pcb_io import copper_width
+from core.project import PROFILE_NAME
+from pcb.convex_pieces import convex_pieces
 from pcb.route_constraints import ExistingVia
 from pcb.route_optimizer import COPPER_LAYERS, Obstacle, Point, convex_hull, mm
 from core.compat import strict_zip
@@ -61,22 +63,21 @@ class NativeObstacleCache:
         self._entry: tuple[tuple, NativeSnapshot] | None = None
 
     @staticmethod
-    def _fingerprint(source: Path) -> tuple[str, str | None]:
-        """Digest the saved board and its project rules.
+    def _fingerprint(source: Path) -> tuple[str | None, ...]:
+        """Digest the saved board, its project rules and the AutoPCB profile.
 
         Outputs:
-            The SHA-256 hex digests of the board file and of the .kicad_pro file beside
-            it (None when there is none). Raises ValueError unless source is an
-            existing .kicad_pcb file.
+            The SHA-256 hex digests of the board file and of the .kicad_pro file and
+            the profile beside it (None for one that is missing). Raises ValueError
+            unless source is an existing .kicad_pcb file.
         """
         if source.suffix.lower() != ".kicad_pcb" or not source.is_file():
             raise ValueError("Expected an existing saved KiCad PCB snapshot")
-        rules = source.with_suffix(".kicad_pro")
-        board_hash = hashlib.sha256(source.read_bytes()).hexdigest()
-        rules_hash = (
-            hashlib.sha256(rules.read_bytes()).hexdigest() if rules.is_file() else None
+        files = source, source.with_suffix(".kicad_pro"), source.parent / PROFILE_NAME
+        return tuple(
+            hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+            for path in files
         )
-        return board_hash, rules_hash
 
     def load(
         self,
@@ -192,18 +193,38 @@ class RuleAreaObstacles:
     """Builds the obstacle of a rule area, when the area restricts routing."""
 
     def __call__(self, area, layers: tuple[str, ...]) -> tuple[Obstacle, ...]:
-        """Make a keepout from a rule area that forbids tracks or vias.
+        """Make keepouts from a rule area that forbids tracks or vias.
 
         Inputs:
             area: Native KiCad rule area.
             layers: Copper layers the area is on.
         Outputs:
-            The area's bounding box, which also keeps out what the area alone allows, or
-            nothing for an area that only places parts or limits copper fills.
+            Convex pieces that cover the area, or nothing for an area that only places
+            parts or limits copper fills.
         """
-        if area.GetDoNotAllowTracks() or area.GetDoNotAllowVias():
-            return (_box(area, layers, "", "keepout"),)
-        return ()
+        import pcbnew
+
+        tracks, vias = area.GetDoNotAllowTracks(), area.GetDoNotAllowVias()
+        if not (tracks or vias):
+            return ()
+        shape = pcbnew.SHAPE_POLY_SET(area.Outline())
+        shape.Simplify()
+        shape.Fracture()
+        keepout = replace(
+            _box(area, layers, "", "keepout"),
+            open_to="" if tracks and vias else "track" if vias else "via",
+        )
+        outlines = (shape.Outline(index) for index in range(shape.OutlineCount()))
+        return tuple(
+            _outlined(keepout, tuple(Point(*corner) for corner in piece), 0)
+            for outline in outlines
+            for piece in convex_pieces(
+                [
+                    (int(corner.x), int(corner.y))
+                    for corner in map(outline.CPoint, range(outline.PointCount()))
+                ]
+            )
+        )
 
 
 rule_area_obstacles = RuleAreaObstacles()
@@ -987,7 +1008,7 @@ class NativeObstacleReader:
             reference_unmodeled = ()
             if rules_bytes is not None:
                 from pcb.net_routing.reference import (
-                    high_speed_nets,
+                    project_high_speed_nets,
                     reference_corridors,
                 )
 
@@ -996,8 +1017,8 @@ class NativeObstacleReader:
                     for item in (*board.GetPads(), *board.GetTracks())
                     if item.GetNetname()
                 }
-                critical = high_speed_nets(rules_bytes, board_nets)
-                corridors = reference_corridors(board, critical)
+                critical = project_high_speed_nets(rules_path, board_nets)
+                corridors = reference_corridors(board, critical, project=rules_path)
                 obstacles.extend(corridors.obstacles)
                 reference_count = len(corridors.obstacles)
                 reference_unmodeled = corridors.unsupported_items

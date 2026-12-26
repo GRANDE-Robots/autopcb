@@ -1142,10 +1142,10 @@ class RelocationTests(unittest.TestCase):
             project = Path(folder)
             source = boards.RouteOptimizerTests.make_board(project)
             board = pcbnew.LoadBoard(str(source))
-            for name in ("WALL", "BACK", "OTHER", "NEAR1", "NEAR2"):
+            for name in ("WALL", "GND", "OTHER", "NEAR1", "NEAR2"):
                 board.Add(pcbnew.NETINFO_ITEM(board, name))
             part(board, "W1", (6, 4), (0.6, 7.0), "WALL", bottom=False, locked=True)
-            part(board, "W2", (6, 3.05), (0.6, 5.1), "BACK", bottom=True, locked=True)
+            part(board, "W2", (6, 3.05), (0.6, 5.1), "GND", bottom=True, locked=True)
             part(board, "R50", (6, 6.7), (0.6, 1.6), "OTHER", bottom=True)
             part(board, "R51", (1, 3.5), (0.5, 0.5), "NEAR1", bottom=True)
             part(board, "R52", (9, 3), (0.5, 0.5), "NEAR2", bottom=True)

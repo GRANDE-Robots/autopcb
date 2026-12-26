@@ -13,22 +13,45 @@ import json
 import math
 from itertools import groupby
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 import pcbnew
 
 from core.pcb_io import copper_width
+from core.project import ProjectProfile
 from pcb.route_optimizer import GridRouter, Obstacle, Point, mm
 from core.compat import strict_zip
 
 
 class ReturnNet:
-    """Finds the board's ground return net."""
+    """Finds the return net of a board."""
 
     @staticmethod
-    def default(board) -> str | None:
-        """Recognize the root net only when its conventional name is unambiguous."""
-        matches = {str(name) for name in board.GetNetsByName()} & {"GND", "/GND"}
-        return matches.pop() if len(matches) == 1 else None
+    def default(board, project: Path | None = None) -> str | None:
+        """Find the net that the project profile names, or GND when it names none.
+
+        Inputs:
+            board: the board.
+            project: a native file of its design, beside the profile. It is the file
+                that the board was loaded from when this is None.
+        Outputs:
+            The net on the board, with or without a leading ``/``. None when the profile
+            names none and the board has no GND net or both. Raises ValueError when the
+            profile names one and the board does not have exactly that.
+        """
+        native = project or Path(board.GetFileName())
+        profile = ProjectProfile.beside(native) if native.name else {}
+        name = profile.get("reference_net", "GND")
+        nets = {str(net) for net in board.GetNetsByName()} - {""}
+        matches = nets & {name, f"/{name}"} if isinstance(name, str) else ()
+        if len(matches) == 1:
+            return matches.pop()
+        if "reference_net" in profile:
+            raise ValueError(
+                "Choose a native reference net in the project profile: the board does"
+                f" not have exactly one net named {name!r}"
+            )
+        return None
 
 
 class AdjacentReferenceLayers:
@@ -246,13 +269,47 @@ class HighSpeedNets:
 high_speed_nets = HighSpeedNets()
 
 
+class ProjectHighSpeedNets:
+    """Finds the high-speed nets that a project's net classes or its profile name."""
+
+    def __call__(self, project: Path, board_nets: set[str]) -> set[str]:
+        """Join both sources.
+
+        Inputs:
+            project: the .kicad_pro file, or a copy of it beside that of the profile.
+            board_nets: names of nets on the board.
+        Outputs:
+            Net names. Raises ValueError for a file that names no valid nets.
+        """
+        return high_speed_nets(project.read_bytes(), board_nets) | (
+            ProjectProfile.paired(project, board_nets)
+        )
+
+
+project_high_speed_nets = ProjectHighSpeedNets()
+
+
 class ReferenceCorridorReserver:
     """Builds local reference-copper reservations beside high-speed copper."""
 
     def __call__(
-        self, board, high_speed_nets: set[str], *, margin_mm: float = 0.5
+        self,
+        board,
+        high_speed_nets: set[str],
+        *,
+        margin_mm: float = 0.5,
+        project: Path | None = None,
     ) -> ReferenceCorridors:
-        """Reserve local reference copper, not an entire copper layer."""
+        """Reserve local reference copper, not an entire copper layer.
+
+        Inputs:
+            board: the board.
+            high_speed_nets: names of the nets that need the reference.
+            margin_mm: reach of a reservation beside the copper that causes it.
+            project: as for ReturnNet.
+        Outputs:
+            The reservations. There are none on a board without a return net.
+        """
         if not isinstance(high_speed_nets, set) or any(
             not isinstance(name, str) or not name for name in high_speed_nets
         ):
@@ -265,12 +322,16 @@ class ReferenceCorridorReserver:
         )
         if missing:
             raise ValueError(f"High-speed nets are absent from the board: {missing}")
+        if not high_speed_nets:
+            return ReferenceCorridors((), (), ())
         obstacles = []
         unsupported = []
         sources = []
         adjacent = adjacent_reference_layers(board)
         stack = tuple(adjacent)
-        return_net = ReturnNet.default(board) or "GND"
+        return_net = ReturnNet.default(board, project)
+        if return_net is None:
+            return ReferenceCorridors((), (), ())
 
         def reserve(item, obstacle):
             """Record a reservation and the UUID of the item that causes it."""
@@ -306,15 +367,16 @@ class ReferenceCorridorReserver:
                 copper_radius=radius,
             )
 
+        outer = {pcbnew.F_Cu, pcbnew.B_Cu}
         for pad in board.GetPads():
             if pad.GetNetname() not in high_speed_nets:
                 continue
-            if pad.IsOnLayer(pcbnew.F_Cu):
-                for layer in adjacent[pcbnew.F_Cu]:
-                    reserve(pad, box(pad, board.GetStandardLayerName(layer)))
-            if pad.IsOnLayer(pcbnew.B_Cu):
-                for layer in adjacent[pcbnew.B_Cu]:
-                    reserve(pad, box(pad, board.GetStandardLayerName(layer)))
+            # Tracks reach a through pad and those beside it on the outer layers.
+            open_layers = {layer for layer in outer if pad.IsOnLayer(layer)}
+            for layer in open_layers:
+                for reference in adjacent[layer]:
+                    if reference not in open_layers:
+                        reserve(pad, box(pad, board.GetStandardLayerName(reference)))
         for item in board.GetTracks():
             if item.GetNetname() not in high_speed_nets:
                 continue
@@ -374,18 +436,19 @@ class ReferenceConflictFinder:
             board.GetStandardLayerName(layer): layer
             for layer in board.GetEnabledLayers().CuStack()
         }
-        return_net = ReturnNet.default(board)
         found = {}
         for item in (*board.GetTracks(), *board.GetPads()):
-            if item.GetNetname() == return_net:
-                continue
             uid = item.m_Uuid.AsString()
             for guard, source in strict_zip(
                 corridors.obstacles, corridors.source_item_ids
             ):
                 layer_name = guard.layers[0]
                 layer = layers[layer_name]
-                if uid == source or not item.IsOnLayer(layer):
+                if (
+                    uid == source
+                    or item.GetNetname() == guard.net
+                    or not item.IsOnLayer(layer)
+                ):
                     continue
                 if isinstance(item, pcbnew.PCB_VIA):
                     pos = item.GetPosition()
@@ -435,14 +498,22 @@ class ReferenceSampler:
         *,
         step_mm: float = 0.1,
         reference_net: str | None = None,
+        project: Path | None = None,
     ) -> ReferenceSnapshot:
-        """Sample filled adjacent-layer GND polygons along each data trace.
+        """Sample filled adjacent-layer polygons of the return net along each data trace.
 
         One polygon on one adjacent layer must cover all samples. Inner-layer
         signals reserve both neighbors; sampling chooses the best covered neighbor.
         Trace copper inside a same-net pad on its own layer is part of that pad, not
         an exposed line, so those samples never count as missing.
         This is not an impedance or return-current simulation.
+
+        Inputs:
+            board: the board with its zones filled.
+            high_speed_nets: names of the nets whose traces are sampled.
+            step_mm: distance between samples.
+            reference_net: the return net; None for that of ReturnNet.
+            project: as for ReturnNet.
         """
         if not isinstance(high_speed_nets, set) or any(
             not isinstance(name, str) or not name for name in high_speed_nets
@@ -451,9 +522,13 @@ class ReferenceSampler:
         step = mm(step_mm)
         if step <= 0:
             raise ValueError("Reference sampling step must be positive")
+        if not high_speed_nets:
+            return ReferenceSnapshot((), ())
         adjacent = adjacent_reference_layers(board)
         reference_net = (
-            ReturnNet.default(board) if reference_net is None else reference_net
+            ReturnNet.default(board, project)
+            if reference_net is None
+            else reference_net
         )
         zones = {layer: [] for layer in adjacent}
         for zone in board.Zones():
@@ -653,10 +728,11 @@ class LaunchReferenceLayer:
             shape = pcbnew.SHAPE_POLY_SET()
             track.TransformShapeToPolygon(shape, layer, 0, 2000, pcbnew.ERROR_OUTSIDE)
             projection.BooleanAdd(shape)
+        return_net = ReturnNet.default(after)
         previous_zones = {
             z.m_Uuid.AsString(): z
             for z in before.Zones()
-            if not z.GetIsRuleArea() and z.GetNetname() == "GND"
+            if not z.GetIsRuleArea() and z.GetNetname() == return_net
         }
         for reference in adjacent_reference_layers(after)[layer]:
             for zone in after.Zones():
@@ -664,7 +740,7 @@ class LaunchReferenceLayer:
                 if (
                     original is None
                     or zone.GetIsRuleArea()
-                    or zone.GetNetname() != "GND"
+                    or zone.GetNetname() != return_net
                     or not zone.IsOnLayer(reference)
                     or not original.IsOnLayer(reference)
                 ):

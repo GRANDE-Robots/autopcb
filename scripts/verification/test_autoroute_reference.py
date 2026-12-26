@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import pcbnew
 
+from core.project import PROFILE_NAME, SNAPSHOT_ENTRY
 from pcb.route_optimizer import GridRouter, Point, mm
 from verification import test_route_optimizer as route_fixtures
 
@@ -133,12 +134,15 @@ class ReferenceCorridorTests(unittest.TestCase):
                 used.append(path)
                 return path.read_bytes()
 
+            def sample(board, _nets, *, project):
+                """Give the board; its design is named by the original project file."""
+                self.assertEqual(project, candidate.with_suffix(".kicad_pro"))
+                return board
+
             result = reference.ReferenceComparison("unchanged_sampled", (), ())
             with (
                 patch.object(native, "load_board", side_effect=load),
-                patch.object(
-                    reference, "sample_reference", side_effect=lambda board, _: board
-                ),
+                patch.object(reference, "sample_reference", side_effect=sample),
                 patch.object(
                     reference, "compare_reference", return_value=result
                 ) as compare,
@@ -176,11 +180,11 @@ class ReferenceCorridorTests(unittest.TestCase):
         return reference
 
     def board(self):
-        """Build a four-copper-layer board with the nets HS and OTHER."""
+        """Build a four-copper-layer board with the nets HS, OTHER and GND."""
         board = pcbnew.BOARD()
         board.SetCopperLayerCount(4)
-        board.Add(pcbnew.NETINFO_ITEM(board, "HS"))
-        board.Add(pcbnew.NETINFO_ITEM(board, "OTHER"))
+        for name in ("HS", "OTHER", "GND"):
+            board.Add(pcbnew.NETINFO_ITEM(board, name))
         return board
 
     def track(self, board, net, layer, start, end):
@@ -263,37 +267,156 @@ class ReferenceCorridorTests(unittest.TestCase):
         guards = api.reference_corridors(other, {"HS"}).obstacles
         self.assertEqual({item.layers for item in guards}, {("In1.Cu",), ("B.Cu",)})
 
-    def test_native_obstacles_use_netclass_to_reserve_the_local_reference(self):
-        from pcb.route_native import read_native_obstacles
+    def test_native_obstacles_reserve_the_local_reference_of_high_speed_nets(self):
+        from pcb.route_native import NativeObstacleCache
 
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             source = route_fixtures.RouteOptimizerTests.make_board(project)
             board = pcbnew.LoadBoard(str(source))
             board.SetCopperLayerCount(4)
-            board.Add(pcbnew.NETINFO_ITEM(board, "OTHER"))
+            for name in ("OTHER", "GND"):
+                board.Add(pcbnew.NETINFO_ITEM(board, name))
             self.track(board, "SIGNAL", pcbnew.F_Cu, (2, 3), (4, 3))
             self.track(board, "OTHER", pcbnew.F_Cu, (2, 6), (4, 6))
+            self.track(board, "GND", pcbnew.B_Cu, (2, 6), (4, 6))
             pcbnew.SaveBoard(str(source), board)
-            source.with_suffix(".kicad_pro").write_text(
-                json.dumps(
-                    {
-                        "net_settings": {
-                            "netclass_patterns": [
-                                {"pattern": "SIGNAL", "netclass": "ETH_DATA"}
-                            ]
-                        }
-                    }
-                ),
-                encoding="utf-8",
+            rules, profile = source.with_suffix(".kicad_pro"), project / PROFILE_NAME
+            obstacles = NativeObstacleCache()
+
+            def reserved(*patterns: dict) -> bool:
+                """Whether a corridor is reserved with some net-class patterns."""
+                settings = {"net_settings": {"netclass_patterns": patterns}}
+                rules.write_text(json.dumps(settings), encoding="utf-8")
+                return any(
+                    item.layers == ("In1.Cu",) and item.net == "GND" and item.centerline
+                    for item in obstacles.load(
+                        source, "OTHER", assume_refill=True
+                    ).obstacles
+                )
+
+            self.assertTrue(reserved({"pattern": "SIGNAL", "netclass": "ETH_DATA"}))
+            self.assertFalse(reserved())
+            declared = {
+                "schema_version": 1,
+                "high_speed_reviewed": True,
+                "differential_pairs": [["SIGNAL", "OTHER"]],
+            }
+            profile.write_text(json.dumps(declared), encoding="utf-8")
+            self.assertTrue(reserved(), "the profile alone declares the pair")
+            declared["differential_pairs"] = [["SIGNAL", "MISSING"]]
+            profile.write_text(json.dumps(declared), encoding="utf-8")
+            self.assertTrue(reserved(), "one net of the pair is not on the board yet")
+            declared["entry"] = "another.kicad_pro"
+            profile.write_text(json.dumps(declared), encoding="utf-8")
+            self.assertFalse(reserved(), "the profile is that of another design")
+            del declared["entry"]
+            declared["reference_net"] = "OTHER"
+            profile.write_text(json.dumps(declared), encoding="utf-8")
+            self.assertFalse(reserved())
+            self.assertIn(
+                ("OTHER", ("In1.Cu",)),
+                {
+                    (item.net, item.layers)
+                    for item in obstacles.load(
+                        source, "SIGNAL", assume_refill=True
+                    ).obstacles
+                    if item.centerline
+                },
             )
-            result = read_native_obstacles(source, "OTHER", assume_refill=True)
-            guards = [
-                item
-                for item in result.obstacles
-                if item.layers == ("In1.Cu",) and item.net == "GND" and item.centerline
-            ]
-            self.assertTrue(guards)
+
+    def test_the_profile_names_the_return_net(self):
+        api = self.api()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "board.kicad_pcb"
+            profile = {"schema_version": 1, "reference_net": "VSS"}
+            (path.parent / PROFILE_NAME).write_text(json.dumps(profile))
+            board = self.board()
+            board.Add(pcbnew.NETINFO_ITEM(board, "/VSS"))
+            self.track(board, "HS", pcbnew.F_Cu, (0, 0), (4, 0))
+            zone = self.fill(
+                board, pcbnew.In1_Cu, [[(-1, -1), (5, -1), (5, 1), (-1, 1)]]
+            )
+            zone.SetNetCode(board.FindNet("/VSS").GetNetCode())
+            for name, options, net in (
+                ("", {}, "GND"),
+                (str(path), {}, "/VSS"),
+                ("", {"project": path.with_suffix(".kicad_pro")}, "/VSS"),
+                ("", {"project": path.with_name("other.kicad_pro")}, "/VSS"),
+            ):
+                with self.subTest(name=name, options=options):
+                    board.SetFileName(name)
+                    guards = api.reference_corridors(board, {"HS"}, **options)
+                    self.assertEqual({item.net for item in guards.obstacles}, {net})
+                    sampled = api.sample_reference(board, {"HS"}, **options)
+                    self.assertEqual(sampled.sampled_coverage_complete, net == "/VSS")
+            profile["entry"] = "board.kicad_pro"
+            (path.parent / PROFILE_NAME).write_text(json.dumps(profile))
+            designs = "board", "other"
+            for name in designs:
+                path.with_name(f"{name}.kicad_pro").write_text("{}")
+                path.with_name(f"{name}.kicad_pcb").write_text("")
+            for name, marked, net in (
+                ("other", None, "GND"),
+                ("candidate", None, "/VSS"),
+                ("candidate", "board", "/VSS"),
+                ("candidate", "other", "GND"),
+            ):
+                with self.subTest(board=name, marked=marked):
+                    if marked:
+                        entry = f"{marked}.kicad_pcb"
+                        (path.parent / SNAPSHOT_ENTRY).write_text(entry)
+                    board.SetFileName(str(path.with_name(f"{name}.kicad_pcb")))
+                    guards = api.reference_corridors(board, {"HS"})
+                    self.assertEqual({item.net for item in guards.obstacles}, {net})
+
+    def test_a_return_net_that_the_board_lacks_is_refused(self):
+        api, board = self.api(), self.board()
+        self.track(board, "HS", pcbnew.F_Cu, (0, 0), (4, 0))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "board.kicad_pcb"
+            board.SetFileName(str(path))
+            for name in (None, "", " ", 5, ["GND"], "gnd", "VSS"):
+                profile = {"schema_version": 1, "reference_net": name}
+                (path.parent / PROFILE_NAME).write_text(json.dumps(profile))
+                for check in (api.reference_corridors, api.sample_reference):
+                    with self.subTest(name=name, check=type(check).__name__):
+                        with self.assertRaisesRegex(ValueError, "reference net"):
+                            check(board, {"HS"})
+                        # Without a signal net nothing needs the return net.
+                        check(board, set())
+
+    def test_a_board_without_a_return_net_has_nothing_to_reserve(self):
+        api, board = self.api(), pcbnew.BOARD()
+        board.Add(pcbnew.NETINFO_ITEM(board, "HS"))
+        self.track(board, "HS", pcbnew.F_Cu, (0, 0), (4, 0))
+        self.assertEqual(api.reference_corridors(board, {"HS"}).obstacles, ())
+
+    def test_a_through_pad_reserves_no_outer_layer(self):
+        api = self.api()
+        for layers, through, reserved in (
+            (2, True, set()),
+            (2, False, {("B.Cu",)}),
+            (4, True, {("In1.Cu",), ("In2.Cu",)}),
+        ):
+            with self.subTest(layers=layers, through=through):
+                board = self.board()
+                board.SetCopperLayerCount(layers)
+                part = pcbnew.FOOTPRINT(board)
+                pad = pcbnew.PAD(part)
+                pad.SetSize(pcbnew.VECTOR2I(mm(1), mm(1)))
+                pad.SetNetCode(board.FindNet("HS").GetNetCode())
+                if through:
+                    pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
+                    pad.SetLayerSet(pcbnew.PAD.PTHMask())
+                    pad.SetDrillSize(pcbnew.VECTOR2I(mm(0.5), mm(0.5)))
+                else:
+                    pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+                    pad.SetLayerSet(pcbnew.PAD.SMDMask())
+                part.Add(pad)
+                board.Add(part)
+                guards = api.reference_corridors(board, {"HS"}).obstacles
+                self.assertEqual({item.layers for item in guards}, reserved)
 
     def test_a_net_may_be_assigned_one_class_or_several(self):
         from pcb.net_routing.reference import high_speed_nets
@@ -576,12 +699,22 @@ class ReferenceCorridorTests(unittest.TestCase):
         api = self.api()
         self.assertTrue(hasattr(api, "reference_conflicts"))
         board = self.board()
-        board.Add(pcbnew.NETINFO_ITEM(board, "GND"))
         self.track(board, "HS", pcbnew.F_Cu, (0, 0), (4, 0))
         self.track(board, "GND", pcbnew.In1_Cu, (2, -1), (2, 1))
         self.assertEqual(api.reference_conflicts(board, {"HS"}), ())
 
-    def test_native_validation_rejects_a_new_cut_under_high_speed(self):
+    def cut_under_high_speed(
+        self, patterns: list[dict], profile: dict | None, ground: str = "GND"
+    ) -> dict:
+        """Validate a new track that cuts the pour under the pair HS and HS_N.
+
+        Inputs:
+            patterns: the net-class patterns of the project.
+            profile: its AutoPCB profile, or None.
+            ground: the net of the pour.
+        Outputs:
+            The evidence of the native checks.
+        """
         from pcb.route_cli import campaign_changes
         from pcb.route_optimizer import Route, Segment
         from pcb.route_validation import RouteContract, validate_routes
@@ -590,7 +723,8 @@ class ReferenceCorridorTests(unittest.TestCase):
             project = Path(tmp)
             source = project / "v4.1.kicad_pcb"
             board = self.board()
-            board.Add(pcbnew.NETINFO_ITEM(board, "GND"))
+            if ground != "GND":
+                board.Add(pcbnew.NETINFO_ITEM(board, ground))
             for a, b in (
                 ((0, 0), (20, 0)),
                 ((20, 0), (20, 20)),
@@ -604,7 +738,9 @@ class ReferenceCorridorTests(unittest.TestCase):
                 edge.SetEnd(pcbnew.VECTOR2I(mm(b[0]), mm(b[1])))
                 edge.SetWidth(mm(0.05))
                 board.Add(edge)
+            board.Add(pcbnew.NETINFO_ITEM(board, "HS_N"))
             self.track(board, "HS", pcbnew.F_Cu, (2, 10), (8, 10))
+            self.track(board, "HS_N", pcbnew.F_Cu, (2, 10.4), (8, 10.4))
             for reference, at in (("J1", (5, 8)), ("J2", (5, 12))):
                 footprint = pcbnew.FOOTPRINT(board)
                 footprint.SetReference(reference)
@@ -622,7 +758,7 @@ class ReferenceCorridorTests(unittest.TestCase):
                 board.Add(footprint)
             zone = pcbnew.ZONE(board)
             zone.SetLayer(pcbnew.In1_Cu)
-            zone.SetNetCode(board.FindNet("GND").GetNetCode())
+            zone.SetNetCode(board.FindNet(ground).GetNetCode())
             zone.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
             outline = zone.Outline()
             outline.NewOutline()
@@ -631,30 +767,39 @@ class ReferenceCorridorTests(unittest.TestCase):
             board.Add(zone)
             pcbnew.SaveBoard(str(source), board)
             source.with_suffix(".kicad_pro").write_text(
-                json.dumps(
-                    {
-                        "net_settings": {
-                            "netclass_patterns": [
-                                {"pattern": "HS", "netclass": "ETH_DATA"}
-                            ]
-                        }
-                    }
-                ),
+                json.dumps({"net_settings": {"netclass_patterns": patterns}}),
                 encoding="utf-8",
             )
+            if profile is not None:
+                (project / PROFILE_NAME).write_text(
+                    json.dumps({"schema_version": 1, **profile}), encoding="utf-8"
+                )
             a, b = Point.from_mm([5, 8]), Point.from_mm([5, 12])
             route = Route((Segment(a, b, "In1.Cu"),), (), (), 0, 0, 0, 0)
             changes = campaign_changes(route, "OTHER", mm(0.25), mm(0.6), mm(0.3))
             contract = RouteContract("OTHER", a, "In1.Cu", b, "In1.Cu")
-            result = validate_routes(
+            return validate_routes(
                 source,
                 hashlib.sha256(source.read_bytes()).hexdigest(),
                 changes,
                 [contract],
                 require_full_nets=True,
             )
-            self.assertEqual(result["status"], "rejected", result)
-            self.assertEqual(result["reference_comparison"]["status"], "degraded")
+
+    def test_native_validation_rejects_a_new_cut_under_high_speed(self):
+        classes = [{"pattern": "HS*", "netclass": "ETH_DATA"}]
+        declared = {"high_speed_reviewed": True, "differential_pairs": [["HS", "HS_N"]]}
+        for name, patterns, profile, ground in (
+            ("net class", classes, None, "GND"),
+            ("project profile", [], declared, "GND"),
+            ("return net", [], {**declared, "reference_net": "VSS"}, "/VSS"),
+        ):
+            with self.subTest(source=name):
+                result = self.cut_under_high_speed(patterns, profile, ground)
+                self.assertEqual(result["status"], "rejected", result)
+                self.assertEqual(result["reference_comparison"]["status"], "degraded")
+        result = self.cut_under_high_speed([], None)
+        self.assertEqual(result["status"], "no_new_drc_violations", result)
 
 
 if __name__ == "__main__":

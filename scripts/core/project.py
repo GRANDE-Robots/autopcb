@@ -54,6 +54,62 @@ class ProjectProfile:
         return data
 
     @classmethod
+    def beside(cls, native: Path) -> dict:
+        """Read the profile of the design that a native file belongs to.
+
+        That is the one its own project file names, else the one its folder is for.
+
+        Outputs:
+            The profile; an empty dict without one, and when its entry is another
+            design. Raises ValueError like ``read`` and ``ProjectPaths``.
+        """
+        profile = cls.read(native.parent)
+        entry = profile.get("entry")
+        if not isinstance(entry, str):
+            return profile
+        if not native.with_suffix(".kicad_pro").is_file():
+            native = ProjectPaths(native.parent).entry
+        return profile if Path(entry).stem == native.stem else {}
+
+    @staticmethod
+    def _pairs(profile: dict) -> list[list[str]] | None:
+        """The pairs of names that a profile lists, or None without a finished review.
+
+        Raises ValueError when the list is missing or a pair is malformed.
+        """
+        if profile.get("high_speed_reviewed") is not True:
+            return None
+        pairs = profile.get("differential_pairs")
+        if not isinstance(pairs, list):
+            raise ValueError(
+                "High-speed review requires an explicit differential-pair list"
+            )
+        if any(
+            not isinstance(pair, list)
+            or len(pair) != 2
+            or not all(isinstance(name, str) and name.strip() for name in pair)
+            for pair in pairs
+        ):
+            raise ValueError(
+                "A differential pair requires two nonempty native net names"
+            )
+        return pairs
+
+    @classmethod
+    def paired(cls, native: Path, native_nets: set[str]) -> set[str]:
+        """The nets of a board that its profile declares in a pair.
+
+        Declared nets that the board lacks are left out, since a board may be
+        unfinished. ``declared_pairs`` refuses them.
+
+        Inputs:
+            native: a native file of the design, beside its profile.
+            native_nets: Net names on the board, with or without a leading ``/``.
+        """
+        names = {name for pair in cls._pairs(cls.beside(native)) or () for name in pair}
+        return native_nets & (names | {"/" + name for name in names})
+
+    @classmethod
     def declared_pairs(
         cls, root: Path, native_nets: set[str]
     ) -> tuple[tuple[str, str], ...] | None:
@@ -67,25 +123,12 @@ class ProjectProfile:
             the high-speed review as done. Raises ValueError when the list is
             missing or a pair is malformed, missing, ambiguous or repeated.
         """
-        profile = cls.read(root)
-        if profile.get("high_speed_reviewed") is not True:
+        pairs = cls._pairs(cls.read(root))
+        if pairs is None:
             return None
-        pairs = profile.get("differential_pairs")
-        if not isinstance(pairs, list):
-            raise ValueError(
-                "High-speed review requires an explicit differential-pair list"
-            )
         selected = set()
         resolved = []
         for pair in pairs:
-            if (
-                not isinstance(pair, list)
-                or len(pair) != 2
-                or not all(isinstance(name, str) and name.strip() for name in pair)
-            ):
-                raise ValueError(
-                    "A differential pair requires two nonempty native net names"
-                )
             names = []
             for name in pair:
                 matches = native_nets & {name, "/" + name}

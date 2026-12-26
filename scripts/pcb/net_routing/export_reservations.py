@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pcbnew
 
-from pcb.net_routing.reference import high_speed_nets, reference_corridors
+from pcb.net_routing.reference import project_high_speed_nets, reference_corridors
 from pcb.route_optimizer import convex_hull
 
 
@@ -192,7 +192,7 @@ class RouterReservations:
             project = Path(filename).with_suffix(".kicad_pro") if filename else None
             if project is not None and project.is_file():
                 names = {str(name) for name in board.GetNetsByName() if str(name)}
-                critical = high_speed_nets(project.read_bytes(), names)
+                critical = project_high_speed_nets(project, names)
                 corridors = reference_corridors(board, critical)
                 if corridors.unsupported_items:
                     raise RuntimeError(

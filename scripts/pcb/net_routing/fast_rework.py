@@ -649,7 +649,7 @@ class GroundAccessPreparation:
         result = ZoneStitchSearch.propose(
             board,
             {"unconnected_items": []},
-            path.with_suffix(".kicad_pro").read_bytes(),
+            path.with_suffix(".kicad_pro"),
             rules,
             eligible=StitchAllowances.working_stitch_allowances(board, classes),
             compact_vias=True,

@@ -47,7 +47,7 @@ from pcb.net_routing.protection import (
     WorkingScope,
     working_connectivity_classes,
 )
-from pcb.net_routing.reference import high_speed_nets, reference_corridors
+from pcb.net_routing.reference import project_high_speed_nets, reference_corridors
 from pcb.net_routing.rules import RoutingRules
 from pcb.net_routing.runner import _run_id, _source_hashes
 from pcb.route_optimizer import COPPER_LAYERS, GridRouter, Point, Segment
@@ -492,7 +492,7 @@ class StitchGeometry:
             True when no considered obstacle intersects the via radius plus its clearance.
         """
         for obstacle in obstacles:
-            if (
+            if not obstacle.stops(via=True) or (
                 obstacle.net == net
                 and obstacle.kind != "via"
                 and not obstacle.min_via_clearance
@@ -800,7 +800,7 @@ class ZoneStitchSearch:
     def propose(
         board,
         report: dict,
-        project_bytes: bytes,
+        project: Path,
         rules: RoutingRules,
         *,
         eligible: dict[str, StitchAllowance],
@@ -813,7 +813,7 @@ class ZoneStitchSearch:
         Inputs:
             board: The loaded board, changed in memory.
             report: Native DRC report whose unconnected items select the islands.
-            project_bytes: Project file bytes that define the high-speed nets.
+            project: The .kicad_pro file, beside the profile, that name the high-speed nets.
             rules: Routing rules used for widths and clearances.
             eligible: Allowances for ground pads, keyed by UUID.
             net_name: Net to stitch; only GND is supported.
@@ -895,8 +895,8 @@ class ZoneStitchSearch:
             ),
             key=lambda pad: pad.m_Uuid.AsString(),
         )
-        critical = high_speed_nets(
-            project_bytes, {str(name) for name in board.GetNetsByName().keys()}
+        critical = project_high_speed_nets(
+            project, {str(name) for name in board.GetNetsByName().keys()}
         )
         if not critical:
             raise RuntimeError(
@@ -1180,7 +1180,7 @@ class ZoneStitchRun:
                 result = ZoneStitchSearch.propose(
                     board,
                     report,
-                    (native_path(snapshot.directory, ".kicad_pro")).read_bytes(),
+                    native_path(snapshot.directory, ".kicad_pro"),
                     rules,
                     eligible=eligible,
                     compact_vias=working_classes is not None,

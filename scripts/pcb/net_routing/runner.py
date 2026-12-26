@@ -1969,8 +1969,10 @@ class CumulativeReferenceCheck:
                 boards.append(load_board(target, refill_zones=True))
             return asdict(
                 compare_reference(
-                    sample_reference(boards[0], set(critical_nets)),
-                    sample_reference(boards[1], set(critical_nets)),
+                    *(
+                        sample_reference(board, set(critical_nets), project=project)
+                        for board in boards
+                    )
                 )
             )
 

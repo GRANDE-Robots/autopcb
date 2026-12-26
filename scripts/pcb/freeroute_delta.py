@@ -2267,7 +2267,7 @@ class NativeClearanceChecker:
                             if via
                             else obstacle.min_track_clearance
                         )
-                        if (
+                        if not obstacle.stops(via=via) or (
                             obstacle.net == piece.net
                             and obstacle.kind != "keepout"
                             and (not via or (obstacle.kind != "via" and not minimum))
@@ -2336,7 +2336,7 @@ class ShortcutClearanceChecker:
                 maximum = profile.maximum_clearance if profile else 0
                 radius = (item.width + 1) // 2
                 for obstacle in by_layer[item.layer]:
-                    if (
+                    if not obstacle.stops() or (
                         obstacle.net
                         and obstacle.net == item.net
                         and obstacle.kind != "keepout"
@@ -3586,7 +3586,10 @@ class ProposalFilter:
         from pcb.net_routing.controller import new_style_issues
         from pcb.net_routing.prepare import parity_blocked_nets, summarize_drc
         from pcb.net_routing.protection import ProtectedState
-        from pcb.net_routing.reference import high_speed_nets, reference_corridors
+        from pcb.net_routing.reference import (
+            project_high_speed_nets,
+            reference_corridors,
+        )
         from pcb.net_routing.rules import RoutingRules
         from pcb.net_routing.style import audit_style, normalize_segment_identities
         from pcb.route_native import NativeObstacleCache
@@ -3669,10 +3672,9 @@ class ProposalFilter:
             original = read_copper(boardfile)
             comparison, external = read_copper(roundtrip), read_copper(routed)
             net_names = {item.net for item in original + comparison + external}
-            critical = set(
-                high_speed_nets(
-                    (native_path(stage, ".kicad_pro")).read_bytes(), net_names
-                )
+            critical = project_high_speed_nets(
+                native_path(stage, ".kicad_pro"),
+                {str(name) for name in baseline_board.GetNetsByName() if str(name)},
             )
             netclasses = {}
             for name in net_names:

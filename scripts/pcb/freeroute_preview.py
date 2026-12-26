@@ -481,12 +481,12 @@ class DsnNetClasses:
     """
 
     @staticmethod
-    def high_speed_reservations(project_bytes: bytes, board: Any) -> tuple[str, ...]:
-        """Keep project-classified paired nets out of single-net routing passes."""
-        from pcb.net_routing.reference import high_speed_nets
+    def high_speed_reservations(project: Path, board: Any) -> tuple[str, ...]:
+        """Keep the paired nets of a project out of single-net routing passes."""
+        from pcb.net_routing.reference import project_high_speed_nets
 
         names = {str(name) for name in board.GetNetsByName().keys()}
-        return tuple(sorted(high_speed_nets(project_bytes, names)))
+        return tuple(sorted(project_high_speed_nets(project, names)))
 
     @staticmethod
     def cross_class_members(network):
@@ -1171,7 +1171,7 @@ class Preview:
         )
         critical = (
             DsnNetClasses.high_speed_reservations(
-                (native_path(trial, ".kicad_pro")).read_bytes(), native
+                native_path(trial, ".kicad_pro"), native
             )
             if ignore_high_speed
             else ()

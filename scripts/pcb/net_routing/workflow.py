@@ -261,7 +261,7 @@ class TerminalRefinement:
             whole board only the cheapest of those that join the most islands.
         """
         if variants and joint is not None and joint.search.partial:
-            return (min(variants, key=lambda plan: (len(plan.left_open), plan.cost)),)
+            return (min(variants, key=lambda plan: (plan.left_open, plan.cost)),)
         return tuple(plan for plan in variants if not plan.left_open) or tuple(variants)
 
 
@@ -782,7 +782,7 @@ class NetPlanner:
                                         for plan in result.plans
                                         for contract in (
                                             joined_contracts(
-                                                native[plan.net].net, plan.left_open
+                                                native[plan.net].net, plan.parts
                                             )
                                             if plan.left_open
                                             else checkpoint_contracts

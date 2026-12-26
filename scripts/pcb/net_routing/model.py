@@ -5,6 +5,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+from collections.abc import Set
 import math
 import time
 from dataclasses import dataclass, field, fields
@@ -79,7 +80,8 @@ class NetPlan:
         rework_cost: cost of the existing copper the plan changes.
         restored_widths: (segment, width in nm) pairs of restored source copper.
         source_modified: True when the restored copper was changed, not kept as it was.
-        left_open: indices of the net's islands that the route does not join.
+        parts: the groups of the net's islands that the route joins, a group for each
+            island it does not reach; empty when it joins them all.
     """
 
     net: str
@@ -87,7 +89,12 @@ class NetPlan:
     rework_cost: float = 0.0
     restored_widths: tuple[tuple[Segment, int], ...] = ()
     source_modified: bool = False
-    left_open: frozenset[int] = frozenset()
+    parts: tuple[Set[int], ...] = ()
+
+    @property
+    def left_open(self) -> int:
+        """Connections that are still open between the parts of the net."""
+        return max(len(self.parts) - 1, 0)
 
     @property
     def cost(self) -> float:

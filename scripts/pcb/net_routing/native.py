@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from core.project import native_path, share_libraries
 
+from collections.abc import Set
 import itertools
 import math
 import tempfile
@@ -699,19 +700,23 @@ contracts = NetContracts()
 
 
 class JoinedContracts:
-    """Builds the contracts of a plan that leaves some islands of its net open."""
+    """Builds the contracts of a plan that leaves parts of its net apart."""
 
-    def __call__(self, net: Net, left_open: frozenset[int]) -> list[RouteContract]:
-        """Tie one saved access site of each joined island to that of the first."""
-        first, *others = (
-            dict(island.zone_anchors).get(island.sites[0], island.sites[0])
-            for index, island in enumerate(net.islands)
-            if index not in left_open
-        )
-        return [
-            RouteContract(net.name, first.point, first.layer, site.point, site.layer)
-            for site in others
-        ]
+    def __call__(self, net: Net, parts: tuple[Set[int], ...]) -> list[RouteContract]:
+        """Tie one saved access site of each island to that of the first in its part."""
+        result = []
+        for part in parts:
+            first, *others = (
+                dict(island.zone_anchors).get(island.sites[0], island.sites[0])
+                for island in (net.islands[index] for index in sorted(part))
+            )
+            result.extend(
+                RouteContract(
+                    net.name, first.point, first.layer, site.point, site.layer
+                )
+                for site in others
+            )
+        return result
 
 
 joined_contracts = JoinedContracts()

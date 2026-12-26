@@ -124,6 +124,22 @@ class JointPlanTests(unittest.TestCase):
         )
         self.assertEqual(request.plan.report["unreachable_net"], "A")
 
+    def test_a_pad_in_a_lane_between_the_grid_lines_is_planned(self):
+        # Like the pins of a fine-pitch chip: a track has 0.05 mm of play beside the
+        # pad and the nearest grid lines are 0.25 mm away.
+        lane = [
+            Obstacle(site(2, low).point, site(4.5, high).point, ("F.Cu",), "PIN")
+            for low, high in ((2.7, 2.9), (3.6, 3.8))
+        ]
+        nets = {"A": [(3.25, 3.25), (10, 5)], "B": [(0, 8), (10, 8)]}
+        request = PlannedRequest(nets, lane)
+        self.assertEqual(request.plan.report["status"], "converged")
+        self.assertEqual(sorted(request.route()), ["A", "B"])
+        end = [Obstacle(site(4.6, 2.7).point, site(4.8, 3.8).point, ("F.Cu",), "PIN")]
+        start = [Obstacle(site(1.7, 2.7).point, site(1.9, 3.8).point, ("F.Cu",), "PIN")]
+        closed = PlannedRequest(nets, (*lane, *start, *end))
+        self.assertEqual(closed.plan.report["unreachable_net"], "A")
+
     def test_one_open_net_needs_no_plan(self):
         request = PlannedRequest({"A": [(0, 5), (10, 5)], "B": [(0, 3)]})
         self.assertEqual(request.plan.report["status"], "skipped")
@@ -186,8 +202,8 @@ class JointPlanTests(unittest.TestCase):
 
             def search(self, net, *others):
                 """Connect the other pads."""
-                tree = others[-3]
-                if net.name == "A" and len(tree.connected) > 1:
+                connection = others[-2]
+                if net.name == "A" and connection is self.connections["A"][1]:
                     if error:
                         raise error
                     return None
@@ -198,11 +214,50 @@ class JointPlanTests(unittest.TestCase):
         for error in (None, BudgetExhausted("out of time")):
             with self.subTest(error=error), fail(error):
                 routed = PlannedRequest(nets, alone=True).route()
-                self.assertEqual(len(routed["A"].left_open), 1)
+                self.assertEqual(routed["A"].left_open, 1)
                 self.assertGreater(routed["A"].route.length_mm, 4)
-                self.assertEqual(routed["B"].left_open, frozenset())
+                self.assertEqual(routed["B"].left_open, 0)
         with fail(None):
             self.assertEqual(sorted(PlannedRequest(nets).route()), ["B"])
+
+    def test_a_connection_that_fails_leaves_the_others_theirs(self):
+        # The plan starts at the pad on the left and goes on from the next one.
+        nets = {"A": [(0, 5), (4, 5), (7, 5), (10, 5)], "B": [(0, 3), (10, 3)]}
+        connect, tries = PlannedTreeSearch._connect, []
+
+        def fail(search, net, *others):
+            """Fail the first connection of net A."""
+            connection = others[-2]
+            if net.name == "A":
+                tries.append(connection.island)
+                if connection is search.connections["A"][0]:
+                    return None
+            return connect(search, net, *others)
+
+        with patch.object(PlannedTreeSearch, "_connect", fail):
+            routed = PlannedRequest(nets, alone=True).route()
+        self.assertEqual(tries, [1, 2, 3, 1])
+        self.assertEqual(
+            sorted(map(sorted, routed["A"].parts)), [[0], [1, 2, 3]], routed["A"]
+        )
+        self.assertAlmostEqual(routed["A"].route.length_mm, 6)
+        self.assertEqual(routed["A"].left_open, 1)
+
+    def test_parts_of_a_net_are_joined_when_time_is_left(self):
+        nets = {"A": [(0, 5), (4, 5), (7, 5), (10, 5)], "B": [(0, 3), (10, 3)]}
+        connect = PlannedTreeSearch._connect
+
+        def fail(search, net, *others):
+            """Fail the first try for the second connection of net A."""
+            *_, connection, most = others
+            if connection is search.connections["A"][1] and most == 1:
+                return None
+            return connect(search, net, *others)
+
+        with patch.object(PlannedTreeSearch, "_connect", fail):
+            routed = PlannedRequest(nets, alone=True).route()
+        self.assertEqual(routed["A"].left_open, 0)
+        self.assertAlmostEqual(routed["A"].route.length_mm, 10)
 
     def test_the_search_keeps_to_the_layers_of_the_plan(self):
         request = PlannedRequest(
@@ -410,12 +465,11 @@ class JointPlanBoardTests(unittest.TestCase):
         self.assertEqual(result["scope"], "whole_net")
 
     def test_a_plan_for_the_whole_board_goes_on_with_one_candidate_of_each_net(self):
-        def plan(cost, *left_open):
-            """A candidate with a cost and the islands it leaves open."""
-            route = replace(EMPTY_ROUTE, cost=cost)
-            return NetPlan("A", route, left_open=frozenset(left_open))
+        def plan(cost, *parts):
+            """A candidate with a cost and the groups of islands it leaves apart."""
+            return NetPlan("A", replace(EMPTY_ROUTE, cost=cost), parts=parts)
 
-        part, dear, cheap = variants = [plan(1, 2), plan(5), plan(4)]
+        part, dear, cheap = variants = [plan(1, {0, 1}, {2}), plan(5), plan(4)]
         for partial, kept in ((True, (cheap,)), (False, (dear, cheap))):
             joint = SimpleNamespace(search=SimpleNamespace(partial=partial))
             self.assertEqual(TerminalRefinement._kept(variants, joint), kept)

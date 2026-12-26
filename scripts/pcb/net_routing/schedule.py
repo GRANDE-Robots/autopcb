@@ -38,8 +38,8 @@ class BoardPlan:
 
     @property
     def left_open(self) -> int:
-        """Number of islands that the plans of the nets do not join."""
-        return sum(len(p.left_open) for p in self.plans)
+        """Connections that the plans of the nets leave open."""
+        return sum(p.left_open for p in self.plans)
 
     @property
     def rank(self) -> tuple:

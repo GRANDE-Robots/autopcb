@@ -13,7 +13,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-from core.project import native_path
+from core.project import PROFILE_NAME, native_path
 
 import argparse
 from collections import Counter, defaultdict, deque
@@ -726,7 +726,7 @@ class WidthReroute:
             has an eligible series run and layers; False otherwise.
         """
         import pcbnew
-        from pcb.net_routing.reference import high_speed_nets
+        from pcb.net_routing.reference import project_high_speed_nets
         from pcb.route_native import _configured_copper_thicknesses
 
         self.source = native_path(self.project, ".kicad_pcb")
@@ -749,9 +749,8 @@ class WidthReroute:
         ):
             return False
         self.net = net = str(track.GetNetname())
-        if net in high_speed_nets(
-            self.source.with_suffix(".kicad_pro").read_bytes(), {net}
-        ):
+        names = {str(name) for name in board.GetNetsByName() if str(name)}
+        if net in project_high_speed_nets(self.source.with_suffix(".kicad_pro"), names):
             return False
         if self.same_layer_series:
             series = SeriesRuns.anchored(board, track, allow_pads=True)
@@ -1302,6 +1301,7 @@ class CoupledWidening:
             changed during planning.
         """
         import pcbnew
+        from pcb.route_validation import _copy_inputs
 
         before = native_path(project, ".kicad_pcb")
         original = before.read_bytes()
@@ -1311,9 +1311,13 @@ class CoupledWidening:
         with tempfile.TemporaryDirectory(prefix="autopcb-width-coordinated-") as folder:
             private = Path(folder)
             candidate = private / before.name
-            for suffix in (".kicad_pro", ".kicad_dru"):
-                support = before.with_suffix(suffix)
-                candidate.with_suffix(suffix).write_bytes(support.read_bytes())
+            support = [
+                before.with_suffix(".kicad_pro"),
+                before.with_suffix(".kicad_dru"),
+            ]
+            if (profile := before.parent / PROFILE_NAME).is_file():
+                support.append(profile)
+            _copy_inputs(support, before, private)
             sequence = tuple(neighbors)
             orders = (sequence,) if len(sequence) == 1 else (sequence, sequence[::-1])
             for order in orders:
@@ -2366,7 +2370,7 @@ class WidthRepair:
         """
         from pcb.branch_widths import RuleText, WidthRules
         from pcb.net_routing.native import load_board
-        from pcb.net_routing.reference import high_speed_nets
+        from pcb.net_routing.reference import project_high_speed_nets
 
         snapshot = self.snapshot
         self.minima = DrcFindings.required_widths(self.baseline)
@@ -2380,8 +2384,8 @@ class WidthRepair:
                 "Branch proofs are stale; run pcb branch-widths --apply first"
             )
         self.tracks = {track.m_Uuid.AsString(): track for track in board.GetTracks()}
-        self.critical = high_speed_nets(
-            snapshot.board_path.with_suffix(".kicad_pro").read_bytes(),
+        self.critical = project_high_speed_nets(
+            snapshot.board_path.with_suffix(".kicad_pro"),
             {str(net) for net in board.GetNetsByName() if str(net)},
         )
         if not self.critical:

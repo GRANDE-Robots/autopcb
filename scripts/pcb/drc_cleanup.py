@@ -668,7 +668,7 @@ class DrcCleanup:
         from pcb.net_routing.isolation import run_native
         from pcb.net_routing.native import Snapshot
         from pcb.net_routing.protection import ProtectedState
-        from pcb.net_routing.reference import high_speed_nets
+        from pcb.net_routing.reference import project_high_speed_nets
         from pcb.net_routing.runner import (
             _exclusive,
             _save,
@@ -752,8 +752,8 @@ class DrcCleanup:
                         original_board,
                         candidate_board,
                     )
-                critical = high_speed_nets(
-                    snapshot.board_path.with_suffix(".kicad_pro").read_bytes(),
+                critical = project_high_speed_nets(
+                    snapshot.board_path.with_suffix(".kicad_pro"),
                     {str(n) for n in original_board.GetNetsByName() if str(n)},
                 )
                 reference = run_native(

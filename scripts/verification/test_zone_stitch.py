@@ -145,7 +145,9 @@ class ZoneStitchGeometryTests(unittest.TestCase):
                 return_value=StitchDimensions(500000, 200000, 800000, 400000, 250000),
             ),
             mock.patch.object(zone_stitch, "inventory_board", return_value=inventory),
-            mock.patch.object(zone_stitch, "high_speed_nets", return_value={"USB_DP"}),
+            mock.patch.object(
+                zone_stitch, "project_high_speed_nets", return_value={"USB_DP"}
+            ),
             mock.patch.object(
                 zone_stitch,
                 "reference_corridors",
@@ -158,7 +160,7 @@ class ZoneStitchGeometryTests(unittest.TestCase):
             result = zone_stitch.ZoneStitchSearch.propose(
                 board,
                 {"unconnected_items": [{"items": [{"uuid": "zone"}]}]},
-                b"{}",
+                Path("board.kicad_pro"),
                 rules,
                 eligible={"pad-a": allowance},
             )
@@ -195,7 +197,9 @@ class ZoneStitchGeometryTests(unittest.TestCase):
                 zone_stitch.StitchBoard, "dimensions", return_value=dimensions
             ),
             mock.patch.object(zone_stitch, "inventory_board", return_value=inventory),
-            mock.patch.object(zone_stitch, "high_speed_nets", return_value={"USB_DP"}),
+            mock.patch.object(
+                zone_stitch, "project_high_speed_nets", return_value={"USB_DP"}
+            ),
             mock.patch.object(
                 zone_stitch,
                 "reference_corridors",
@@ -208,7 +212,7 @@ class ZoneStitchGeometryTests(unittest.TestCase):
             result = zone_stitch.ZoneStitchSearch.propose(
                 board,
                 report,
-                b"{}",
+                Path("board.kicad_pro"),
                 rules,
                 eligible={"pad-a": StitchAllowance(2_000_000, frozenset({"pad-a"}))},
             )
@@ -235,7 +239,9 @@ class ZoneStitchGeometryTests(unittest.TestCase):
                 zone_stitch.StitchBoard, "dimensions", return_value=dimensions
             ),
             mock.patch.object(zone_stitch, "inventory_board", return_value=inventory),
-            mock.patch.object(zone_stitch, "high_speed_nets", return_value={"USB_DP"}),
+            mock.patch.object(
+                zone_stitch, "project_high_speed_nets", return_value={"USB_DP"}
+            ),
             mock.patch.object(
                 zone_stitch,
                 "reference_corridors",
@@ -246,10 +252,14 @@ class ZoneStitchGeometryTests(unittest.TestCase):
             ),
         ):
             result = zone_stitch.ZoneStitchSearch.propose(
-                board, report, b"{}", rules, eligible={"pad-a": allowance}
+                board,
+                report,
+                Path("board.kicad_pro"),
+                rules,
+                eligible={"pad-a": allowance},
             )
             unqualified = zone_stitch.ZoneStitchSearch.propose(
-                board, report, b"{}", rules, eligible={}
+                board, report, Path("board.kicad_pro"), rules, eligible={}
             )
         self.assertEqual(result["open_pads"], 1)
         self.assertEqual(result["unassessed_pads"], 0)

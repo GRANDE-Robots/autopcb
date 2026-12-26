@@ -113,14 +113,16 @@ class ExportReservationTests(unittest.TestCase):
             board = pcbnew.BOARD()
             board.SetCopperLayerCount(6)
             board.SetFileName(str(path))
-            board.Add(pcbnew.NETINFO_ITEM(board, "DATA"))
-            track = pcbnew.PCB_TRACK(board)
-            track.SetLayer(pcbnew.B_Cu)
-            track.SetNetCode(board.FindNet("DATA").GetNetCode())
-            track.SetStart(pcbnew.VECTOR2I(mm(10), mm(10)))
-            track.SetEnd(pcbnew.VECTOR2I(mm(20), mm(20)))
-            track.SetWidth(mm(0.2))
-            board.Add(track)
+            for name in ("DATA", "GND"):
+                board.Add(pcbnew.NETINFO_ITEM(board, name))
+            for name, x in (("DATA", 10), ("GND", 40)):
+                track = pcbnew.PCB_TRACK(board)
+                track.SetLayer(pcbnew.B_Cu)
+                track.SetNetCode(board.FindNet(name).GetNetCode())
+                track.SetStart(pcbnew.VECTOR2I(mm(x), mm(10)))
+                track.SetEnd(pcbnew.VECTOR2I(mm(x + 10), mm(20)))
+                track.SetWidth(mm(0.2))
+                board.Add(track)
             user = pcbnew.ZONE(board)
             user.SetLayer(pcbnew.F_Cu)
             user.SetIsRuleArea(True)
@@ -151,7 +153,7 @@ class ExportReservationTests(unittest.TestCase):
                 {zone.m_Uuid.AsString() for zone in cleaned.Zones()},
                 {user.m_Uuid.AsString()},
             )
-            self.assertEqual(len(list(cleaned.GetTracks())), 1)
+            self.assertEqual(len(list(cleaned.GetTracks())), 2)
             # Corrupt original-zone preservation must fail before rewriting.
             path.write_bytes(guarded)
             damaged = pcbnew.LoadBoard(str(path))
@@ -185,7 +187,8 @@ class ExportReservationTests(unittest.TestCase):
                     }
                 )
             )
-            board.Add(pcbnew.NETINFO_ITEM(board, "DATA"))
+            for name in ("DATA", "GND"):
+                board.Add(pcbnew.NETINFO_ITEM(board, name))
             track = pcbnew.PCB_TRACK(board)
             track.SetLayer(pcbnew.B_Cu)
             track.SetNetCode(board.FindNet("DATA").GetNetCode())

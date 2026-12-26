@@ -30,7 +30,7 @@ from pcb.net_routing.controller import decode_checkpoint, encode_checkpoint
 from pcb.net_routing.native import Snapshot
 from pcb.net_routing.prepare import parity_blocked_nets, summarize_drc
 from pcb.net_routing.protection import ProtectedState
-from pcb.net_routing.reference import high_speed_nets
+from pcb.net_routing.reference import project_high_speed_nets
 from pcb.net_routing.runner import (
     _verify_cumulative_reference_native,
     _verify_resume_connectivity,
@@ -276,8 +276,8 @@ class AliasReconciliation:
             )
             _verify_resume_connectivity(snapshot.directory, renamed)
             critical = tuple(
-                high_speed_nets(
-                    (native_path(snapshot.directory, ".kicad_pro")).read_bytes(),
+                project_high_speed_nets(
+                    native_path(snapshot.directory, ".kicad_pro"),
                     {str(name) for name in before_board.GetNetsByName()},
                 )
             )

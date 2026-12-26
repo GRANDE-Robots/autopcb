@@ -36,7 +36,7 @@ from pcb.net_routing.isolation import run_native
 from pcb.net_routing.native import Snapshot
 from pcb.net_routing.prepare import parity_blocked_nets, summarize_drc
 from pcb.net_routing.protection import ProtectedState, unqualified_working_nets
-from pcb.net_routing.reference import high_speed_nets
+from pcb.net_routing.reference import project_high_speed_nets
 from pcb.net_routing.rounding import find_candidate
 from pcb.net_routing.runner import (
     _run_id,
@@ -827,8 +827,8 @@ class ViaPruneRun:
                 }
                 if not eligible:
                     raise ValueError("No nets have the requested classes")
-                critical = high_speed_nets(
-                    (native_path(snapshot.directory, ".kicad_pro")).read_bytes(),
+                critical = project_high_speed_nets(
+                    native_path(snapshot.directory, ".kicad_pro"),
                     all_names,
                 )
                 critical |= unqualified_working_nets(
@@ -1008,8 +1008,8 @@ class DanglingPruneRun:
                 }
                 if not eligible:
                     raise ValueError("No nets have the requested classes")
-                critical = high_speed_nets(
-                    (native_path(snapshot.directory, ".kicad_pro")).read_bytes(),
+                critical = project_high_speed_nets(
+                    native_path(snapshot.directory, ".kicad_pro"),
                     all_names,
                 )
                 if not critical:
@@ -1236,8 +1236,8 @@ class RoundingRepairRun:
                     raise RuntimeError("KiCad could not open the private preview")
                 names = {str(name) for name in board.GetNetsByName() if str(name)}
                 requested = {router_class(name) for name in classes}
-                critical = high_speed_nets(
-                    (native_path(snapshot.directory, ".kicad_pro")).read_bytes(), names
+                critical = project_high_speed_nets(
+                    native_path(snapshot.directory, ".kicad_pro"), names
                 )
                 if not critical:
                     raise RuntimeError("High-speed net classification is unavailable")
@@ -1388,8 +1388,8 @@ class StaircaseRepairRun:
                     baseline, expected_opens=state["best_preview_opens"]
                 )
                 names = {str(name) for name in board.GetNetsByName() if str(name)}
-                high_speed = high_speed_nets(
-                    (native_path(snapshot.directory, ".kicad_pro")).read_bytes(), names
+                high_speed = project_high_speed_nets(
+                    native_path(snapshot.directory, ".kicad_pro"), names
                 )
                 if not high_speed:
                     raise RuntimeError("High-speed net classification is unavailable")
@@ -1607,8 +1607,8 @@ class IsolatedFragmentRun:
                     baseline, expected_opens=state["best_preview_opens"]
                 )
                 names = {str(name) for name in board.GetNetsByName() if str(name)}
-                critical = high_speed_nets(
-                    (native_path(snapshot.directory, ".kicad_pro")).read_bytes(), names
+                critical = project_high_speed_nets(
+                    native_path(snapshot.directory, ".kicad_pro"), names
                 )
                 if not critical:
                     raise RuntimeError("High-speed net classification is unavailable")

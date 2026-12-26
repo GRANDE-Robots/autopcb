@@ -4,9 +4,11 @@ instead of hiding violations.
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+import json
 from pathlib import Path
 import tempfile
 import unittest
+from core.project import PROFILE_NAME, SNAPSHOT_ENTRY
 from core.toolchain import kicad_cli
 
 
@@ -193,6 +195,22 @@ class WidthRepairTests(unittest.TestCase):
             )
             self.assertIsNotNone(candidate)
             self.assertEqual(path.read_bytes(), original)
+            pair = {
+                "schema_version": 1,
+                "high_speed_reviewed": True,
+                "differential_pairs": [["SIGNAL", "WIDE"]],
+            }
+            (project / "main.kicad_pro").write_text("{}")
+            (project / SNAPSHOT_ENTRY).write_text(path.name)
+            for entry, moves in ((path.name, False), ("main.kicad_pro", True)):
+                with self.subTest(design=entry):
+                    (project / PROFILE_NAME).write_text(
+                        json.dumps({**pair, "entry": entry})
+                    )
+                    planned = CoupledWidening.plan(
+                        project, target, 600000, {blocker: 200000}, 5
+                    )
+                    self.assertEqual(planned is not None, moves)
             self.assertFalse(protection.differences(candidate, b""))
             path.write_bytes(candidate)
             after = _drc(cli, path, project / "accepted.json")
@@ -1186,14 +1204,30 @@ class WidthRepairTests(unittest.TestCase):
                 sum(t.GetLength() for t in added) / 600000, thin.GetLength() / 200000
             )
             candidate = source.read_bytes()
-            source.with_suffix(".kicad_pro").write_text(
-                '{"net_settings":{"netclass_patterns":'
-                '[{"netclass":"USB_DATA","pattern":"SIGNAL"}]}}'
+            other = next(
+                name
+                for name in map(str, routed.GetNetsByName())
+                if name not in {"", "SIGNAL"}
             )
-            self.assertIsNone(
-                WidthReroute.plan(project, added[0].m_Uuid.AsString(), 700000, 5)
-            )
-            self.assertEqual(source.read_bytes(), candidate)
+            patterns = [{"netclass": "USB_DATA", "pattern": "SIGNAL"}]
+            pairs = {
+                "high_speed_reviewed": True,
+                "differential_pairs": [["SIGNAL", other]],
+            }
+            for named, declared in ((patterns, {}), ([], pairs)):
+                with self.subTest(declared=declared):
+                    source.with_suffix(".kicad_pro").write_text(
+                        json.dumps({"net_settings": {"netclass_patterns": named}})
+                    )
+                    (project / PROFILE_NAME).write_text(
+                        json.dumps({"schema_version": 1, **declared})
+                    )
+                    self.assertIsNone(
+                        WidthReroute.plan(
+                            project, added[0].m_Uuid.AsString(), 700000, 5
+                        )
+                    )
+                    self.assertEqual(source.read_bytes(), candidate)
 
     def test_widening_cannot_reuse_a_revoked_or_changed_branch_flow_proof(self):
         from pcb.width_repair import ConnectivityRegression, EditProofs

@@ -21,6 +21,7 @@ from unittest.mock import patch
 import pcbnew
 
 from pcb.net_routing.backend import NativeBackend, Settings
+from pcb.net_routing.checkpoint import CheckpointChooser
 from pcb.net_routing.cli import main
 from pcb.net_routing.geometry import (
     RouteGeometryError,
@@ -2418,6 +2419,61 @@ class NativeNetRoutingTests(unittest.TestCase):
                     self.assertTrue(pad.HitTest(at), place)
         across = [place.point.x for place in others]
         self.assertGreater(max(across) - min(across), mm(1))
+        self.assertLessEqual(len(others), 2)
+
+    def test_the_position_of_every_pad_comes_before_its_other_places(self):
+        board, pad = route_tests.RouteOptimizerTests.surface_pad(
+            pcbnew.PAD_SHAPE_CUSTOM, 0
+        )
+        net = pcbnew.NETINFO_ITEM(board, "SIGNAL")
+        board.Add(net)
+        pad.SetNet(net)
+        for x in (8, 12):
+            other = pcbnew.PAD(pad)
+            other.ResetUuid()
+            other.SetPosition(pcbnew.VECTOR2I(mm(x), mm(4)))
+            pad.GetParentFootprint().Add(other)
+        board.Add(pad.GetParentFootprint())
+        track = pcbnew.PCB_TRACK(board)
+        track.SetStart(pcbnew.VECTOR2I(mm(4), mm(4)))
+        track.SetEnd(pcbnew.VECTOR2I(mm(12), mm(4)))
+        track.SetLayer(pcbnew.F_Cu)
+        track.SetNet(net)
+        board.Add(track)
+        board.BuildConnectivity()
+        found = discover(board, "SIGNAL", ("F.Cu",), Budget(Limits(sites_per_island=4)))
+        (island,) = found.net.islands
+        self.assertEqual(island.sites[:3], (site(4, 4), site(8, 4), site(12, 4)))
+
+    def test_an_unused_inner_layer_offers_only_the_middle_of_a_custom_pad(self):
+        _, pad = route_tests.RouteOptimizerTests.surface_pad(pcbnew.PAD_SHAPE_CUSTOM, 0)
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
+        pad.SetDrillSize(pcbnew.VECTOR2I(mm(0.3), mm(0.3)))
+        pad.SetLayerSet(pcbnew.LSET.AllCuMask())
+        layers = {"F.Cu": pcbnew.F_Cu, "In1.Cu": pcbnew.In1_Cu}
+        pad.SetUnconnectedLayerMode(pcbnew.UNCONNECTED_LAYER_MODE_REMOVE_ALL)
+        inner = [place for place in pad_places(pad, layers) if place.layer == "In1.Cu"]
+        self.assertEqual(inner, [site(4, 4, "In1.Cu")])
+
+    def test_a_place_on_a_moved_pad_leads_back_to_the_pad_s_old_position(self):
+        layers = {"F.Cu": pcbnew.F_Cu}
+        boards = []
+        for up in (0, 3):
+            board, pad = route_tests.RouteOptimizerTests.surface_pad(
+                pcbnew.PAD_SHAPE_CUSTOM, 0
+            )
+            net = pcbnew.NETINFO_ITEM(board, "SIGNAL")
+            board.Add(net)
+            pad.SetNet(net)
+            pad.Move(pcbnew.VECTOR2I(0, mm(up)))
+            boards.append((board, pad))
+        (original, old), (moved, new) = boards
+        new.SetUuidDirect(old.m_Uuid)
+        for place in pad_places(new, layers):
+            self.assertEqual(
+                CheckpointChooser.original_anchor(original, moved, "SIGNAL", place),
+                site(4, 4),
+            )
 
     def test_a_start_knows_the_runs_of_the_tree_that_reach_it(self):
         net = make_net("SIGNAL", [(0, 3), (5, 1), (9, 5)])
@@ -2580,6 +2636,39 @@ class NativeNetRoutingTests(unittest.TestCase):
                         pcbnew.VECTOR2I(virtual.point.x, virtual.point.y), mm(0.5)
                     )
                 )
+
+    def test_plane_samples_keep_clear_of_the_whole_of_a_custom_pad(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make_plane_fixture(Path(folder))
+            filled = load_board(source, refill_zones=True)
+            pad = list(filled.FindFootprintByReference("J2").Pads())[0]
+            pad.SetShape(pcbnew.PAD_SHAPE_CUSTOM)
+            corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+            pad.AddPrimitivePoly(
+                pcbnew.F_Cu,
+                pcbnew.VECTOR_VECTOR2I(
+                    [pcbnew.VECTOR2I(mm(x), mm(y)) for x, y in corners]
+                ),
+                0,
+                True,
+            )
+            found = discover(
+                filled,
+                "SIGNAL",
+                ("B.Cu", "In1.Cu", "F.Cu"),
+                Budget(Limits()),
+                include_zone_access=True,
+                zone_via_margin=mm(0.5),
+            )
+            places = [
+                virtual
+                for island in found.net.islands
+                for virtual, _ in island.zone_anchors
+            ]
+            self.assertTrue(places)
+            for place in places:
+                at = pcbnew.VECTOR2I(place.point.x, place.point.y)
+                self.assertFalse(pad.HitTest(at, mm(0.5)), place)
 
     def test_plane_sites_never_claim_a_different_disconnected_filled_zone(self):
         with tempfile.TemporaryDirectory() as folder:

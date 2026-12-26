@@ -282,7 +282,8 @@ class Obstacle:
         layers: copper layers.
         net: net name; empty for none.
         kind: pad, copper, via or keepout.
-        centerline: ends of a trace, or a circular pad's centre twice.
+        centerline: ends of the line that the copper surrounds, such as a trace or a
+            slanted oval pad; the centre twice for a circular pad.
         copper_radius: distance in nm from the centerline or outline to the copper edge.
         corner_radius: radius in nm of the corners of an upright pad that fills the
             bounds.
@@ -308,8 +309,7 @@ class Obstacle:
         """Check the obstacle's geometry.
 
         Raises ValueError for reversed bounds, a layer that is not a copper layer, an
-        unknown kind, a boundary-only flag on anything but a keepout, a radius or
-        clearance that is not a nonnegative integer, rounded corners on anything but a
+        unknown kind, a boundary-only flag on a pad or via, a radius or clearance that is not a nonnegative integer, rounded corners on anything but a
         plain pad rectangle, a capsule that is malformed, an outline that is not a
         convex polygon, or a shape that leaves the bounds.
         """
@@ -320,11 +320,9 @@ class Obstacle:
         if self.kind not in {"pad", "copper", "via", "keepout"}:
             raise ValueError("Obstacle kind must be pad, copper, via, or keepout")
         if not isinstance(self.boundary_only, bool) or (
-            self.boundary_only and self.kind != "keepout"
+            self.boundary_only and self.kind in {"pad", "via"}
         ):
-            raise ValueError(
-                "Only a rule area or a board edge can go without a copper gap"
-            )
+            raise ValueError("A pad or a via needs a copper gap")
         if (
             isinstance(self.copper_radius, bool)
             or not isinstance(self.copper_radius, int)

@@ -2035,8 +2035,7 @@ class NeutralLookahead:
             )
             for request in choices[:2]:
                 request = deepcopy(request)
-                if seconds_per_batch is not None:
-                    request["search"]["seconds"] = seconds_per_batch
+                apply_search_budget([request], {}, seconds_per_batch)
                 if progress:
                     progress(
                         {
@@ -2152,8 +2151,17 @@ resume_stalled = StalledResume()
 class SearchBudget:
     """Applies runtime search limits to routing requests."""
 
-    def __call__(self, requests: list[dict], limits: dict) -> None:
-        """Override bounded search controls without changing physical rules or costs."""
+    def __call__(
+        self, requests: list[dict], limits: dict, seconds: float | None = None
+    ) -> None:
+        """Override bounded search controls without changing physical rules or costs.
+
+        Inputs:
+            requests: requests to change in place, with the searches that join their
+                cut pours.
+            limits: grid cells, expansions, grid step or heuristic weight.
+            seconds: time for each search; None keeps the time it has.
+        """
         ceilings = {"max_cells": 8_000_000, "max_expansions": 2_000_000}
         ranges = {"step_mm": (0.025, 0.5), "heuristic_weight": (1.0, 20.0)}
         if not isinstance(limits, dict) or set(limits) - (set(ceilings) | set(ranges)):
@@ -2174,7 +2182,10 @@ class SearchBudget:
                 )
             if not valid:
                 raise ValueError("Invalid runtime search budget")
-        for request in requests:
+        mends = [request["mend"] for request in requests if "mend" in request]
+        for request in (*requests, *mends):
+            if seconds is not None:
+                request.setdefault("search", {})["seconds"] = seconds
             for options in (request.setdefault("shared", {}), *request.get("nets", [])):
                 updated = dict(limits)
                 if "step_mm" in limits and "step_mm" in options:
@@ -2781,10 +2792,7 @@ class SearchRound:
         state = run.state
         priorities = run.policy.get("priorities", {})
         requests = RoundQueue.pop_fair(state["queue"], run.target_attempts, priorities)
-        if run.seconds_per_batch is not None:
-            for request in requests:
-                request["search"]["seconds"] = run.seconds_per_batch
-        apply_search_budget(requests, run.search_limits)
+        apply_search_budget(requests, run.search_limits, run.seconds_per_batch)
         fresh = [
             request for request in requests if search_key(request) not in run.attempted
         ]
@@ -2803,9 +2811,7 @@ class SearchRound:
         )
         if len(paired) > len(requests):
             other = paired[-1]
-            if run.seconds_per_batch is not None:
-                other["search"]["seconds"] = run.seconds_per_batch
-            apply_search_budget([other], run.search_limits)
+            apply_search_budget([other], run.search_limits, run.seconds_per_batch)
             if search_key(other) in run.attempted:
                 state["skipped_duplicate_batches"] += 1
             else:

@@ -604,7 +604,8 @@ class DrawingObstacles:
                 copper, item.GetLayer(), 0, pcbnew.FromMM(0.005), pcbnew.ERROR_OUTSIDE
             )
             box = _box(item, layers, item.GetNetname(), "copper")
-            return [_outlined(box, *_polygon_hull(copper))]
+            hull = _polygon_hull(copper)
+            return [_outlined(box, *hull) if hull[0] else box]
         width = item.GetWidth()
         return self.stroke(item, width, layers)
 
@@ -714,7 +715,8 @@ copper_drawings = CopperDrawings()
 class MaskOpenings:
     """Builds the obstacles that keep tracks out of openings drawn in the solder mask.
 
-    KiCad allows an opening to lay bare the copper of one net, up to its very edge.
+    KiCad allows an opening to lay bare the copper of one net. Other copper has to stay
+    outside it, by the board's clearance between mask and copper, which is often 0.
     """
 
     def __call__(self, board, layers: tuple[str, ...]) -> list[Obstacle]:
@@ -724,12 +726,14 @@ class MaskOpenings:
             board: Loaded KiCad board.
             layers: Copper layers of the board.
         Outputs:
-            Obstacles that only the net of the pads in an opening may enter, and no net
-            when the opening has none. Nothing for an opening with pads of several nets,
-            because it leaves their tracks no other way.
+            Obstacles that only the net of the pads in them may enter, and no net when
+            they hold none. Nothing for an opening whose obstacles hold pads of several
+            nets, because it leaves their tracks no other way, or for one of a part that
+            allows such bridges.
         """
         import pcbnew
 
+        clearance = max(0, board.GetDesignSettings().m_SolderMaskToCopperClearance)
         result = []
         for copper, mask in (
             (pcbnew.F_Cu, pcbnew.F_Mask),
@@ -737,28 +741,68 @@ class MaskOpenings:
         ):
             name = board.GetStandardLayerName(copper)
             for item in copper_drawings(board) if name in layers else ():
-                if not item.IsOnLayer(mask):
+                part = item.GetParentFootprint()
+                if not item.IsOnLayer(mask) or part and part.AllowSolderMaskBridges():
                     continue
-                shape, box = item.GetEffectiveShape(mask), item.GetBoundingBox()
+                cover = [
+                    self._grown(obstacle, clearance)
+                    for obstacle in drawing_obstacles(item, (name,))
+                ]
+                box = item.GetBoundingBox()
+                box.Inflate(clearance)
                 nets = {
                     pad.GetNetname()
                     for pad in board.GetPads()
                     if pad.IsOnLayer(copper)
                     and box.Intersects(pad.GetBoundingBox())
-                    and shape.Collide(pad.GetEffectiveShape(copper), 0)
+                    and self._holds(
+                        cover, pad.GetEffectivePolygon(copper, pcbnew.ERROR_INSIDE)
+                    )
                 } - {""}
                 if len(nets) > 1:
                     continue
-                use = (
-                    {"net": nets.pop(), "kind": "pad"}
-                    if nets
-                    else {"net": "", "kind": "keepout", "boundary_only": True}
-                )
-                result.extend(
-                    replace(obstacle, **use)
-                    for obstacle in drawing_obstacles(item, (name,))
-                )
+                use = {"kind": "copper", "net": nets.pop()} if nets else {}
+                result.extend(replace(obstacle, **use) for obstacle in cover)
         return result
+
+    @staticmethod
+    def _grown(obstacle: Obstacle, distance: int) -> Obstacle:
+        """A keepout that reaches a distance in nm beyond an obstacle."""
+        lower, upper = obstacle.lower, obstacle.upper
+        return replace(
+            obstacle,
+            lower=Point(lower.x - distance, lower.y - distance),
+            upper=Point(upper.x + distance, upper.y + distance),
+            copper_radius=obstacle.copper_radius + distance if obstacle.lines else 0,
+            net="",
+            kind="keepout",
+            boundary_only=True,
+        )
+
+    @staticmethod
+    def _holds(cover: list[Obstacle], copper) -> bool:
+        """Whether a native polygon lies in one of the obstacles, at least in part."""
+        import pcbnew
+
+        for obstacle in cover:
+            lower, upper = obstacle.lower, obstacle.upper
+            area = pcbnew.SHAPE_POLY_SET()
+            area.NewOutline()
+            for corner in obstacle.outline or (
+                lower,
+                Point(upper.x, lower.y),
+                upper,
+                Point(lower.x, upper.y),
+            ):
+                area.Append(corner.x, corner.y)
+            if obstacle.centerline:
+                first, last = obstacle.centerline
+                area = pcbnew.SEG(
+                    pcbnew.VECTOR2I(first.x, first.y), pcbnew.VECTOR2I(last.x, last.y)
+                )
+            if copper.Collide(area, obstacle.copper_radius):
+                return True
+        return False
 
 
 mask_openings = MaskOpenings()

@@ -222,10 +222,11 @@ class ZoneAccessSites:
         import pcbnew
 
         pads_at = {}
+        layer_ids = {layer: board.GetLayerID(layer) for layer in layers}
         for pad in board.GetPads():
             if pad.GetNetname() == name:
-                position = pad.GetPosition()
-                pads_at.setdefault((int(position.x), int(position.y)), []).append(pad)
+                for at in {place.point for place in pad_places(pad, layer_ids)}:
+                    pads_at.setdefault(at, []).append(pad)
         additions = [dict(island.zone_anchors) for island in islands]
         offsets = tuple(
             (mm(dx), mm(dy))
@@ -247,8 +248,7 @@ class ZoneAccessSites:
         for zone in board.Zones():
             if zone.GetIsRuleArea() or zone.GetNetname() != name:
                 continue
-            for layer in layers:
-                layer_id = board.GetLayerID(layer)
+            for layer, layer_id in layer_ids.items():
                 if not zone.IsOnLayer(layer_id):
                     continue
                 polygon = zone.GetFilledPolysList(layer_id)
@@ -309,9 +309,7 @@ class ZoneAccessSites:
                                 position = pcbnew.VECTOR2I(point.x, point.y)
                                 if via_margin and any(
                                     pad.HitTest(position, via_margin)
-                                    for pad in pads_at.get(
-                                        (center.point.x, center.point.y), ()
-                                    )
+                                    for pad in pads_at.get(center.point, ())
                                 ):
                                     continue
                                 if not polygon.Contains(position, outline):
@@ -359,6 +357,8 @@ zone_access_sites = ZoneAccessSites()
 class PadPlaces:
     """Finds the places on a pad where a track may end."""
 
+    MORE = 2
+
     def __call__(self, pad, layers: dict[str, int]) -> tuple[Site, ...]:
         """Find the places on each layer that the pad is on.
 
@@ -366,8 +366,9 @@ class PadPlaces:
             pad: native pad.
             layers: native layer identifiers by copper layer name.
         Outputs:
-            The pad's position, and on a pad of custom shape more places spread over its
-            copper: the position of a solder jumper's pad lies close to the next pad.
+            The pad's position. On a pad of custom shape also up to two sampled places on
+            its copper, far from the position and each other: the position of a solder
+            jumper's pad lies close to the next pad. A thin shape may have none.
         """
         import pcbnew
 
@@ -375,15 +376,34 @@ class PadPlaces:
         for name, layer in layers.items():
             if not pad.IsOnLayer(layer):
                 continue
-            result.append(Site(Point(int(at.x), int(at.y)), name))
-            if pad.GetShape(layer) == pcbnew.PAD_SHAPE_CUSTOM:
+            chosen = [(int(at.x), int(at.y))]
+            # An unused inner layer keeps no more than the barrel of the hole.
+            if pad.GetShape(layer) == pcbnew.PAD_SHAPE_CUSTOM and pad.FlashLayer(layer):
                 copper = pad.GetEffectivePolygon(layer, pcbnew.ERROR_INSIDE)
                 box = copper.BBox()
-                for column, row in itertools.product((1, 3, 5), repeat=2):
-                    x = int(box.GetX() + box.GetWidth() * column // 6)
-                    y = int(box.GetY() + box.GetHeight() * row // 6)
-                    if copper.Contains(pcbnew.VECTOR2I(x, y)):
-                        result.append(Site(Point(x, y), name))
+                samples = {
+                    (
+                        int(box.GetX() + box.GetWidth() * column // 6),
+                        int(box.GetY() + box.GetHeight() * row // 6),
+                    )
+                    for column, row in itertools.product((1, 3, 5), repeat=2)
+                }
+                samples = {
+                    place
+                    for place in samples
+                    if copper.Contains(pcbnew.VECTOR2I(*place)) and place not in chosen
+                }
+                while samples and len(chosen) <= self.MORE:
+                    farthest = max(
+                        samples,
+                        key=lambda place: (
+                            min(math.dist(place, other) for other in chosen),
+                            place,
+                        ),
+                    )
+                    samples.remove(farthest)
+                    chosen.append(farthest)
+            result.extend(Site(Point(*place), name) for place in chosen)
         return tuple(result)
 
 
@@ -496,6 +516,12 @@ class NativeNetDiscovery:
         routing = {layer: layer_ids[layer] for layer in layers}
         places = {uid: pad_places(pad, routing) for uid, pad in pads.items()}
         pad_sites = frozenset(itertools.chain.from_iterable(places.values()))
+        positions = frozenset(
+            site
+            for uid, sites in places.items()
+            for site in sites
+            if site.point == point(pads[uid])
+        )
         connectivity = board.GetConnectivity()
         copper = dict(pads)
         copper.update(
@@ -548,7 +574,9 @@ class NativeNetDiscovery:
                         budget.limits.sites_per_island,
                     )
                 )
-            ordered = sorted(sites, key=lambda s: (s not in pad_sites, s.key))
+            ordered = sorted(
+                sites, key=lambda s: (s not in positions, s in pad_sites, s.key)
+            )
             budget.pruned += max(0, len(ordered) - budget.limits.sites_per_island)
             if not ordered:
                 raise ValueError(
@@ -595,7 +623,7 @@ class NativeNetDiscovery:
         if include_zone_access:
             islands = list(
                 zone_access_sites(
-                    board, name, layers, islands, pad_sites, budget, zone_via_margin
+                    board, name, layers, islands, positions, budget, zone_via_margin
                 )
             )
         copper = PadCopper(

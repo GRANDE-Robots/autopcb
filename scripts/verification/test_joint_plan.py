@@ -303,6 +303,20 @@ class JointPlanBoardTests(unittest.TestCase):
         self.assertFalse(plan["routed_all_nets"])
         self.assertEqual(trial["orders"][0]["nets_reached"], 2)
 
+    def test_a_pad_the_plan_leaves_open_is_not_searched_for(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("pcb.net_routing.workflow.whole_net", side_effect=AssertionError),
+        ):
+            # The third pad lies beside the board.
+            result = self.request(folder, (2.5, 5.5), joint=True, third_pad=(12, 4))
+        self.assertEqual(result["status"], "validated_sampled_candidate")
+        self.assertEqual(result["scope"], "partial_net_checkpoint")
+        (trial,) = result["trials"]
+        self.assertEqual(trial["joint_plan"]["status"], "partial")
+        self.assertEqual(trial["joint_plan"]["left_open"], ["SIGNAL"])
+        self.assertEqual(result["order"][-1], "SIGNAL")
+
     def test_a_request_for_the_plan_alone_keeps_part_of_a_net(self):
         connect = PlannedTreeSearch._connect
 

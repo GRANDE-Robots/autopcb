@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from pcb.net_routing.model import Net, Site
+from pcb.net_routing.native import pad_places
 from core.compat import strict_zip
 
 
@@ -224,14 +225,9 @@ class CheckpointChooser:
     def original_anchor(original_board, moved_board, name: str, site: Site) -> Site:
         """Bind a moved pad site to the original pad's UUID through its old position."""
         old_pads = {pad.m_Uuid.AsString(): pad for pad in original_board.GetPads()}
+        layer = {site.layer: moved_board.GetLayerID(site.layer)}
         for pad in moved_board.GetPads():
-            at = pad.GetPosition()
-            if (
-                pad.GetNetname() == name
-                and at.x == site.point.x
-                and at.y == site.point.y
-                and pad.IsOnLayer(moved_board.GetLayerID(site.layer))
-            ):
+            if pad.GetNetname() == name and site in pad_places(pad, layer):
                 old = old_pads[pad.m_Uuid.AsString()].GetPosition()
                 return Site(type(site.point)(old.x, old.y), site.layer)
         return site

@@ -1866,6 +1866,63 @@ class RouteOptimizerTests(unittest.TestCase):
             for net in tracks:
                 self.assertFalse(clear[net](point(5, 1.5), point(5, 7), "F.Cu"), net)
 
+    def test_a_mask_opening_is_closed_to_no_pad_that_kicad_allows(self):
+        import pcbnew
+        from pcb.route_native import mask_openings
+
+        def openings(kind, *corners, width=0.0, clearance=0.0, bridges=False):
+            """Obstacles of an opening beside SIGNAL pads at (4, 4) and OTHER at (8, 4).
+
+            Inputs:
+                kind: KiCad's shape; a polygon is filled.
+                corners: its points in mm.
+                width: stroke in mm.
+                clearance: the board's gap between mask and copper in mm.
+                bridges: whether the part of the opening allows bridges.
+            """
+            board, pad = self.surface_pad(pcbnew.PAD_SHAPE_RECT, 0)
+            part = pad.GetParentFootprint()
+            other = pcbnew.PAD(pad)
+            other.SetPosition(pcbnew.VECTOR2I(mm(8), mm(4)))
+            part.Add(other)
+            for item, name in ((pad, "SIGNAL"), (other, "OTHER")):
+                net = pcbnew.NETINFO_ITEM(board, name)
+                board.Add(net)
+                item.SetNet(net)
+            opening = pcbnew.PCB_SHAPE(part)
+            opening.SetShape(kind)
+            opening.SetLayer(pcbnew.F_Mask)
+            opening.SetWidth(mm(width))
+            points = [pcbnew.VECTOR2I(mm(x), mm(y)) for x, y in corners]
+            if kind == pcbnew.SHAPE_T_POLY:
+                opening.SetFilled(True)
+                opening.SetPolyPoints(points)
+            else:
+                opening.SetStart(points[0])
+                opening.SetEnd(points[1])
+            part.Add(opening)
+            part.SetAllowSolderMaskBridges(bridges)
+            rules = board.GetDesignSettings()
+            rules.m_SolderMaskToCopperClearance = mm(clearance)
+            return mask_openings(board, ("F.Cu",))
+
+        polygon = pcbnew.SHAPE_T_POLY
+        around = ((2.9, 3.4), (5.1, 3.4), (5.1, 4.6), (2.9, 4.6))
+        (opening,) = openings(polygon, *around)
+        self.assertEqual((opening.net, opening.gap(mm(0.2))), ("SIGNAL", 0))
+        (wider,) = openings(polygon, *around, clearance=0.05)
+        self.assertEqual(opening.lower.x - wider.lower.x, mm(0.05))
+        self.assertEqual(openings(polygon, *around, bridges=True), [])
+        # A hook goes round pads that its hull covers.
+        for left, nets in ((6, {"OTHER"}), (3, set())):
+            hook = ((left, 3), (10, 3), (10, 5), (9.5, 5), (9.5, 3.2), (left, 3.2))
+            self.assertEqual({o.net for o in openings(polygon, *hook)}, nets)
+        ring = openings(pcbnew.SHAPE_T_CIRCLE, (4, 4), (4.3, 4), width=0.1)
+        self.assertEqual({o.net for o in ring}, {"SIGNAL"})
+        # A polygon without area has no copper outline; KiCad loads such a board.
+        (point,) = openings(polygon, (6, 1), (6, 1), (6, 1))
+        self.assertEqual((point.net, point.kind), ("", "keepout"))
+
     def test_npth_slot_uses_board_edge_clearance_during_search(self):
         import pcbnew
         from pcb.route_native import _pad_obstacle

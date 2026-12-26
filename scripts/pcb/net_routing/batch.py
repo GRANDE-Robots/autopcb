@@ -67,6 +67,14 @@ _search = PlanSearch()
 class BatchCopper:
     """The copper that a round proposes, checked as a whole or for some of its nets."""
 
+    OTHER_FAULTS = (
+        "new_style_issues",
+        "new_via_in_pad",
+        "misplaced_parts",
+        "new_schematic_parity",
+        "net_identity_changes",
+    )
+
     def __init__(
         self,
         snapshot: Snapshot,
@@ -110,6 +118,7 @@ class BatchCopper:
         if {c.net for c in self.contracts} != set(self.names):
             raise RuntimeError("A candidate is missing its endpoint contracts")
         self._mend = mend or {"nets": []}
+        self._searched, self._found = None, None
         self.leave_cut()
 
     @staticmethod
@@ -171,18 +180,23 @@ class BatchCopper:
         """
         broken = {item["net"] for item in evidence["broken_existing_connections"]}
         nets = [net for net in self._mend["nets"] if net["name"] in broken]
-        request = {**self._mend, "nets": nets}
-        if not nets or not (
-            proposal := mend_pours(self.snapshot, self.part(names), request)
-        ):
+        if not nets:
             return False
-        self.mended = proposal["unvalidated_campaign_changes"]
+        changes = self.part(names)
+        if self._searched != (changes, nets):
+            self._searched = changes, nets
+            self._found = mend_pours(
+                self.snapshot, changes, {**self._mend, "nets": nets}
+            )
+        if not self._found:
+            return False
+        self.mended = self._found["unvalidated_campaign_changes"]
         saved = [
             (self._net(change), change)
             for change in self.mended
             if change["op"] == "insert" or change["target"]["uuid"] in self._saved_nets
         ]
-        self.mended_contracts = self._contracts([proposal], saved)
+        self.mended_contracts = self._contracts([self._found], saved)
         return True
 
     @property
@@ -208,7 +222,8 @@ class BatchCopper:
             not evidence
             or not evidence["broken_existing_connections"]
             or self._beside_cuts(evidence)
-            or evidence["new_style_issues"]
+            or any(evidence[fault] for fault in self.OTHER_FAULTS)
+            or evidence.get("reference_comparison", {}).get("status") == "degraded"
             or not self.mend(self.names, evidence)
         ):
             return None
@@ -244,6 +259,7 @@ class BatchCopper:
                 *self.mended_contracts,
             ],
             require_full_nets=self.scope == "whole_net",
+            partial_nets=frozenset(self.mended_nets).difference(names),
             footprint_moves=self.moves,
             move_scope=self.move_scope,
         )
@@ -286,7 +302,8 @@ class BatchCopper:
             evidence: what that check found.
             mendable: whether tracks may join the pours that the other nets cut.
         Outputs:
-            As for ``salvage``, or None when the findings of a check point at no net.
+            As for ``salvage``, or None when the findings of a check point at no net or
+            no net can stay beside the tracks that join the pours.
         """
         culprits = self._culprits(names)
         while True:
@@ -305,7 +322,7 @@ class BatchCopper:
                     cutting = culprits.cutting(kept)
             names = tuple(name for name in kept if name not in cutting)
             if not names:
-                return (), None
+                return None if self.mended else ((), None)
             try:
                 evidence = self.evidence(names)
             except CandidateRejected:

@@ -232,10 +232,15 @@ class WorkPlan:
                 self._request([item.name for item in items], bounds, policy)
             )
         if bounds:
+            refused = {
+                *reasons,
+                *board_work.get("unplaced", ()),
+                *board_work.get("blocked_nets", ()),
+            }
             poured = [
                 name
                 for name in board_work.get("poured_nets", ())
-                if name not in reasons
+                if name not in refused
             ]
             if poured and (
                 finest := self._opening(self._request(poured, bounds, policy))[-1:]

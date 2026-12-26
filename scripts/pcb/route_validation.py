@@ -1014,11 +1014,25 @@ class RouteBatchValidation:
         footprint_moves: tuple[str, ...] = (),
         move_scope: MoveScope = MoveScope(),
         require_full_nets: bool = False,
+        partial_nets: frozenset[str] = frozenset(),
     ) -> dict[str, Any]:
         """DRC a route batch against the same saved baseline and check endpoints.
 
         This function creates no project files and never applies the candidate.
         An unchanged DRC result is not a certification of the whole board.
+
+        Inputs:
+            source: the saved board file.
+            source_sha256: the board's hash when the changes were planned.
+            changes: the campaign changes that add and remove copper and move parts.
+            contracts: the connections that the new copper must make.
+            footprint_moves: references of the parts that the changes may move.
+            move_scope: which parts may move at all.
+            require_full_nets: whether every net with a contract must end connected.
+            partial_nets: nets that may keep the open connections of the saved board.
+        Outputs:
+            The evidence, with the status ``no_new_drc_violations`` or ``rejected``.
+            Raises CandidateRejected when a contract cannot hold.
         """
         import pcbnew
 
@@ -1238,7 +1252,7 @@ class RouteBatchValidation:
                 inventory = {net.name: net for net in inventory_board(routed).nets}
                 incomplete = sorted(
                     name
-                    for name in requested_nets
+                    for name in requested_nets - partial_nets
                     if name not in inventory or len(inventory[name].copper_islands) != 1
                 )
                 if incomplete:
@@ -1436,7 +1450,7 @@ class RouteBatchValidation:
             "endpoint_connectivity": "connected",
             **(
                 {"whole_net_copper_connectivity": "all_requested_copper_connected"}
-                if require_full_nets
+                if require_full_nets and not partial_nets
                 else {}
             ),
             "routes_validated": len(contracts),

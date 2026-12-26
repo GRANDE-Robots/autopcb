@@ -12,8 +12,11 @@ import tempfile
 
 from core.kicad_campaign import CampaignPlanner
 from core.kicad_sexpr import parse
-from pcb.net_routing.native import Snapshot
+from pcb.net_routing.checkpoint import CheckpointChooser
+from pcb.net_routing.model import Site
+from pcb.net_routing.native import Snapshot, load_board
 from pcb.net_routing.workflow import plan_nets
+from pcb.route_optimizer import Point
 
 
 class Added:
@@ -76,16 +79,36 @@ class PourMender:
             changes: the round's changes to it.
             request: a joint search for the nets over the whole board.
         Outputs:
-            The planner's result, or None when it finds no way for new tracks.
+            The planner's result with its contracts at the pads' places on the first
+            board, or None when it finds no way for new tracks.
         """
         with tempfile.TemporaryDirectory(prefix="autopcb-mend-") as directory:
             project = Path(directory)
             shutil.copytree(snapshot.directory, project, dirs_exist_ok=True)
-            (project / snapshot.board_path.name).write_bytes(
+            board = project / snapshot.board_path.name
+            board.write_bytes(
                 CampaignPlanner(snapshot.directory).plan("pcb", changes).after
             )
             result = plan_nets(request, project, include_changes=True)
-        return result if result["status"] == "geometric_candidate_only" else None
+            if result["status"] != "geometric_candidate_only":
+                return None
+            if any(change["op"] not in {"insert", "remove"} for change in changes):
+                boards = load_board(snapshot.board_path), load_board(board)
+                for contract in result["route_contracts"]:
+                    self._bind(contract, *boards)
+        return result
+
+    @staticmethod
+    def _bind(contract: dict, original, moved) -> None:
+        """Move the ends of a contract from the places of moved pads to the old ones."""
+        for end in ("start", "end"):
+            site = CheckpointChooser.original_anchor(
+                original,
+                moved,
+                contract["net"],
+                Site(Point(*contract[end]), contract[f"{end}_layer"]),
+            )
+            contract[end] = (site.point.x, site.point.y)
 
 
 mend_pours = PourMender()

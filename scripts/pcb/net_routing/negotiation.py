@@ -340,28 +340,32 @@ class NegotiatedPlan:
             True,
             tuple(shared_states),
             trees,
-            self._order(planned, trees, alone),
+            self._order(planned, trees, alone, given_up),
             left_out=tuple(net.name for net in nets if net.name not in trees),
             left_open=tuple(net.name for net in planned if given_up[net.name]),
             out_of_time=late,
         )
 
-    def _order(self, nets, trees, alone: dict[str, float]) -> tuple[str, ...]:
-        """Order the nets by how far the plan pushed them from their cheapest tree.
+    def _order(
+        self, nets, trees, alone: dict[str, float], given_up: dict[str, set[int]]
+    ) -> tuple[str, ...]:
+        """Order the nets by the islands they leave open, and then by how far the plan
+        pushed them from their cheapest tree.
 
         Inputs:
             nets: the planned nets.
             trees: planned connections by net.
             alone: cost of each net's tree before any price was charged.
+            given_up: islands that each net leaves open.
         Outputs:
             Net names, the least diverted first and the longest first among equals.
         """
 
-        def diversion(net: PlanningNet) -> tuple[float, float, str]:
-            """Sort key: growth of the tree's cost, then its cost alone, then name."""
+        def diversion(net: PlanningNet) -> tuple[int, float, float, str]:
+            """Sort key: open islands, growth of the tree's cost, its cost alone, name."""
             before = alone[net.name]
             growth = self._length(net, trees[net.name]) / before if before else 1.0
-            return round(growth, 9), -before, net.name
+            return len(given_up[net.name]), round(growth, 9), -before, net.name
 
         return tuple(net.name for net in sorted(nets, key=diversion))
 
@@ -423,7 +427,14 @@ class NegotiatedPlan:
             The connections of the part and the islands outside it.
         """
         parts = list(range(len(net.islands)))
-        owner = {state: i for i, states in enumerate(net.islands) for state in states}
+        joined = [connection.island for connection in reversed(tree)]
+        first = [island for island in parts if island not in joined]
+        # Islands may share states; a connection starts from the one that joined first.
+        owner = {
+            state: island
+            for island in (*joined, *first)
+            for state in net.islands[island]
+        }
         kept = []
         for connection in tree:
             states, cells = self._copper((connection,))
@@ -473,8 +484,11 @@ class NegotiatedPlan:
         connections = []
         while waiting:
             goals = {state: i for i, states in waiting.items() for state in states}
-            states = self._path(net, tree, goals, terminals, claims, prices, expired)
-            if states is not None:
+            # An island may lie outside the grid.
+            states = goals and self._path(
+                net, tree, goals, terminals, claims, prices, expired
+            )
+            if states:
                 island = goals[states[-1]]
                 connections.append(Connection(island, states))
                 tree.update(states, waiting.pop(island))

@@ -32,6 +32,11 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(request["shared"]["width_mm"], 0.5)
         self.assertEqual(request["shared"]["clearance_mm"], 0.2)
         self.assertEqual(request["nets"][0]["width_mm"], 0.6)
+        request["mend"] = {"nets": [{"name": "GND"}], "search": {"seconds": 120}}
+        apply_search_budget([request], {"max_cells": 100000}, 30)
+        for search in (request, request["mend"]):
+            self.assertEqual(search["search"]["seconds"], 30)
+            self.assertEqual(search["nets"][0]["max_cells"], 100000)
         for limits in (
             {"width_mm": 0.1},
             {"max_cells": -1},
@@ -448,7 +453,9 @@ class AutoControllerTests(unittest.TestCase):
                     }
                     for name in ("A", "B")
                 ],
-                "poured_nets": ["GND", "SHIELD", "USB", "VBUS", "VCC"],
+                "poured_nets": ["BATT", "GND", "LOOSE", "SHIELD", "USB", "VBUS", "VCC"],
+                "unplaced": {"BATT": ("J9",)},
+                "blocked_nets": ["LOOSE"],
             },
             "reference_copper": {"high_speed_nets": ["USB"]},
         }
@@ -1560,7 +1567,7 @@ class AutoControllerTests(unittest.TestCase):
             ]
 
         self.assertEqual(queue_after("AC"), [("AC", True), ("A", False), ("C", False)])
-        self.assertEqual(queue_after("A"), [("A", False)])
+        self.assertEqual(queue_after("A"), [("A", True), ("A", False)])
         self.assertEqual(queue_after("AC", joint=False), [("A", False), ("C", False)])
 
     def test_a_queue_of_repeated_searches_goes_on_to_the_next_sweep(self):

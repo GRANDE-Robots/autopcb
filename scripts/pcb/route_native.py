@@ -19,6 +19,7 @@ from pathlib import Path
 
 from core.kicad_sexpr import parse, select_direct_children
 from core.pcb_io import copper_width
+from core.project import PROFILE_NAME
 from pcb.route_constraints import ExistingVia
 from pcb.route_optimizer import COPPER_LAYERS, Obstacle, Point, convex_hull, mm
 from core.compat import strict_zip
@@ -61,22 +62,21 @@ class NativeObstacleCache:
         self._entry: tuple[tuple, NativeSnapshot] | None = None
 
     @staticmethod
-    def _fingerprint(source: Path) -> tuple[str, str | None]:
-        """Digest the saved board and its project rules.
+    def _fingerprint(source: Path) -> tuple[str | None, ...]:
+        """Digest the saved board, its project rules and the AutoPCB profile.
 
         Outputs:
-            The SHA-256 hex digests of the board file and of the .kicad_pro file beside
-            it (None when there is none). Raises ValueError unless source is an
-            existing .kicad_pcb file.
+            The SHA-256 hex digests of the board file and of the .kicad_pro file and
+            the profile beside it (None for one that is missing). Raises ValueError
+            unless source is an existing .kicad_pcb file.
         """
         if source.suffix.lower() != ".kicad_pcb" or not source.is_file():
             raise ValueError("Expected an existing saved KiCad PCB snapshot")
-        rules = source.with_suffix(".kicad_pro")
-        board_hash = hashlib.sha256(source.read_bytes()).hexdigest()
-        rules_hash = (
-            hashlib.sha256(rules.read_bytes()).hexdigest() if rules.is_file() else None
+        files = source, source.with_suffix(".kicad_pro"), source.parent / PROFILE_NAME
+        return tuple(
+            hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+            for path in files
         )
-        return board_hash, rules_hash
 
     def load(
         self,
@@ -987,7 +987,7 @@ class NativeObstacleReader:
             reference_unmodeled = ()
             if rules_bytes is not None:
                 from pcb.net_routing.reference import (
-                    high_speed_nets,
+                    project_high_speed_nets,
                     reference_corridors,
                 )
 
@@ -996,7 +996,9 @@ class NativeObstacleReader:
                     for item in (*board.GetPads(), *board.GetTracks())
                     if item.GetNetname()
                 }
-                critical = high_speed_nets(rules_bytes, board_nets)
+                critical = project_high_speed_nets(
+                    source.parent, rules_bytes, board_nets
+                )
                 corridors = reference_corridors(board, critical)
                 obstacles.extend(corridors.obstacles)
                 reference_count = len(corridors.obstacles)

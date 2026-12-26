@@ -13,10 +13,12 @@ import json
 import math
 from itertools import groupby
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 import pcbnew
 
 from core.pcb_io import copper_width
+from core.project import ProjectProfile
 from pcb.route_optimizer import GridRouter, Obstacle, Point, mm
 from core.compat import strict_zip
 
@@ -244,6 +246,28 @@ class HighSpeedNets:
 
 
 high_speed_nets = HighSpeedNets()
+
+
+class ProjectHighSpeedNets:
+    """Finds the high-speed nets that a project's net classes or its profile name."""
+
+    def __call__(
+        self, folder: Path, project_bytes: bytes, board_nets: set[str]
+    ) -> set[str]:
+        """Join both sources.
+
+        Inputs:
+            folder: the project folder, or a copy of it, that may hold a profile.
+            project_bytes: the content of the .kicad_pro file.
+            board_nets: net names on the board.
+        Outputs:
+            Net names. Raises ValueError for a file that names no valid nets.
+        """
+        declared = ProjectProfile.declared_high_speed(folder, board_nets) or set()
+        return high_speed_nets(project_bytes, board_nets) | declared
+
+
+project_high_speed_nets = ProjectHighSpeedNets()
 
 
 class ReferenceCorridorReserver:

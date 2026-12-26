@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import pcbnew
 
+from core.project import PROFILE_NAME
 from pcb.route_optimizer import GridRouter, Point, mm
 from verification import test_route_optimizer as route_fixtures
 
@@ -263,8 +264,8 @@ class ReferenceCorridorTests(unittest.TestCase):
         guards = api.reference_corridors(other, {"HS"}).obstacles
         self.assertEqual({item.layers for item in guards}, {("In1.Cu",), ("B.Cu",)})
 
-    def test_native_obstacles_use_netclass_to_reserve_the_local_reference(self):
-        from pcb.route_native import read_native_obstacles
+    def test_native_obstacles_reserve_the_local_reference_of_high_speed_nets(self):
+        from pcb.route_native import NativeObstacleCache
 
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
@@ -275,25 +276,33 @@ class ReferenceCorridorTests(unittest.TestCase):
             self.track(board, "SIGNAL", pcbnew.F_Cu, (2, 3), (4, 3))
             self.track(board, "OTHER", pcbnew.F_Cu, (2, 6), (4, 6))
             pcbnew.SaveBoard(str(source), board)
-            source.with_suffix(".kicad_pro").write_text(
-                json.dumps(
-                    {
-                        "net_settings": {
-                            "netclass_patterns": [
-                                {"pattern": "SIGNAL", "netclass": "ETH_DATA"}
-                            ]
-                        }
-                    }
-                ),
-                encoding="utf-8",
-            )
-            result = read_native_obstacles(source, "OTHER", assume_refill=True)
-            guards = [
-                item
-                for item in result.obstacles
-                if item.layers == ("In1.Cu",) and item.net == "GND" and item.centerline
-            ]
-            self.assertTrue(guards)
+            rules, profile = source.with_suffix(".kicad_pro"), project / PROFILE_NAME
+            obstacles = NativeObstacleCache()
+
+            def reserved(*patterns: dict) -> bool:
+                """Whether a corridor is reserved with some net-class patterns."""
+                settings = {"net_settings": {"netclass_patterns": patterns}}
+                rules.write_text(json.dumps(settings), encoding="utf-8")
+                return any(
+                    item.layers == ("In1.Cu",) and item.net == "GND" and item.centerline
+                    for item in obstacles.load(
+                        source, "OTHER", assume_refill=True
+                    ).obstacles
+                )
+
+            self.assertTrue(reserved({"pattern": "SIGNAL", "netclass": "ETH_DATA"}))
+            self.assertFalse(reserved())
+            declared = {
+                "schema_version": 1,
+                "high_speed_reviewed": True,
+                "differential_pairs": [["SIGNAL", "OTHER"]],
+            }
+            profile.write_text(json.dumps(declared), encoding="utf-8")
+            self.assertTrue(reserved(), "the profile alone declares the pair")
+            declared["differential_pairs"] = [["SIGNAL", "MISSING"]]
+            profile.write_text(json.dumps(declared), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "MISSING"):
+                reserved()
 
     def test_a_net_may_be_assigned_one_class_or_several(self):
         from pcb.net_routing.reference import high_speed_nets
@@ -581,7 +590,15 @@ class ReferenceCorridorTests(unittest.TestCase):
         self.track(board, "GND", pcbnew.In1_Cu, (2, -1), (2, 1))
         self.assertEqual(api.reference_conflicts(board, {"HS"}), ())
 
-    def test_native_validation_rejects_a_new_cut_under_high_speed(self):
+    def cut_under_high_speed(self, patterns: list[dict], profile: dict | None) -> dict:
+        """Validate a new track that cuts the pour under the pair HS and HS_N.
+
+        Inputs:
+            patterns: the net-class patterns of the project.
+            profile: its AutoPCB profile, or None.
+        Outputs:
+            The evidence of the native checks.
+        """
         from pcb.route_cli import campaign_changes
         from pcb.route_optimizer import Route, Segment
         from pcb.route_validation import RouteContract, validate_routes
@@ -604,7 +621,9 @@ class ReferenceCorridorTests(unittest.TestCase):
                 edge.SetEnd(pcbnew.VECTOR2I(mm(b[0]), mm(b[1])))
                 edge.SetWidth(mm(0.05))
                 board.Add(edge)
+            board.Add(pcbnew.NETINFO_ITEM(board, "HS_N"))
             self.track(board, "HS", pcbnew.F_Cu, (2, 10), (8, 10))
+            self.track(board, "HS_N", pcbnew.F_Cu, (2, 10.4), (8, 10.4))
             for reference, at in (("J1", (5, 8)), ("J2", (5, 12))):
                 footprint = pcbnew.FOOTPRINT(board)
                 footprint.SetReference(reference)
@@ -631,30 +650,38 @@ class ReferenceCorridorTests(unittest.TestCase):
             board.Add(zone)
             pcbnew.SaveBoard(str(source), board)
             source.with_suffix(".kicad_pro").write_text(
-                json.dumps(
-                    {
-                        "net_settings": {
-                            "netclass_patterns": [
-                                {"pattern": "HS", "netclass": "ETH_DATA"}
-                            ]
-                        }
-                    }
-                ),
+                json.dumps({"net_settings": {"netclass_patterns": patterns}}),
                 encoding="utf-8",
             )
+            if profile is not None:
+                (project / PROFILE_NAME).write_text(
+                    json.dumps({"schema_version": 1, **profile}), encoding="utf-8"
+                )
             a, b = Point.from_mm([5, 8]), Point.from_mm([5, 12])
             route = Route((Segment(a, b, "In1.Cu"),), (), (), 0, 0, 0, 0)
             changes = campaign_changes(route, "OTHER", mm(0.25), mm(0.6), mm(0.3))
             contract = RouteContract("OTHER", a, "In1.Cu", b, "In1.Cu")
-            result = validate_routes(
+            return validate_routes(
                 source,
                 hashlib.sha256(source.read_bytes()).hexdigest(),
                 changes,
                 [contract],
                 require_full_nets=True,
             )
-            self.assertEqual(result["status"], "rejected", result)
-            self.assertEqual(result["reference_comparison"]["status"], "degraded")
+
+    def test_native_validation_rejects_a_new_cut_under_high_speed(self):
+        classes = [{"pattern": "HS*", "netclass": "ETH_DATA"}]
+        declared = {"high_speed_reviewed": True, "differential_pairs": [["HS", "HS_N"]]}
+        for name, patterns, profile in (
+            ("net class", classes, None),
+            ("project profile", [], declared),
+        ):
+            with self.subTest(source=name):
+                result = self.cut_under_high_speed(patterns, profile)
+                self.assertEqual(result["status"], "rejected", result)
+                self.assertEqual(result["reference_comparison"]["status"], "degraded")
+        result = self.cut_under_high_speed([], None)
+        self.assertEqual(result["status"], "no_new_drc_violations", result)
 
 
 if __name__ == "__main__":

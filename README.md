@@ -229,7 +229,7 @@ Before building an installer, run the desktop tests from the source tree on a ma
 | [`.github/`](.github/workflows/README.md) | GitHub Actions workflows for the rules audit, tests, installers, the release and the phone apps. | GitHub Actions | GitHub pull requests |
 | [`.gitignore`](.gitignore) | Keeps KiCad editor state, Python caches, `results/`, `config/campaigns/` and local snapshots out of Git. | None | Git |
 | [`AGENTS.md`](AGENTS.md) | The working rules for code, documentation, checks and Git. | None | Contributors and coding assistants |
-| [`LICENSE`](LICENSE) | The proprietary license. | None | Everyone who uses the repository |
+| [`LICENSE`](LICENSE) | The GNU General Public License, version 3. | None | Everyone who uses the repository, `packaging/third_party.py` |
 | [`apps/`](apps/README.md) | Native Android and iOS shells that pair with `autopcb serve`. | `scripts/autopcb/serve.py` | `.github/workflows/android.yml`, `.github/workflows/ios.yml` |
 | [`config/`](config/README.md) | Routing defaults and the PDF build list. | None | `scripts/autopcb`, `scripts/utils` |
 | [`data/`](data/README.md) | Project inputs: requirements, catalog and engineering evidence. | None | `scripts/autopcb`, `scripts/core` |
@@ -243,4 +243,8 @@ Generated output goes to `results/`, which Git ignores.
 
 ## License
 
-AutoPCB and its documentation are proprietary. Copyright (c) 2026 GRANDE Robots and Aaron John Sabu. All rights reserved. See [LICENSE](LICENSE). KiCad is installed separately under its own license.
+Copyright (C) 2026 GRANDE Robots and Aaron John Sabu.
+
+AutoPCB and its documentation are free software: you may use, change and share them under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 or, at your option, any later version. They come without any warranty. See [LICENSE](LICENSE).
+
+KiCad, whose `pcbnew` module AutoPCB loads, has the same license and is installed separately. The license does not cover the designs, reports and production files that you make with AutoPCB: they are yours.

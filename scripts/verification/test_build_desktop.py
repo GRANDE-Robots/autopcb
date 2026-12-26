@@ -115,7 +115,10 @@ class ThirdPartyLicensesTests(unittest.TestCase):
         self.assertIn("demo 1.0: MIT", index)
         self.assertIn("GNU Lesser General Public License", index)
         self.assertTrue((target / "Python" / "python.txt").is_file())
-        self.assertTrue((target / "AutoPCB.txt").is_file())
+        self.assertIn(
+            "GNU GENERAL PUBLIC LICENSE",
+            (target / "GPL-3.0.txt").read_text(encoding="utf-8"),
+        )
 
     def test_a_distribution_without_a_license_text_stops_the_build(self):
         (self.site / "demo-1.0.dist-info" / "RECORD").write_text(

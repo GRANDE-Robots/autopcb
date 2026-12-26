@@ -7,7 +7,7 @@ Installers for Windows, Linux and macOS, and a debug-signed Android APK. `SHA256
 - macOS: install KiCad 10, then open the `.dmg` for your Mac, `arm64` for Apple silicon or `x86_64` for Intel, and drag AutoPCB to Applications. The app is not notarized, so macOS blocks its first start; allow it under System Settings, Privacy & Security, Open Anyway.
 - Android: install the APK. On the computer run `autopcb serve --host ADDRESS`, with the computer's LAN or Tailscale address, and scan the QR code. On Windows and macOS, the [README](https://github.com/GRANDE-Robots/autopcb#installation) gives the program's path to use in place of `autopcb`. It is signed with a debug key, so it is for sideloading, not a store. The key changes with every build: to update, remove the old app first and pair again.
 
-Every installer has a `licenses` folder, and the APK a `licenses.txt`, with the licenses of the software in it.
+AutoPCB is free software under the GNU General Public License, version 3 or later, and the source code of this version is attached. Every installer has a `licenses` folder, and the APK a `licenses.txt`, with the licenses of the software in it.
 
 **What was checked**
 

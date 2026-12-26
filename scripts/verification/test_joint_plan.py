@@ -140,6 +140,36 @@ class JointPlanTests(unittest.TestCase):
         closed = PlannedRequest(nets, (*lane, *start, *end))
         self.assertEqual(closed.plan.report["unreachable_net"], "A")
 
+    def test_pads_that_share_a_lane_between_the_grid_lines_are_planned(self):
+        lane = [
+            Obstacle(site(2.5, low).point, site(5.25, high).point, ("F.Cu",), "PIN")
+            for low, high in ((2.7, 2.9), (3.6, 3.8))
+        ]
+        # The left end of the lane leads into a closed space, as below a chip.
+        space = [
+            Obstacle(site(*first).point, site(*last).point, ("F.Cu",), "PIN")
+            for first, last in (
+                ((0.3, 1.2), (2.6, 1.4)),
+                ((0.3, 5.1), (2.6, 5.3)),
+                ((0.3, 1.2), (0.5, 5.3)),
+                ((2.4, 1.2), (2.6, 2.9)),
+                ((2.4, 3.6), (2.6, 5.3)),
+            )
+        ]
+        for walls in (lane, lane + space):
+            for others in ([(10, 5)], [(10, 5), (10, 7), (10, 9)]):
+                with self.subTest(walls=len(walls), others=len(others)):
+                    request = PlannedRequest(
+                        {
+                            "A": [(3.0, 3.25), (3.5, 3.25), *others],
+                            "B": [(0, 11), (10, 11)],
+                        },
+                        walls,
+                    )
+                    self.assertEqual(request.plan.report["status"], "converged")
+                    routed = request.route()
+                    self.assertEqual(routed["A"].left_open, 0)
+
     def test_one_open_net_needs_no_plan(self):
         request = PlannedRequest({"A": [(0, 5), (10, 5)], "B": [(0, 3)]})
         self.assertEqual(request.plan.report["status"], "skipped")

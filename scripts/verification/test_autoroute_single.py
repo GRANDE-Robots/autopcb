@@ -124,6 +124,25 @@ class SingleNetSearchTests(unittest.TestCase):
             (attempt,) = result["last_result"]["attempts"]
             self.assertTrue(attempt["joint_plan"]["routed_all_nets"])
 
+    def test_search_limits_do_not_break_the_grid_of_the_whole_board(self):
+        for limits in ({"search_cells": 1250}, {"search_step_mm": 0.1}):
+            for larger in (1200, 4800):
+                with (
+                    self.subTest(limits=limits, larger=larger),
+                    tempfile.TemporaryDirectory() as temporary,
+                ):
+                    project = Path(temporary)
+                    self.project(project)
+                    path = project / "config" / "autopcb.json"
+                    policy = json.loads(path.read_text())
+                    policy["route"] |= {"max_cells": 1200, "step_mm": 0.15}
+                    policy["recovery"] = {"max_cells": larger}
+                    path.write_text(json.dumps(policy), encoding="utf-8")
+                    result = run_project(project, max_rounds=1, workers=1, **limits)
+                    self.assertEqual(
+                        result["last_result"]["outcome"], "accepted_preview"
+                    )
+
     def test_a_stalled_run_searches_again_after_its_resume_was_interrupted(self):
         with tempfile.TemporaryDirectory() as temporary:
             project = Path(temporary)

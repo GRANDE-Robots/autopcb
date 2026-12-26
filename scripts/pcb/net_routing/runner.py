@@ -2161,6 +2161,9 @@ class SearchBudget:
     ) -> None:
         """Override bounded search controls without changing physical rules or costs.
 
+        A request that plans its nets together keeps its grid, which was fitted to the
+        limits when it was made.
+
         Inputs:
             requests: requests to change in place, with the searches that join their
                 cut pours.
@@ -2191,9 +2194,10 @@ class SearchBudget:
         for request in (*requests, *mends):
             if seconds is not None:
                 request.setdefault("search", {})["seconds"] = seconds
+            fitted = {"max_cells", "step_mm"} if "joint" in request else set()
             for options in (request.setdefault("shared", {}), *request.get("nets", [])):
-                updated = dict(limits)
-                if "step_mm" in limits and "step_mm" in options:
+                updated = {k: v for k, v in limits.items() if k not in fitted}
+                if "step_mm" in updated and "step_mm" in options:
                     current = options["step_mm"]
                     if (
                         isinstance(current, bool)
@@ -2434,6 +2438,7 @@ class RunSession:
         self.state = state
         if state.get("schema") != 1 or state.get("run_id") != previous_id:
             raise ValueError("Invalid AutoPCB run state")
+        self.limit_search(state.get("search_limits", {}))
         if (
             previous_path.parent != self.output
             and (previous_path.parent / "active.lock").exists()
@@ -2608,6 +2613,7 @@ class RunSession:
     def begin(self) -> None:
         """Prepare the board natively, plan its work and save a new run's state."""
         snapshot = self.snapshot
+        self.limit_search({})
         preparation = run_native(
             prepare_project, self.project, progress=self.progress, forward_progress=True
         )
@@ -2671,14 +2677,13 @@ class RunSession:
         self.state = state
         self.measured = preparation
 
-    def prepare_search(self) -> None:
-        """Apply runtime search limits, record the first progress sample and reset the
-        round bookkeeping."""
-        state = self.state
-        state["resource_limits"] = self.resource_limits
-        self.search_limits = {**state.get("search_limits", {}), **self.requested_search}
-        apply_search_budget([], self.search_limits)
-        state["search_limits"] = self.search_limits
+    def limit_search(self, saved: dict) -> None:
+        """Apply the runtime search limits to the policy that rounds are planned from.
+
+        Inputs:
+            saved: limits of the run that goes on. Those asked for now win.
+        """
+        self.search_limits = {**saved, **self.requested_search}
         route_options = deepcopy(self.policy.get("route", {}))
         net_options = deepcopy(self.policy.get("net_overrides", {}))
         apply_search_budget(
@@ -2690,6 +2695,18 @@ class RunSession:
             "route": route_options,
             "net_overrides": net_options,
         }
+        if "max_cells" in self.search_limits:
+            self.policy["recovery"] = {
+                **self.policy.get("recovery", {}),
+                "max_cells": self.search_limits["max_cells"],
+            }
+
+    def prepare_search(self) -> None:
+        """Record the search limits and the first progress sample and reset the round
+        bookkeeping."""
+        state = self.state
+        state["resource_limits"] = self.resource_limits
+        state["search_limits"] = self.search_limits
         if self.search_limits and self.progress:
             self.progress(
                 {

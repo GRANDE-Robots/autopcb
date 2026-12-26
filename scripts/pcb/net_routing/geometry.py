@@ -688,3 +688,32 @@ class RouteTouch:
 
 
 touches = RouteTouch()
+
+
+class RouteContact:
+    """Tests whether the copper of two routes of one net meets."""
+
+    def __call__(self, first: Route, second: Route) -> bool:
+        """Whether tracks cross, touch or overlap or a via of one is on the other.
+
+        Outputs:
+            The result. Raises RouteGeometryError when tracks cross between native
+            integer coordinates.
+        """
+        return any(
+            intersection(a, b) is not None
+            or a.layer == b.layer
+            and (
+                on_segment(a.start, b) or on_segment(a.end, b) or on_segment(b.start, a)
+            )
+            for a in first.segments
+            for b in second.segments
+        ) or any(
+            on_segment(via.at, segment)
+            for one, other in ((first, second), (second, first))
+            for via in (*one.vias, *one.reused_vias)
+            for segment in other.segments
+        )
+
+
+meet = RouteContact()

@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Set
 from dataclasses import dataclass, replace
 
-from pcb.net_routing.geometry import touches
+from pcb.net_routing.geometry import meet, touches
 from pcb.net_routing.model import Net
 from pcb.net_routing.topology import EMPTY_ROUTE, Tree
 from pcb.route_optimizer import Route
@@ -50,14 +50,19 @@ class NetParts:
         Inputs:
             start: the part it starts from.
             island: the island it leads to.
-            path: its copper. Every part with an access site on it is joined as well.
+            path: its copper. Every part whose copper or access site it meets is joined
+                as well.
             route: the copper of the whole net with it.
+        Outputs:
+            The parts. Raises RouteGeometryError when tracks cross between native
+            integer coordinates.
         """
         met = [
             tree
             for tree in self.trees
             if tree is start
             or island in tree.connected
+            or meet(path, tree.route)
             or any(
                 touches(site, path)
                 for index in tree.connected

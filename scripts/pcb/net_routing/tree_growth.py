@@ -212,6 +212,8 @@ class TreeGrowth:
             if state in goals:
                 path = self._backtrack(state, cost, parent)
                 begin = set(path)
+                # Its neighbours have yet to be looked at from here.
+                cost[state] = math.inf
                 for index in [i for i, states in waiting.items() if state in states]:
                     connections.append(Connection(index, path))
                     begin |= waiting.pop(index)
@@ -262,19 +264,27 @@ class TreeGrowth:
         A search from outside would visit the whole grid before it gave up.
 
         Outputs:
-            Indices of islands that are alone, or with the fewer others, in a pocket of
-            up to ``POCKET`` places.
+            Indices of all islands but those of the largest group: one in a pocket, or
+            the group of those in none.
         """
-        every, apart = set(range(len(net.islands))), set()
+        groups, every = self.pockets(net), set(range(len(net.islands)))
+        return every - max((every.difference(*groups), *groups), key=len)
+
+    def pockets(self, net: PlanningNet) -> tuple[set[int], ...]:
+        """Group the islands that share a closed pocket.
+
+        Outputs:
+            Indices of the islands in each pocket of up to ``POCKET`` places.
+        """
+        groups: list[set[int]] = []
         for index, states in enumerate(net.islands):
-            if index in apart:
+            if any(index in group for group in groups):
                 continue
             pocket = self.pocket(net, states)
             if pocket is not None:
                 inside = {i for i, others in enumerate(net.islands) if others & pocket}
-                inside.add(index)
-                apart |= min(inside, every - inside, key=len)
-        return apart
+                groups.append(inside | {index})
+        return tuple(groups)
 
     def pocket(self, net: PlanningNet, states: Set[int]) -> set[int] | None:
         """The places that a net can reach from some of its own.

@@ -197,6 +197,17 @@ class RouteOptimizerTests(unittest.TestCase):
                     any(s.layer == layer and s.holds(x, y) for s in shapes),
                 )
 
+    def test_a_via_added_later_opens_a_way_that_was_closed(self):
+        grid = router(allow_new_vias=False)
+        ends = point(1, 5), "F.Cu", point(9, 5), "B.Cu"
+        with self.assertRaises(NoGridRoute):
+            grid.route(*ends)
+        via = Obstacle(
+            point(4.7, 4.7), point(5.3, 5.3), ("F.Cu", "B.Cu"), "SIGNAL", "via"
+        )
+        found = grid.with_own_copper((via,), None).route(*ends)
+        self.assertEqual([v.at for v in found.reused_vias], [point(5, 5)])
+
     def test_only_copper_of_its_own_net_is_added_later(self):
         area = point(1, 1), point(2, 2), ("F.Cu",)
         for obstacle in (

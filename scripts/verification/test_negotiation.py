@@ -120,12 +120,21 @@ class NegotiationTests(unittest.TestCase):
         for _ in range(60):
             case = PlanningCase(*(("." * 9,) * 7,) * 2)
             shape, states = case.shape, range(2 * case.shape.area)
-            ends = generator.sample(states, 4)
+            # Pads that lie close together share places.
+            ends = [
+                frozenset(generator.choices(states, k=2)),
+                *(
+                    frozenset((state, state + 1))
+                    for state in [generator.randrange(2 * shape.area - 2)] * 2
+                ),
+                frozenset(generator.choices(states, k=1)),
+            ]
+            ends[2] = frozenset(state + 1 for state in ends[2])
             net = PlanningNet(
                 "A",
                 bytearray(generator.random() < 0.3 for _ in states),
                 bytearray(generator.random() < 0.3 for _ in range(shape.area)),
-                tuple(frozenset((state,)) for state in ends),
+                tuple(ends),
                 (1.0, 1.5),
                 4.0,
             )
@@ -134,21 +143,23 @@ class NegotiationTests(unittest.TestCase):
             prices.tracks = [generator.choice((0.0, 0.0, 1.5)) for _ in states]
             given_up = set()
             tree = TreeGrowth(shape)(net, claims, prices, lambda: False, given_up, True)
-            links = tuple(self.links(net, shape, set(ends), claims, prices))
+            links = tuple(
+                self.links(net, shape, frozenset().union(*ends), claims, prices)
+            )
             lengths = {(first, last): cost for first, last, cost in links}
-            waiting = {ends[link.island] for link in tree or ()}
-            joined = set(ends) - waiting - {ends[index] for index in given_up}
+            waiting = {link.island for link in tree or ()}
+            joined = set().union(*(ends[i] for i in {0, 1, 2, 3} - waiting - given_up))
             for link in tree or ():
                 costs = self.costs(joined, links)
                 self.assertAlmostEqual(
                     sum(lengths[step] for step in zip(link.states, link.states[1:])),
-                    min(costs[state] for state in waiting),
+                    min(costs.get(s, math.inf) for i in waiting for s in ends[i]),
                 )
                 self.assertIn(link.states[0], joined)
-                joined.update(link.states)
-                waiting.remove(ends[link.island])
+                joined |= ends[link.island].union(link.states)
+                waiting.remove(link.island)
             if tree:
-                apart = {ends[index] for index in given_up}
+                apart = frozenset().union(*(ends[index] for index in given_up))
                 self.assertFalse(apart & self.costs(joined, links).keys())
 
     @staticmethod
@@ -288,6 +299,20 @@ class NegotiationTests(unittest.TestCase):
                 (net,) = case.nets
                 (walled,) = (i for i in net.islands if joined.isdisjoint(i))
                 self.assertIn(rows[min(walled) // 5], ("B#...",))
+
+    def test_the_largest_group_of_a_walled_board_is_joined(self):
+        for row, joined in (
+            ("A.A#A.A", 1),
+            ("A.A#A#A#A", 1),
+            ("A.A#A.A.A#A.A", 2),
+            ("A#A.A", 1),
+        ):
+            with self.subTest(row=row):
+                case = PlanningCase((row,))
+                self.assertEqual(case().unreachable, "A")
+                result = case(leave_out=True)
+                self.assertEqual((result.order, result.left_out), (("A",), ()))
+                self.assertEqual(len(result.connections["A"]), joined)
 
     def test_only_the_contested_connection_of_a_net_is_left_open(self):
         # The gap holds two of the three tracks; net C also has a pad beside its own.

@@ -1892,6 +1892,10 @@ class NetSearchTests(unittest.TestCase):
                 continue
             self.assertEqual(vertices(tuple(tracks)).keys(), expected)
 
+    def test_a_branch_on_a_vertical_track_has_all_its_headings(self):
+        found = vertices((segment((5, 0), (5, 4)), segment((5, 2), (9, 2))))
+        self.assertEqual(found[site(5, 2)], {0, 2, 6})
+
     def test_new_copper_of_a_net_is_added_to_the_router_of_its_surroundings(self):
         net = make_net("A", [(0, 0), (8, 0), (8, 6)])
         prior = (NetPlan("B", route(segment((4, -2), (4, 3)))),)

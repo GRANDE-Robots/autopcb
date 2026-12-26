@@ -1099,7 +1099,8 @@ class GridRouter:
         time to set up.
 
         Inputs:
-            copper: Tracks and vias of the net. Raises ValueError for anything else.
+            copper: Copper of the net. Raises ValueError for that of another net or a
+                keepout.
             reused_vias: Positions of vias among them that a track may change layers
                 at; None for all.
         """

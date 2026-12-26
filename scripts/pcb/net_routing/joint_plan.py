@@ -93,12 +93,19 @@ class PlanningGrid:
             weights.via / (self.step / 1e6),
         )
         islands = list(planned.islands)
-        for index in self._growth.walled_in(planned):
-            islands[index] = self._escaped(net, planned, index, router)
+        for inside in self._growth.pockets(planned):
+            others = [s for i, s in enumerate(planned.islands) if i not in inside]
+            for index in inside if others else ():
+                islands[index] = self._escaped(net, planned, index, others, router)
         return replace(planned, islands=tuple(islands))
 
     def _escaped(
-        self, net: Net, planned: PlanningNet, index: int, router: GridRouter
+        self,
+        net: Net,
+        planned: PlanningNet,
+        index: int,
+        others: list[frozenset[int]],
+        router: GridRouter,
     ) -> frozenset[int]:
         """Add states that short tracks beside the grid lines lead to.
 
@@ -106,13 +113,13 @@ class PlanningGrid:
 
         Inputs:
             net, planned: the net and its view on this grid.
-            index: an island without a way out.
+            index: an island in a closed pocket.
+            others: states of the islands outside that pocket.
             router: the detailed search of the net.
         Outputs:
             The states of the island and the nearest others from which there is a way
             out; just those of the island when there are none.
         """
-        others = planned.islands[:index] + planned.islands[index + 1 :]
         margin = router.clearance + math.ceil(router.width / 2)
         for site in net.islands[index].sites:
             if site.layer not in self.layers or not router._inside_point(

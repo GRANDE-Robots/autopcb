@@ -293,6 +293,23 @@ class CulpritTests(PouredBoardCase):
         self.assertEqual(evidence["status"], "no_new_drc_violations")
         self.assertEqual(share.names, ("SIGNAL",))
 
+    def test_a_track_that_joins_a_pour_leaves_the_blame_to_the_nearest_other_net(self):
+        self.fence()
+        culprits = self.route(SIGNAL=self.DIRECT)
+        joint = self.folder / "mended.kicad_pcb"
+        plan = CampaignPlanner(self.folder).plan(
+            "pcb", mended := self.tracks("GND", ((26, 4), (27, 5)), "B.Cu")
+        )
+        joint.write_bytes(plan.after)
+        culprits.hold(joint, frozenset(added(mended)), frozenset())
+        (pad,) = culprits.original.FindFootprintByReference("J9").Pads()
+        items = [{"uuid": pad.m_Uuid.AsString()}]
+        starved = {"type": "starved_thermal", "items": items}
+        faulty = culprits(
+            culprits.branches, {**self.NOTHING, "new_violations": [starved]}
+        )
+        self.assertEqual(self.nets(faulty), {"SIGNAL"})
+
     def test_new_copper_one_nanometre_beside_a_divided_track_is_no_piece_of_it(self):
         (split,) = self.saved_tracks("SIGNAL", ((2, 2), (5, 5)))
         beside = 2.000001

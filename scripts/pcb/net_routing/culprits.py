@@ -327,17 +327,15 @@ class Culprits:
         KiCad counts spokes to such pieces only while no track leaves the pad.
 
         Outputs:
-            UUIDs of the tracks and vias that end on the pad.
+            UUIDs of the tracks and vias of branches that end on the pad.
         """
         listed = {item.get("uuid") for item in items}
-        mended = ((item.m_Uuid.AsString(), item) for item in self._mended)
-        copper = (*self.placed.items(), *mended)
         return [
             uuid
             for pad in self.board.GetPads()
             if pad.m_Uuid.AsString() in listed
             and PourPieces(self.board, pad.GetNetname()).alone(pad)
-            for uuid, item in copper
+            for uuid, item in self.placed.items()
             if item.GetNetname() == pad.GetNetname()
             and (pad.HitTest(item.GetStart()) or pad.HitTest(item.GetEnd()))
         ]

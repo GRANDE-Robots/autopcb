@@ -151,13 +151,23 @@ class Culprits:
     place; the search needs that.
     """
 
-    def __init__(self, original: Path, candidate: Path, names: tuple[str, ...]):
+    def __init__(
+        self,
+        original: Path,
+        candidate: Path,
+        names: tuple[str, ...] | None = None,
+        *,
+        cut: bool = False,
+    ):
         """Load the boards.
 
         Inputs:
             original: the board the round started from, beside its project file.
             candidate: that board with the new copper of every net.
-            names: the nets with new copper, in routing order.
+            names: the nets with new copper, in routing order; None for all of them,
+                sorted.
+            cut: whether the pieces that the new copper leaves of a pour are islands of
+                their own. Tracks that join them lead somewhere then.
         """
         import pcbnew
 
@@ -191,7 +201,10 @@ class Culprits:
             )
             for uuid, track in gone.items()
         )
-        self.islands = {name: SavedIslands(self.original, name) for name in names}
+        if names is None:
+            names = sorted({item.GetNetname() for item in self.copper.values()})
+        poured = self._cut_pours(original) if cut else self.original
+        self.islands = {name: SavedIslands(poured, name) for name in names}
         self.nets = {name: self._divided(name) for name in names}
         self.branches = tuple(b for net in self.nets.values() for b in net.branches)
         self._holding = defaultdict(set)
@@ -264,7 +277,7 @@ class Culprits:
         self._whole = whole.intersection(self._pieces)
         for item in board.GetTracks():
             if item.m_Uuid.AsString() in mended:
-                self._mended.append(self._place(item))
+                self._mended.append(self._place(item, self.board))
                 self._ends.update(
                     (int(end.x), int(end.y), board.GetStandardLayerName(layer))
                     for end in (item.GetStart(), item.GetEnd())
@@ -273,12 +286,33 @@ class Culprits:
         # The tracks that these divide there are drawn anew and go for their parts.
         self._ends -= self._passed
 
-    def _place(self, item):
-        """Add a copy of a track or via to the board under test and return it."""
+    @staticmethod
+    def _place(item, board):
+        """Add a copy of a track or via to a board and return it."""
         copy = item.Duplicate()
-        copy.SetNet(self.board.FindNet(item.GetNetname()))
-        self.board.Add(copy)
+        copy.SetNet(board.FindNet(item.GetNetname()))
+        board.Add(copy)
         return copy
+
+    @staticmethod
+    def _pour(board) -> None:
+        """Fill the pours of a board around its copper and connect both."""
+        import pcbnew
+
+        board.GetConnectivity().Build(board)
+        if not pcbnew.ZONE_FILLER(board).Fill(board.Zones()):
+            raise RuntimeError("KiCad could not refill temporary copper zones")
+        board.GetConnectivity().Build(board)
+
+    def _cut_pours(self, original: Path):
+        """The original board with its pours as the new copper leaves them."""
+        board = load_board(original)
+        placed = [self._place(item, board) for item in self.copper.values()]
+        self._pour(board)
+        for item in placed:
+            board.Delete(item)
+        board.GetConnectivity().Build(board)
+        return board
 
     def __call__(self, kept: tuple[Branch, ...], evidence: dict) -> set[Branch]:
         """Find the branches whose copper breaks a rule.
@@ -408,17 +442,12 @@ class Culprits:
 
     def _fill(self, kept: tuple[Branch, ...]) -> None:
         """Put the copper of some branches on the board under test and fill its pours."""
-        import pcbnew
-
         wanted = {uuid for branch in kept for uuid in branch.items}
         for uuid in self.placed.keys() - wanted:
             self.board.Delete(self.placed.pop(uuid))
         for uuid in sorted(wanted - self.placed.keys()):
-            self.placed[uuid] = self._place(self.copper[uuid])
-        self.board.GetConnectivity().Build(self.board)
-        if not pcbnew.ZONE_FILLER(self.board).Fill(self.board.Zones()):
-            raise RuntimeError("KiCad could not refill temporary copper zones")
-        self.board.GetConnectivity().Build(self.board)
+            self.placed[uuid] = self._place(self.copper[uuid], self.board)
+        self._pour(self.board)
 
     def _cut(self, kept: tuple[Branch, ...]) -> bool:
         """Whether branches part copper that was joined or that they claim to join."""

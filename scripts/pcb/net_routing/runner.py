@@ -59,6 +59,7 @@ from pcb.net_routing.recovery import (
 from pcb.net_routing.reroute import compile_reroutes
 from pcb.net_routing.scheduler import SearchWindow, work_from_board
 from pcb.net_routing.style import audit_style, normalize_segment_identities
+from pcb.net_routing.take_back import next_connection, take_back
 from pcb.route_validation import (
     _broken_existing_connections,
     _net_identities,
@@ -835,7 +836,8 @@ class RunStatus:
         result = {
             key: value
             for key, value in state.items()
-            if key not in {"checkpoint", "queue", "reference", "island_counts"}
+            if key
+            not in {"checkpoint", "queue", "reference", "island_counts", "take_back"}
         }
         result["resume_action"] = RunStatus.project_resume_action(project, state)
         reference = state.get("reference", {})
@@ -1976,6 +1978,56 @@ class CumulativeReferenceCheck:
 _verify_cumulative_reference_native = CumulativeReferenceCheck()
 
 
+class ValidatedBoard:
+    """Builds the board of a validated preview."""
+
+    def __call__(self, snapshot: Snapshot, result: dict) -> bytes:
+        """Apply a preview's changes to the board of its snapshot.
+
+        Raises RuntimeError when either differs from what was validated.
+        """
+        plan = CampaignPlanner(snapshot.directory).plan("pcb", result["changes"])
+        if (
+            plan.result_sha256 != result["candidate_sha256"]
+            or sha(snapshot.board_path) != result["source_sha256"]
+        ):
+            raise RuntimeError("Preview no longer matches the validated board")
+        return plan.after
+
+
+_validated_board = ValidatedBoard()
+
+
+class BranchMeasurements:
+    """Lists what a run records of a branch that was checked as a whole."""
+
+    def __call__(self, verified: dict, comparison: dict) -> dict:
+        """Collect the measurements of a branch.
+
+        Inputs:
+            verified: Native preparation of the branch.
+            comparison: Its reference copper against that of the retained preview.
+        Outputs:
+            The fields of a preview result that ``SearchRound.accept`` reads.
+        """
+        native = verified["drc"]
+        return {
+            "candidate_reference": verified["reference_copper"],
+            "candidate_geometry": verified["geometry"],
+            "validation": {
+                "candidate_unconnected": native["open_connections"],
+                "candidate_open_items": native["open_items"],
+                "candidate_errors": native["errors"],
+                "candidate_warnings": native["warnings"],
+                "candidate_schematic_parity": native["parity_findings"],
+                "reference_comparison": comparison,
+            },
+        }
+
+
+_branch_measurements = BranchMeasurements()
+
+
 class NeutralLookahead:
     """Tries follow-up previews on a temporary branch of an equal-open preview."""
 
@@ -2074,19 +2126,10 @@ class NeutralLookahead:
                     }
                 ):
                     continue
-                candidate = CampaignPlanner(branch.directory).plan(
-                    "pcb", result["changes"]
-                )
-                if (
-                    candidate.result_sha256 != result["candidate_sha256"]
-                    or sha(branch.board_path) != result["source_sha256"]
-                ):
-                    raise RuntimeError(
-                        "Lookahead candidate no longer matches its validation"
-                    )
-                if protected.differences(candidate.after, schematic):
+                candidate = _validated_board(branch, result)
+                if protected.differences(candidate, schematic):
                     raise RuntimeError("Lookahead changed a protected design item")
-                branch.board_path.write_bytes(candidate.after)
+                branch.board_path.write_bytes(candidate)
                 cumulative = run_native(
                     _verify_cumulative_reference_native,
                     branch.source,
@@ -2099,22 +2142,13 @@ class NeutralLookahead:
                     branch, snapshot.directory, opens, progress=progress
                 )
                 branch.check()
-                native = verified["drc"]
+                measured = _branch_measurements(verified, cumulative)
                 return {
-                    "board": candidate.after,
+                    **measured,
+                    "board": candidate,
                     "nets": result.get("nets", []),
                     "attempts": result.get("attempts", []),
-                    "candidate_reference": verified["reference_copper"],
-                    "candidate_geometry": verified["geometry"],
-                    "validation": {
-                        **validation,
-                        "candidate_unconnected": native["open_connections"],
-                        "candidate_open_items": native["open_items"],
-                        "candidate_errors": native["errors"],
-                        "candidate_warnings": native["warnings"],
-                        "candidate_schematic_parity": native["parity_findings"],
-                        "reference_comparison": cumulative,
-                    },
+                    "validation": {**validation, **measured["validation"]},
                 }
         return None
 
@@ -2749,7 +2783,8 @@ class RunSession:
             while state["queue"] and (
                 self.max_rounds is None or self.rounds < self.max_rounds
             ):
-                SearchRound(self).execute()
+                kind = TakeBackRound if TakeBackRound.due(state) else SearchRound
+                kind(self).execute()
 
     def finish(self) -> None:
         """Record the final status and progress, then save the run state."""
@@ -3015,17 +3050,7 @@ class SearchRound:
             self.unfinished_combined = RoundQueue.unfinished_combined(
                 requests, self.result
             )
-        plan = CampaignPlanner(run.snapshot.directory).plan(
-            "pcb", self.result["changes"]
-        )
-        if (
-            plan.result_sha256 != self.result["candidate_sha256"]
-            or sha(run.snapshot.board_path) != self.result["source_sha256"]
-        ):
-            raise RuntimeError("Preview no longer matches the validated board")
-        candidate_path = run.snapshot.directory / "candidate.kicad_pcb"
-        candidate_path.write_bytes(plan.after)
-        candidate_bytes = plan.after
+        candidate_bytes = _validated_board(run.snapshot, self.result)
         style = self.result["new_style_issues"]
         opens = self.result["validation"]["candidate_unconnected"]
         if run.protected.differences(candidate_bytes, run.schematic):
@@ -3092,6 +3117,8 @@ class SearchRound:
             state["elapsed_seconds"] + time.monotonic() - run.start,
         )
         self.accepted = True
+        if "take_back" in state:
+            state["take_back"]["failed"] = 0
 
     def retry_failed(self) -> None:
         """Split the failed requests back into the queue and count the attempt."""
@@ -3195,6 +3222,8 @@ class SearchRound:
             state["island_counts"] = plan["island_counts"]
             state["sweep_start_opens"] = state["best_preview_opens"]
             run.target_attempts.clear()
+            if "take_back" in state:
+                state["take_back"]["failed"] = 0
 
     def record(self) -> None:
         """Save the round: counters, last result, sweep replanning, checkpoint and
@@ -3238,3 +3267,195 @@ class SearchRound:
                     "saved_opens": state["saved_board_opens"],
                 }
             )
+
+
+class TakeBackRound(SearchRound):
+    """A round that takes back drafted copper around an open connection and plans it
+    again, together with all else that is open.
+
+    The plan is made on a branch of the saved board. The retained preview stays unless
+    the branch ends with fewer open connections and passes the checks of a resumed run
+    against the saved board.
+    """
+
+    FAILURES = 3
+    PLANS = 2
+
+    @classmethod
+    def due(cls, state: dict) -> bool:
+        """Say whether the next round takes copper back.
+
+        It does once the rounds that plan the whole board are over, until some in a
+        row brought nothing. Another accepted preview or a new sweep allows as many
+        again.
+        """
+        return bool(
+            state["best_preview_opens"]
+            and state["accepted_preview_batches"]
+            and not state["single_net_search"]
+            and state.get("take_back", {}).get("failed", 0) < cls.FAILURES
+            and not any("joint" in r for round_ in state["queue"] for r in round_)
+        )
+
+    def select(self) -> bool:
+        """Choose an open connection and take back the drafted copper around it.
+
+        Outputs:
+            False when there is none that can be taken back; True otherwise.
+        """
+        run = self.run
+        state = run.state
+        self.memory = state.setdefault("take_back", {"failed": 0, "tries": {}})
+        self.trimmed = None
+        choice = next_connection(state["open_items"], self.memory["tries"])
+        if choice is not None:
+            self.connection, places, reach = choice
+            self.trimmed = run_native(
+                take_back, run.snapshot.source, run.snapshot.board_path, places, reach
+            )
+        if self.trimmed is None:
+            self.memory["failed"] = self.FAILURES
+            return False
+        self.names = list(self.trimmed.nets)
+        self.attempts = []
+        return True
+
+    def recover(self) -> None:
+        """Do nothing: this round has no queued request to compile."""
+
+    def announce(self) -> None:
+        """Report the nets that lose copper."""
+        self.run.stage(
+            "Taking new copper back around an open connection to plan it again: "
+            + ", ".join(self.names)
+        )
+
+    def preview(self) -> None:
+        """Plan the branch and check it. A branch that fails a check is given up."""
+        try:
+            with Snapshot(self.run.snapshot.source) as branch:
+                branch.board_path.write_bytes(self.trimmed.board)
+                self.result = self._checked(branch, self._planned(branch))
+        except RuntimeError as error:
+            self.attempts.append({"status": "take_back_failed", "reason": str(error)})
+            self.result = {"status": "take_back_failed"}
+        self.result["attempts"] = self.attempts
+
+    def _planned(self, branch: Snapshot) -> int:
+        """Route a branch with rounds that plan the whole board.
+
+        Outputs:
+            Its open connections. The branch holds the board of the last round that
+            helped.
+        """
+        run = self.run
+        prepared = run_native(prepare_project, branch.directory)
+        opens = prepared["drc"]["open_connections"]
+        rounds = make_work_plan(prepared, run.policy, workers=run.workers)["opening"]
+        for plan in range(self.PLANS):
+            if plan:
+                left = _replan(
+                    branch,
+                    run.policy,
+                    run.state["reference"],
+                    workers=run.workers,
+                    single=False,
+                )
+                RoundQueue.drop_connected(rounds, left["island_counts"])
+            if not rounds:
+                break
+            requests = rounds.pop(0)
+            apply_search_budget(requests, run.search_limits, run.seconds_per_batch)
+            result = run_native(
+                NativePreview.preview_round,
+                branch.directory,
+                requests,
+                run.workers,
+                run.critical_nets(),
+            )
+            self.attempts.extend(result.get("attempts", []))
+            if result["status"] != "validated_preview" or result["new_style_issues"]:
+                continue
+            validation = result["validation"]
+            if PreviewJudge.is_improvement(
+                opens,
+                validation["candidate_unconnected"],
+                validation.get("reference_comparison", {}),
+            ):
+                branch.board_path.write_bytes(_validated_board(branch, result))
+                opens = validation["candidate_unconnected"]
+                rounds.insert(0, requests)
+        return opens
+
+    def _checked(self, branch: Snapshot, opens: int) -> dict:
+        """Check a branch with fewer open connections as a resumed run is checked.
+
+        Outputs:
+            A preview result with the branch's ``board``. Raises RuntimeError when the
+            branch adds a finding to those of the saved board or breaks a connection.
+        """
+        run = self.run
+        if opens >= run.state["best_preview_opens"]:
+            return {"status": "no improvement in connectivity"}
+        comparison = run_native(
+            _verify_cumulative_reference_native,
+            run.snapshot.board_path,
+            branch.board_path,
+            run.critical_nets(),
+        )
+        verified = verify_resume_board(
+            branch, run.project, opens, progress=run.progress
+        )
+        return {
+            **_branch_measurements(verified, comparison),
+            "status": "validated_preview",
+            "board": branch.board_path.read_bytes(),
+        }
+
+    def validated(self) -> None:
+        """Accept the branch unless it lost reference copper of the retained preview."""
+        run = self.run
+        board = self.result.pop("board")
+        validation = self.result["validation"]
+        opens = validation["candidate_unconnected"]
+        if run.protected.differences(board, run.schematic):
+            raise RuntimeError("Preview changed a protected design item")
+        if PreviewJudge.is_improvement(
+            run.state["best_preview_opens"], opens, validation["reference_comparison"]
+        ):
+            self.accept(board, opens)
+        else:
+            self.reason = "reference copper degraded"
+
+    def _tried(self) -> None:
+        """Count the try of the connection: its next one reaches further."""
+        tries = self.memory["tries"]
+        tries[self.connection] = tries.get(self.connection, 0) + 1
+
+    def retry_failed(self) -> None:
+        """Count the failure."""
+        self._tried()
+        self.memory["failed"] += 1
+
+    def requeue_accepted(self) -> None:
+        """Start a sweep of the nets that are open now, some of them open again."""
+        run = self.run
+        state = run.state
+        self._tried()
+        plan = _replan(
+            run.snapshot,
+            run.policy,
+            state["reference"],
+            workers=run.workers,
+            single=False,
+        )
+        run.attempted.clear()
+        run.target_attempts.clear()
+        state.update(
+            queue=plan["rounds"],
+            blocked_nets=plan["blocked_nets"],
+            island_counts=plan["island_counts"],
+            attempted_board_sha256=sha(run.snapshot.board_path),
+            sweep_start_opens=state["best_preview_opens"],
+            failed_sweeps=0,
+        )

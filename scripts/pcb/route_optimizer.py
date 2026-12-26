@@ -13,6 +13,7 @@ import itertools
 import math
 from collections import OrderedDict
 from collections.abc import Set
+from copy import copy
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
 from decimal import Decimal, InvalidOperation
@@ -619,13 +620,26 @@ class PadCopper:
     bend or staircase rule applies at it.
     """
 
+    # Side in nm of the squares that the shapes are sorted into.
+    SQUARE: ClassVar = 1_000_000
+
     shapes: tuple[PadShape, ...] = ()
+
+    @cached_property
+    def _squares(self) -> dict[tuple[str, int, int], list[PadShape]]:
+        """The shapes that reach into each square of a layer."""
+        squares, side = {}, self.SQUARE
+        for shape in self.shapes:
+            for x in range(shape.x0 // side, shape.x1 // side + 1):
+                for y in range(shape.y0 // side, shape.y1 // side + 1):
+                    squares.setdefault((shape.layer, x, y), []).append(shape)
+        return squares
 
     def holds(self, point: Point, layer: str) -> bool:
         """Whether the point lies on pad copper of the layer."""
+        square = layer, point.x // self.SQUARE, point.y // self.SQUARE
         return any(
-            shape.layer == layer and shape.holds(point.x, point.y)
-            for shape in self.shapes
+            shape.holds(point.x, point.y) for shape in self._squares.get(square, ())
         )
 
     def covers(self, segment: Segment) -> bool:
@@ -1071,21 +1085,62 @@ class GridRouter:
         )
         self._spatial = {layer: {} for layer in layers}
         self._spatial_step = mm(2)
-        # Masks only eliminate impossible vertices. Every actual edge is
-        # checked geometrically, so narrow corridors need no half-cell padding.
-        obstacles = tuple(obstacles)
-        self._obstacles = obstacles
+        self._obstacles: tuple[Obstacle, ...] = ()
+        self.max_obstacle_track_clearance = 0
+        self._coverage = Coverage() if coverage is None else coverage
+        self._add(tuple(obstacles), allowed_reused_vias)
+
+    def with_own_copper(
+        self, copper: tuple[Obstacle, ...], reused_vias: Set[Point] | None
+    ) -> GridRouter:
+        """The same router with more copper of its own net.
+
+        It shares the masks and checks of other nets' copper, which take most of the
+        time to set up.
+
+        Inputs:
+            copper: Tracks and vias of the net. Raises ValueError for anything else.
+            reused_vias: Positions of vias among them that a track may change layers
+                at; None for all.
+        """
+        if any(o.net != self.net or o.kind == "keepout" for o in copper):
+            raise ValueError("Only copper of the router's own net can be added")
+        router = copy(self)
+        router.__dict__.pop("islands", None)
+        router._topology_cache = OrderedDict()
+        router._net_copper_cells = set(self._net_copper_cells)
+        router.via_blocked = set(self.via_blocked)
+        router.existing_vias = {
+            cell: set(layers) for cell, layers in self.existing_vias.items()
+        }
+        router._add(copper, reused_vias)
+        return router
+
+    def _add(
+        self, obstacles: tuple[Obstacle, ...], reused_vias: Set[Point] | None
+    ) -> None:
+        """Mark the cells that obstacles cover.
+
+        Masks only eliminate impossible vertices. Every actual edge is checked
+        geometrically, so narrow corridors need no half-cell padding.
+
+        Inputs:
+            obstacles: Copper and keepouts.
+            reused_vias: Positions of vias of this net among them that a track may
+                change layers at; None for all.
+        """
+        layers, coverage, profile = self.layers, self._coverage, self.profile
+        self._obstacles += obstacles
         self.max_obstacle_track_clearance = max(
-            (item.min_track_clearance for item in obstacles), default=0
+            self.max_obstacle_track_clearance,
+            max((item.min_track_clearance for item in obstacles), default=0),
         )
-        if coverage is None:
-            coverage = Coverage()
         for index, obstacle in enumerate(obstacles):
             if index % 32 == 0:
                 self.check_budget()
             same_net = (
                 bool(obstacle.net)
-                and obstacle.net == net
+                and obstacle.net == self.net
                 and obstacle.kind != "keepout"
             )
             affected = set(obstacle.layers).intersection(layers)
@@ -1099,7 +1154,7 @@ class GridRouter:
                 cy2 = obstacle.lower.y + obstacle.upper.y
                 if cx2 % 2 == 0 and cy2 % 2 == 0:
                     center = Point(cx2 // 2, cy2 // 2)
-                    if allowed_reused_vias is None or center in allowed_reused_vias:
+                    if reused_vias is None or center in reused_vias:
                         try:
                             cell = self._index(center)
                         except ValueError:
@@ -1113,8 +1168,10 @@ class GridRouter:
                     self.foreign_obstacles[layer].append(obstacle)
                     for cell in self._spatial_cells(obstacle.lower, obstacle.upper):
                         self._spatial[layer].setdefault(cell, []).append(obstacle)
-                track_width = profile.minimum_width if profile else width
-                track_clearance = profile.minimum_clearance if profile else clearance
+                track_width = profile.minimum_width if profile else self.width
+                track_clearance = (
+                    profile.minimum_clearance if profile else self.clearance
+                )
                 track_margin = math.ceil(track_width / 2) + obstacle.gap(
                     track_clearance
                 )
@@ -1124,7 +1181,9 @@ class GridRouter:
             # Through vias cross every layer, including layers not selected for
             # routing. The caller must include obstacles on all copper layers.
             if not same_net or obstacle.kind in {"pad", "via"}:
-                via_margin = math.ceil(via_size / 2) + obstacle.gap(clearance, via=True)
+                via_margin = math.ceil(self.via_size / 2) + obstacle.gap(
+                    self.clearance, via=True
+                )
                 self.via_blocked.update(coverage(obstacle, via_margin, self._covered))
 
     @cached_property

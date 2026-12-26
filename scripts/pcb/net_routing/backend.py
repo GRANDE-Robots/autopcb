@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 from collections import OrderedDict
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from itertools import islice, product
 
@@ -305,6 +306,14 @@ class Settings:
             ):
                 raise ValueError(f"{key} must be an integer")
 
+    def reusable(self, proposed_vias: Iterable[Point]) -> frozenset[Point] | None:
+        """Positions of the net's new vias that it may reuse; None for all of them."""
+        c = self.constraints
+        if c is None:
+            return None
+        allowed = c.allows_via_geometry(self.size, self.drill)
+        return frozenset(proposed_vias) if allowed else frozenset()
+
     def router(
         self,
         obstacles: tuple[Obstacle, ...],
@@ -364,11 +373,7 @@ class Settings:
             None
             if c is None
             else c.eligible_existing_vias(self.native.vias, self.native.net.name)
-            | (
-                set(proposed_vias)
-                if c.allows_via_geometry(self.size, self.drill)
-                else set()
-            ),
+            | self.reusable(proposed_vias),
             self.penalties,
             self.forbid_staircase,
             self.minimum_segment,
@@ -477,6 +482,8 @@ class NativeBackend:
         self.settings, self.obstacles, self.budget = settings, obstacles, budget
         self.path_candidates = path_candidates or budget.limits.path_candidates
         self.cache: OrderedDict[tuple, tuple[Route, ...]] = OrderedDict()
+        # Routers beside other nets' plans, without the net's own new copper.
+        self.surroundings: OrderedDict[tuple, GridRouter] = OrderedDict()
         self.routers: OrderedDict[tuple, GridRouter] = OrderedDict()
         self.plan_copper: OrderedDict[tuple, tuple[Obstacle, ...]] = OrderedDict()
         self.coverages: dict[tuple, Coverage] = {}
@@ -1584,27 +1591,29 @@ class NativeBackend:
         settings = self.settings[net.name]
         if start.layer not in settings.layers or end.layer not in settings.layers:
             return ()
-        context = (
-            net.name,
-            tuple(sorted(p.signature for p in prior)),
-            NetPlan(net.name, tree).signature,
-        )
+        beside = net.name, tuple(sorted(p.signature for p in prior))
+        context = *beside, NetPlan(net.name, tree).signature
         key = context, start.key, end.key
         if key in self.cache:
             self.budget.cache_hits += 1
             self.cache.move_to_end(key)
             return self.cache[key]
-        extra = self.envelopes((*prior, NetPlan(net.name, tree)), settings)
-        obstacles = (
-            *tuple(self.clearance_envelope(o, settings) for o in self.obstacles),
-            *extra,
+        others = (
+            *(self.clearance_envelope(o, settings) for o in self.obstacles),
+            *self.envelopes(prior, settings),
         )
+        own = self.envelopes((NetPlan(net.name, tree),), settings)
+        obstacles = *others, *own
         if context not in self.routers:
-            self.routers[context] = settings.router(
-                obstacles,
-                frozenset(v.at for v in tree.vias),
-                self.budget,
-                self.coverage(settings),
+            if beside not in self.surroundings:
+                self.surroundings[beside] = settings.router(
+                    others, frozenset(), self.budget, self.coverage(settings)
+                )
+                if len(self.surroundings) > 2:
+                    self.surroundings.popitem(last=False)
+            self.surroundings.move_to_end(beside)
+            self.routers[context] = self.surroundings[beside].with_own_copper(
+                own, settings.reusable(v.at for v in tree.vias)
             )
             if len(self.routers) > 2:
                 self.routers.popitem(last=False)

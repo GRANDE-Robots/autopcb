@@ -10,6 +10,7 @@ import hashlib
 import io
 import itertools
 import json
+import random
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,7 @@ from pcb.net_routing.geometry import (
     RouteGeometryError,
     aggregate,
     branch_sites,
+    intersection,
     on_segment,
     unique_segments,
     vertices,
@@ -1863,6 +1865,70 @@ class NetSearchTests(unittest.TestCase):
         )
         self.assertEqual(budget.calls, calls)
         self.assertEqual(budget.cache_hits, 1)
+
+    def test_every_crossing_of_tracks_is_a_vertex(self):
+        generator = random.Random(3)
+        for _ in range(20):
+            tracks = []
+            for _ in range(12):
+                x, y = generator.randrange(8), generator.randrange(8)
+                dx, dy = generator.choice(((1, 0), (0, 1), (1, 1), (1, -1)))
+                size = 2 * generator.randrange(1, 4)
+                layer = generator.choice(("F.Cu", "B.Cu"))
+                tracks.append(segment((x, y), (x + dx * size, y + dy * size), layer))
+            expected = {
+                Site(point, track.layer)
+                for track in tracks
+                for point in (track.start, track.end)
+            }
+            try:
+                for first, second in itertools.combinations(tracks, 2):
+                    point = intersection(first, second)
+                    if point is not None:
+                        expected.add(Site(point, first.layer))
+            except RouteGeometryError:
+                with self.assertRaises(RouteGeometryError):
+                    vertices(tuple(tracks))
+                continue
+            self.assertEqual(vertices(tuple(tracks)).keys(), expected)
+
+    def test_new_copper_of_a_net_is_added_to_the_router_of_its_surroundings(self):
+        net = make_net("A", [(0, 0), (8, 0), (8, 6)])
+        prior = (NetPlan("B", route(segment((4, -2), (4, 3)))),)
+        joined = route(
+            segment((0, 0), (0, 4)),
+            segment((0, 4), (1, 5)),
+            segment((1, 5), (7, 5)),
+            segment((7, 5), (8, 4)),
+            segment((8, 4), (8, 0)),
+        )
+        backend = self._beside_net_b(net)
+        with patch.object(
+            Settings, "router", autospec=True, side_effect=Settings.router
+        ) as build:
+            before = backend.paths(net, prior, EMPTY_ROUTE, site(0, 0), site(8, 0))
+            after = backend.paths(net, prior, joined, site(8, 4), site(8, 6))
+        self.assertEqual(build.call_count, 1)
+        self.assertEqual(
+            before,
+            self._beside_net_b(net).paths(
+                net, prior, EMPTY_ROUTE, site(0, 0), site(8, 0)
+            ),
+        )
+        self.assertEqual(
+            after,
+            self._beside_net_b(net).paths(net, prior, joined, site(8, 4), site(8, 6)),
+        )
+        self.assertAlmostEqual(after[0].length_mm, 2)
+
+    @staticmethod
+    def _beside_net_b(net):
+        """A backend for a net beside a net B, with one candidate for each path."""
+        budget = Budget(Limits(path_candidates=1, seconds=30))
+        backend = synthetic_backend(net, budget)
+        other = make_net("B", [(4, -2), (4, 3)])
+        backend.settings["B"] = synthetic_backend(other, budget).settings["B"]
+        return backend
 
     def test_fixed_order_backtracks_from_cheapest_earlier_choice(self):
         a, b = make_net("A", [(0, 0), (2, 0)]), make_net("B", [(0, 2), (2, 2)])

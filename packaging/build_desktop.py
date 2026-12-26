@@ -177,16 +177,21 @@ class InstallerBuilder:
             contents.parent,
         )
         target = output / f"AutoPCB-{version}-macos-{platform.machine()}.dmg"
+        # "hdiutil create" mounts the image to fill it, and fails when a system service
+        # still reads that volume afterwards. These two never mount it.
+        plain = bundle.parent / "plain.dmg"
         InstallerBuilder.run(
             "hdiutil",
-            "create",
-            "-volname",
+            "makehybrid",
+            "-hfs",
+            "-hfs-volume-name",
             "AutoPCB",
-            "-srcfolder",
+            "-o",
+            plain,
             image,
-            "-fs",
-            "HFS+",
-            target,
+        )
+        InstallerBuilder.run(
+            "hdiutil", "convert", plain, "-format", "UDZO", "-o", target
         )
         return target
 

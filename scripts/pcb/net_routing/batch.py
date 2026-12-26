@@ -96,9 +96,10 @@ class BatchCopper:
                 "A combined batch cannot mix checkpoint and whole-net validation"
             )
         self.scope = next(iter(scopes))
-        self._track_nets = {
+        board = load_board(snapshot.board_path)
+        self._saved_nets = {
             item.m_Uuid.AsString(): item.GetNetname()
-            for item in load_board(snapshot.board_path).GetTracks()
+            for item in (*board.GetTracks(), *board.GetPads())
         }
         self.changes = [
             (self._net(change), change)
@@ -146,7 +147,7 @@ class BatchCopper:
     def _net(self, change: dict) -> str | None:
         """The net whose copper a change adds or removes; None for a part move."""
         if change.get("op") == "remove":
-            return self._track_nets.get(change.get("target", {}).get("uuid"))
+            return self._saved_nets.get(change.get("target", {}).get("uuid"))
         if change.get("op") == "insert":
             return parse(change["expression"]).children("net")[0].atoms()[1].value
         return None
@@ -156,7 +157,7 @@ class BatchCopper:
         return settled(
             [c for net, c in self.changes if net is None or net in set(names)],
             self.mended,
-            self._track_nets,
+            self._saved_nets,
         )
 
     def mend(self, names: tuple[str, ...], evidence: dict) -> bool:
@@ -179,7 +180,7 @@ class BatchCopper:
         saved = [
             (self._net(change), change)
             for change in self.mended
-            if change["op"] == "insert" or change["target"]["uuid"] in self._track_nets
+            if change["op"] == "insert" or change["target"]["uuid"] in self._saved_nets
         ]
         self.mended_contracts = self._contracts([proposal], saved)
         return True
@@ -206,7 +207,7 @@ class BatchCopper:
         if (
             not evidence
             or not evidence["broken_existing_connections"]
-            or evidence["new_violations"]
+            or self._beside_cuts(evidence)
             or evidence["new_style_issues"]
             or not self.mend(self.names, evidence)
         ):
@@ -215,6 +216,18 @@ class BatchCopper:
         if not passed:
             self.leave_cut()
         return passed
+
+    def _beside_cuts(self, evidence: dict) -> list[dict]:
+        """The new violations other than pads that a parted pour left short of spokes."""
+        broken = {item["net"] for item in evidence["broken_existing_connections"]}
+        return [
+            violation
+            for violation in evidence["new_violations"]
+            if violation["type"] != "starved_thermal"
+            or broken.isdisjoint(
+                self._saved_nets.get(item["uuid"]) for item in violation["items"]
+            )
+        ]
 
     def evidence(self, names: tuple[str, ...]) -> dict:
         """Check some of the nets natively; raises CandidateRejected for bad copper."""
@@ -277,7 +290,9 @@ class BatchCopper:
         """
         culprits = self._culprits(names)
         while True:
-            faulty = culprits(names, evidence)
+            faulty = culprits(
+                names, {**evidence, "new_violations": self._beside_cuts(evidence)}
+            )
             kept = tuple(name for name in names if name not in faulty)
             broken = evidence["broken_existing_connections"]
             cutting = culprits.cutting(kept) if broken else set()

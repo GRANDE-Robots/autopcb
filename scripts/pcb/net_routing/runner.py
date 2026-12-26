@@ -1358,8 +1358,6 @@ class RoundQueue:
     def drop_connected(queue: list, open_nets) -> None:
         """Remove connected nets, and work left without a net, from the queue.
 
-        A plan for the whole board needs two nets; its last one has a round of its own.
-
         Inputs:
             queue: Queued rounds without compiled repairs, changed in place.
             open_nets: Names of the nets that still have an open connection.
@@ -1373,11 +1371,7 @@ class RoundQueue:
                 }
                 for request in batch
             ]
-            if remaining := [
-                request
-                for request in remaining
-                if len(request["nets"]) > int(request.get("joint", False))
-            ]:
+            if remaining := [request for request in remaining if request["nets"]]:
                 result.append(remaining)
         queue[:] = result
 

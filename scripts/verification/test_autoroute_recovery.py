@@ -346,6 +346,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(
             queue,
             [
+                [queued("C", joint=True)],
                 [queued("C")],
                 [queued("C", recovery_stage=1)],
             ],

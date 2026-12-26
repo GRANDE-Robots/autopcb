@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import unittest
 
+import pcbnew
+
 from pcb.move_scope import MoveScope
 from pcb.net_routing.batch import BatchCopper
 from pcb.net_routing.mend import settled
@@ -48,6 +50,24 @@ class MendTests(PouredBoardCase):
         self.assertEqual(whole["status"], "no_new_drc_violations")
         self.assertEqual(whole["candidate_unconnected"], 0)
         self.assertEqual(copper.mended_nets, ("GND",))
+
+    def test_a_pad_that_a_cut_leaves_short_of_spokes_is_no_other_fault(self):
+        with Snapshot(self.source) as snapshot:
+            copper = self.copper(snapshot, self.search, OTHER=self.LOOP)
+            evidence = copper.evidence(copper.names)
+            pads = {
+                pad.GetNetname(): pad.m_Uuid.AsString()
+                for pad in pcbnew.LoadBoard(str(self.source)).GetPads()
+            }
+
+            def whole(kind, net):
+                """Mend the round when a finding on the pad of a net comes on top."""
+                found = {"type": kind, "items": [{"uuid": pads[net]}]}
+                return copper.whole({**evidence, "new_violations": [found]})
+
+            self.assertIsNone(whole("clearance", "GND"))
+            self.assertIsNone(whole("starved_thermal", "SIGNAL"))
+            self.assertIsNotNone(whole("starved_thermal", "GND"))
 
     def test_a_faulty_net_goes_and_the_pour_is_joined_around_the_others(self):
         over_a_pad = ((2, 2), (4, 4), (12, 4), (11, 5), (8, 5))

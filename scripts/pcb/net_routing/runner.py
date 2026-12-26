@@ -3147,6 +3147,35 @@ class SearchRound:
         for name in self.targets:
             run.target_attempts[name] = run.target_attempts.get(name, 0) + 1
 
+    def _renewed_repairs(self) -> dict:
+        """Take the reference-copper repairs out of the queue and compile them again.
+
+        They name copper of the board before the accepted round.
+
+        Outputs:
+            Their ``rounds`` and ``island_counts``, both empty when none was queued.
+        """
+        run = self.run
+        queue = run.state["queue"]
+        others = [
+            batch
+            for batch in queue
+            if not any(
+                request.get("rip_up") and request.get("recovery_stage") != 4
+                for request in batch
+            )
+        ]
+        if len(others) == len(queue):
+            return {"rounds": [], "island_counts": {}}
+        queue[:] = others
+        return run_native(
+            _reference_repairs_native,
+            run.snapshot.directory,
+            run.state["reference"],
+            run.policy,
+            run.workers,
+        )
+
     def requeue_accepted(self) -> None:
         """After an accepted preview, requeue unused work and drop work for connected
         nets.
@@ -3183,6 +3212,7 @@ class SearchRound:
                 ),
                 [request],
             )
+        repairs = self._renewed_repairs()
         RoundQueue.invalidate_compiled(state["queue"])
         plan = _replan(
             run.snapshot,
@@ -3192,6 +3222,8 @@ class SearchRound:
             single=state.get("single_net_search", False),
         )
         RoundQueue.drop_connected(state["queue"], plan["island_counts"])
+        plan["rounds"] = state["queue"]
+        insert_reference_repairs(plan, repairs, run.policy)
         state["island_counts"] = plan["island_counts"]
         state["attempted_board_sha256"] = sha(run.snapshot.board_path)
 
@@ -3457,6 +3489,7 @@ class TakeBackRound(SearchRound):
             workers=run.workers,
             single=False,
         )
+        insert_reference_repairs(plan, self._renewed_repairs(), run.policy)
         run.attempted.clear()
         run.target_attempts.clear()
         state.update(

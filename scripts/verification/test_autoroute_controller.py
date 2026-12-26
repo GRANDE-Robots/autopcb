@@ -1588,6 +1588,60 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(queue_after("A"), [("A", True), ("A", False)])
         self.assertEqual(queue_after("AC", joint=False), [("A", False), ("C", False)])
 
+    def test_reference_repairs_stay_queued_after_an_accepted_round(self):
+        from copy import deepcopy
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from pcb.net_routing import runner
+        from pcb.net_routing.recovery import RecoveryPolicy
+
+        def repair(name, uuid):
+            """A round that replaces copper of a connected net."""
+            removal = {name: [{"kind": "segment", "uuid": uuid}]}
+            return [{"nets": [{"name": name}], "rip_up": removal, "recovery_stage": 0}]
+
+        ordinary = [{"nets": [{"name": "A"}]}]
+        plan = {
+            "rounds": [ordinary],
+            "blocked_nets": {},
+            "island_counts": {"A": 2},
+        }
+        for kind in (runner.SearchRound, runner.TakeBackRound):
+            with self.subTest(kind=kind.__name__):
+                state = {
+                    "queue": [ordinary, repair("CLOCK", "old")],
+                    "reference": {},
+                    "best_preview_opens": 1,
+                }
+                run = SimpleNamespace(
+                    state=state,
+                    policy={},
+                    snapshot=SimpleNamespace(directory=None, board_path=None),
+                    recovery=RecoveryPolicy(),
+                    attempted=set(),
+                    target_attempts={},
+                    workers=1,
+                )
+                accepted = kind(run)
+                accepted.requests, accepted.unfinished_combined = [], []
+                accepted.parallel_ordinary = accepted.combined_ordinary = False
+                accepted.memory = {"failed": 0, "tries": {}}
+                accepted.trimmed = SimpleNamespace(connection="x y")
+                # The round divided the track of CLOCK.
+                repairs = {
+                    "rounds": [repair("CLOCK", "new")],
+                    "island_counts": {"CLOCK": 2},
+                    "blockers": [],
+                }
+                with (
+                    patch.object(runner, "_replan", return_value=deepcopy(plan)),
+                    patch.object(runner, "run_native", return_value=repairs),
+                    patch.object(runner, "sha", return_value=""),
+                ):
+                    accepted.requeue_accepted()
+                self.assertEqual(state["queue"], [ordinary, repair("CLOCK", "new")])
+                self.assertEqual(state["island_counts"], {"A": 2, "CLOCK": 2})
+
     def test_a_queue_of_repeated_searches_goes_on_to_the_next_sweep(self):
         from types import SimpleNamespace
         from unittest.mock import patch

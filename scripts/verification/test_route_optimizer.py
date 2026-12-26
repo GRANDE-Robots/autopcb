@@ -3499,7 +3499,7 @@ class RouteOptimizerTests(unittest.TestCase):
                 footprint_moves=("J1",),
             )
             self.assertEqual(result["new_violations"], [])
-            self.assertTrue(result["misplaced_parts"])
+            self.assertEqual(result["misplaced_parts"], ["J1"])
             self.assertEqual(result["status"], "rejected")
 
     def test_routing_rejects_locked_parts_and_moves_the_policy_fixes(self):

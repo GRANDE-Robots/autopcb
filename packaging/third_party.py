@@ -24,17 +24,34 @@ TEXTS = ROOT / "packaging" / "licenses"
 class ThirdPartyLicenses:
     """Writes the ``licenses`` folder of one bundle."""
 
-    QT = re.compile(r"pyside6|shiboken6", re.IGNORECASE)
+    # Texts that a distribution needs and does not bring itself.
+    ADDED = {
+        "PySide6_Essentials": ("LGPL-3.0.txt", "qt.txt"),
+        "shiboken6": ("LGPL-3.0.txt", "qt.txt"),
+        "cryptography": ("cryptography.txt",),
+    }
     TEXT = re.compile(
         r"\.dist-info/(sboms/|.*(licen[cs]e|copying|notice)[^/]*$)", re.IGNORECASE
     )
     INTRODUCTION = """\
-AutoPCB is proprietary; see AutoPCB.txt. It contains the software below. Each part keeps
-its own license, and its folder holds the texts.
+AutoPCB. Copyright (C) 2026 GRANDE Robots and Aaron John Sabu.
 
-Qt, PySide6 and Shiboken are used under the GNU Lesser General Public License, version 3.
-They are separate library files that you may replace with your own builds, and you may
-reverse engineer AutoPCB to debug such a change. Their source code is at
+AutoPCB is free software: you may change and share it under the terms of the GNU General
+Public License as published by the Free Software Foundation, version 3 or, at your option,
+any later version. It comes without any warranty. GPL-3.0.txt is the license, and the
+source code is at https://github.com/GRANDE-Robots/autopcb.
+
+As additional permissions under section 7 of the license, you may use, change and share
+without conditions the parts of AutoPCB that it copies into your designs, reports and
+production files, and you may share AutoPCB together with the Microsoft Visual C++
+runtime, which its Windows version contains.
+
+AutoPCB contains the software below. Each part keeps its own license, and its folder holds
+the texts.
+
+Qt, PySide6 and Shiboken are used under the GNU Lesser General Public License, version 3,
+which adds permissions to GPL-3.0.txt. They are separate library files that you may
+replace with your own builds. Their source code is at
 https://download.qt.io/official_releases/ (folders qt and QtForPython).
 
 """
@@ -51,9 +68,12 @@ https://download.qt.io/official_releases/ (folders qt and QtForPython).
         """
         target = bundle / "licenses"
         target.mkdir()
-        shutil.copy2(ROOT / "LICENSE", target / "AutoPCB.txt")
+        shutil.copy2(ROOT / "LICENSE", target / "GPL-3.0.txt")
         lines = [f"Python {platform.python_version()}: PSF-2.0"]
         self._copy([TEXTS / "python.txt"], target / "Python")
+        if sys.platform == "win32":
+            lines.append("Microsoft Visual C++ runtime: see the folder Microsoft")
+            self._copy([TEXTS / "microsoft.txt"], target / "Microsoft")
         for part in self.distributions(self.sources(work)):
             name = part.metadata["Name"]
             texts = [
@@ -61,10 +81,7 @@ https://download.qt.io/official_releases/ (folders qt and QtForPython).
                 for file in part.files or ()
                 if self.TEXT.search(file.as_posix())
             ]
-            if self.QT.match(name):
-                texts += [
-                    TEXTS / f"{text}.txt" for text in ("LGPL-3.0", "GPL-3.0", "qt")
-                ]
+            texts += [TEXTS / text for text in self.ADDED.get(name, ())]
             if not texts:
                 raise ValueError(f"{name} is bundled but has no license text.")
             self._copy(texts, target / name)

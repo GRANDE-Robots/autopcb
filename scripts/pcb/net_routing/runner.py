@@ -694,7 +694,7 @@ class AttemptSummary:
             if validation.get("misplaced_parts"):
                 reasons.append(
                     "a moved part stands on another part, off the board or further "
-                    "from the chip it supplies"
+                    f"from the chip it supplies: {', '.join(validation['misplaced_parts'])}"
                 )
             summaries.append(
                 {

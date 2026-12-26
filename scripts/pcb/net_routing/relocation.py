@@ -10,6 +10,7 @@ from core.pcb_io import enabled_copper_layers
 import itertools
 import math
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -1060,8 +1061,8 @@ class SupplyDistances:
                 for uid in (part, *chips):
                     self.affected[uid].add(part)
 
-    def __call__(self, copies: dict) -> bool:
-        """Whether a capacitor ends further from its chip, or nearer to another one.
+    def __call__(self, copies: dict) -> Iterator[str]:
+        """The capacitors, by UUID, that end further from their chip or nearer to another.
 
         Inputs:
             copies: Moved copy of each moved part, by the UUID of the part.
@@ -1078,8 +1079,7 @@ class SupplyDistances:
             }
             # The next round would take a nearer chip for the one it serves.
             if ends[chip] > min(before, *ends.values()) + self.ROUNDING_NM:
-                return True
-        return False
+                yield capacitor
 
     @staticmethod
     def _by_net(part) -> dict[int, list[tuple[int, int]]]:
@@ -1352,10 +1352,14 @@ class PoseLegality:
             part.m_Uuid.AsString(): _courtyard_geometry(part)
             for part in board.GetFootprints()
         }
-        self.supplies_stretch = SupplyDistances(board)
+        self.stretched_supplies = SupplyDistances(board)
 
     def __call__(self, selected, copies) -> bool:
-        """Say whether moving ``selected`` parts to ``copies`` harms no placement rule.
+        """Say whether moving ``selected`` parts to ``copies`` harms no placement rule."""
+        return next(self.misplaced(selected, copies), None) is None
+
+    def misplaced(self, selected, copies) -> Iterator[str]:
+        """The parts, by UUID, that break a placement rule after the move.
 
         An overlap that exists may stay or shrink. KiCad gives no measure for it, so
         its own check does not tell when it grows. A capacitor stays as near to the
@@ -1368,18 +1372,22 @@ class PoseLegality:
         before = _courtyard_conflicts(
             {uid: self.geometry[uid] for uid in moved}, self.geometry
         )
-        if any(
-            area > before.get(pair, -1) + self.tolerance
-            for pair, area in _courtyard_conflicts(moved, self.geometry).items()
-        ) or self.supplies_stretch(dict(zip(moved, copies))):
-            return False
+        for pair, area in _courtyard_conflicts(moved, self.geometry).items():
+            if area > before.get(pair, -1) + self.tolerance:
+                yield from moved.keys() & set(pair)
+        yield from self.stretched_supplies(dict(zip(moved, copies)))
         # KiCad does not report a pad that lies wholly off the board or in a cutout.
         parts = [item[2] for item in selected]
-        return all(
-            after <= before + self.tolerance
-            for part, copy in strict_zip(parts, copies)
-            for before, after in strict_zip(self._beyond(part), self._beyond(copy))
-        ) and (self._silk_on_edge(parts) or not self._silk_on_edge(copies))
+        for uid, part, copy in strict_zip(moved, parts, copies):
+            if any(
+                after > before + self.tolerance
+                for before, after in strict_zip(self._beyond(part), self._beyond(copy))
+            ):
+                yield uid
+        if not self._silk_on_edge(parts):
+            yield from (
+                uid for uid, copy in zip(moved, copies) if self._silk_on_edge([copy])
+            )
 
     def _silk_on_edge(self, parts) -> bool:
         """Whether the visible silkscreen of any part breaks the silk rule at the outline."""
@@ -1418,8 +1426,8 @@ class MisplacedParts:
     # from the pose that the search checked by about 1 nm along each of its edges.
     TOLERANCE_NM2 = 1e8
 
-    def __call__(self, original, candidate) -> bool:
-        """Whether a part that moved breaks a rule that ``PoseLegality`` checks.
+    def __call__(self, original, candidate) -> list[str]:
+        """The references of the parts that break a rule which ``PoseLegality`` checks.
 
         Inputs:
             original, candidate: Native boards before and after the moves, whose
@@ -1433,12 +1441,15 @@ class MisplacedParts:
             (part, copy)
             for part, copy in pairs
             if part.GetPosition() != copy.GetPosition()
-            or part.GetOrientation() != copy.GetOrientation()
+            or part.GetOrientationDegrees() != copy.GetOrientationDegrees()
         ]
-        return bool(moved) and not PoseLegality(original, self.TOLERANCE_NM2)(
+        if not moved:
+            return []
+        misplaced = PoseLegality(original, self.TOLERANCE_NM2).misplaced(
             [(0, part.GetReference(), part, frozenset()) for part, _ in moved],
             [copy for _, copy in moved],
         )
+        return sorted({placed[uid].GetReference() for uid in misplaced})
 
 
 misplaced_parts = MisplacedParts()

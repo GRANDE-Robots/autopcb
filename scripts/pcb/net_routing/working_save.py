@@ -409,10 +409,11 @@ class WorkingSave:
                         baseline["reference_copper"]["high_speed_nets"]
                     ),
                 )
-                if misplaced_parts(original_board, candidate_board):
+                misplaced = misplaced_parts(original_board, candidate_board)
+                if misplaced:
                     raise RuntimeError(
                         "The preview puts a moved part onto another part, off the board "
-                        "or further from the chip it supplies"
+                        f"or further from the chip it supplies: {', '.join(misplaced)}"
                     )
                 changed_parts = protected_footprint_changes(
                     original_board,

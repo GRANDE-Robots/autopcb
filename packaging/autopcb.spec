@@ -21,8 +21,8 @@ analysis = Analysis(
         for name in ("autopcb.svg", "catalog.json", "serve.html")
     ],
     hookspath=[str(PACKAGING / "hooks")],
-    # AutoPCB uses none of these. GNU Readline is licensed under the GPL, and Qt Network
-    # brings an OpenSSL from wherever the building computer has one.
+    # AutoPCB uses none of these, and Qt Network brings an OpenSSL from wherever the
+    # building computer has one.
     excludes=["PySide6.QtNetwork", "readline", "setuptools"],
 )
 if sys.platform == "linux":

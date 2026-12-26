@@ -113,8 +113,8 @@ class TerminalRefinement:
 
         With a joint plan the net follows it; only a net whose planned tree joins every
         island and fails is searched freely. What the plan joined of it is kept when
-        that fails too. A plan for the whole board keeps one candidate of each net, so
-        that the nets after it are searched once.
+        that fails too. A plan for the whole board keeps one candidate of each net and
+        searches none freely, so that the time goes to the nets after it.
         """
         variants = []
         setting = backend.settings[net.name]
@@ -169,8 +169,11 @@ class TerminalRefinement:
 
         if joint is not None:
             collect(net, joint.backend, joint.search)
-            partial = len(joint.search.connections[net.name]) < len(net.islands) - 1
-            if partial or any(not plan.left_open for plan in variants):
+            if (
+                joint.search.partial
+                or len(joint.search.connections[net.name]) < len(net.islands) - 1
+                or any(not plan.left_open for plan in variants)
+            ):
                 return self._kept(variants, joint)
         # After earlier nets have been placed, try a tighter window around this
         # net's islands. Use a separate cache and retain the wider search as a

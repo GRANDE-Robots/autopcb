@@ -83,7 +83,7 @@ $$
 
 **Grid step.** Parallel tracks on a grid lie a whole number of steps apart. With width $w$ and clearance $c$, the step is the finest $(w+c)/m$, $m$ whole, that is not below the configured step and fits the cell limit. At $w=c=0.25$ mm and a configured step of 0.15 mm, tracks are 0.5 mm apart on a step of 0.167 mm. On a step of 0.15 mm they would be 0.6 mm apart.
 
-**Grid search.** State $v$ stores position, layer, and heading. A* ranks $g(v)+\eta h(v)$ using accumulated cost $g$, estimated remaining cost $h$, and heuristic weight $\eta$ (default 1). The topology bound raises $h$ to a relaxed cost, vias included, to the nearest grid access of the endpoint. One map serves every access of an off-grid pad. Cells it did not reach take the last cost it settled.
+**Grid search.** State $v$ stores position, layer, and heading. A* ranks $g(v)+\eta h(v)$ using accumulated cost $g$, estimated remaining cost $h$, and heuristic weight $\eta$ (default 1). The topology bound raises $h$ to a relaxed cost, vias included, to the nearest grid access of the endpoint. One map serves every access of an off-grid pad. Cells it did not reach take the last cost it settled. The free cells of a grid are first divided into islands that steps and vias join. Only accesses on the same island are searched; without one, this grid has no route.
 
 <!-- pagebreak -->
 

@@ -1076,7 +1076,9 @@ class RouteOptimizerTests(unittest.TestCase):
             mock.patch.object(
                 model,
                 "_endpoint_option_groups",
-                side_effect=lambda endpoint, layer, reverse: iter(groups[endpoint]),
+                side_effect=lambda endpoint, layer, reverse, idle: iter(
+                    groups[endpoint]
+                ),
             ),
             mock.patch.object(model, "route", side_effect=search),
         ):
@@ -2797,7 +2799,9 @@ class RouteOptimizerTests(unittest.TestCase):
             mock.patch.object(
                 model,
                 "_endpoint_option_groups",
-                side_effect=lambda endpoint, layer, reverse: iter(groups[endpoint]),
+                side_effect=lambda endpoint, layer, reverse, idle: iter(
+                    groups[endpoint]
+                ),
             ),
         ):
             result = model._route_off_grid(
@@ -2827,7 +2831,9 @@ class RouteOptimizerTests(unittest.TestCase):
             mock.patch.object(
                 model,
                 "_endpoint_option_groups",
-                side_effect=lambda endpoint, layer, reverse: iter(groups[endpoint]),
+                side_effect=lambda endpoint, layer, reverse, idle: iter(
+                    groups[endpoint]
+                ),
             ),
         ):
             with self.assertRaises(SearchLimitReached):
@@ -2857,7 +2863,9 @@ class RouteOptimizerTests(unittest.TestCase):
             mock.patch.object(
                 model,
                 "_endpoint_option_groups",
-                side_effect=lambda endpoint, layer, reverse: iter(groups[endpoint]),
+                side_effect=lambda endpoint, layer, reverse, idle: iter(
+                    groups[endpoint]
+                ),
             ),
         ):
             result = model._route_off_grid(start, "F.Cu", end, "F.Cu")
@@ -2878,7 +2886,7 @@ class RouteOptimizerTests(unittest.TestCase):
         with mock.patch.object(
             model,
             "_endpoint_option_groups",
-            side_effect=lambda endpoint, layer, reverse: iter(groups[endpoint]),
+            side_effect=lambda endpoint, layer, reverse, idle: iter(groups[endpoint]),
         ):
             with mock.patch.object(model, "route", side_effect=NoGridRoute("blocked")):
                 with self.assertRaises(SearchLimitReached):

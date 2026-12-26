@@ -330,7 +330,7 @@ class JointPlanBoardTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as folder,
             patch.object(PlannedTreeSearch, "_connect", fail),
-            patch("pcb.net_routing.workflow.whole_net", return_value=()),
+            patch("pcb.net_routing.workflow.whole_net", side_effect=AssertionError),
         ):
             result = self.request(folder, (2.5, 5.5), joint=True, third_pad=(9, 7))
         self.assertEqual(result["status"], "validated_sampled_candidate")
@@ -355,7 +355,7 @@ class JointPlanBoardTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as folder,
             patch.object(PlannedTreeSearch, "_connect", stall),
-            patch("pcb.net_routing.workflow.whole_net", return_value=()),
+            patch("pcb.net_routing.workflow.whole_net", side_effect=AssertionError),
         ):
             result = self.request(
                 folder, (2.5, 5.5), joint=True, seconds=10, third_pad=(9, 7)
@@ -382,7 +382,7 @@ class JointPlanBoardTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as folder,
             patch.object(PlannedTreeSearch, "_connect", once),
-            patch("pcb.net_routing.workflow.whole_net", return_value=()),
+            patch("pcb.net_routing.workflow.whole_net", side_effect=AssertionError),
         ):
             result = self.request(folder, (2.5, 5.5), joint=True, third_pad=(9, 7))
         self.assertEqual(tries, [(0, 1), (1, 1), (0, None)])

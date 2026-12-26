@@ -116,15 +116,31 @@ class SavedIslands:
             shape = item.GetEffectivePolygon(layer, pcbnew.ERROR_INSIDE)
             return shape.Collide(piece, self.TOUCHING)
         return piece.Collide(
-            pcbnew.SEG(item.GetStart(), item.GetEnd()), copper_width(item) // 2
+            pcbnew.SEG(item.GetStart(), item.GetEnd()),
+            copper_width(item, layer=layer) // 2,
         )
+
+    def _found(self, place: Place) -> str | None:
+        """The UUID of a pad, track or via at a place, or None."""
+        layer, at = self.board.GetLayerID(place[2]), self._point(*place[:2])
+        return next(
+            (
+                uuid
+                for uuid, item in self._items.items()
+                if item.IsOnLayer(layer) and item.HitTest(at)
+            ),
+            None,
+        )
+
+    def poured(self, place: Place) -> bool:
+        """Whether a place of an island is on a pour without a pad, track or via."""
+        return self._found(place) is None
 
     def __call__(self, place: Place) -> str | None:
         """The island at a place, named by one of its pads or tracks; None beside it."""
+        if found := self._found(place):
+            return self._islands[found]
         layer, at = self.board.GetLayerID(place[2]), self._point(*place[:2])
-        for uuid, item in self._items.items():
-            if item.IsOnLayer(layer) and item.HitTest(at):
-                return self._islands[uuid]
         return next(
             (
                 self._islands[uuid]
@@ -217,7 +233,7 @@ class Culprits:
                 self._holding[uuid].add(branch)
         self.placed = {}
         self._mended, self._ends, self._whole = [], set(), frozenset()
-        self._redrawn = {}
+        self._redrawn, self._passed = {}, set()
 
     @staticmethod
     def _piece(item, track) -> bool:
@@ -263,7 +279,8 @@ class Culprits:
                 vias.append(NewVia(uuid, int(at.x), int(at.y), tuple(layers)))
             else:
                 tracks.append(self._track(item))
-        return NetBranches(name, tracks, vias, self.islands[name])
+        islands = self.islands[name]
+        return NetBranches(name, tracks, vias, islands, islands.poured)
 
     def hold(
         self, candidate: Path, mended: frozenset[str], whole: frozenset[str]
@@ -286,6 +303,8 @@ class Culprits:
                     for end in (item.GetStart(), item.GetEnd())
                     for layer in item.GetLayerSet().CuStack()
                 )
+        # The tracks that these divide there are drawn anew and go for their parts.
+        self._ends -= self._passed
 
     def _place(self, item):
         """Add a copy of a track or via to the board under test and return it."""
@@ -449,6 +468,8 @@ class Culprits:
             ):
                 uuids = frozenset(piece.uuid for piece in pieces)
                 gone |= uuids
+                ends = {end for piece in pieces for end in (piece.start, piece.end)}
+                self._passed |= ends.difference((way[0], way[-1]))
                 if uuids in whole:
                     gone.add(whole[uuids])
                 else:

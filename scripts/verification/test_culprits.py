@@ -17,8 +17,8 @@ from core.kicad_campaign import CampaignPlanner
 from pcb.move_scope import MoveScope
 from pcb.net_routing import batch
 from pcb.net_routing.mend import added
-from pcb.net_routing.culprits import Culprits
-from pcb.net_routing.native import Snapshot
+from pcb.net_routing.culprits import Culprits, SavedIslands
+from pcb.net_routing.native import Snapshot, load_board
 from pcb.route_optimizer import mm
 from verification import test_autoroute_batch as batches
 from verification import test_net_routing as nets
@@ -146,12 +146,23 @@ class PouredBoardCase(unittest.TestCase):
             ],
         }
 
-    def saved_tracks(self, name: str, corners) -> list[str]:
-        """Save tracks on the board and return their UUIDs."""
-        changes = self.tracks(name, corners)
-        plan = CampaignPlanner(self.folder).plan("pcb", changes)
+    @staticmethod
+    def via(name: str, at) -> dict:
+        """The change that adds a via through a two-layer board at a place in mm."""
+        return PouredBoardCase.insertion(
+            name,
+            f'(via (at {at[0]} {at[1]}) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu")',
+        )
+
+    def saved(self, *changes: dict) -> list[str]:
+        """Save tracks and vias on the board and return their UUIDs."""
+        plan = CampaignPlanner(self.folder).plan("pcb", list(changes))
         self.source.write_bytes(plan.after)
         return list(added(changes))
+
+    def saved_tracks(self, name: str, corners) -> list[str]:
+        """Save tracks on the board and return their UUIDs."""
+        return self.saved(*self.tracks(name, corners))
 
     @staticmethod
     def removal(track: str) -> dict:
@@ -550,6 +561,21 @@ class CulpritTests(PouredBoardCase):
         share, evidence, changes = self.salvaged(proposal)
         self.assertEqual(evidence["status"], "no_new_drc_violations")
         self.assertEqual(changes, proposal["unvalidated_campaign_changes"][:1])
+
+    def test_a_pour_that_only_vias_reach_belongs_to_their_island(self):
+        board = pcbnew.LoadBoard(str(self.source))
+        next(iter(board.Zones())).SetLayer(pcbnew.B_Cu)
+        pcbnew.SaveBoard(str(self.source), board)
+        self.saved(
+            *self.tracks("GND", ((12, 4), (12, 5))),
+            self.via("GND", (12, 5)),
+        )
+        islands = SavedIslands(load_board(self.source, refill_zones=True), "GND")
+        front, back = (mm(12), mm(4), "F.Cu"), (mm(28), mm(5), "B.Cu")
+        self.assertIsNotNone(islands(back))
+        self.assertEqual(islands(back), islands(front))
+        self.assertTrue(islands.poured(back))
+        self.assertFalse(islands.poured(front))
 
     def test_a_saved_arc_names_a_place_on_its_copper(self):
         self.pads(("J9", (5, 7), "SIGNAL"), ("J10", (14, 2), "SIGNAL"))

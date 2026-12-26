@@ -14,13 +14,14 @@ class BranchTests(unittest.TestCase):
     """Tests of branches between saved islands named by capital letters."""
 
     @staticmethod
-    def copper(tracks: str, vias=(), **islands) -> NetBranches:
+    def copper(tracks: str, vias=(), pour: str = "", **islands) -> NetBranches:
         """The branches of a net drawn on a grid of single digits.
 
         Inputs:
             tracks: words such as ``f12-34``, a track on the front from (1, 2) to
                 (3, 4); ``b`` stands for the back. Each word is the track's UUID.
             vias: positions such as ``12``, which are also the UUIDs.
+            pour: the places of islands where only a pour is.
             islands: the places of each island, written like the ends of a track.
         """
 
@@ -33,6 +34,7 @@ class BranchTests(unittest.TestCase):
             for name, words in islands.items()
             for word in words.split()
         }
+        poured = {place(word[0], word[1:]) for word in pour.split()}
         return NetBranches(
             "NET",
             [
@@ -41,6 +43,7 @@ class BranchTests(unittest.TestCase):
             ],
             [NewVia(at, int(at[0]), int(at[1]), ("f", "b")) for at in vias],
             saved.get,
+            poured.__contains__,
         )
 
     @staticmethod
@@ -103,6 +106,34 @@ class BranchTests(unittest.TestCase):
         self.assertEqual(self.named(net.branches), {"21"})
         self.assertEqual(net.joined(net.branches), [("A", "B")])
 
+    def test_a_via_between_two_pours_that_saved_copper_joins_is_a_branch(self):
+        net = self.copper("f11-22 b22-33", ["22", "33"], "f22 b22 b33 f33", A="f11")
+        self.assertEqual(self.named(net.branches), {"22 33 b22-33 f11-22"})
+        net = self.copper(
+            "f11-22 b22-33",
+            ["22", "33"],
+            "f22 b22 b33 f33",
+            A="f11",
+            B="f22 b22 b33 f33",
+        )
+        self.assertEqual(self.named(net.branches), {"f11-22", "22", "b22-33", "33"})
+        self.assertEqual(net.joining(net.branches), net.branches)
+
+    def test_the_rest_of_an_arm_in_a_pour_goes_with_its_end(self):
+        net = self.copper(
+            "f11-21 f21-31 f21-22 f22-23 f23-33",
+            pour="f21 f22 f23",
+            A="f11",
+            B="f31",
+            C="f33",
+            P="f21 f22 f23",
+        )
+        left = [branch for branch in net.branches if branch.items != {"f23-33"}]
+        self.assertEqual(self.named(net.joining(left)), {"f11-21", "f21-31"})
+        # With a saved pad or track at its end, it may join a piece that others cut off.
+        net = self.copper("f11-21 f21-22", pour="f21", A="f11", P="f21 f22")
+        self.assertEqual(net.joining(net.branches), net.branches)
+
     def test_a_track_whose_forks_are_gone_becomes_one_piece(self):
         net = self.copper(
             "f11-21 f21-31 f31-41 f41-51 f21-22 f31-32 f41-42 b11-12",
@@ -139,7 +170,7 @@ class BranchTests(unittest.TestCase):
 
         def ways(*tracks, **options):
             """The ways that take the place of tracks, without their layer."""
-            net = NetBranches("NET", tracks, [], lambda place: None)
+            net = NetBranches("NET", tracks, [], {}.get, set().__contains__)
             found = net.redrawn(net.branches, **options)
             return [[place[:2] for place in way] for _, way in found]
 
@@ -163,6 +194,18 @@ class BranchTests(unittest.TestCase):
         slope, down = line("slope", (0, 0), (9, 9)), line("down", (9, 9), (18, 0))
         self.assertEqual(ways(slope, down), [[(0, 0), (7, 7), (11, 7), (18, 0)]])
 
+    def test_a_corner_with_a_side_of_a_nanometre_leaves_no_empty_track(self):
+        for side, cut in ((1, (10, 1)), (2, (10, 1)), (3, (10, 1))):
+            with self.subTest(side=side):
+                tracks = (
+                    NewTrack("first", (0, 0, "f"), (10, 0, "f"), 2),
+                    NewTrack("other", (10, 0, "f"), (10, side, "f"), 2),
+                )
+                net = NetBranches("NET", tracks, [], {}.get, set().__contains__)
+                ((_, way),) = net.redrawn(net.branches)
+                places = [(0, 0), (9, 0), cut, *([(10, side)] if side > 1 else [])]
+                self.assertEqual(way, tuple((*at, "f") for at in places))
+
     def test_other_bends_and_two_widths_stay_in_pieces(self):
         for corner, width in (
             ((20, 10), 2),
@@ -175,7 +218,7 @@ class BranchTests(unittest.TestCase):
                     NewTrack("first", (0, 0, "f"), (10, 0, "f"), 2),
                     NewTrack("other", (10, 0, "f"), (*corner, "f"), width),
                 )
-                net = NetBranches("NET", tracks, [], lambda place: None)
+                net = NetBranches("NET", tracks, [], {}.get, set().__contains__)
                 square = corner == (10, 20)
                 self.assertEqual(len(net.redrawn(net.branches)), square)
 

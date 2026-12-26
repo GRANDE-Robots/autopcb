@@ -446,6 +446,8 @@ class NetPlanner:
             a
             candidate is chosen, its routes, costs and validation evidence.
         """
+        import pcbnew
+
         data, requests, limits = configurations(data)
         move_scope = MoveScope.from_config(data.get("placement"))
         source_name = data.get("board_snapshot", "pcb")
@@ -838,6 +840,10 @@ class NetPlanner:
             materialized = []
             for candidate in candidates:
                 junction_board = load_board(junction_path)
+                for reference, (x, y, angle) in candidate.poses.items():
+                    footprint = junction_board.FindFootprintByReference(reference)
+                    footprint.SetPosition(pcbnew.VECTOR2I(mm(x), mm(y)))
+                    footprint.SetOrientationDegrees(angle)
                 changes = list(candidate.moves)
                 candidate_contracts = list(candidate.contracts)
                 pruned_tails = []

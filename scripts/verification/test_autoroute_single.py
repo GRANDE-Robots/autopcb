@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pcbnew
 
-from autopcb.native_worker import PreviewComparison
+from autopcb.native_worker import BoardGeometry, PreviewComparison
 from pcb.net_routing.runner import run_project
 from pcb.net_routing.working_save import save_working
 from verification import test_autoroute_batch as batch_fixtures
@@ -163,6 +163,33 @@ class SingleNetSearchTests(unittest.TestCase):
             self.assertIn(" to ", missing[0]["label"])
             self.assertNotIn("open", result["before"])
             self.assertEqual(result["moved_parts"], [])
+
+    def test_an_open_connection_to_a_copper_shape_has_both_its_ends(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = self.project(Path(temporary))
+            board = pcbnew.LoadBoard(str(source))
+            pad = next(iter(board.GetPads()))
+            shape = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_SEGMENT)
+            shape.SetLayer(pcbnew.F_Cu)
+            shape.SetStart(pcbnew.VECTOR2I_MM(20, 5))
+            shape.SetEnd(pcbnew.VECTOR2I_MM(24, 5))
+            shape.SetNet(pad.GetNet())
+            board.Add(shape)
+            pcbnew.SaveBoard(str(source), board)
+            ends = [
+                {"uuid": item.m_Uuid.AsString(), "description": name}
+                for name, item in (("Pad", pad), ("Shape", shape))
+            ]
+            at = pad.GetPosition()
+            (line,) = BoardGeometry(source).open_connections([ends])
+        self.assertEqual(
+            line,
+            {
+                "start": [pcbnew.ToMM(at.x), pcbnew.ToMM(at.y)],
+                "end": [20, 5],
+                "label": "Pad to Shape",
+            },
+        )
 
     def test_resume_can_rebatch_in_place_and_persist_fixed_placement(self):
         with tempfile.TemporaryDirectory() as temporary:

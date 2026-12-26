@@ -3053,6 +3053,27 @@ class NativeNetRoutingTests(unittest.TestCase):
             self.assertEqual([m["target"]["reference"] for m in moves], ["R50"])
             self.assertEqual(source.read_bytes(), before)
 
+    def test_a_track_may_pass_over_the_place_that_a_part_has_left(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            source = route_tests.RouteOptimizerTests.make_board(project)
+            board = pcbnew.LoadBoard(str(source))
+            part = board.FindFootprintByReference("J2")
+            part.SetPosition(pcbnew.VECTOR2I(mm(5), mm(2)))
+            pcbnew.SaveBoard(str(source), board)
+            config = self.config()
+            config["movable"] = [
+                {"reference": "J2", "positions_mm": [[8, 2]], "rotations_deg": [0]}
+            ]
+            result = plan_nets(config, project, validate=True, include_changes=True)
+        self.assertEqual(result["status"], "validated_sampled_candidate", result)
+        (track,) = (
+            change["expression"]
+            for change in result["unvalidated_campaign_changes"]
+            if change["op"] == "insert"
+        )
+        self.assertIn("(start 2 2) (end 8 2)", track)
+
     def test_moving_a_part_requires_all_its_nets_in_the_search(self):
         with tempfile.TemporaryDirectory() as folder:
             project = Path(folder)

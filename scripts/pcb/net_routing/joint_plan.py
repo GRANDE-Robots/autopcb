@@ -212,8 +212,8 @@ class PlannedTreeSearch:
         finds its own path free when its turn comes. A connection that fails that way is
         tried once more without it. In a partial search every connection has its own
         share of the time, so that one that finds no path leaves the others theirs. It
-        first spends it on the nearest pair of access sites; the time that is left goes
-        to the other pairs of those that failed.
+        first spends it on the nearest pair of access sites. One more share and the time
+        that is left go to the other pairs of those that failed.
 
         Outputs:
             One plan, or none. A plan that leaves islands open names them and is
@@ -233,7 +233,9 @@ class PlannedTreeSearch:
                 for index, connection in enumerate(waiting):
                     if connection.island in tree.connected:
                         continue
-                    share = len(waiting) - index if self.partial else 1
+                    share = 1
+                    if self.partial:
+                        share = len(waiting) - index + (most is not None)
                     route = None
                     try:
                         with budget.tree_slice(share):
@@ -300,7 +302,8 @@ class PlannedTreeSearch:
         """Extend a tree by one planned connection.
 
         Inputs:
-            most: how many pairs of access sites to try; None for all of them.
+            most: how many pairs of access sites to try; None for all of them, in a
+                partial search those not tried yet first.
         Outputs:
             The enlarged tree's route, or None when no pair of access sites near the
             planned ends gives a route that joins it.
@@ -313,6 +316,8 @@ class PlannedTreeSearch:
         )
         obstacles = ((*prior, *reserved), prior) if reserved else (prior,)
         trials = tuple(product(obstacles, starts, ends))[:most]
+        if self.partial and most is None:
+            trials = (*trials[1:], trials[0])
         for index, (others, start, end) in enumerate(trials):
             routes = ()
             try:

@@ -142,7 +142,11 @@ class BoardGeometry:
         """
         board_items = {
             item.m_Uuid.AsString(): item
-            for item in (*self.board.GetPads(), *self.board.GetTracks())
+            for item in (
+                *self.board.GetPads(),
+                *self.board.GetTracks(),
+                *self.board.GetDrawings(),
+            )
         }
         lines = []
         for ends in items:

@@ -191,6 +191,30 @@ class MendTests(PouredBoardCase):
         self.assertEqual(whole["status"], "no_new_drc_violations")
         self.assertEqual(whole["footprint_moves"], ["J7"])
 
+    def test_a_pour_may_be_joined_where_a_track_lost_an_arm(self):
+        self.pads(
+            *((part, (15.5, y), "GND") for part, y in (("J9", 2.5), ("J10", 5.5))),
+            ("J11", (19, 4), "GND"),
+            connection=pcbnew.ZONE_CONNECTION_NONE,
+        )
+        # The arm to J11 crosses this pad, and OTHER parts the pour.
+        self.pads(("J12", (16.5, 5), "THIRD"))
+        proposal = self.proposal(
+            {"GND": ((15.5, 2.5), (15.5, 4), (15.5, 5.5)), "OTHER": self.LOOP}
+        )
+        proposal["scope"] = "checkpoint"
+        contract = proposal["route_contracts"][0]
+        proposal["route_contracts"].insert(1, {**contract, "end": [mm(19), mm(4)]})
+        proposal["unvalidated_campaign_changes"] += self.tracks(
+            "GND", ((15.5, 4), (17, 5.5), (17.5, 5.5), (19, 4))
+        )
+        with Snapshot(self.source) as snapshot:
+            copper = BatchCopper(snapshot, [proposal], MoveScope(), self.search)
+            share, evidence = copper.salvage(copper.evidence(copper.everything))
+        self.assertEqual((share.names, share.cut), (("GND", "OTHER"), {"GND"}))
+        self.assertEqual(copper.mended_nets, ("GND",))
+        self.assertEqual(evidence["status"], "no_new_drc_violations")
+
     def test_tracks_that_cut_another_pour_are_dropped_again(self):
         def add_a_strip(board):
             """Join two THIRD pads on the back by a pour that parts the board."""

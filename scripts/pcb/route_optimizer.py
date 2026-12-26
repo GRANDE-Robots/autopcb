@@ -14,7 +14,7 @@ import math
 from collections import OrderedDict
 from collections.abc import Set
 from dataclasses import dataclass, replace
-from functools import cached_property
+from functools import cached_property, partial
 from decimal import Decimal, InvalidOperation
 from typing import Callable, ClassVar, Iterable, Iterator
 from core.compat import strict_zip
@@ -799,7 +799,7 @@ class GridAccesses:
     """The clear escapes of one endpoint to the grid, each with the island it reaches.
 
     Another vertex on an island that the other endpoint has not reached cannot
-    join the two, so such islands are passed over while the search widens.
+    join the two, so such islands are passed over until it does.
     """
 
     def __init__(
@@ -815,29 +815,47 @@ class GridAccesses:
         self._router, self._layer = router, router.layers.index(layer)
         self._vertex = 0 if reverse else -1
         self._idle: set[int] = set()
-        self._rings = router._endpoint_option_groups(
-            endpoint, layer, reverse=reverse, idle=self._idle
+        self._scan = partial(
+            router._endpoint_option_groups,
+            endpoint,
+            layer,
+            reverse=reverse,
+            idle=self._idle,
         )
+        self._rings = self._scan()
         self.escapes: tuple[tuple[int, tuple[Point, ...]], ...] = ()
 
     def grow(self) -> tuple[tuple[int, tuple[Point, ...]], ...]:
         """Add the next ring of escapes and return it, empty when none is left."""
         router = self._router
-        ring = tuple(
-            (
-                router.islands.of((*router._index(escape[self._vertex]), self._layer)),
-                escape,
+        known = {escape for _, escape in self.escapes}
+        for escapes in self._rings:
+            ring = tuple(
+                (
+                    router.islands.of(
+                        (*router._index(escape[self._vertex]), self._layer)
+                    ),
+                    escape,
+                )
+                for escape in escapes
+                if escape not in known
             )
-            for escape in next(self._rings, ())
-        )
-        self.escapes += ring
-        return ring
+            if ring:
+                self.escapes += ring
+                return ring
+        return ()
 
     def pass_over(self, other: GridAccesses) -> None:
-        """Stop offering vertices on islands that only this endpoint has reached."""
+        """Offer no vertices on islands that only this endpoint has reached.
+
+        Those passed over on an island that the other one has reached since then are
+        offered after all.
+        """
+        reached = {island for island, _ in other.escapes}
+        if not self._idle.isdisjoint(reached):
+            self._rings = self._scan()
         self._idle.clear()
-        self._idle.update({island for island, _ in self.escapes})
-        self._idle.difference_update(island for island, _ in other.escapes)
+        self._idle.update({island for island, _ in self.escapes} - reached)
 
     @staticmethod
     def joined(starts, ends) -> Iterator[tuple[tuple[Point, ...], tuple[Point, ...]]]:

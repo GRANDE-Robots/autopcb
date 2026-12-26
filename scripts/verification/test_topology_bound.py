@@ -173,6 +173,47 @@ class TopologyBoundTests(unittest.TestCase):
             router.route(*ends)
         self.assertEqual(search.call_count, 1)
 
+    def test_access_points_count_once_the_other_end_reaches_their_island(self):
+        # The start leaves its corridor only by a vertex farther than the first one. The
+        # end first reaches the pocket around it, whose way out is off the grid.
+        walls = tuple(
+            Obstacle(
+                GridFixtures.point(*lower),
+                GridFixtures.point(*upper),
+                ("F.Cu",),
+                "OTHER",
+            )
+            for lower, upper in (
+                ((0, 0), (1.45, 6.0)),
+                ((2.35, 0), (4.0, 6.0)),
+                ((1.45, 0), (2.35, 0.6)),
+                ((6.0, 0), (7.6, 4.0)),
+                ((8.9, 0), (11, 4.0)),
+                ((7.6, 0), (8.9, 1.4)),
+                ((7.6, 2.7), (7.93, 4.0)),
+                ((8.57, 2.7), (8.9, 4.0)),
+            )
+        )
+        router = GridRouter(
+            GridFixtures.point(0, 0),
+            GridFixtures.point(11, 10),
+            mm(0.5),
+            ("F.Cu",),
+            "SIGNAL",
+            mm(0.2),
+            mm(0.2),
+            mm(0.6),
+            mm(0.3),
+            obstacles=walls,
+        )
+        route = router.route(
+            GridFixtures.point(1.8, 3.0), "F.Cu", GridFixtures.point(8.25, 2.0), "F.Cu"
+        )
+        self.assertLess(route.length_mm, 15)
+        self.assertTrue(
+            all(router.edge_clear(s.start, s.end, s.layer) for s in route.segments)
+        )
+
     def test_a_cut_off_endpoint_looks_only_for_other_islands(self):
         fence = tuple(
             Obstacle(

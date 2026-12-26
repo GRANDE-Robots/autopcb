@@ -143,6 +143,27 @@ class JointPlanTests(unittest.TestCase):
                 JointPlan(request.nets, request.backend, request.budget, alone=alone)
             self.assertEqual(slices.call_args_list[0].args[1], share)
 
+    def test_a_connection_without_an_end_keeps_time_for_another_try(self):
+        paths, tries = NativeBackend.paths, []
+
+        def stall(backend, net, prior, tree, start, end):
+            """Never end the first search for net A."""
+            if net.name == "A":
+                tries.append((len(prior), start, end))
+                while len(tries) == 1:
+                    backend.budget.check()
+            return paths(backend, net, prior, tree, start, end)
+
+        request = PlannedRequest(
+            {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}, alone=True
+        )
+        request.plan.order = ("A", "B")
+        request.budget.limits = Limits(seconds=6)
+        with patch.object(NativeBackend, "paths", stall):
+            self.assertEqual(sorted(request.route()), ["A", "B"])
+        self.assertEqual(len(set(tries)), len(tries))
+        self.assertGreater(len(tries), 1)
+
     def test_nets_on_different_grids_are_not_planned(self):
         request = PlannedRequest(
             {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}, B={"step_mm": 1}

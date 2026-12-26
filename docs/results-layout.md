@@ -112,7 +112,7 @@ The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, 
 | `resource_blocked` | A step ran out of memory. The last saved checkpoint is kept. |
 | `failed` | An error ended the run. The last saved checkpoint is kept. |
 
-`open_items` lists what the best preview still leaves open. Each entry has the two ends that a missing connection would join, with the `uuid`, the `description` and the position `pos` in mm that KiCad reports for each. The report of `compare` gives them under `after.open` as lines with `start`, `end` and `label`.
+`open_items` lists what the best preview still leaves open. Each entry has the two ends that a missing connection would join, with the `uuid`, the `description` and the position `pos` in mm that KiCad reports for each. The report of `compare` gives them under `after.open` as lines with `start`, `end` and `label`. A connection between two zones, or between two pieces of one zone, has no place of its own and no line there.
 
 `moved_parts` lists the parts whose place in the best preview differs from the saved board. A run writes it when it ends, so the record of a stopped run can lack it. Each has its `ref`, the distance `shift_mm` in mm, the turn `turn_deg` in degrees and `locked`, which tells whether it is locked in KiCad. The reports of `compare`, `apply` and `placement-study` use the same list.
 

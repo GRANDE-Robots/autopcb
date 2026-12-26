@@ -18,7 +18,9 @@ import pcbnew
 from autopcb import design, jobs
 from autopcb.native import Native
 from pcb.net_routing.backend import NativeBackend, Settings
+from pcb.net_routing.geometry import RouteGeometryError
 from pcb.net_routing.joint_plan import JointPlan, PlannedTreeSearch
+from pcb.net_routing.lean_path import lean_path
 from pcb.net_routing.model import Budget, BudgetExhausted, Limits, NetPlan
 from pcb.net_routing.native import NativeNet
 from pcb.net_routing.schedule import BoardPlan, search_orders
@@ -405,6 +407,27 @@ class JointPlanTests(unittest.TestCase):
             )
         self.assertEqual([plan.net for plan in board.plans], ["A", "C", "B"])
         self.assertEqual([plan.left_open for plan in board.plans], [1, 0, 0])
+
+    def test_a_connection_that_meets_its_net_again_leaves_no_loop(self):
+        nets = {"A": [(5, 2), (1, 5), (7, 6)], "B": [(6, 4), (0, 1)]}
+        pads = [
+            Obstacle(
+                site(x - 0.2, y - 0.2).point,
+                site(x + 0.2, y + 0.2).point,
+                ("F.Cu",),
+                name,
+                "pad",
+            )
+            for name, places in nets.items()
+            for x, y in places
+        ]
+        for refused, tracks in ((False, 5), (True, 6)):
+            with self.subTest(refused=refused):
+                shorten = RouteGeometryError("staircase") if refused else lean_path
+                with patch("pcb.net_routing.joint_plan.lean_path", side_effect=shorten):
+                    routed = PlannedRequest(nets, pads, alone=True).route()
+                self.assertEqual(routed["A"].parts, ())
+                self.assertEqual(len(routed["A"].route.segments), tracks)
 
     def test_the_search_keeps_to_the_layers_of_the_plan(self):
         request = PlannedRequest(

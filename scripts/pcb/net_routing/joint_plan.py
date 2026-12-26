@@ -17,6 +17,7 @@ import time
 from pcb.net_routing.backend import NativeBackend, Settings
 from pcb.net_routing.congestion import GridShape
 from pcb.net_routing.geometry import RouteGeometryError, branch_sites
+from pcb.net_routing.lean_path import lean_path
 from pcb.net_routing.model import Budget, BudgetExhausted, Net, NetPlan, Site
 from pcb.net_routing.negotiation import NegotiatedPlan, Negotiation
 from pcb.net_routing.net_parts import NetParts
@@ -451,11 +452,16 @@ class PlannedTreeSearch:
                 # Only this trial's share is used up unless the whole time is.
                 budget.check()
             for route in routes:
-                try:
-                    whole = backend.combine(net, (parts.route, route))
-                    return parts.joined(origins[start], connection.island, route, whole)
-                except RouteGeometryError as error:
-                    budget.failure("combined_geometry", f"{net.name}: {error}")
+                # A track cut short may meet the net at an angle that its rules refuse.
+                for shorten in (lean_path, None):
+                    try:
+                        path = shorten(route, net, parts.trees) if shorten else route
+                        whole = backend.combine(net, (parts.route, path))
+                        return parts.joined(
+                            origins[start], connection.island, path, whole
+                        )
+                    except RouteGeometryError as error:
+                        budget.failure("combined_geometry", f"{net.name}: {error}")
         return None
 
     def _nearest(self, sites, state: int, count: int) -> list[Site]:

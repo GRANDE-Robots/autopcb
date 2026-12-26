@@ -165,7 +165,7 @@ class JointPlanTests(unittest.TestCase):
 
             def search(self, net, *others):
                 """Connect the other pads."""
-                tree = others[-2]
+                tree = others[-3]
                 if net.name == "A" and len(tree.connected) > 1:
                     if error:
                         raise error
@@ -257,13 +257,11 @@ class JointPlanBoardTests(unittest.TestCase):
     def test_other_orders_get_time_when_the_plan_s_order_uses_all_of_its_own(self):
         connect = PlannedTreeSearch._connect
 
-        def stall(search, net, prior, reserved, backend, budget, tree, connection):
+        def stall(search, net, prior, reserved, backend, budget, *others):
             """Connect every net but the last, whose search never ends."""
             while len(prior) == 2:
                 budget.check()
-            return connect(
-                search, net, prior, reserved, backend, budget, tree, connection
-            )
+            return connect(search, net, prior, reserved, backend, budget, *others)
 
         with tempfile.TemporaryDirectory() as folder:
             with patch.object(PlannedTreeSearch, "_connect", stall):
@@ -325,7 +323,7 @@ class JointPlanBoardTests(unittest.TestCase):
 
         def fail(search, net, *others):
             """Connect all pads but the third one of net SIGNAL."""
-            if net.name == "SIGNAL" and others[-1].island == 2:
+            if net.name == "SIGNAL" and others[-2].island == 2:
                 return None
             return connect(search, net, *others)
 
@@ -348,13 +346,11 @@ class JointPlanBoardTests(unittest.TestCase):
     def test_a_connection_without_an_end_leaves_the_others_their_time(self):
         connect = PlannedTreeSearch._connect
 
-        def stall(search, net, prior, reserved, backend, budget, tree, connection):
+        def stall(search, net, prior, reserved, backend, budget, tree, *others):
             """Never end the search for the first connection of net SIGNAL."""
-            while connection is search.connections["SIGNAL"][0]:
+            while others[0] is search.connections["SIGNAL"][0]:
                 budget.check()
-            return connect(
-                search, net, prior, reserved, backend, budget, tree, connection
-            )
+            return connect(search, net, prior, reserved, backend, budget, tree, *others)
 
         with (
             tempfile.TemporaryDirectory() as folder,
@@ -370,6 +366,27 @@ class JointPlanBoardTests(unittest.TestCase):
         self.assertEqual(
             check["baseline_unconnected"] - check["candidate_unconnected"], 3
         )
+
+    def test_each_connection_has_a_first_try_before_one_has_more(self):
+        connect, tries = PlannedTreeSearch._connect, []
+
+        def once(search, net, *others):
+            """Fail the first try for the first connection of net SIGNAL."""
+            if net.name == "SIGNAL":
+                *_, connection, most = others
+                tries.append((search.connections["SIGNAL"].index(connection), most))
+                if tries[-1] == (0, 1):
+                    return None
+            return connect(search, net, *others)
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(PlannedTreeSearch, "_connect", once),
+            patch("pcb.net_routing.workflow.whole_net", return_value=()),
+        ):
+            result = self.request(folder, (2.5, 5.5), joint=True, third_pad=(9, 7))
+        self.assertEqual(tries, [(0, 1), (1, 1), (0, None)])
+        self.assertEqual(result["scope"], "whole_net")
 
     def test_a_plan_for_the_whole_board_goes_on_with_one_candidate_of_each_net(self):
         def plan(cost, *left_open):

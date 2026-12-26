@@ -211,7 +211,9 @@ class PlannedTreeSearch:
         The planned copper of the nets still to come is kept clear, so that each of them
         finds its own path free when its turn comes. A connection that fails that way is
         tried once more without it. In a partial search every connection has its own
-        share of the time, so that one that finds no path leaves the others theirs.
+        share of the time, so that one that finds no path leaves the others theirs. It
+        first spends it on the nearest pair of access sites; the time that is left goes
+        to the other pairs of those that failed.
 
         Outputs:
             One plan, or none. A plan that leaves islands open names them and is
@@ -223,35 +225,42 @@ class PlannedTreeSearch:
             for name, plan in self.planned.items()
             if name not in done and self.connections[name]
         )
-        connections = self.connections[net.name]
-        tree = Tree(frozenset({self._root(net.name, connections)}), EMPTY_ROUTE)
+        waiting = list(self.connections[net.name])
+        tree = Tree(frozenset({self._root(net.name, waiting)}), EMPTY_ROUTE)
         try:
-            for index, connection in enumerate(connections):
-                if connection.island in tree.connected:
-                    continue
-                share = len(connections) - index if self.partial else 1
-                route = None
-                try:
-                    with budget.tree_slice(share):
-                        route = self._connect(
-                            net, prior, reserved, backend, budget, tree, connection
-                        )
-                except BudgetExhausted:
-                    budget.check()
-                if route is None:
-                    if self.partial:
+            for most in (1, None) if self.partial else (None,):
+                failed = []
+                for index, connection in enumerate(waiting):
+                    if connection.island in tree.connected:
                         continue
-                    return ()
-                tree = Tree(
-                    tree.connected
-                    | {connection.island}
-                    | {
+                    share = len(waiting) - index if self.partial else 1
+                    route = None
+                    try:
+                        with budget.tree_slice(share):
+                            route = self._connect(
+                                net,
+                                prior,
+                                reserved,
+                                backend,
+                                budget,
+                                tree,
+                                connection,
+                                most,
+                            )
+                    except BudgetExhausted:
+                        budget.check()
+                    if route is None:
+                        if not self.partial:
+                            return ()
+                        failed.append(connection)
+                        continue
+                    joined = {connection.island}.union(
                         index
                         for index, island in enumerate(net.islands)
                         if any(touches(site, route) for site in island.sites)
-                    },
-                    route,
-                )
+                    )
+                    tree = Tree(tree.connected | joined, route)
+                waiting = failed
         except BudgetExhausted:
             if not self.partial:
                 raise
@@ -269,7 +278,7 @@ class PlannedTreeSearch:
             ),
         )
 
-    def _root(self, name: str, connections: tuple[Connection, ...]) -> int:
+    def _root(self, name: str, connections: list[Connection]) -> int:
         """The island of a net that its planned connections start from."""
         if not connections:
             return 0
@@ -277,9 +286,21 @@ class PlannedTreeSearch:
         start = connections[0].states[0]
         return next(i for i, states in enumerate(islands) if start in states)
 
-    def _connect(self, net, prior, reserved, backend, budget, tree: Tree, connection):
+    def _connect(
+        self,
+        net,
+        prior,
+        reserved,
+        backend,
+        budget,
+        tree: Tree,
+        connection,
+        most: int | None = None,
+    ):
         """Extend a tree by one planned connection.
 
+        Inputs:
+            most: how many pairs of access sites to try; None for all of them.
         Outputs:
             The enlarged tree's route, or None when no pair of access sites near the
             planned ends gives a route that joins it.
@@ -291,7 +312,7 @@ class PlannedTreeSearch:
             net.islands[connection.island].sites, connection.states[-1], self.ENDS
         )
         obstacles = ((*prior, *reserved), prior) if reserved else (prior,)
-        trials = tuple(product(obstacles, starts, ends))
+        trials = tuple(product(obstacles, starts, ends))[:most]
         for index, (others, start, end) in enumerate(trials):
             routes = ()
             try:

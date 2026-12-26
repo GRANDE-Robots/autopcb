@@ -720,6 +720,18 @@ class JunctionTests(unittest.TestCase):
         self.assertEqual(len(changes), 3)
         self.assertTrue(all(c["op"] == "insert" for c in changes))
 
+    def test_a_new_track_ends_at_the_pads_of_its_net_that_it_passes_over(self):
+        for name, pieces in (("SIGNAL", 2), ("OTHER", 1)):
+            board = pcbnew.BOARD()
+            board.Add(pcbnew.NETINFO_ITEM(board, name))
+            net_tests.NativeNetRoutingTests.add_pad(board, "J3", (5, 2), net_name=name)
+            proposed = route(Segment(point(2, 2), point(8, 2), "F.Cu"))
+            changes, _ = junction_changes(
+                board, b"(kicad_pcb)", proposed, "SIGNAL", mm(0.2), mm(0.6), mm(0.3)
+            )
+            with self.subTest(net=name):
+                self.assertEqual(len(changes), pieces)
+
     def test_fractional_nanometre_junction_is_not_rounded(self):
         proposed = route(
             Segment(Point(0, 0), Point(1, 1), "F.Cu"),

@@ -1452,7 +1452,7 @@ class RouteBatchValidation:
             "unjoined_nets": sorted(unjoined.union(incomplete)),
             **(
                 {"whole_net_copper_connectivity": "all_requested_copper_connected"}
-                if require_full_nets and not partial_nets
+                if require_full_nets and not (partial_nets or unjoined or incomplete)
                 else {}
             ),
             "routes_validated": len(contracts),

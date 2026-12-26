@@ -135,10 +135,26 @@ class SavedIslands:
             None,
         )
 
+    def holds(self, place: Place) -> bool:
+        """Whether a saved pad or via is at a place or a saved track ends there."""
+        import pcbnew
+
+        layer, at = self.board.GetLayerID(place[2]), self._point(*place[:2])
+        return any(
+            item.HitTest(at)
+            if isinstance(item, (pcbnew.PAD, pcbnew.PCB_VIA))
+            else at in (item.GetStart(), item.GetEnd())
+            for item in self._items.values()
+            if item.IsOnLayer(layer)
+        )
+
     def site(self, island: str) -> tuple[Point, str]:
         """A point on the pad or track that names an island, and its copper layer."""
+        import pcbnew
+
         item = self._items[island]
-        at = item.GetPosition()
+        # The position of an arc is its centre.
+        at = item.GetPosition() if isinstance(item, pcbnew.PAD) else item.GetStart()
         layer = next(iter(item.GetLayerSet().CuStack()))
         return Point(int(at.x), int(at.y)), self.board.GetStandardLayerName(layer)
 
@@ -199,7 +215,8 @@ class Culprits:
             for uuid in branch.items:
                 self._holding[uuid].add(branch)
         self.placed = {}
-        self._ends, self._straight = set(), {}
+        self._mended, self._ends, self._whole = [], set(), frozenset()
+        self._redrawn = {}
 
     @staticmethod
     def _piece(item, track) -> bool:
@@ -244,17 +261,22 @@ class Culprits:
                 tracks.append(self._track(item))
         return NetBranches(name, tracks, vias, self.islands[name])
 
-    def hold(self, candidate: Path, mended: frozenset[str]) -> None:
+    def hold(
+        self, candidate: Path, mended: frozenset[str], whole: frozenset[str]
+    ) -> None:
         """Keep the new tracks that join the pieces of pours in every further test.
 
         Inputs:
             candidate: a board with these tracks.
             mended: UUIDs of these tracks and vias.
+            whole: UUIDs of the saved tracks that the round had left in one piece when
+                these tracks were found, which they may divide themselves.
         """
         board = load_board(candidate)
+        self._whole = whole.intersection(self._pieces)
         for item in board.GetTracks():
             if item.m_Uuid.AsString() in mended:
-                self._place(item)
+                self._mended.append(self._place(item))
                 self._ends.update(
                     (int(end.x), int(end.y), board.GetStandardLayerName(layer))
                     for end in (item.GetStart(), item.GetEnd())
@@ -276,7 +298,8 @@ class Culprits:
             evidence: what the native validation found.
         Outputs:
             For each finding on new copper, those with the track or via routed last, and
-            for each pad short of thermal spokes, the nearest one on a poured layer.
+            for each pad short of thermal spokes, those with the nearest one on a poured
+            layer of the pad.
             Empty when the findings point at none.
         """
         order = {branch: index for index, branch in enumerate(kept)}
@@ -299,21 +322,36 @@ class Culprits:
         return found
 
     def _nearest(self, items: list[dict], kept: tuple[Branch, ...]) -> set[Branch]:
-        """The branch on a poured layer that is nearest to a pad of another net."""
+        """The branches of the track or via that is nearest to a pad of another net.
+
+        Outputs:
+            Those with the nearest one on a layer where the pad may meet the pour. Empty
+            when a track that joins the pieces of a pour is nearer.
+        """
         import pcbnew
 
         listed = {item.get("uuid") for item in items}
-        nearest = {
-            pcbnew.SEG(item.GetStart(), item.GetEnd()).Distance(
-                pad.GetPosition()
-            ): branch
+        layers = {
+            layer
+            for zone in self.original.Zones()
+            if zone.m_Uuid.AsString() in listed
+            for layer in zone.GetLayerSet().CuStack()
+        } or self.poured
+        found = [
+            (
+                pcbnew.SEG(item.GetStart(), item.GetEnd()).Distance(pad.GetPosition()),
+                item.m_Uuid.AsString(),
+            )
             for pad in self.original.GetPads()
             if pad.m_Uuid.AsString() in listed
-            for branch in kept
-            if branch.net != pad.GetNetname()
-            for item in self._on_pours(branch)
-        }
-        return {nearest[min(nearest)]} if nearest else set()
+            for item in (
+                *(self.copper[uuid] for branch in kept for uuid in branch.items),
+                *self._mended,
+            )
+            if item.GetNetname() != pad.GetNetname()
+            and any(item.IsOnLayer(on) and pad.IsOnLayer(on) for on in layers)
+        ]
+        return self._holding[min(found)[1]].intersection(kept) if found else set()
 
     def _on_pours(self, branch: Branch) -> list:
         """The tracks and vias of a branch on layers with a pour."""
@@ -368,61 +406,74 @@ class Culprits:
             for first, other in net.joined(set(kept).intersection(net.branches))
         )
 
-    def straightened(
+    def redrawn(
         self, kept: tuple[Branch, ...], names: set[str]
     ) -> tuple[frozenset[str], tuple[dict, ...]]:
-        """Make one track of straight pieces that no longer meet other copper.
+        """Draw tracks anew where they no longer meet the copper that is left out.
 
         Inputs:
             kept: the branches that stay.
             names: the nets that lose a branch.
         Outputs:
-            The UUIDs of the pieces, and of each saved track that needs no split, and
-            the changes that add the tracks in the place of the other pieces.
+            The UUIDs of the tracks that go for it, and of each saved track that needs no
+            split, and the changes that add the tracks in the place of the others.
         """
         gone, tracks = set(), []
         for name in sorted(names):
             net = self.nets[name]
-            split = {
-                uuid: tuple(map(self._track, items))
-                for uuid, items in self._pieces.items()
-                if items and items[0].GetNetname() == name
-            }
+            split = {}
+            for uuid, items in self._pieces.items():
+                if items and items[0].GetNetname() == name:
+                    split[uuid] = tuple(map(self._track, items))
             whole = {
                 frozenset(piece.uuid for piece in pieces): uuid
                 for uuid, pieces in split.items()
             }
-            for pieces, *ends in net.straightened(
-                set(kept).intersection(net.branches), split.values(), self._ends
+            for uuid in self._whole.intersection(split):
+                gone.update((uuid, *(piece.uuid for piece in split.pop(uuid))))
+            ends = {
+                end
+                for track in (
+                    *net.tracks,
+                    *(p for pieces in split.values() for p in pieces),
+                )
+                for end in (track.start, track.end)
+            }
+            tied = self._ends.union(filter(self.islands[name].holds, ends))
+            for pieces, way in net.redrawn(
+                set(kept).intersection(net.branches), split.values(), tied
             ):
                 uuids = frozenset(piece.uuid for piece in pieces)
                 gone |= uuids
                 if uuids in whole:
                     gone.add(whole[uuids])
                 else:
-                    tracks.append(self._line(name, uuids, pieces[0].width, *ends))
+                    tracks.extend(self._tracks(name, uuids, pieces[0].width, way))
         return frozenset(gone), tuple(tracks)
 
-    def _line(
-        self, name: str, pieces: frozenset[str], width: int, start: Place, end: Place
-    ) -> dict:
-        """The change that adds one track in the place of its pieces.
+    def _tracks(
+        self, name: str, pieces: frozenset[str], width: int, way: tuple[Place, ...]
+    ) -> list[dict]:
+        """The changes that add tracks in the place of some pieces.
 
         Inputs:
             name: net name.
-            pieces: UUIDs of the pieces; the same ones always give the same change.
+            pieces: UUIDs of the pieces; the same ones always give the same changes.
             width: track width in nm.
-            start, end: the ends of the track.
+            way: the places that the tracks join, all on one layer.
         """
-        if pieces not in self._straight:
-            line = Segment(Point(*start[:2]), Point(*end[:2]), start[2])
-            (change,) = campaign_changes(
-                Route((line,), (), (), 0, 0, 0, 0), name, width, 0, 0
+        if pieces not in self._redrawn:
+            points = [Point(*place[:2]) for place in way]
+            segments = tuple(
+                Segment(start, end, way[0][2]) for start, end in zip(points, points[1:])
             )
-            self._straight[pieces] = change
-            (uuid,) = added([change])
-            self._holding[uuid] = set().union(*(self._holding[u] for u in pieces))
-        return self._straight[pieces]
+            changes = campaign_changes(
+                Route(segments, (), (), 0, 0, 0, 0), name, width, 0, 0
+            )
+            self._redrawn[pieces] = changes
+            for uuid in added(changes):
+                self._holding[uuid] = set().union(*(self._holding[u] for u in pieces))
+        return self._redrawn[pieces]
 
     def joining(
         self, kept: tuple[Branch, ...], dropped: set[Branch]

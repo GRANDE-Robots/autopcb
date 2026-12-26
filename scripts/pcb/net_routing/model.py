@@ -285,9 +285,9 @@ class Budget:
 
     @contextmanager
     def tree_slice(self, count: int):
-        """Share a net's remaining time among distinct starting islands."""
+        """Share a net's remaining time among connections still to be searched."""
         if isinstance(count, bool) or not isinstance(count, int) or count < 1:
-            raise ValueError("A starting-island time slice requires a positive count")
+            raise ValueError("A connection time slice requires a positive count")
         previous, previous_limit = self.slice_deadline, self.slice_limit
         if count > 1:
             now = time.monotonic()

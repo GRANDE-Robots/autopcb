@@ -576,7 +576,9 @@ class NativeNetDiscovery:
                         for layer in active
                         for p in (segment.start, segment.end)
                     )
-                    if not isinstance(item, pcbnew.PCB_ARC) and active:
+                    # A branch would divide the track, which a lock or a group forbids.
+                    fixed = item.IsLocked() or item.GetParentGroup() is not None
+                    if active and not (fixed or isinstance(item, pcbnew.PCB_ARC)):
                         dx, dy = b.x - a.x, b.y - a.y
                         if (dx or dy) and (not dx or not dy or abs(dx) == abs(dy)):
                             segments.append(segment)

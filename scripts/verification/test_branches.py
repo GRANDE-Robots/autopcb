@@ -114,30 +114,70 @@ class BranchTests(unittest.TestCase):
             E="f42",
         )
         kept = [b for b in net.branches if b.items.isdisjoint({"f21-22", "f31-32"})]
-        ((pieces, *ends),) = net.straightened(kept)
+        ((pieces, way),) = net.redrawn(kept)
         self.assertEqual({p.uuid for p in pieces}, {"f11-21", "f21-31", "f31-41"})
-        self.assertEqual(set(ends), {(1, 1, "f"), (4, 1, "f")})
-        self.assertEqual(net.straightened(net.branches), [])
-        tied = net.straightened(kept, tied=[(2, 1, "f")])
-        self.assertEqual([len(pieces) for pieces, *_ in tied], [2])
+        self.assertEqual(set(way), {(1, 1, "f"), (4, 1, "f")})
+        self.assertEqual(net.redrawn(net.branches), [])
+        tied = net.redrawn(kept, tied=[(2, 1, "f")])
+        self.assertEqual([len(pieces) for pieces, _ in tied], [2])
 
     def test_the_pieces_of_a_saved_track_that_no_branch_meets_become_one(self):
         net = self.copper("f21-22 f31-32", A="f21 f31", B="f22", C="f32")
         split = [
             tuple(NewTrack(str(x), (x, 1, "f"), (x + 1, 1, "f"), 2) for x in (1, 2, 3))
         ]
-        self.assertEqual(net.straightened(net.branches, split), [])
+        self.assertEqual(net.redrawn(net.branches, split), [])
         kept = [b for b in net.branches if b.items == {"f31-32"}]
-        ((pieces, *ends),) = net.straightened(kept, split)
+        ((pieces, way),) = net.redrawn(kept, split)
         self.assertEqual({p.uuid for p in pieces}, {"1", "2"})
-        self.assertEqual(set(ends), {(1, 1, "f"), (3, 1, "f")})
+        self.assertEqual(set(way), {(1, 1, "f"), (3, 1, "f")})
 
-    def test_a_corner_and_two_widths_stay_in_pieces(self):
-        net = self.copper("f11-21 f21-22", A="f11", B="f22")
-        self.assertEqual(net.straightened(net.branches), [])
-        wide = NewTrack("wide", (2, 1, "f"), (3, 1, "f"), 5)
-        net = NetBranches("NET", [net.tracks[0], wide], [], lambda place: None)
-        self.assertEqual(net.straightened(net.branches), [])
+    def test_a_right_angle_that_a_fork_leaves_loses_its_corner(self):
+        def line(name, *ends, width=2):
+            """A track on the front between two places."""
+            return NewTrack(name, *((*end, "f") for end in ends), width)
+
+        def ways(*tracks, **options):
+            """The ways that take the place of tracks, without their layer."""
+            net = NetBranches("NET", tracks, [], lambda place: None)
+            found = net.redrawn(net.branches, **options)
+            return [[place[:2] for place in way] for _, way in found]
+
+        east, north = line("east", (0, 0), (30, 0)), line("north", (30, 0), (30, 30))
+        self.assertEqual(ways(east, north), [[(0, 0), (28, 0), (30, 2), (30, 30)]])
+        self.assertEqual(ways(east, north, tied=[(30, 0, "f")]), [])
+        # The way before the corner is in two pieces and the one after it short.
+        first, second = line("first", (0, 0), (9, 0)), line("second", (9, 0), (30, 0))
+        short = line("short", (30, 0), (30, 3))
+        self.assertEqual(
+            ways(first, second, short), [[(0, 0), (29, 0), (30, 1), (30, 3)]]
+        )
+        # Two corners in a row leave a part of the way between them.
+        back = line("back", (30, 6), (0, 6), width=9)
+        up = line("up", (30, 0), (30, 6), width=9)
+        east = line("east", (0, 0), (30, 0), width=9)
+        self.assertEqual(
+            ways(east, up, back),
+            [[(0, 0), (28, 0), (30, 2), (30, 4), (28, 6), (0, 6)]],
+        )
+        slope, down = line("slope", (0, 0), (9, 9)), line("down", (9, 9), (18, 0))
+        self.assertEqual(ways(slope, down), [[(0, 0), (7, 7), (11, 7), (18, 0)]])
+
+    def test_other_bends_and_two_widths_stay_in_pieces(self):
+        for corner, width in (
+            ((20, 10), 2),
+            ((10, 20), 2),
+            ((20, 0), 5),
+            ((15, 30), 2),
+        ):
+            with self.subTest(corner=corner, width=width):
+                tracks = (
+                    NewTrack("first", (0, 0, "f"), (10, 0, "f"), 2),
+                    NewTrack("other", (10, 0, "f"), (*corner, "f"), width),
+                )
+                net = NetBranches("NET", tracks, [], lambda place: None)
+                square = corner == (10, 20)
+                self.assertEqual(len(net.redrawn(net.branches)), square)
 
     def test_a_ring_beside_an_island_ends(self):
         net = self.copper("f11-21 f21-22 f22-11", A="f55")

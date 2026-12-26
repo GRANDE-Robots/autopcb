@@ -75,14 +75,14 @@ class Share:
         left_out: UUIDs of the new tracks and vias of these nets that go and of the
             saved tracks that stay although the round replaces them.
         cut: the nets that lose some of their new copper.
-        straight: the changes that add a track in the place of its pieces.
+        redrawn: the changes that add tracks in the place of some that go.
     """
 
     names: tuple[str, ...]
     contracts: tuple[RouteContract, ...]
     left_out: frozenset[str] = frozenset()
     cut: frozenset[str] = frozenset()
-    straight: tuple[dict, ...] = ()
+    redrawn: tuple[dict, ...] = ()
 
 
 class BatchCopper:
@@ -208,7 +208,7 @@ class BatchCopper:
         }
         dropped = [copper[uuid] for uuid in share.left_out.intersection(copper)]
         return settled(
-            [*(change for change in changes if change not in dropped), *share.straight],
+            [*(change for change in changes if change not in dropped), *share.redrawn],
             self.mended,
             self._saved_nets,
         )
@@ -388,9 +388,11 @@ class BatchCopper:
                     return None
                 if cutting and mendable:
                     mendable = False
-                    if self.mend(self._share(culprits, kept), evidence):
-                        self._write(candidate, self.everything)
-                        culprits.hold(candidate, frozenset(added(self.mended)))
+                    share = self._share(culprits, kept)
+                    if self.mend(share, evidence):
+                        self._write(candidate, share)
+                        mended = frozenset(added(self.mended))
+                        culprits.hold(candidate, mended, share.left_out)
                         cutting = culprits.cutting(kept)
                 kept = culprits.joining(kept, cutting)
                 if not kept:
@@ -423,20 +425,20 @@ class BatchCopper:
                 else self.nets((name,)).contracts
             )
         ]
-        pieces, straight = culprits.straightened(kept, cut)
+        gone, redrawn = culprits.redrawn(kept, cut)
         removed = [
             (net, change)
             for net, change in self.changes
             if net in cut
             and change["op"] == "remove"
-            and change["target"]["uuid"] not in pieces
+            and change["target"]["uuid"] not in gone
         ]
         return Share(
             names,
             tuple(self._with_removals(contracts, removed)),
-            frozenset(culprits.copper).difference(items) | pieces,
+            frozenset(culprits.copper).difference(items) | gone,
             frozenset(cut),
-            straight,
+            redrawn,
         )
 
 
@@ -623,7 +625,7 @@ class PreviewRound:
             snapshot.check()
             return {
                 "status": "validated_preview",
-                "scope": copper.scope,
+                "scope": "partial_net_checkpoint" if share.cut else copper.scope,
                 "source_sha256": snapshot.fingerprints[source],
                 "candidate_sha256": candidate.result_sha256,
                 "nets": list(dict.fromkeys((*share.names, *copper.mended_nets))),

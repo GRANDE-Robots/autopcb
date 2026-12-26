@@ -32,13 +32,25 @@ class NewTrack:
         """The end of the track that is not at a place."""
         return self.end if place == self.start else self.start
 
-    def continues(self, other: NewTrack, joint: Place) -> bool:
-        """Whether another track from the same place goes on straight ahead."""
+    def _products(self, other: NewTrack, joint: Place) -> tuple[int, int]:
+        """The cross and dot products of two tracks as vectors from the same place."""
         a, b = self.beyond(joint), other.beyond(joint)
         ax, ay, bx, by = (end[axis] - joint[axis] for end in (a, b) for axis in (0, 1))
-        return (
-            self.width == other.width and ax * by == ay * bx and ax * bx + ay * by < 0
-        )
+        return ax * by - ay * bx, ax * bx + ay * by
+
+    def continues(self, other: NewTrack, joint: Place) -> bool:
+        """Whether another track from the same place goes on straight ahead."""
+        cross, dot = self._products(other, joint)
+        return self.width == other.width and cross == 0 and dot < 0
+
+    def squares(self, other: NewTrack, joint: Place) -> bool:
+        """Whether another track from the same place forms a right angle.
+
+        Only tracks at a multiple of 45 degrees count.
+        """
+        _, dot = self._products(other, joint)
+        dx, dy = (abs(self.end[axis] - self.start[axis]) for axis in (0, 1))
+        return self.width == other.width and dot == 0 and (not dx * dy or dx == dy)
 
 
 @dataclass(frozen=True)
@@ -114,12 +126,11 @@ class NetBranches:
             island: the island of the net's saved copper at a place, or None.
         """
         self.name = net
-        shared, self.islands, self._saved = SharedEnds(), set(), set()
+        shared, self.islands = SharedEnds(), set()
         self.tracks, self.vias = tuple(tracks), tuple(vias)
         places = {end for track in self.tracks for end in (track.start, track.end)}
         for place in sorted(places.union(*(via.places for via in self.vias))):
             if (found := island(place)) is not None:
-                self._saved.add(place)
                 self.islands.add(found)
                 shared.join(place, found)
         # A via is a fork of its own with an edge to the copper on each layer.
@@ -205,52 +216,84 @@ class NetBranches:
             joined[shared[island]].append(island)
         return shared, joined
 
-    def straightened(
+    def redrawn(
         self,
         kept: Iterable[Branch],
         split: Iterable[tuple[NewTrack, ...]] = (),
         tied: Iterable[Place] = (),
-    ) -> list[tuple[tuple[NewTrack, ...], Place, Place]]:
-        """Straight tracks in pieces that a fork without its other branches leaves.
+    ) -> list[tuple[tuple[NewTrack, ...], tuple[Place, ...]]]:
+        """Find the tracks to draw anew where a fork has lost its other branches.
+
+        Pieces that go on straight ahead become one track. A right angle, which only a
+        fork may have, loses its corner.
 
         Inputs:
             kept: the branches that stay.
             split: the pieces of each saved track that the new copper divides.
-            tied: places where other copper ends.
+            tied: places where other copper holds the ends of the tracks.
         Outputs:
-            The pieces of each such track and its two ends.
+            The pieces of each such way and the places that the new tracks join.
         """
         items = {uuid for branch in kept for uuid in branch.items}
-        at, cuts = defaultdict(list), set()
-        for track in self.tracks:
-            if track.uuid in items:
-                at[track.start].append(track)
-                at[track.end].append(track)
-        for pieces in split:
-            ends = [end for piece in pieces for end in (piece.start, piece.end)]
-            cuts.update(end for end in ends if ends.count(end) == 2)
-            for piece in pieces:
-                at[piece.start].append(piece)
-                at[piece.end].append(piece)
-        fixed = (self._saved - cuts).union(
-            tied, *(via.places for via in self.vias if via.uuid in items)
-        )
+        at = defaultdict(list)
+        for track in (
+            *(track for track in self.tracks if track.uuid in items),
+            *(piece for pieces in split for piece in pieces),
+        ):
+            at[track.start].append(track)
+            at[track.end].append(track)
+        fixed = set(tied).union(*(via.places for via in self.vias if via.uuid in items))
         joints = {
             place
             for place, met in at.items()
-            if len(met) == 2 and place not in fixed and met[0].continues(met[1], place)
+            if len(met) == 2
+            and place not in fixed
+            and (met[0].continues(met[1], place) or met[0].squares(met[1], place))
         }
         found = []
         while joints:
             joint = min(joints)
             joints.remove(joint)
-            pieces = list(at[joint])
-            ends = [track.beyond(joint) for track in pieces]
-            for side, track in enumerate(at[joint]):
-                while (place := ends[side]) in joints:
+            pieces, sides = list(at[joint]), []
+            for track in at[joint]:
+                sides.append([track.beyond(joint)])
+                while (place := sides[-1][-1]) in joints:
                     joints.remove(place)
                     track = next(met for met in at[place] if met is not track)
                     pieces.append(track)
-                    ends[side] = track.beyond(place)
-            found.append((tuple(pieces), *ends))
+                    sides[-1].append(track.beyond(place))
+            way = [*reversed(sides[0]), joint, *sides[1]]
+            found.append((tuple(pieces), self._drawn(way, pieces[0].width)))
         return found
+
+    @staticmethod
+    def _drawn(way: list[Place], width: int) -> tuple[Place, ...]:
+        """A way of straight joints and right angles, redrawn without either.
+
+        Inputs:
+            way: the places that its pieces join, in order.
+            width: how much of each side of a right angle goes, in nm; less when a side
+                is short.
+        """
+        corners = [
+            place
+            for before, place, after in zip(way, way[1:], way[2:])
+            if (place[0] - before[0]) * (after[1] - place[1])
+            != (place[1] - before[1]) * (after[0] - place[0])
+        ]
+        ends = [way[0], *corners, way[-1]]
+        drawn = [way[0]]
+        for before, corner, after in zip(ends, ends[1:], ends[2:]):
+            sides = [
+                (end[0] - corner[0], end[1] - corner[1]) for end in (before, after)
+            ]
+            cut = min(width, *(max(abs(x), abs(y)) // 3 for x, y in sides))
+            drawn.extend(
+                (
+                    corner[0] + cut * ((x > 0) - (x < 0)),
+                    corner[1] + cut * ((y > 0) - (y < 0)),
+                    corner[2],
+                )
+                for x, y in sides
+            )
+        return (*drawn, way[-1])

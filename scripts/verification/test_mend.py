@@ -105,6 +105,25 @@ class MendTests(PouredBoardCase):
         self.assertEqual(evidence["status"], "no_new_drc_violations")
         self.assertEqual((share.names, copper.mended_nets), (("OTHER",), ("GND",)))
 
+    def test_a_pour_may_be_joined_at_a_saved_track_that_a_faulty_branch_split(self):
+        self.pads(("J9", (19, 3), "GND"), connection=pcbnew.ZONE_CONNECTION_NONE)
+        self.pads(("J11", (17.3, 2.9), "THIRD"))
+        (split,) = self.saved_tracks("GND", ((15.5, 2.5), (15.5, 5.5)))
+        self.saved_tracks("GND", ((15.5, 5.5), (17, 4)))
+        self.edited(lambda board: None)
+        # The way from J9 crosses the pad J11 of THIRD.
+        proposal = self.proposal({"GND": ((19, 3), (15.5, 3)), "OTHER": self.LOOP})
+        proposal["unvalidated_campaign_changes"] += [
+            self.removal(split),
+            *self.tracks("GND", ((15.5, 2.5), (15.5, 3), (15.5, 5.5))),
+        ]
+        with Snapshot(self.source) as snapshot:
+            copper = BatchCopper(snapshot, [proposal], MoveScope(), self.search)
+            share, evidence = copper.salvage(copper.evidence(copper.everything))
+        self.assertEqual(evidence["status"], "no_new_drc_violations")
+        self.assertEqual((share.names, copper.mended_nets), (("OTHER",), ("GND",)))
+        self.assertIn(self.removal(split), copper.mended)
+
     def test_a_pour_that_no_track_can_join_costs_the_net_that_cuts_it(self):
         self.search["shared"]["layers"] = ["F.Cu"]
         for search in (self.search, None):

@@ -10,7 +10,6 @@ from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable
 from functools import lru_cache
-from fractions import Fraction
 from itertools import combinations
 
 from pcb.route_optimizer import (
@@ -200,16 +199,18 @@ class SegmentIntersection:
         denominator = ux * vy - uy * vx
         if not denominator:
             return None
-        t = Fraction((c.x - a.x) * vy - (c.y - a.y) * vx, denominator)
-        s = Fraction((c.x - a.x) * uy - (c.y - a.y) * ux, denominator)
-        if not (0 <= t <= 1 and 0 <= s <= 1):
+        wx, wy = c.x - a.x, c.y - a.y
+        # How far the crossing lies along each segment, as a share of the denominator.
+        t, s = wx * vy - wy * vx, wx * uy - wy * ux
+        if denominator < 0:
+            denominator, t, s = -denominator, -t, -s
+        if not (0 <= t <= denominator and 0 <= s <= denominator):
             return None
-        x, y = a.x + t * ux, a.y + t * uy
-        if x.denominator != 1 or y.denominator != 1:
+        if t * ux % denominator or t * uy % denominator:
             raise RouteGeometryError(
                 "A copper junction falls between native integer coordinates"
             )
-        return Point(int(x), int(y))
+        return Point(a.x + t * ux // denominator, a.y + t * uy // denominator)
 
 
 intersection = SegmentIntersection()

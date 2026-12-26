@@ -82,6 +82,7 @@ class JunctionChanges:
     ) -> tuple[list[dict], list[dict[str, str]]]:
         """Split same-net straight tracks at their exact new contacts, on a copy.
 
+        New tracks also end at the position of each pad and via that they pass over.
         Existing tracks may be replaced only if their original expression is a
         plain unlocked, ungrouped segment. Their width, layer, net and endpoints
         are preserved. Unrepresentable fractional-nanometre intersections are
@@ -116,7 +117,15 @@ class JunctionChanges:
 
         old = []
         layers = {segment.layer for segment in segments}
-        via_sites = {(v.at, layer) for v in route.vias for layer in layers}
+        anchors = {(v.at, layer) for v in route.vias for layer in layers}
+        for pad in board.GetPads():
+            if pad.GetNetname() == net:
+                at = pad.GetPosition()
+                anchors.update(
+                    (Point(int(at.x), int(at.y)), layer)
+                    for layer in layers
+                    if pad.IsOnLayer(board.GetLayerID(layer))
+                )
         for item in board.GetTracks():
             if item.m_Uuid.AsString() in removed_copper_ids:
                 continue
@@ -125,7 +134,7 @@ class JunctionChanges:
             if isinstance(item, pcbnew.PCB_VIA):
                 at = item.GetPosition()
                 position = Point(int(at.x), int(at.y))
-                via_sites.update(
+                anchors.update(
                     (position, layer)
                     for layer in layers
                     if item.IsOnLayer(board.GetLayerID(layer))
@@ -157,7 +166,7 @@ class JunctionChanges:
         for index, segment in enumerate(segments):
             cuts[index].update(
                 p
-                for p, layer in via_sites
+                for p, layer in anchors
                 if layer == segment.layer and on_segment(p, segment)
             )
         new_segments = tuple(

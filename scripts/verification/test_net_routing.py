@@ -2474,6 +2474,33 @@ class NativeNetRoutingTests(unittest.TestCase):
         (island,) = found.net.islands
         self.assertEqual(island.sites[:3], (site(4, 4), site(8, 4), site(12, 4)))
 
+    def test_a_track_that_may_not_be_divided_is_joined_at_its_ends(self):
+        for kind in ("free", "locked", "grouped"):
+            with self.subTest(kind=kind):
+                board, pad = route_tests.RouteOptimizerTests.surface_pad(
+                    pcbnew.PAD_SHAPE_RECT, 0
+                )
+                net = pcbnew.NETINFO_ITEM(board, "SIGNAL")
+                board.Add(net)
+                pad.SetNet(net)
+                track = pcbnew.PCB_TRACK(board)
+                track.SetStart(pcbnew.VECTOR2I(mm(4), mm(4)))
+                track.SetEnd(pcbnew.VECTOR2I(mm(12), mm(4)))
+                track.SetLayer(pcbnew.F_Cu)
+                track.SetNet(net)
+                track.SetLocked(kind == "locked")
+                board.Add(track)
+                if kind == "grouped":
+                    group = pcbnew.PCB_GROUP(board)
+                    group.AddItem(track)
+                    board.Add(group)
+                board.BuildConnectivity()
+                (island,) = discover(
+                    board, "SIGNAL", ("F.Cu",), Budget(Limits())
+                ).net.islands
+                ends = {site(4, 4), site(12, 4)}
+                self.assertEqual(set(island.sites) == ends, kind != "free")
+
     def test_an_unused_inner_layer_offers_only_the_middle_of_a_custom_pad(self):
         _, pad = route_tests.RouteOptimizerTests.surface_pad(pcbnew.PAD_SHAPE_CUSTOM, 0)
         pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH)

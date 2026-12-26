@@ -859,7 +859,7 @@ class GridRouter:
             enforce_endpoint_spacing: Apply min_segment_length to the first and last
                 segment too.
             topology_heuristic: Use a relaxed multilayer cost bound to guide the
-                search.
+                search, also instead of guessing a detour over two vias first.
             heuristic_weight: Factor of at least 1 applied to the search estimate.
             check_budget: Called periodically; raising SearchBudgetExceeded ends the
                 search.
@@ -2831,7 +2831,8 @@ class GridRouter:
             direct = self._direct_warm_route(start, end, start_layer, candidate_check)
             if direct is not None:
                 return direct
-            if _expansion_budget is None:
+            # The relaxed bound already leads a search to the vias around a wall.
+            if _expansion_budget is None and not self.topology_heuristic:
                 direct = self._direct_two_via_route(
                     start, end, start_layer, candidate_check
                 )

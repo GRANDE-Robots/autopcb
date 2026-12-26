@@ -364,6 +364,32 @@ class RouteOptimizerTests(unittest.TestCase):
         )
         self.assertTrue(result.search_truncated)
 
+    def test_a_search_that_knows_the_walls_does_not_guess_two_vias_first(self):
+        wall = Obstacle(point(4, -1), point(6, 6), ("B.Cu",), "OTHER", "copper")
+        values = dict(
+            lower=point(0, 0),
+            upper=point(10, 5),
+            step=mm(0.5),
+            layers=("B.Cu", "In1.Cu"),
+            width=mm(0.1),
+            clearance=mm(0.1),
+            via_size=mm(0.4),
+            via_drill=mm(0.2),
+            obstacles=(wall,),
+            first_feasible=True,
+        )
+        for guided in (False, True):
+            model = router(**values, topology_heuristic=guided)
+            with (
+                self.subTest(guided=guided),
+                mock.patch.object(
+                    model, "_direct_two_via_route", wraps=model._direct_two_via_route
+                ) as guess,
+            ):
+                result = model.route(point(1, 2), "B.Cu", point(9, 2), "B.Cu")
+                self.assertEqual(guess.called, not guided)
+                self.assertEqual(len(result.vias), 2)
+
     def test_two_via_warm_route_obeys_reference_obstacles_and_context(self):
         wall = Obstacle(point(4, -1), point(6, 6), ("B.Cu",), "OTHER", "copper")
         reference = Obstacle(point(4, -1), point(6, 6), ("In1.Cu",), "", "keepout")
@@ -1822,6 +1848,9 @@ class RouteOptimizerTests(unittest.TestCase):
             (track,) = board.GetTracks()
             tracks = {"OTHER": track, "SIGNAL": track.Duplicate()}
             tracks["SIGNAL"].SetNetCode(board.FindNet("SIGNAL").GetNetCode())
+            # KiCad may save touching tracks of two nets as one net.
+            tracks["SIGNAL"].SetStart(pcbnew.VECTOR2I(mm(2), mm(2)))
+            tracks["SIGNAL"].SetEnd(pcbnew.VECTOR2I(mm(2), mm(3)))
             board.Add(tracks["SIGNAL"])
             pcbnew.SaveBoard(str(source), board)
             clear = {

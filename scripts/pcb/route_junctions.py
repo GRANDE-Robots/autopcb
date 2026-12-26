@@ -82,7 +82,8 @@ class JunctionChanges:
     ) -> tuple[list[dict], list[dict[str, str]]]:
         """Split same-net straight tracks at their exact new contacts, on a copy.
 
-        New tracks also end at the position of each pad and via that they pass over.
+        New tracks also end at the position of each pad and via that they pass over. A
+        new track shorter than half its width is left out inside a pad of the net.
         Existing tracks may be replaced only if their original expression is a
         plain unlocked, ungrouped segment. Their width, layer, net and endpoints
         are preserved. Unrepresentable fractional-nanometre intersections are
@@ -188,6 +189,11 @@ class JunctionChanges:
                 segment_dimensions,
             )
             replacements.extend((item, ()) for item in merged)
+        new_segments = tuple(
+            segment
+            for segment in new_segments
+            if not self._needless_in_pad(board, segment, net, width)
+        )
         changes = campaign_changes(
             replace(route, segments=new_segments),
             net,
@@ -254,6 +260,27 @@ class JunctionChanges:
         )
         return tuple(
             Segment(a, b, segment.layer) for a, b in zip(ordered, ordered[1:]) if a != b
+        )
+
+    @staticmethod
+    def _needless_in_pad(board, segment: Segment, net: str, width: int) -> bool:
+        """Whether a pad of the net joins both ends of a track shorter than its round
+        ends reach.
+
+        Pads whose positions differ by a few nanometres leave such steps in a route.
+        """
+        import pcbnew
+
+        start, end = segment.start, segment.end
+        if 2 * math.hypot(end.x - start.x, end.y - start.y) >= width:
+            return False
+        ends = [pcbnew.VECTOR2I(at.x, at.y) for at in (start, end)]
+        layer = board.GetLayerID(segment.layer)
+        return any(
+            pad.GetNetname() == net
+            and pad.IsOnLayer(layer)
+            and all(pad.HitTest(at) for at in ends)
+            for pad in board.GetPads()
         )
 
     @staticmethod

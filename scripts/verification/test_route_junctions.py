@@ -732,6 +732,26 @@ class JunctionTests(unittest.TestCase):
             with self.subTest(net=name):
                 self.assertEqual(len(changes), pieces)
 
+    def test_a_track_shorter_than_its_round_end_is_left_out_inside_a_pad(self):
+        at = Point(mm(5) + 3, mm(2))
+        for name, jog, pieces in (
+            ("SIGNAL", at, 1),
+            ("OTHER", at, 2),
+            ("SIGNAL", point(5.2, 2), 2),
+        ):
+            board = pcbnew.BOARD()
+            board.Add(pcbnew.NETINFO_ITEM(board, name))
+            net_tests.NativeNetRoutingTests.add_pad(board, "J3", (5, 2), net_name=name)
+            proposed = route(
+                Segment(point(5, 2), jog, "F.Cu"),
+                Segment(jog, Point(jog.x, mm(6)), "F.Cu"),
+            )
+            changes, _ = junction_changes(
+                board, b"(kicad_pcb)", proposed, "SIGNAL", mm(0.2), mm(0.6), mm(0.3)
+            )
+            with self.subTest(net=name, jog=jog):
+                self.assertEqual(len(changes), pieces)
+
     def test_fractional_nanometre_junction_is_not_rounded(self):
         proposed = route(
             Segment(Point(0, 0), Point(1, 1), "F.Cu"),

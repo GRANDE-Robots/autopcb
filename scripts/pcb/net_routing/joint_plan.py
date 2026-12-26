@@ -323,14 +323,15 @@ class PlannedTreeSearch:
         plans = {plan.net: plan for plan in board.plans}
         waiting = [n for n in nets if n.name not in plans or plans[n.name].left_open]
         for index, net in enumerate(waiting):
-            plan = plans.pop(net.name, None)
+            plan = plans.get(net.name)
+            beside = tuple(other for other in plans.values() if other is not plan)
             before = NetParts.planned(net, plan) if plan else NetParts.apart(net)
             with budget.net_slice(len(waiting) - index):
-                parts = self._grown(net, tuple(plans.values()), backend, budget, before)
+                parts = self._grown(net, beside, backend, budget, before)
             if parts is not before and backend.accept(net, parts.route):
-                plan = NetPlan(net.name, parts.route, parts=parts.islands)
-            if plan:
-                plans[net.name] = plan
+                # Its newest copper is the last of the board now.
+                plans.pop(net.name, None)
+                plans[net.name] = NetPlan(net.name, parts.route, parts=parts.islands)
         return BoardPlan(tuple(plans.values()))
 
     def _grown(

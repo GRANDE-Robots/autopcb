@@ -21,10 +21,39 @@ class PourPiecesTests(PouredBoardCase):
     """Tests of the plated pad J9, which a track cuts off from the pour of GND."""
 
     def setUp(self):
-        """Save the pad alone on its piece and read the board."""
+        """Read the board with the pad alone on its piece."""
         super().setUp()
-        self.fence()
+        self.empty = self.source.read_bytes()
+        self.fenced()
+
+    def fenced(self, *fence) -> None:
+        """Save and read the board anew.
+
+        Inputs:
+            fence: as for PouredBoardCase.fence.
+        """
+        self.source.write_bytes(self.empty)
+        self.fence(*fence)
         self.board = load_board(self.source, refill_zones=True)
+
+    def sites(self, *layers: str, via: float = 0.6) -> set[str]:
+        """The layers on which a round over some layers reaches the pad.
+
+        Inputs:
+            layers: the layers that the round may use.
+            via: diameter in mm of its vias, which keep 0.2 mm clear.
+        """
+        net = discover(
+            self.board,
+            "GND",
+            layers,
+            Budget(Limits()),
+            include_zone_access=True,
+            zone_via_margin=round((via / 2 + 0.2) * 1e6),
+        ).net
+        at = self.pad("J9").m_Uuid.AsString()
+        (island,) = (i for i in net.islands if at in i.pad_ids)
+        return {site.layer for site in island.sites}
 
     def pad(self, part: str):
         """The pad of a part."""
@@ -43,17 +72,23 @@ class PourPiecesTests(PouredBoardCase):
     def test_a_pad_alone_on_its_piece_is_reached_on_the_layer_of_the_pour(self):
         self.plate("J7", "J8")
         self.board = load_board(self.source, refill_zones=True)
-        at = self.pad("J9").m_Uuid.AsString()
-        for layers, reached in (
-            (("F.Cu", "B.Cu"), {"F.Cu"}),
-            (("B.Cu",), {"B.Cu"}),
-        ):
-            with self.subTest(layers=layers):
-                net = discover(self.board, "GND", layers, Budget(Limits())).net
-                (island,) = (i for i in net.islands if at in i.pad_ids)
-                self.assertEqual({site.layer for site in island.sites}, reached)
+        self.assertEqual(self.sites("F.Cu", "B.Cu"), {"F.Cu"})
+        self.assertEqual(self.sites("B.Cu"), {"B.Cu"})
+
+    def test_a_piece_without_room_for_a_via_leaves_the_other_layers_open(self):
+        self.assertEqual(self.sites("F.Cu", "B.Cu", via=2.6), {"F.Cu", "B.Cu"})
+
+    def test_a_pad_without_spokes_is_reached_on_every_layer(self):
+        self.fenced(1.05, pcbnew.ZONE_CONNECTION_FULL)
+        self.assertEqual(PourPieces(self.board, "GND").alone(self.pad("J9")), set())
+        self.assertEqual(self.sites("F.Cu", "B.Cu"), {"F.Cu", "B.Cu"})
+        self.assertEqual(self.round()["status"], "validated_preview")
 
     def test_a_round_joins_a_pad_that_is_alone_on_its_piece(self):
+        self.assertEqual(self.round()["status"], "validated_preview")
+
+    def round(self) -> dict:
+        """Route the net of the pour on both layers and check it natively."""
         base = nets.NativeNetRoutingTests.config()
         request = {
             **base,
@@ -66,8 +101,7 @@ class PourPiecesTests(PouredBoardCase):
             },
             "nets": [{"name": "GND"}],
         }
-        result = batch.preview_round(self.folder, [request], workers=1)
-        self.assertEqual(result["status"], "validated_preview", result)
+        return batch.preview_round(self.folder, [request], workers=1)
 
 
 if __name__ == "__main__":

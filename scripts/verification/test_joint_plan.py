@@ -27,7 +27,7 @@ from pcb.net_routing.workflow import TerminalRefinement, plan_nets
 from pcb.route_optimizer import COPPER_LAYERS, Obstacle, mm
 from verification import test_cut_certificate as cuts
 from verification import test_net_routing as net_fixtures
-from verification.test_net_routing import make_net, site
+from verification.test_net_routing import make_net, segment, site
 
 
 class PlannedRequest:
@@ -315,6 +315,97 @@ class JointPlanTests(unittest.TestCase):
         # The copper planned for net A stays its own meanwhile.
         self.assertEqual(tries, [("A", [True]), ("B", [False]), ("A", [False])])
 
+    def test_a_pad_under_a_straightened_track_is_no_longer_open(self):
+        def wall(bottom):
+            """Copper from a height in mm to the top of the grid."""
+            low, high = site(3.8, bottom).point, site(4.2, 12).point
+            return Obstacle(low, high, ("F.Cu",), "WALL")
+
+        nets = {
+            "A": [(2, 5.2), (4, 5.2), (5.5, 5.2)],
+            "C": [(2, 8), (6.5, 7.5)],
+            "D": [(2, 7.5), (5.5, 7.5)],
+        }
+        request = PlannedRequest(nets, (wall(6), wall(5.9)), alone=True)
+        routed = ()
+        for name in request.plan.order:
+            routed += TerminalRefinement()(
+                next(net for net in request.nets if net.name == name),
+                routed,
+                request.backend,
+                request.budget,
+                joint=request.plan,
+            )
+        (plan,) = (plan for plan in routed if plan.net == "A")
+        self.assertEqual(plan.route.segments, (segment((2, 5.2), (5.5, 5.2)),))
+        self.assertEqual(plan.left_open, 0)
+
+    def test_a_second_try_keeps_clear_of_the_nets_still_to_come(self):
+        nets = {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}
+        request = PlannedRequest(nets, alone=True)
+        net, other = request.nets
+        pad, *others = net.islands
+        # One more access point gives the first connection a second pair to try.
+        net = replace(
+            net, islands=(replace(pad, sites=(*pad.sites, site(0, 6))), *others)
+        )
+        planned, tries = request.plan.search.planned["B"], []
+
+        def blocked(backend, net, prior, *others):
+            """Find no path and note which copper was kept clear."""
+            tries.append(prior)
+            return ()
+
+        with patch.object(NativeBackend, "paths", blocked):
+            request.plan.search(net, (), request.plan.backend, request.budget)
+        self.assertEqual(tries, [(planned,)] * 2)
+
+    def test_a_search_without_an_end_leaves_the_last_pass_to_other_nets(self):
+        nets = {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}
+        request = PlannedRequest(nets, alone=True)
+        request.budget.limits = Limits(seconds=4)
+        connect = PlannedTreeSearch._connect
+
+        def stall(search, net, beside, backend, budget, *others):
+            """Never end the search for net A."""
+            while net.name == "A":
+                budget.check()
+            return connect(search, net, beside, backend, budget, *others)
+
+        with patch.object(PlannedTreeSearch, "_connect", stall):
+            board = request.plan.search.completed(
+                request.nets, BoardPlan(), request.plan.backend, request.budget
+            )
+        self.assertEqual([plan.net for plan in board.plans], ["B"])
+
+    def test_the_last_pass_moves_only_nets_that_it_adds_to(self):
+        places = [(0, 5), (5, 5), (10, 5)]
+        nets = {
+            name: [(x, y + shift) for x, y in places]
+            for name, shift in (("A", -4), ("B", 0), ("C", 4))
+        }
+        request = PlannedRequest(nets, alone=True)
+        search = request.plan.search
+        half = {name: search.connections[name][1] for name in ("A", "B")}
+        connect = PlannedTreeSearch._connect
+
+        def fail(search, net, *others):
+            """Leave the second connections of nets A and B open."""
+            return (
+                None if half.get(net.name) in others else connect(search, net, *others)
+            )
+
+        with patch.object(PlannedTreeSearch, "_connect", fail):
+            routed = ()
+            for net in request.nets:
+                routed += search(net, routed, request.plan.backend, request.budget)
+            del half["B"]
+            board = search.completed(
+                request.nets, BoardPlan(routed), request.plan.backend, request.budget
+            )
+        self.assertEqual([plan.net for plan in board.plans], ["A", "C", "B"])
+        self.assertEqual([plan.left_open for plan in board.plans], [1, 0, 0])
+
     def test_the_search_keeps_to_the_layers_of_the_plan(self):
         request = PlannedRequest(
             {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}, layers=("F.Cu", "B.Cu")
@@ -500,6 +591,48 @@ class JointPlanBoardTests(unittest.TestCase):
         self.assertEqual(
             check["baseline_unconnected"] - check["candidate_unconnected"], 3
         )
+
+    def test_a_last_pass_follows_when_no_net_joined_anything(self):
+        call = PlannedTreeSearch.__call__
+
+        def nothing(search, net, *others, **options):
+            """Join nothing in the net's own turn."""
+            return () if len(net.islands) > 1 else call(search, net, *others, **options)
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(PlannedTreeSearch, "__call__", nothing),
+            patch("pcb.net_routing.workflow.whole_net", side_effect=AssertionError),
+        ):
+            result = self.request(folder, (2.5, 5.5), joint=True)
+        self.assertEqual(result["status"], "validated_sampled_candidate")
+        self.assertEqual(result["scope"], "whole_net")
+        (trial,) = result["trials"]
+        self.assertTrue(trial["joint_plan"]["routed_all_nets"])
+
+    def test_a_connection_without_an_end_leaves_time_for_a_last_pass(self):
+        connect, call = PlannedTreeSearch._connect, PlannedTreeSearch.completed
+        last = []
+
+        def completed(search, *others):
+            """Note that the last pass has begun."""
+            last.append(True)
+            return call(search, *others)
+
+        def stall(search, net, beside, backend, budget, *others):
+            """Never end the search for net SIGNAL before the last pass."""
+            while net.name == "SIGNAL" and not last:
+                budget.check()
+            return connect(search, net, beside, backend, budget, *others)
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(PlannedTreeSearch, "completed", completed),
+            patch.object(PlannedTreeSearch, "_connect", stall),
+        ):
+            result = self.request(folder, (2.5, 5.5), joint=True, seconds=6)
+        self.assertEqual(result["scope"], "whole_net")
+        self.assertEqual(sorted(result["order"]), ["A", "B", "SIGNAL"])
 
     def test_each_connection_has_a_first_try_before_one_has_more(self):
         connect, tries = PlannedTreeSearch._connect, []

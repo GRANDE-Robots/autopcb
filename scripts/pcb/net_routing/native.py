@@ -494,7 +494,9 @@ class NativeNetDiscovery:
             layers: copper layers routes may use.
             budget: search budget, checked between islands.
             include_zone_access: also sample access sites on filled zones.
-            zone_via_margin: clearance in nm kept around pads at sampled zone sites.
+            zone_via_margin: clearance in nm kept around pads at sampled zone sites. A
+                pad alone on a piece of a pour is reached only on the layer of the piece
+                when that leaves a via room beside the pad.
         Outputs:
             The NativeNet. Raises ValueError for an unknown or unconnected net, a
             margin that is not a nonnegative integer, layers not enabled on the board,
@@ -560,8 +562,13 @@ class NativeNetDiscovery:
             members = tuple(sorted(set(linked) & pads.keys()))
             pending.difference_update(set(linked) & copper.keys())
             # KiCad counts no spokes to a piece of a pour that touches only this pad
-            # once a track leaves the pad, so the track has to join the piece.
-            alone = pours.alone(pads[members[0]]) if len(members) == 1 else set()
+            # once a track with a bend above it leaves the pad. A track on its layer
+            # joins the piece.
+            alone = (
+                pours.alone(pads[members[0]], zone_via_margin)
+                if include_zone_access and len(members) == 1
+                else set()
+            )
             joining = {layer for layer in layers if layer_ids[layer] in alone}
             sites: set[Site] = set()
             segments = []

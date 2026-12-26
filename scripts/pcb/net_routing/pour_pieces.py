@@ -5,6 +5,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterator
 
 from core.pcb_io import copper_width
@@ -13,7 +14,7 @@ from core.pcb_io import copper_width
 class PourPieces:
     """The pieces that the filled zones of a net consist of."""
 
-    # Spokes end on the edge of their pad, up to the rounding of curves.
+    # Spokes end on the edge of their pad, up to the rounding of curves, in nm.
     TOUCHING = 1000
 
     def __init__(self, board, net: str):
@@ -31,7 +32,7 @@ class PourPieces:
             if item.GetNetname() == net
         ]
         self._pieces = [
-            (layer, piece, piece.BBox(self.TOUCHING))
+            (layer, piece, piece.BBox(self.TOUCHING), zone)
             for zone in board.Zones()
             if zone.GetNetname() == net and not zone.GetIsRuleArea()
             for layer in zone.GetLayerSet().CuStack()
@@ -42,22 +43,77 @@ class PourPieces:
 
     def at(self, layer: int, place) -> Iterator:
         """The pads, tracks and vias that touch the piece at a place on a layer."""
-        for on, piece, box in self._pieces:
+        for on, piece, box, _ in self._pieces:
             if on == layer and box.Contains(place) and piece.Contains(place):
                 yield from self._touching(layer, piece, box)
 
-    def alone(self, pad) -> set[int]:
-        """The layers on which a pad touches only pieces that touch nothing else."""
-        uuid, own, shared = pad.m_Uuid.AsString(), set(), set()
-        for layer, piece, box in self._pieces:
-            if layer not in shared and self._touches(pad, layer, piece, box):
-                own.add(layer)
-                if any(
-                    item.m_Uuid.AsString() != uuid
-                    for item in self._touching(layer, piece, box)
-                ):
-                    shared.add(layer)
-        return own - shared
+    def covers(self, layer: int, place) -> bool:
+        """Whether some piece lies at a place on a layer."""
+        return any(
+            on == layer and box.Contains(place) and piece.Contains(place)
+            for on, piece, box, _ in self._pieces
+        )
+
+    def alone(self, pad, room: int = 0) -> set[int]:
+        """The layers on which the spokes of a pad lead only to pieces that touch
+        nothing else.
+
+        Inputs:
+            pad: a native pad of the net.
+            room: distance in nm from the middle of a via to copper of other nets that
+                one of these pieces has to leave beside the pad.
+        """
+        uuid, reached = pad.m_Uuid.AsString(), defaultdict(list)
+        for layer, piece, box, zone in self._pieces:
+            if self._spoked(pad, zone) and self._touches(pad, layer, piece, box):
+                reached[layer].append((piece, box, zone))
+        return {
+            layer
+            for layer, pieces in reached.items()
+            if not any(
+                item.m_Uuid.AsString() != uuid
+                for piece, box, _ in pieces
+                for item in self._touching(layer, piece, box)
+            )
+            and any(
+                self._holds(piece, pad, layer, room - zone.GetOwnClearance(layer))
+                for piece, _, zone in pieces
+            )
+        }
+
+    @staticmethod
+    def _spoked(pad, zone) -> bool:
+        """Whether a zone joins a pad by thermal spokes."""
+        import pcbnew
+
+        own = pad.GetZoneConnectionOverrides(None)
+        inherited = own == pcbnew.ZONE_CONNECTION_INHERITED
+        kind = zone.GetPadConnection() if inherited else own
+        return kind == pcbnew.ZONE_CONNECTION_THERMAL or (
+            kind == pcbnew.ZONE_CONNECTION_THT_THERMAL
+            and pad.GetAttribute() == pcbnew.PAD_ATTRIB_PTH
+        )
+
+    def _holds(self, piece, pad, layer: int, inset: int) -> bool:
+        """Whether a via that joins a piece has room beside a pad.
+
+        Inputs:
+            piece: a piece of a pour.
+            pad: the pad that it surrounds. The middle of the via may not lie on it.
+            layer: the layer of the piece.
+            inset: distance in nm from the middle of the via to the outer edge of the
+                piece, or less.
+        """
+        import pcbnew
+
+        whole, places = pcbnew.SHAPE_POLY_SET(piece), pcbnew.SHAPE_POLY_SET()
+        whole.Simplify()
+        for index in range(whole.OutlineCount()):
+            places.AddOutline(whole.Outline(index))
+        corners = pcbnew.CORNER_STRATEGY_CHAMFER_ALL_CORNERS
+        places.Deflate(max(inset, 0), corners, self.TOUCHING)
+        places.BooleanSubtract(pad.GetEffectivePolygon(layer, pcbnew.ERROR_INSIDE))
+        return places.OutlineCount() > 0
 
     def _touching(self, layer: int, piece, box) -> Iterator:
         """The pads, tracks and vias that touch a piece with a bounding box."""

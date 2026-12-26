@@ -36,21 +36,22 @@ class NetParts:
 
     @classmethod
     def planned(cls, net: Net, plan: NetPlan) -> NetParts:
-        """The parts that a plan of the net joins."""
-        pieces = [
+        """The parts that the copper of a plan joins, by their first island.
+
+        They are fewer than those of the plan where its copper joins these as well.
+        """
+        groups = plan.parts or (range(len(net.islands)),)
+        parts = cls(net, tuple(Tree(frozenset(g), EMPTY_ROUTE) for g in groups))
+        for piece in (
             *(replace(EMPTY_ROUTE, segments=(s,)) for s in plan.route.segments),
             *(replace(EMPTY_ROUTE, vias=(v,)) for v in plan.route.vias),
-        ]
-        trees = []
-        for group in plan.parts:
-            sites = [site for index in group for site in net.islands[index].sites]
-            copper, met = [], [p for p in pieces if any(touches(s, p) for s in sites)]
-            while met:
-                pieces = [piece for piece in pieces if piece not in met]
-                copper += met
-                met = [p for p in pieces if any(meet(p, other) for other in met)]
-            trees.append(Tree(frozenset(group), cls._together(copper)))
-        return cls(net, tuple(trees), plan.route)
+        ):
+            parts = parts._merged(piece, (), plan.route)
+        # Copper that is found before the one that leads to it has no island yet.
+        trees = (tree for tree in parts.trees if tree.connected)
+        return replace(
+            parts, trees=tuple(sorted(trees, key=lambda t: min(t.connected)))
+        )
 
     @staticmethod
     def _together(routes: Iterable[Route]) -> Route:
@@ -85,11 +86,21 @@ class NetParts:
             The parts. Raises RouteGeometryError when tracks cross between native
             integer coordinates.
         """
+        ends = tuple(t for t in self.trees if t is start or island in t.connected)
+        return self._merged(path, ends, route)
+
+    def _merged(self, path: Route, ends: tuple[Tree, ...], route: Route) -> NetParts:
+        """The parts with the given ones and all that a path meets as one, the first.
+
+        Inputs:
+            path: new copper.
+            ends: parts that it joins in any case.
+            route: the copper of the whole net with it.
+        """
         met = [
             tree
             for tree in self.trees
-            if tree is start
-            or island in tree.connected
+            if tree in ends
             or meet(path, tree.route)
             or any(
                 touches(site, path)

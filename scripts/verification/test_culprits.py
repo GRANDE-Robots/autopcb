@@ -86,14 +86,31 @@ class PouredBoardCase(unittest.TestCase):
         pcbnew.ZONE_FILLER(board).Fill(board.Zones())
         pcbnew.SaveBoard(str(self.source), board)
 
-    def fence(self) -> None:
+    def fence(self, reach: float = 2, connection=None) -> None:
         """Save the plated pad J9 of GND alone on a piece of the pour.
 
         A track of THIRD around it cuts the piece off.
+
+        Inputs:
+            reach: distance in mm from the middle of the pad to the track.
+            connection: how the pour joins the pad, when not as usual.
         """
-        self.pads(("J9", (26, 4), "GND"))
+        self.pads(("J9", (26, 4), "GND"), connection=connection)
         self.plate("J9")
-        self.saved_tracks("THIRD", ((24, 2), (28, 2), (28, 6), (24, 6), (24, 2)))
+        corners = ((-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1))
+        self.saved_tracks(
+            "THIRD", [(26 + reach * x, 4 + reach * y) for x, y in corners]
+        )
+
+    def pour_on(self, layer: int) -> None:
+        """Save a copy of the pour on another copper layer."""
+        board = pcbnew.LoadBoard(str(self.source))
+        pour = pcbnew.ZONE(next(iter(board.Zones())))
+        pour.ResetUuid()
+        pour.SetLayer(layer)
+        board.Add(pour)
+        pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+        pcbnew.SaveBoard(str(self.source), board)
 
     def plate(self, *parts: str) -> None:
         """Save the pads of some parts as plated ones of 1 mm with a 0.5 mm hole."""
@@ -293,6 +310,32 @@ class CulpritTests(PouredBoardCase):
         self.assertEqual(evidence["status"], "no_new_drc_violations")
         self.assertEqual(share.names, ("SIGNAL",))
 
+    def test_a_track_that_ends_beside_the_lone_piece_of_its_pad_is_not_at_fault(self):
+        self.fence()
+        self.pads(("J10", (22, 4), "GND"))
+        self.plate("J10")
+        self.pour_on(pcbnew.B_Cu)
+        # The front pour has no copper in the middle of the pad where this one ends.
+        beside = ((26.9, 1.2), (26.9, 4.4), (26.4, 4.9), (23, 4.9))
+        own = ((26, 4), (22, 4))
+        culprits = self.search(
+            [
+                *self.tracks("GND", own, "B.Cu"),
+                *self.tracks("OTHER", beside, "B.Cu"),
+            ],
+            "GND",
+            "OTHER",
+        )
+        (pad,) = culprits.original.FindFootprintByReference("J9").Pads()
+        starved = {
+            "type": "starved_thermal",
+            "items": [{"uuid": pad.m_Uuid.AsString()}],
+        }
+        faulty = culprits(
+            culprits.branches, {**self.NOTHING, "new_violations": [starved]}
+        )
+        self.assertEqual(self.nets(faulty), {"OTHER"})
+
     def test_a_track_that_joins_a_pour_leaves_the_blame_to_the_nearest_other_net(self):
         self.fence()
         culprits = self.route(SIGNAL=self.DIRECT)
@@ -323,13 +366,7 @@ class CulpritTests(PouredBoardCase):
         self.assertEqual(len(culprits.copper), 3)
 
     def test_a_track_on_another_layer_takes_no_spoke_of_a_pad(self):
-        board = pcbnew.LoadBoard(str(self.source))
-        pour = pcbnew.ZONE(next(iter(board.Zones())))
-        pour.ResetUuid()
-        pour.SetLayer(pcbnew.B_Cu)
-        board.Add(pour)
-        pcbnew.ZONE_FILLER(board).Fill(board.Zones())
-        pcbnew.SaveBoard(str(self.source), board)
+        self.pour_on(pcbnew.B_Cu)
         changes = [
             *self.tracks("SIGNAL", ((14, 4), (20, 4)), "B.Cu"),
             *self.tracks("OTHER", self.LOOP),

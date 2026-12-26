@@ -324,21 +324,28 @@ class Culprits:
     def _reaching_alone(self, items: list[dict]) -> list[str]:
         """The new copper that reaches a pad which stands alone on its pour pieces.
 
-        KiCad counts spokes to such pieces only while no track leaves the pad.
+        KiCad counts spokes to such pieces only while no track leaves the pad to end
+        above or below the pour.
 
         Outputs:
-            UUIDs of the tracks and vias of branches that end on the pad.
+            UUIDs of the tracks of branches that do.
         """
         listed = {item.get("uuid") for item in items}
-        return [
-            uuid
-            for pad in self.board.GetPads()
-            if pad.m_Uuid.AsString() in listed
-            and PourPieces(self.board, pad.GetNetname()).alone(pad)
-            for uuid, item in self.placed.items()
-            if item.GetNetname() == pad.GetNetname()
-            and (pad.HitTest(item.GetStart()) or pad.HitTest(item.GetEnd()))
-        ]
+        found = []
+        for pad in self.board.GetPads():
+            if pad.m_Uuid.AsString() not in listed:
+                continue
+            pieces = PourPieces(self.board, pad.GetNetname())
+            alone = pieces.alone(pad)
+            for uuid, item in self.placed.items():
+                ends = item.GetStart(), item.GetEnd()
+                if item.GetNetname() == pad.GetNetname() and any(
+                    pad.HitTest(near) and pieces.covers(layer, far)
+                    for near, far in (ends, ends[::-1])
+                    for layer in alone
+                ):
+                    found.append(uuid)
+        return found
 
     def _nearest(self, items: list[dict], kept: tuple[Branch, ...]) -> set[Branch]:
         """The branches of the track or via that is nearest to a pad of another net.

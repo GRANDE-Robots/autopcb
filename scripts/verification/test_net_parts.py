@@ -54,15 +54,21 @@ class NetPartsTests(unittest.TestCase):
         lower = (segment((0, 0), (3, 0)), segment((3, 0), (4, 0), "B.Cu"))
         upper = (segment((0, 5), (4, 5)),)
         via = Via(site(3, 0).point, "F.Cu", "B.Cu")
-        groups = ({2, 3}, {0, 1}, {4})
-        plan = NetPlan("A", route(*lower, *upper, vias=(via,)), parts=groups)
+        plan = NetPlan(
+            "A", route(*lower, *upper, vias=(via,)), parts=({2, 3}, {0, 1}, {4})
+        )
         parts = NetParts.planned(net, plan)
-        self.assertEqual(parts.islands, groups)
+        self.assertEqual(parts.islands, ({0, 1}, {2, 3}, {4}))
         self.assertEqual(parts.route, plan.route)
         self.assertEqual(
             [(set(t.route.segments), t.route.vias) for t in parts.trees],
-            [(set(upper), ()), (set(lower), (via,)), (set(), ())],
+            [(set(lower), (via,)), (set(upper), ()), (set(), ())],
         )
+
+    def test_parts_of_a_plan_whose_copper_meets_are_one(self):
+        net = make_net("A", [(0, 0), (4, 0), (2, 0), (0, 5)])
+        plan = NetPlan("A", route(segment((0, 0), (4, 0))), parts=({0, 1}, {2}, {3}))
+        self.assertEqual(NetParts.planned(net, plan).islands, ({0, 1, 2}, {3}))
 
     def test_a_via_of_another_part_is_met(self):
         first = route(

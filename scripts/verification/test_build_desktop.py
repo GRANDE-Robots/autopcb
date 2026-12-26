@@ -70,6 +70,31 @@ class AppIconTests(unittest.TestCase):
         )
 
 
+class DiskImageTests(unittest.TestCase):
+    """The macOS image is made again while its volume is still in use."""
+
+    def attempts(self, failures: int) -> int:
+        """Make an image whose first attempts fail and return the number of attempts."""
+        module = packaging_module("build_desktop")
+        busy = subprocess.CalledProcessError(1, "hdiutil")
+        with (
+            patch.object(
+                module.InstallerBuilder, "run", side_effect=[busy] * failures + [None]
+            ) as run,
+            patch.object(module.time, "sleep") as sleep,
+        ):
+            module.InstallerBuilder.disk_image(Path("folder"), Path("image.dmg"))
+        self.assertEqual(sleep.call_count, failures)
+        return run.call_count
+
+    def test_an_image_is_made_again_after_a_pause(self):
+        self.assertEqual([self.attempts(n) for n in (0, 1, 3)], [1, 2, 4])
+
+    def test_the_fourth_failure_ends_the_build(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.attempts(4)
+
+
 class ThirdPartyLicensesTests(unittest.TestCase):
     """Every bundled file needs an owner, and every owner but AutoPCB a license text."""
 

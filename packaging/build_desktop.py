@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 from app_icon import AppIcon
 from third_party import ThirdPartyLicenses
@@ -177,18 +178,36 @@ class InstallerBuilder:
             contents.parent,
         )
         target = output / f"AutoPCB-{version}-macos-{platform.machine()}.dmg"
-        InstallerBuilder.run(
-            "hdiutil",
-            "create",
-            "-volname",
-            "AutoPCB",
-            "-srcfolder",
-            image,
-            "-fs",
-            "HFS+",
-            target,
-        )
+        InstallerBuilder.disk_image(image, target)
         return target
+
+    @staticmethod
+    def disk_image(folder: Path, target: Path) -> None:
+        """Write a folder to a macOS disk image.
+
+        ``hdiutil`` fills a mounted image and fails when a system service still reads that
+        volume as it is detached, so a failed image is made again after a pause. Raises
+        CalledProcessError when the last of four attempts fails.
+        """
+        for pause_s in (5, 15, 45, None):
+            try:
+                InstallerBuilder.run(
+                    "hdiutil",
+                    "create",
+                    "-ov",
+                    "-volname",
+                    "AutoPCB",
+                    "-srcfolder",
+                    folder,
+                    "-fs",
+                    "HFS+",
+                    target,
+                )
+                return
+            except subprocess.CalledProcessError:
+                if pause_s is None:
+                    raise
+                time.sleep(pause_s)
 
     @staticmethod
     def libraries(bundle: Path) -> str:

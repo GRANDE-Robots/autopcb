@@ -244,6 +244,55 @@ class ViaObstacle:
 _via_obstacle = ViaObstacle()
 
 
+class PolygonHull:
+    """Finds the convex hull of native polygons."""
+
+    def __call__(self, polygons) -> tuple[tuple[Point, ...], int]:
+        """Return the corners in nm, in order, and 2 nm of radius for KiCad's rounding."""
+        outlines = [polygons.Outline(i) for i in range(polygons.OutlineCount())]
+        points = [o.CPoint(i) for o in outlines for i in range(o.PointCount())]
+        corners = convex_hull((int(p.x), int(p.y)) for p in points)
+        return tuple(Point(*corner) for corner in corners), 2
+
+
+_polygon_hull = PolygonHull()
+
+
+class OutlinedObstacle:
+    """Gives an obstacle the shape of a convex hull with rounded corners."""
+
+    def __call__(
+        self, obstacle: Obstacle, corners: tuple[Point, ...], radius: int
+    ) -> Obstacle:
+        """Return the obstacle with the hull's shape and bounds.
+
+        Inputs:
+            obstacle: the layers, net, kind and clearances to keep.
+            corners: corners of the hull in nm, in order; one or two for a hull without
+                area.
+            radius: distance in nm from the hull to the copper edge.
+        """
+        shape = (
+            {"outline": corners}
+            if len(corners) > 2
+            else {"centerline": (corners[0], corners[-1])}
+        )
+        return replace(
+            obstacle,
+            lower=Point(
+                min(p.x for p in corners) - radius, min(p.y for p in corners) - radius
+            ),
+            upper=Point(
+                max(p.x for p in corners) + radius, max(p.y for p in corners) + radius
+            ),
+            copper_radius=radius,
+            **shape,
+        )
+
+
+_outlined = OutlinedObstacle()
+
+
 class PadObstacle:
     """Builds the obstacle around a pad, as tight as its copper layers and drill allow."""
 
@@ -444,23 +493,7 @@ class PadObstacle:
             for layer in active
         ):
             return fallback
-        ((corners, radius),) = hulls
-        shape = (
-            {"outline": corners}
-            if len(corners) > 2
-            else {"centerline": (corners[0], corners[-1])}
-        )
-        return replace(
-            fallback,
-            lower=Point(
-                min(p.x for p in corners) - radius, min(p.y for p in corners) - radius
-            ),
-            upper=Point(
-                max(p.x for p in corners) + radius, max(p.y for p in corners) + radius
-            ),
-            copper_radius=radius,
-            **shape,
-        )
+        return _outlined(fallback, *hulls.pop())
 
     def _hull(self, pad, layer: int) -> tuple[tuple[Point, ...], int]:
         """The convex hull of a pad's copper on one layer.
@@ -472,12 +505,7 @@ class PadObstacle:
         import pcbnew
 
         if not self._is_plain(pad, layer):
-            polygon = pad.GetEffectivePolygon(layer, pcbnew.ERROR_OUTSIDE)
-            outlines = [polygon.Outline(i) for i in range(polygon.OutlineCount())]
-            points = [o.CPoint(i) for o in outlines for i in range(o.PointCount())]
-            return tuple(
-                Point(*p) for p in convex_hull((int(p.x), int(p.y)) for p in points)
-            ), 2
+            return _polygon_hull(pad.GetEffectivePolygon(layer, pcbnew.ERROR_OUTSIDE))
         size, center = pad.GetSize(layer), pad.ShapePos(layer)
         radius = {
             pcbnew.PAD_SHAPE_RECT: 0,
@@ -562,15 +590,21 @@ class DrawingObstacles:
             item: Native KiCad text or drawing.
             layers: Copper layers it is on.
         Outputs:
-            A box around a text or a filled drawing. A drawing that is not filled is
-            covered along its stroke, so that what it encloses stays free.
+            A box around a text and the convex hull of a filled drawing. A drawing that
+            is not filled is covered along its stroke, so that what it encloses stays
+            free.
         """
         import pcbnew
 
         if not isinstance(item, pcbnew.PCB_SHAPE):
             return [_box(item, layers, "", "copper")]
         if item.IsAnyFill():
-            return [_box(item, layers, item.GetNetname(), "copper")]
+            copper = pcbnew.SHAPE_POLY_SET()
+            item.TransformShapeToPolygon(
+                copper, item.GetLayer(), 0, pcbnew.FromMM(0.005), pcbnew.ERROR_OUTSIDE
+            )
+            box = _box(item, layers, item.GetNetname(), "copper")
+            return [_outlined(box, *_polygon_hull(copper))]
         width = item.GetWidth()
         return self.stroke(item, width, layers)
 
@@ -677,6 +711,59 @@ class CopperDrawings:
 copper_drawings = CopperDrawings()
 
 
+class MaskOpenings:
+    """Builds the obstacles that keep tracks out of openings drawn in the solder mask.
+
+    KiCad allows an opening to lay bare the copper of one net, up to its very edge.
+    """
+
+    def __call__(self, board, layers: tuple[str, ...]) -> list[Obstacle]:
+        """Cover every opening on the outer copper layers.
+
+        Inputs:
+            board: Loaded KiCad board.
+            layers: Copper layers of the board.
+        Outputs:
+            Obstacles that only the net of the pads in an opening may enter, and no net
+            when the opening has none. Nothing for an opening with pads of several nets,
+            because it leaves their tracks no other way.
+        """
+        import pcbnew
+
+        result = []
+        for copper, mask in (
+            (pcbnew.F_Cu, pcbnew.F_Mask),
+            (pcbnew.B_Cu, pcbnew.B_Mask),
+        ):
+            name = board.GetStandardLayerName(copper)
+            for item in copper_drawings(board) if name in layers else ():
+                if not item.IsOnLayer(mask):
+                    continue
+                shape, box = item.GetEffectiveShape(mask), item.GetBoundingBox()
+                nets = {
+                    pad.GetNetname()
+                    for pad in board.GetPads()
+                    if pad.IsOnLayer(copper)
+                    and box.Intersects(pad.GetBoundingBox())
+                    and shape.Collide(pad.GetEffectiveShape(copper), 0)
+                } - {""}
+                if len(nets) > 1:
+                    continue
+                use = (
+                    {"net": nets.pop(), "kind": "pad"}
+                    if nets
+                    else {"net": "", "kind": "keepout", "boundary_only": True}
+                )
+                result.extend(
+                    replace(obstacle, **use)
+                    for obstacle in drawing_obstacles(item, (name,))
+                )
+        return result
+
+
+mask_openings = MaskOpenings()
+
+
 class RemovalValidation:
     """Checks that requested copper removals name only removable items of one net."""
 
@@ -770,7 +857,10 @@ class NativeObstacleReader:
                 raise ValueError(
                     "The saved board has no supported enabled copper layers"
                 )
-            obstacles = edge_obstacles(board, enabled_layers)
+            obstacles = [
+                *edge_obstacles(board, enabled_layers),
+                *mask_openings(board, enabled_layers),
+            ]
             vias: list[ExistingVia] = []
             for pad in board.GetPads():
                 layers = tuple(

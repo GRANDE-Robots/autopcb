@@ -1803,6 +1803,69 @@ class RouteOptimizerTests(unittest.TestCase):
         self.assertTrue(model.edge_clear(point(4, 4), point(2, 6), "F.Cu"))
         self.assertFalse(model.edge_clear(point(4, 4), point(6, 4), "F.Cu"))
 
+    def test_a_drawn_mask_opening_admits_only_the_net_of_its_pads(self):
+        import pcbnew
+        from pcb.route_validation import _drc
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make_board(Path(folder), crossing=True)
+            board = pcbnew.LoadBoard(str(source))
+            for left, top, right, bottom in ((1, 1, 3, 3.5), (4.5, 1, 5.5, 3.5)):
+                opening = pcbnew.PCB_SHAPE(board)
+                opening.SetShape(pcbnew.SHAPE_T_RECT)
+                opening.SetStart(pcbnew.VECTOR2I(mm(left), mm(top)))
+                opening.SetEnd(pcbnew.VECTOR2I(mm(right), mm(bottom)))
+                opening.SetWidth(0)
+                opening.SetFilled(True)
+                opening.SetLayer(pcbnew.F_Mask)
+                board.Add(opening)
+            (track,) = board.GetTracks()
+            tracks = {"OTHER": track, "SIGNAL": track.Duplicate()}
+            tracks["SIGNAL"].SetNetCode(board.FindNet("SIGNAL").GetNetCode())
+            board.Add(tracks["SIGNAL"])
+            pcbnew.SaveBoard(str(source), board)
+            clear = {
+                net: router(
+                    net=net,
+                    step=mm(0.1),
+                    clearance=mm(0.1),
+                    layers=("F.Cu",),
+                    obstacles=tuple(
+                        o
+                        for o in read_native_obstacles(source, net).obstacles
+                        if o.kind != "copper"
+                    ),
+                ).edge_clear
+                for net in tracks
+            }
+            # Beside the pad of SIGNAL, across the other opening, and along its edge.
+            for signal, other, conflict in (
+                (((2, 2), (2, 3)), ((2.8, 3.2), (9, 3.2)), True),
+                (((5, 1.5), (5, 7)), ((2, 7.5), (9, 7.5)), False),
+                (((2, 2), (2, 7)), ((3.7, 3.61), (9, 3.61)), False),
+            ):
+                lines = {"SIGNAL": signal, "OTHER": other}
+                for net, (start, end) in lines.items():
+                    tracks[net].SetStart(pcbnew.VECTOR2I(mm(start[0]), mm(start[1])))
+                    tracks[net].SetEnd(pcbnew.VECTOR2I(mm(end[0]), mm(end[1])))
+                pcbnew.SaveBoard(str(source), board)
+                output = Path(folder) / f"mask-{other[0][0]}.json"
+                bridges = [
+                    item
+                    for item in _drc(kicad_cli(), source, output)["violations"]
+                    if item["type"] == "solder_mask_bridge"
+                ]
+                with self.subTest(signal=signal, other=other):
+                    self.assertEqual(bool(bridges), conflict, bridges)
+                    if conflict:
+                        self.assertFalse(
+                            clear["OTHER"](point(*other[0]), point(*other[1]), "F.Cu")
+                        )
+            self.assertTrue(clear["SIGNAL"](point(2, 2), point(2, 7), "F.Cu"))
+            self.assertTrue(clear["OTHER"](point(3.7, 3.61), point(9, 3.61), "F.Cu"))
+            for net in tracks:
+                self.assertFalse(clear[net](point(5, 1.5), point(5, 7), "F.Cu"), net)
+
     def test_npth_slot_uses_board_edge_clearance_during_search(self):
         import pcbnew
         from pcb.route_native import _pad_obstacle

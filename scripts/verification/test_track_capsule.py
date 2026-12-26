@@ -445,8 +445,9 @@ class TrackCapsuleTests(unittest.TestCase):
                 ("B.Cu",),
                 "X",
                 "pad",
-                centerline=(CapsuleGeometry.point(1, 1), CapsuleGeometry.point(2, 2)),
-                copper_radius=mm(0.1),
+                outline=tuple(
+                    CapsuleGeometry.point(x, y) for x, y in ((1, 1), (2, 2), (1.5, 1.5))
+                ),
             )
         with self.assertRaises(ValueError):
             Obstacle(

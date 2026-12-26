@@ -225,7 +225,7 @@ class BatchCopper:
             for violation in evidence["new_violations"]
             if violation["type"] != "starved_thermal"
             or broken.isdisjoint(
-                self._saved_nets.get(item["uuid"]) for item in violation["items"]
+                self._saved_nets.get(item.get("uuid")) for item in violation["items"]
             )
         ]
 

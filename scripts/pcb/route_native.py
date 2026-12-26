@@ -20,7 +20,7 @@ from pathlib import Path
 from core.kicad_sexpr import parse, select_direct_children
 from core.pcb_io import copper_width
 from pcb.route_constraints import ExistingVia
-from pcb.route_optimizer import COPPER_LAYERS, Obstacle, Point, mm
+from pcb.route_optimizer import COPPER_LAYERS, Obstacle, Point, convex_hull, mm
 from core.compat import strict_zip
 
 
@@ -330,17 +330,18 @@ class PadObstacle:
         )
         if not active or drill.x != drill.y:
             return fallback
+        if {pad.GetShape(layer) for layer in active} != {pcbnew.PAD_SHAPE_CIRCLE} and (
+            pad.GetOrientationDegrees() % 90
+            or not all(self._is_plain(pad, layer) for layer in active)
+        ):
+            return self._outlined(pad, active, drill_radius, fallback)
         # Axis-aligned ovals and rounded rectangles are Minkowski sums of an
         # inset rectangle and a circle. The smallest layer radius and the union
         # bounding box conservatively cover all active copper layers.
         shapes = [pad.GetShape(layer) for layer in active]
-        if (
-            math.isfinite(pad.GetOrientationDegrees())
-            and pad.GetOrientationDegrees() % 90 == 0
-            and all(
-                shape in {pcbnew.PAD_SHAPE_OVAL, pcbnew.PAD_SHAPE_ROUNDRECT}
-                for shape in shapes
-            )
+        if all(
+            shape in {pcbnew.PAD_SHAPE_OVAL, pcbnew.PAD_SHAPE_ROUNDRECT}
+            for shape in shapes
         ):
             radii = []
             for layer, shape in strict_zip(active, shapes):
@@ -406,6 +407,94 @@ class PadObstacle:
             copper_radius=radius,
             **clearance,
         )
+
+    @staticmethod
+    def _is_plain(pad, layer: int) -> bool:
+        """Whether a pad is a rectangle, a rounded rectangle or an oval on a layer."""
+        import pcbnew
+
+        return pad.GetShape(layer) in {
+            pcbnew.PAD_SHAPE_RECT,
+            pcbnew.PAD_SHAPE_OVAL,
+            pcbnew.PAD_SHAPE_ROUNDRECT,
+        }
+
+    def _outlined(
+        self, pad, active: list[int], drill_radius: int, fallback: Obstacle
+    ) -> Obstacle:
+        """Follow the copper of a pad at an angle or of a special shape.
+
+        Inputs:
+            pad: native pad.
+            active: native identifiers of its copper layers.
+            drill_radius: radius of its hole in nm; 0 for none.
+            fallback: the obstacle that fills its bounds.
+        Outputs:
+            The convex hull of the copper. The fallback when the copper differs between
+            layers or may leave part of the hole out.
+        """
+        hulls = {self._hull(pad, layer) for layer in active}
+        if len(hulls) != 1 or any(
+            drill_radius
+            and (
+                not self._is_plain(pad, layer)
+                or pad.ShapePos(layer) != pad.GetPosition()
+                or min(pad.GetSize(layer)) < 2 * drill_radius
+            )
+            for layer in active
+        ):
+            return fallback
+        ((corners, radius),) = hulls
+        shape = (
+            {"outline": corners}
+            if len(corners) > 2
+            else {"centerline": (corners[0], corners[-1])}
+        )
+        return replace(
+            fallback,
+            lower=Point(
+                min(p.x for p in corners) - radius, min(p.y for p in corners) - radius
+            ),
+            upper=Point(
+                max(p.x for p in corners) + radius, max(p.y for p in corners) + radius
+            ),
+            copper_radius=radius,
+            **shape,
+        )
+
+    def _hull(self, pad, layer: int) -> tuple[tuple[Point, ...], int]:
+        """The convex hull of a pad's copper on one layer.
+
+        Outputs:
+            Corners in nm, in order, and the radius that rounds them, with 2 nm for
+            KiCad's rounding.
+        """
+        import pcbnew
+
+        if not self._is_plain(pad, layer):
+            polygon = pad.GetEffectivePolygon(layer, pcbnew.ERROR_OUTSIDE)
+            outlines = [polygon.Outline(i) for i in range(polygon.OutlineCount())]
+            points = [o.CPoint(i) for o in outlines for i in range(o.PointCount())]
+            return tuple(
+                Point(*p) for p in convex_hull((int(p.x), int(p.y)) for p in points)
+            ), 2
+        size, center = pad.GetSize(layer), pad.ShapePos(layer)
+        radius = {
+            pcbnew.PAD_SHAPE_RECT: 0,
+            pcbnew.PAD_SHAPE_OVAL: min(int(size.x), int(size.y)) // 2,
+        }.get(pad.GetShape(layer), int(pad.GetRoundRectCornerRadius(layer)))
+        across, along = size.x / 2 - radius, size.y / 2 - radius
+        angle = math.radians(pad.GetOrientationDegrees())
+        sine, cosine = math.sin(angle), math.cos(angle)
+        corners = convex_hull(
+            (
+                round(center.x + x * cosine + y * sine),
+                round(center.y + y * cosine - x * sine),
+            )
+            for x in (-across, across)
+            for y in (-along, along)
+        )
+        return tuple(Point(*corner) for corner in corners), radius + 2
 
 
 _pad_obstacle = PadObstacle()

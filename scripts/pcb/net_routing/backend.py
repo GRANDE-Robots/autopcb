@@ -1385,13 +1385,14 @@ class NativeBackend:
             obstacle.net,
             obstacle.kind,
             centerline=obstacle.centerline,
-            copper_radius=obstacle.copper_radius + extra if obstacle.centerline else 0,
+            copper_radius=obstacle.copper_radius + extra if obstacle.lines else 0,
             corner_radius=obstacle.corner_radius + extra
             if obstacle.corner_radius
             else 0,
             min_track_clearance=obstacle.min_track_clearance,
             min_via_clearance=obstacle.min_via_clearance,
             boundary_only=obstacle.boundary_only,
+            outline=obstacle.outline,
         )
 
     def envelopes(

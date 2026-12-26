@@ -1644,7 +1644,7 @@ class RouteOptimizerTests(unittest.TestCase):
                         ]
                         self.assertEqual(bool(conflicts), expected, report)
 
-    def test_oval_pad_uses_rounded_envelope_only_for_supported_rotation(self):
+    def test_an_upright_oval_pad_has_rounded_corners(self):
         import pcbnew
         from pcb.route_native import _pad_obstacle
 
@@ -1666,32 +1666,68 @@ class RouteOptimizerTests(unittest.TestCase):
         self.assertTrue(
             GridRouter._intersects_box(point(5.2, 3.3), point(5.2, 3.3), oval, mm(0.5))
         )
-        pad.SetOrientationDegrees(45)
-        self.assertEqual(_pad_obstacle(board, pad, ("F.Cu",)).corner_radius, 0)
 
-    def test_rounded_pad_obstacles_conservatively_cover_native_shapes(self):
+    @staticmethod
+    def surface_pad(shape, angle):
+        """Return a 2 mm by 1 mm pad at (4, 4) mm on its own board, and the board.
+
+        Inputs:
+            shape: KiCad's pad shape; a custom pad is a rectangle with a pointed end.
+            angle: orientation in degrees.
+        """
+        import pcbnew
+
+        board = pcbnew.BOARD()
+        footprint = pcbnew.FOOTPRINT(board)
+        pad = pcbnew.PAD(footprint)
+        pad.SetPosition(pcbnew.VECTOR2I(mm(4), mm(4)))
+        pad.SetShape(shape)
+        pad.SetSize(pcbnew.VECTOR2I(mm(2), mm(1)))
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        pad.SetLayerSet(pcbnew.LSET.FrontMask())
+        if shape == pcbnew.PAD_SHAPE_ROUNDRECT:
+            pad.SetRoundRectRadiusRatio(0.25)
+        if shape == pcbnew.PAD_SHAPE_CHAMFERED_RECT:
+            pad.SetChamferRectRatio(0.3)
+            pad.SetChamferPositions(1)
+        if shape == pcbnew.PAD_SHAPE_TRAPEZOID:
+            pad.SetDelta(pcbnew.VECTOR2I(0, mm(0.4)))
+        if shape == pcbnew.PAD_SHAPE_CUSTOM:
+            pad.SetSize(pcbnew.VECTOR2I(mm(0.4), mm(0.4)))
+            corners = ((-1, -0.5), (0.6, -0.5), (1, 0), (0.6, 0.5), (-1, 0.5))
+            pad.AddPrimitivePoly(
+                pcbnew.F_Cu,
+                pcbnew.VECTOR_VECTOR2I(
+                    [pcbnew.VECTOR2I(mm(x), mm(y)) for x, y in corners]
+                ),
+                0,
+                True,
+            )
+        pad.SetOrientationDegrees(angle)
+        footprint.Add(pad)
+        board.Add(footprint)
+        return board, pad
+
+    def test_pad_obstacles_follow_the_copper_of_every_shape(self):
         import pcbnew
         import random
         from pcb.route_native import _pad_obstacle
 
         rng = random.Random(917)
-        for shape in (pcbnew.PAD_SHAPE_OVAL, pcbnew.PAD_SHAPE_ROUNDRECT):
-            for angle in (0, 90, 45):
-                board = pcbnew.BOARD()
-                footprint = pcbnew.FOOTPRINT(board)
-                pad = pcbnew.PAD(footprint)
-                pad.SetPosition(pcbnew.VECTOR2I(mm(4), mm(4)))
-                pad.SetSize(pcbnew.VECTOR2I(mm(2), mm(1)))
-                pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
-                pad.SetLayerSet(pcbnew.LSET.FrontMask())
-                footprint.Add(pad)
-                board.Add(footprint)
-                pad.SetShape(shape)
-                if shape == pcbnew.PAD_SHAPE_ROUNDRECT:
-                    pad.SetRoundRectRadiusRatio(0.25)
-                pad.SetOrientationDegrees(angle)
-                obstacle = _pad_obstacle(board, pad, ("F.Cu",))
-                native = pad.GetEffectiveShape(pcbnew.F_Cu)
+        turned = (45, 225, 30, 17.3)
+        cases = [
+            *((pcbnew.PAD_SHAPE_RECT, angle, mm(0.01)) for angle in turned),
+            *((pcbnew.PAD_SHAPE_OVAL, angle, mm(0.01)) for angle in (0, 90, *turned)),
+            *((pcbnew.PAD_SHAPE_ROUNDRECT, a, mm(0.01)) for a in (0, 90, *turned)),
+            *((pcbnew.PAD_SHAPE_CUSTOM, angle, mm(0.02)) for angle in (0, *turned)),
+            *((pcbnew.PAD_SHAPE_TRAPEZOID, a, mm(0.02)) for a in (0, *turned)),
+            *((pcbnew.PAD_SHAPE_CHAMFERED_RECT, a, mm(0.02)) for a in (0, *turned)),
+        ]
+        for shape, angle, excess in cases:
+            board, pad = self.surface_pad(shape, angle)
+            obstacle = _pad_obstacle(board, pad, ("F.Cu",))
+            native = pad.GetEffectiveShape(pcbnew.F_Cu)
+            with self.subTest(shape=shape, angle=angle):
                 for _ in range(2500):
                     x, y = rng.randrange(mm(2), mm(6)), rng.randrange(mm(2), mm(6))
                     radius = rng.randrange(0, mm(0.5))
@@ -1700,12 +1736,72 @@ class RouteOptimizerTests(unittest.TestCase):
                         x + rng.choice((-1, 0, 1)) * 100_000,
                         y + rng.choice((-1, 0, 1)) * 100_000,
                     )
+                    blocked = GridRouter._intersects_box(a, b, obstacle, radius)
                     native_segment = pcbnew.SEG(x, y, b.x, b.y)
                     if native.Collide(native_segment, radius):
-                        self.assertTrue(
-                            GridRouter._intersects_box(a, b, obstacle, radius),
-                            f"KiCad collision missed for shape {shape}, angle {angle}",
-                        )
+                        self.assertTrue(blocked, "KiCad collision missed")
+                    elif not native.Collide(native_segment, radius + excess):
+                        self.assertFalse(blocked, "Blocked away from the copper")
+
+    def test_grid_cells_agree_with_the_outline_of_a_pad(self):
+        import pcbnew
+        from pcb.route_native import _pad_obstacle
+
+        for shape, angle in (
+            (pcbnew.PAD_SHAPE_RECT, 30),
+            (pcbnew.PAD_SHAPE_ROUNDRECT, 45),
+            (pcbnew.PAD_SHAPE_OVAL, 17.3),
+            (pcbnew.PAD_SHAPE_CUSTOM, 0),
+        ):
+            obstacle = _pad_obstacle(*self.surface_pad(shape, angle), ("F.Cu",))
+            model = router(lower=point(0, 0), upper=point(8, 8), step=mm(0.05))
+            for margin in (0, mm(0.3)):
+                with self.subTest(shape=shape, angle=angle, margin=margin):
+                    self.assertEqual(
+                        model._covered(obstacle, margin),
+                        {
+                            (x, y)
+                            for x in range(model.nx)
+                            for y in range(model.ny)
+                            if GridRouter._intersects_box(
+                                model._point(x, y), model._point(x, y), obstacle, margin
+                            )
+                        },
+                    )
+
+    def test_a_slanted_fine_pitch_row_leaves_its_pads_open(self):
+        import pcbnew
+        from pcb.route_native import _pad_obstacle
+
+        board = pcbnew.BOARD()
+        footprint = pcbnew.FOOTPRINT(board)
+        board.Add(footprint)
+        for index in range(3):
+            pad = pcbnew.PAD(footprint)
+            pad.SetShape(pcbnew.PAD_SHAPE_ROUNDRECT)
+            pad.SetRoundRectRadiusRatio(0.25)
+            pad.SetSize(pcbnew.VECTOR2I(mm(1.475), mm(0.3)))
+            pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+            pad.SetLayerSet(pcbnew.LSET.FrontMask())
+            pad.SetPosition(pcbnew.VECTOR2I(mm(4), mm(3.5 + 0.5 * index)))
+            footprint.Add(pad)
+        footprint.Rotate(pcbnew.VECTOR2I(mm(4), mm(4)), pcbnew.EDA_ANGLE(45))
+        first, middle, last = (
+            _pad_obstacle(board, pad, ("F.Cu",)) for pad in footprint.Pads()
+        )
+        model = router(
+            lower=point(0, 0),
+            upper=point(8, 8),
+            step=mm(0.05),
+            width=mm(0.15),
+            clearance=mm(0.15),
+            layers=("F.Cu",),
+            obstacles=(first, last),
+        )
+        self.assertTrue(middle.encloses(point(4, 4)))
+        self.assertTrue(model.edge_clear(point(4, 4), point(6, 2), "F.Cu"))
+        self.assertTrue(model.edge_clear(point(4, 4), point(2, 6), "F.Cu"))
+        self.assertFalse(model.edge_clear(point(4, 4), point(6, 4), "F.Cu"))
 
     def test_npth_slot_uses_board_edge_clearance_during_search(self):
         import pcbnew

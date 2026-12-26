@@ -13,6 +13,7 @@ import itertools
 import math
 from collections import OrderedDict
 from dataclasses import dataclass, replace
+from functools import cached_property
 from decimal import Decimal, InvalidOperation
 from typing import Callable, ClassVar, Iterable, Iterator
 from core.compat import strict_zip
@@ -274,7 +275,21 @@ class Point:
 
 @dataclass(frozen=True)
 class Obstacle:
-    """Conservative bounds, optionally with capsule or rounded-pad geometry."""
+    """Conservative bounds, optionally with the shape of the copper inside them.
+
+    Inputs:
+        lower, upper: corners of the bounds in nm.
+        layers: copper layers.
+        net: net name; empty for none.
+        kind: pad, copper, via or keepout.
+        centerline: ends of a trace, or a circular pad's centre twice.
+        copper_radius: distance in nm from the centerline or outline to the copper edge.
+        corner_radius: radius in nm of the corners of an upright pad that fills the
+            bounds.
+        min_track_clearance, min_via_clearance: least gaps in nm.
+        boundary_only: whether copper may touch the edge.
+        outline: corners of a convex polygon, in order.
+    """
 
     lower: Point
     upper: Point
@@ -287,6 +302,7 @@ class Obstacle:
     min_track_clearance: int = 0
     min_via_clearance: int = 0
     boundary_only: bool = False
+    outline: tuple[Point, ...] = ()
 
     def __post_init__(self) -> None:
         """Check the obstacle's geometry.
@@ -294,7 +310,8 @@ class Obstacle:
         Raises ValueError for reversed bounds, a layer that is not a copper layer, an
         unknown kind, a boundary-only flag on anything but a keepout, a radius or
         clearance that is not a nonnegative integer, rounded corners on anything but a
-        plain pad rectangle, or a capsule that is malformed or leaves the bounds.
+        plain pad rectangle, a capsule that is malformed, an outline that is not a
+        convex polygon, or a shape that leaves the bounds.
         """
         if self.lower.x > self.upper.x or self.lower.y > self.upper.y:
             raise ValueError("Obstacle bounds are reversed")
@@ -322,7 +339,7 @@ class Obstacle:
             > min(self.upper.x - self.lower.x, self.upper.y - self.lower.y)
             or (
                 self.corner_radius
-                and (self.kind != "pad" or self.centerline is not None)
+                and (self.kind != "pad" or self.centerline is not None or self.outline)
             )
         ):
             raise ValueError("Rounded corners require a valid pad rectangle")
@@ -333,11 +350,19 @@ class Obstacle:
             raise ValueError(
                 "Obstacle clearances must be nonnegative integer distances"
             )
-        if self.centerline is None:
+        if self.outline:
+            corners = len(self.outline)
+            turns = {
+                self._side(self.outline[i - 2], self.outline[i - 1], self.outline[i])
+                for i in range(corners)
+            }
+            if self.centerline is not None or corners < 3 or turns not in ({1}, {-1}):
+                raise ValueError("An outline requires a convex polygon")
+        elif self.centerline is None:
             if self.copper_radius:
                 raise ValueError("Copper radius requires a trace centerline")
             return
-        if (
+        elif (
             self.kind not in {"copper", "pad", "keepout"}
             or not isinstance(self.centerline, tuple)
             or len(self.centerline) != 2
@@ -346,16 +371,36 @@ class Obstacle:
             raise ValueError(
                 "A copper capsule requires two points and a supported kind"
             )
-        if self.kind == "pad" and self.centerline[0] != self.centerline[1]:
-            raise ValueError("A circular pad requires a single center point")
         if any(
             point.x - self.copper_radius < self.lower.x
             or point.x + self.copper_radius > self.upper.x
             or point.y - self.copper_radius < self.lower.y
             or point.y + self.copper_radius > self.upper.y
-            for point in self.centerline
+            for point in self.outline or self.centerline
         ):
-            raise ValueError("Trace bounds must include the whole copper capsule")
+            raise ValueError("The bounds must include the whole shape")
+
+    @staticmethod
+    def _side(first: Point, last: Point, point: Point) -> int:
+        """The side of a line that a point lies on: 1, -1, or 0 for on the line."""
+        cross = (last.x - first.x) * (point.y - first.y) - (last.y - first.y) * (
+            point.x - first.x
+        )
+        return (cross > 0) - (cross < 0)
+
+    @cached_property
+    def lines(self) -> tuple[tuple[Point, Point], ...]:
+        """The lines that the copper radius surrounds; none for a shape that fills the
+        bounds."""
+        if self.centerline is not None:
+            return (self.centerline,)
+        return tuple(zip(self.outline, (*self.outline[1:], *self.outline[:1])))
+
+    def encloses(self, point: Point) -> bool:
+        """Whether a point lies inside the outline."""
+        return bool(self.outline) and (
+            len({self._side(*line, point) for line in self.lines} - {0}) <= 1
+        )
 
     def gap(self, clearance: int, *, via: bool = False) -> int:
         """Rule areas and board edges already define where the copper must stop."""
@@ -364,6 +409,36 @@ class Obstacle:
         return max(
             clearance, self.min_track_clearance, self.min_via_clearance if via else 0
         )
+
+
+class ConvexHull:
+    """Finds the corners of the convex hull of points."""
+
+    def __call__(self, points: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+        """Return the corners in order around the hull, or the sorted points when there
+        are fewer than three."""
+        points = sorted(set(points))
+        if len(points) < 3:
+            return points
+
+        def cross(a, b, c):
+            """Return twice the signed area of triangle a, b, c; positive for a left
+            turn."""
+            return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+        lower, upper = [], []
+        for point in points:
+            while len(lower) >= 2 and cross(lower[-2], lower[-1], point) <= 0:
+                lower.pop()
+            lower.append(point)
+        for point in reversed(points):
+            while len(upper) >= 2 and cross(upper[-2], upper[-1], point) <= 0:
+                upper.pop()
+            upper.append(point)
+        return lower[:-1] + upper[:-1]
+
+
+convex_hull = ConvexHull()
 
 
 class PointNearSegment:
@@ -1090,7 +1165,7 @@ class GridRouter:
         )
         rows = max(0, y1 - y0 + 1)
         columns = max(0, x1 - x0 + 1)
-        if obstacle.centerline is None:
+        if not obstacle.lines:
             # Euclidean clearance around a rectangle has round corners.
             # Rasterize each column with integer distances rather than
             # blocking the entire inflated bounding square.
@@ -1112,8 +1187,38 @@ class GridRouter:
                 hi = min(y1, (bottom + vertical - self.lower.y) // self.step)
                 result.update((x, y) for y in range(lo, hi + 1))
             return result
-        first, last = obstacle.centerline
         radius = obstacle.copper_radius + margin + 1
+        window = x0, y0, x1, y1
+        result = set()
+        for line in obstacle.lines:
+            result |= self._near_line(*line, radius, window)
+        if obstacle.outline:
+            for x in range(x0, x1 + 1):
+                px = self.lower.x + x * self.step
+                # The capsules around the lines absorb the rounding.
+                crossed = [
+                    a.y + (px - a.x) * (b.y - a.y) // (b.x - a.x)
+                    for a, b in obstacle.lines
+                    if a.x != b.x and min(a.x, b.x) <= px <= max(a.x, b.x)
+                ]
+                if crossed:
+                    lo = -((self.lower.y - min(crossed)) // self.step)
+                    hi = (max(crossed) - self.lower.y) // self.step
+                    result.update((x, y) for y in range(max(y0, lo), min(y1, hi) + 1))
+        return result
+
+    def _near_line(
+        self, first: Point, last: Point, radius: int, window: tuple[int, int, int, int]
+    ) -> set[tuple[int, int]]:
+        """Grid cells whose vertex lies within a distance of a line.
+
+        Inputs:
+            first, last: ends of the line.
+            radius: distance in nanometres.
+            window: first column and row, then last column and row, to look at.
+        """
+        x0, y0, x1, y1 = window
+        rows, columns = max(0, y1 - y0 + 1), max(0, x1 - x0 + 1)
         if first.x > last.x:
             first, last = last, first
         dx, dy = last.x - first.x, last.y - first.y
@@ -1800,17 +1905,16 @@ class GridRouter:
 
     @staticmethod
     def _intersects_box(a: Point, b: Point, obstacle: Obstacle, margin: int) -> bool:
-        """Check a route segment against an inflated copper capsule or box."""
-        if obstacle.centerline is not None:
-            c, d = obstacle.centerline
+        """Check a route segment against an inflated copper shape or box."""
+        if obstacle.lines:
             radius = obstacle.copper_radius + margin + 1
-            return _segments_intersect(a, b, c, d) or any(
-                (
-                    _point_near_segment(a, c, d, radius),
-                    _point_near_segment(b, c, d, radius),
-                    _point_near_segment(c, a, b, radius),
-                    _point_near_segment(d, a, b, radius),
-                )
+            return obstacle.encloses(a) or any(
+                _segments_intersect(a, b, c, d)
+                or _point_near_segment(a, c, d, radius)
+                or _point_near_segment(b, c, d, radius)
+                or _point_near_segment(c, a, b, radius)
+                or _point_near_segment(d, a, b, radius)
+                for c, d in obstacle.lines
             )
         corner = obstacle.corner_radius
         radius = margin + corner + 1

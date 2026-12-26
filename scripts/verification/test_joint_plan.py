@@ -126,6 +126,10 @@ class JointPlanTests(unittest.TestCase):
         self.assertEqual(request.plan.report["status"], "skipped")
         self.assertEqual(request.plan.order, ())
 
+    def test_one_open_net_is_planned_when_no_other_search_follows(self):
+        nets = {"A": [(0, 5), (10, 5)], "B": [(0, 3)]}
+        self.assertEqual(sorted(PlannedRequest(nets, alone=True).route()), ["A", "B"])
+
     def test_a_plan_no_other_search_follows_gets_half_of_the_time(self):
         nets = {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}
         request = PlannedRequest(nets)

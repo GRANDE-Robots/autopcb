@@ -107,6 +107,18 @@ class SchedulerTests(unittest.TestCase):
             )
             self.assertEqual(result.blockers, ())
             self.assertEqual(result.unplaced, {})
+            self.assertEqual(result.poured_nets, ())
+            pour = pcbnew.ZONE(board)
+            pour.SetLayer(pcbnew.F_Cu)
+            pour.SetNet(board.FindNet("SIGNAL"))
+            pour.AddPolygon(
+                pcbnew.VECTOR_VECTOR2I(
+                    [pcbnew.VECTOR2I(mm(x), mm(y)) for x, y in ((0, 0), (9, 0), (9, 9))]
+                )
+            )
+            board.Add(pour)
+            result = api.work_from_board(board, inventory_board(board), {"SIGNAL": 0})
+            self.assertEqual(result.poured_nets, ("SIGNAL",))
 
     def test_a_net_of_a_part_beside_the_board_waits_for_its_placement(self):
         from pcb.net_routing.inventory import inventory_board

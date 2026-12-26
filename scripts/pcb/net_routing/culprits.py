@@ -67,12 +67,16 @@ passing_nets = PassingNets()
 class Culprits:
     """Names the nets of a round that a failed native check points at."""
 
-    def __init__(self, original: Path, candidate: Path):
+    def __init__(
+        self, original: Path, candidate: Path, mended: frozenset[str] = frozenset()
+    ):
         """Load the boards.
 
         Inputs:
             original: the board the round started from, beside its project file.
             candidate: that board with the new copper of every net.
+            mended: UUIDs of the new tracks and vias that join the pieces of pours. They
+                belong to no net of the round and stay in every test.
         """
         self.original = load_board(original, refill_zones=True)
         # A second copy receives the copper of the nets under test.
@@ -89,22 +93,30 @@ class Culprits:
         self.nets = {}
         for item in self.source.GetTracks():
             identifier = item.m_Uuid.AsString()
-            if identifier not in known:
+            if identifier in mended:
+                self._place(item)
+            elif identifier not in known:
                 self.copper[item.GetNetname()].append(item)
                 self.nets[identifier] = item.GetNetname()
         self.placed = {}
 
+    def _place(self, item):
+        """Add a copy of a track or via to the board under test and return it."""
+        copy = item.Duplicate()
+        copy.SetNet(self.board.FindNet(item.GetNetname()))
+        self.board.Add(copy)
+        return copy
+
     def __call__(self, names: tuple[str, ...], evidence: dict) -> set[str]:
-        """Find the nets to leave out before the next check.
+        """Find the nets whose new copper breaks a rule.
 
         Inputs:
             names: the nets that were checked, in routing order.
             evidence: what the native validation found.
         Outputs:
             For each finding on new copper, the net routed last; for each pad short of
-            thermal spokes, the nearest net on a poured layer; every net that a
-            pour cannot take without coming apart; and the nets with style issues.
-            Empty when the findings point at none.
+            thermal spokes, the nearest net on a poured layer; and the nets with style
+            issues. Empty when the findings point at none.
         """
         found = set(evidence["new_style_nets"])
         for violation in evidence["new_violations"]:
@@ -114,8 +126,6 @@ class Culprits:
                 nets = self._nearest(violation["items"], names)
             if nets:
                 found.add(max(nets, key=names.index))
-        if evidence["broken_existing_connections"]:
-            found.update(self._cutting([name for name in names if name not in found]))
         return found.intersection(names)
 
     def _nearest(self, items: list[dict], names: tuple[str, ...]) -> set[str]:
@@ -143,9 +153,11 @@ class Culprits:
             if any(item.IsOnLayer(layer) for layer in self.poured)
         ]
 
-    def _cutting(self, names: list[str]) -> set[str]:
+    def cutting(self, names: tuple[str, ...]) -> set[str]:
         """The nets that have to go for every pour to join what it joined before."""
         suspects = tuple(name for name in names if self._on_pours(name))
+        if not self._cut(suspects):
+            return set()
         kept, _ = passing_nets(
             suspects, lambda group: None if self._cut(group) else {}, math.inf
         )
@@ -160,10 +172,7 @@ class Culprits:
                 self.board.Delete(item)
         for name in names:
             if name not in self.placed:
-                self.placed[name] = [item.Duplicate() for item in self.copper[name]]
-                for item in self.placed[name]:
-                    item.SetNet(self.board.FindNet(name))
-                    self.board.Add(item)
+                self.placed[name] = [self._place(item) for item in self.copper[name]]
         self.board.GetConnectivity().Build(self.board)
         if not pcbnew.ZONE_FILLER(self.board).Fill(self.board.Zones()):
             raise RuntimeError("KiCad could not refill temporary copper zones")

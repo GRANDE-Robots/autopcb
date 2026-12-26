@@ -23,6 +23,7 @@ from pcb.net_routing.checkpoint import (
 )
 from pcb.net_routing.culprits import Culprits, passing_nets
 from pcb.net_routing.isolation import end_with_parent
+from pcb.net_routing.mend import added, mend_pours, settled
 from pcb.move_scope import MoveScope
 from pcb.net_routing.protection import ProtectedState
 from pcb.net_routing.recovery import search_key
@@ -66,13 +67,21 @@ _search = PlanSearch()
 class BatchCopper:
     """The copper that a round proposes, checked as a whole or for some of its nets."""
 
-    def __init__(self, snapshot: Snapshot, proposals: list[dict], scope: MoveScope):
+    def __init__(
+        self,
+        snapshot: Snapshot,
+        proposals: list[dict],
+        scope: MoveScope,
+        mend: dict | None = None,
+    ):
         """Collect the changes and contracts of the searches that found a candidate.
 
         Inputs:
             snapshot: the board the searches ran on.
             proposals: their planner results.
             scope: the part moves that the policy allows.
+            mend: a joint search for the nets whose pours the round may join again with
+                tracks; None when it may not.
         Raises ValueError for a mix of whole-net and partial proposals and
         RuntimeError for a net without a contract or a removal without a net.
         """
@@ -87,6 +96,30 @@ class BatchCopper:
                 "A combined batch cannot mix checkpoint and whole-net validation"
             )
         self.scope = next(iter(scopes))
+        self._track_nets = {
+            item.m_Uuid.AsString(): item.GetNetname()
+            for item in load_board(snapshot.board_path).GetTracks()
+        }
+        self.changes = [
+            (self._net(change), change)
+            for item in proposals
+            for change in item["unvalidated_campaign_changes"]
+        ]
+        self.contracts = self._contracts(proposals, self.changes)
+        if {c.net for c in self.contracts} != set(self.names):
+            raise RuntimeError("A candidate is missing its endpoint contracts")
+        self._mend = mend or {"nets": []}
+        self.leave_cut()
+
+    @staticmethod
+    def _contracts(proposals: list[dict], changes: list) -> list[RouteContract]:
+        """The contracts of proposals, each net's first with the copper it removes.
+
+        Inputs:
+            proposals: planner results.
+            changes: their changes, each with its net.
+        Raises RuntimeError for a removed track without a contract of its net.
+        """
         contracts = [
             RouteContract(
                 c["net"],
@@ -98,18 +131,7 @@ class BatchCopper:
             for item in proposals
             for c in item["route_contracts"]
         ]
-        if {c.net for c in contracts} != set(self.names):
-            raise RuntimeError("A candidate is missing its endpoint contracts")
-        track_nets = {
-            item.m_Uuid.AsString(): item.GetNetname()
-            for item in load_board(snapshot.board_path).GetTracks()
-        }
-        self.changes = [
-            (self._net(change, track_nets), change)
-            for item in proposals
-            for change in item["unvalidated_campaign_changes"]
-        ]
-        for net, change in self.changes:
+        for net, change in changes:
             if change.get("op") != "remove":
                 continue
             index = next((i for i, c in enumerate(contracts) if c.net == net), None)
@@ -119,22 +141,80 @@ class BatchCopper:
                 contracts[index],
                 removals=(*contracts[index].removals, change["target"]),
             )
-        self.contracts = contracts
+        return contracts
 
-    @staticmethod
-    def _net(change: dict, track_nets: dict[str, str]) -> str | None:
+    def _net(self, change: dict) -> str | None:
         """The net whose copper a change adds or removes; None for a part move."""
         if change.get("op") == "remove":
-            return track_nets.get(change.get("target", {}).get("uuid"))
+            return self._track_nets.get(change.get("target", {}).get("uuid"))
         if change.get("op") == "insert":
             return parse(change["expression"]).children("net")[0].atoms()[1].value
         return None
 
     def part(self, names: tuple[str, ...]) -> list[dict]:
-        """The part moves and the copper changes of some of the nets."""
-        return [
-            change for net, change in self.changes if net is None or net in set(names)
+        """The part moves, the copper changes of some of the nets and the mended pours."""
+        return settled(
+            [c for net, c in self.changes if net is None or net in set(names)],
+            self.mended,
+            self._track_nets,
+        )
+
+    def mend(self, names: tuple[str, ...], evidence: dict) -> bool:
+        """Join the pours that the copper of some nets cuts apart with new tracks.
+
+        Inputs:
+            names: the nets whose copper stays.
+            evidence: what the check of the round found.
+        Outputs:
+            Whether there are new tracks. They stay part of the round.
+        """
+        broken = {item["net"] for item in evidence["broken_existing_connections"]}
+        nets = [net for net in self._mend["nets"] if net["name"] in broken]
+        request = {**self._mend, "nets": nets}
+        if not nets or not (
+            proposal := mend_pours(self.snapshot, self.part(names), request)
+        ):
+            return False
+        self.mended = proposal["unvalidated_campaign_changes"]
+        saved = [
+            (self._net(change), change)
+            for change in self.mended
+            if change["op"] == "insert" or change["target"]["uuid"] in self._track_nets
         ]
+        self.mended_contracts = self._contracts([proposal], saved)
+        return True
+
+    @property
+    def mended_nets(self) -> tuple[str, ...]:
+        """The nets of the pours that new tracks join again."""
+        return tuple(dict.fromkeys(c.net for c in self.mended_contracts))
+
+    def leave_cut(self) -> None:
+        """Drop the tracks that join cut pours."""
+        self.mended: list[dict] = []
+        self.mended_contracts: list[RouteContract] = []
+
+    def whole(self, evidence: dict | None) -> dict | None:
+        """Join the pours that the round cuts, when that is all that is wrong with it.
+
+        Inputs:
+            evidence: what the check of every net found; None when it found no more than
+                a reason to reject them.
+        Outputs:
+            The evidence for every net and the new tracks; None when they do not pass.
+        """
+        if (
+            not evidence
+            or not evidence["broken_existing_connections"]
+            or evidence["new_violations"]
+            or evidence["new_style_issues"]
+            or not self.mend(self.names, evidence)
+        ):
+            return None
+        passed = self.passing(self.names)
+        if not passed:
+            self.leave_cut()
+        return passed
 
     def evidence(self, names: tuple[str, ...]) -> dict:
         """Check some of the nets natively; raises CandidateRejected for bad copper."""
@@ -142,7 +222,14 @@ class BatchCopper:
             self.snapshot.board_path,
             sha(self.snapshot.board_path),
             self.part(names),
-            [contract for contract in self.contracts if contract.net in set(names)],
+            [
+                *(
+                    contract
+                    for contract in self.contracts
+                    if contract.net in set(names)
+                ),
+                *self.mended_contracts,
+            ],
             require_full_nets=self.scope == "whole_net",
             footprint_moves=self.moves,
             move_scope=self.move_scope,
@@ -166,27 +253,65 @@ class BatchCopper:
             The nets that pass and the evidence for them; no nets and None without any.
         """
         names = tuple(name for name in self.names if self.part((name,)))
-        added = all(change.get("op") == "insert" for _, change in self.changes)
-        if evidence and added:
-            with tempfile.TemporaryDirectory(prefix="autopcb-round-") as directory:
-                candidate = Path(directory) / self.snapshot.board_path.name
-                candidate.write_bytes(
-                    CampaignPlanner(self.snapshot.directory)
-                    .plan("pcb", self.part(names))
-                    .after
-                )
-                culprits = Culprits(self.snapshot.board_path, candidate)
-            while left_out := culprits(names, evidence):
-                names = tuple(name for name in names if name not in left_out)
-                if not names:
-                    return (), None
-                try:
-                    evidence = self.evidence(names)
-                except CandidateRejected:
+        if evidence and all(c.get("op") == "insert" for _, c in self.changes):
+            for mendable in (True, False):
+                answer = self._without_faults(names, evidence, mendable)
+                if answer:
+                    return answer
+                if not self.mended:
                     break
-                if evidence["status"] == "no_new_drc_violations":
-                    return names, evidence
+                self.leave_cut()
         return passing_nets(names, self.passing)
+
+    def _without_faults(
+        self, names: tuple[str, ...], evidence: dict, mendable: bool
+    ) -> tuple[tuple[str, ...], dict | None] | None:
+        """Leave out the nets that the findings point at until the others pass.
+
+        Inputs:
+            names: the nets that were checked, in routing order.
+            evidence: what that check found.
+            mendable: whether tracks may join the pours that the other nets cut.
+        Outputs:
+            As for ``salvage``, or None when the findings of a check point at no net.
+        """
+        culprits = self._culprits(names)
+        while True:
+            faulty = culprits(names, evidence)
+            kept = tuple(name for name in names if name not in faulty)
+            broken = evidence["broken_existing_connections"]
+            cutting = culprits.cutting(kept) if broken else set()
+            if not faulty | cutting:
+                return None
+            if cutting and mendable:
+                mendable = False
+                if self.mend(kept, evidence):
+                    culprits = self._culprits(names)
+                    cutting = culprits.cutting(kept)
+            names = tuple(name for name in kept if name not in cutting)
+            if not names:
+                return (), None
+            try:
+                evidence = self.evidence(names)
+            except CandidateRejected:
+                return None
+            if evidence["status"] == "no_new_drc_violations":
+                return names, evidence
+
+    def _culprits(self, names: tuple[str, ...]) -> Culprits:
+        """The search for faulty nets on the board with the copper of some nets."""
+        with tempfile.TemporaryDirectory(prefix="autopcb-round-") as directory:
+            candidate = Path(directory) / self.snapshot.board_path.name
+            candidate.write_bytes(
+                CampaignPlanner(self.snapshot.directory)
+                .plan("pcb", self.part(names))
+                .after
+            )
+            return Culprits(
+                self.snapshot.board_path,
+                candidate,
+                frozenset(added(self.mended)),
+            )
 
 
 class PreviewRound:
@@ -316,7 +441,9 @@ class PreviewRound:
                     "attempts": results,
                     "reason": "No sampled candidate; feasibility remains unknown.",
                 }
-            copper = BatchCopper(snapshot, successful, move_scope)
+            copper = BatchCopper(
+                snapshot, successful, move_scope, requests[0].get("mend")
+            )
             names, rejection = copper.names, None
             try:
                 evidence = copper.evidence(names)
@@ -325,6 +452,8 @@ class PreviewRound:
             except CandidateRejected as error:
                 snapshot.check()
                 rejection = {"reason": str(error)}
+            if rejection and (whole := copper.whole(rejection.get("validation"))):
+                evidence, rejection = whole, None
             if rejection and requests[0].get("joint"):
                 changed = tuple(name for name in names if copper.part((name,)))
                 names, evidence = copper.salvage(rejection.get("validation"))
@@ -368,7 +497,7 @@ class PreviewRound:
                 "scope": copper.scope,
                 "source_sha256": snapshot.fingerprints[source],
                 "candidate_sha256": candidate.result_sha256,
-                "nets": list(names),
+                "nets": list(dict.fromkeys((*names, *copper.mended_nets))),
                 "changes": changes,
                 "validation": evidence,
                 "electrical_status": "not_assessed",

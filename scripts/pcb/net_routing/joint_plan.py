@@ -335,7 +335,7 @@ class JointPlan:
         """
         self.order: tuple[str, ...] = ()
         open_nets = tuple(net for net in nets if len(net.islands) > 1)
-        if len(open_nets) < 2:
+        if len(open_nets) < (1 if alone else 2):
             self.report = {"status": "skipped", "reason": "fewer than two open nets"}
             return
         if not PlanningGrid.shared(open_nets, backend):

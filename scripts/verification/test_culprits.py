@@ -23,8 +23,8 @@ from verification import test_autoroute_batch as batches
 from verification import test_net_routing as nets
 
 
-class CulpritTests(unittest.TestCase):
-    """Tests on a 30 mm by 8 mm board whose GND pour joins pads J7 and J8."""
+class PouredBoardCase(unittest.TestCase):
+    """A 30 mm by 8 mm board whose GND pour joins pads J7 and J8."""
 
     # Goes around J8, which leaves the pour no way to J7.
     LOOP = (
@@ -38,11 +38,6 @@ class CulpritTests(unittest.TestCase):
         (26, 5),
     )
     DIRECT = ((2, 2), (5, 5), (8, 5))
-    NOTHING = {
-        "new_style_nets": [],
-        "new_violations": [],
-        "broken_existing_connections": [],
-    }
 
     def setUp(self):
         """Save the board with its pour, beside its project and schematic."""
@@ -91,6 +86,42 @@ class CulpritTests(unittest.TestCase):
             for first, last in zip(corners, corners[1:])
         ]
 
+    def proposal(self, paths: dict) -> dict:
+        """The planner's result for tracks that join the pads of some nets.
+
+        Inputs:
+            paths: corners in mm of the track of each net, in routing order.
+        """
+        return {
+            "order": list(paths),
+            "scope": "whole_net",
+            "route_contracts": [
+                {
+                    "net": name,
+                    "start": [mm(value) for value in corners[0]],
+                    "start_layer": "F.Cu",
+                    "end": [mm(value) for value in corners[-1]],
+                    "end_layer": "F.Cu",
+                }
+                for name, corners in paths.items()
+            ],
+            "unvalidated_campaign_changes": [
+                change
+                for name, corners in paths.items()
+                for change in self.tracks(name, corners)
+            ],
+        }
+
+
+class CulpritTests(PouredBoardCase):
+    """Tests of the nets that a failed check points at."""
+
+    NOTHING = {
+        "new_style_nets": [],
+        "new_violations": [],
+        "broken_existing_connections": [],
+    }
+
     def route(self, **paths) -> Culprits:
         """The search over the board with new tracks, given by the corners of each net."""
         changes = [c for name, path in paths.items() for c in self.tracks(name, path)]
@@ -103,15 +134,15 @@ class CulpritTests(unittest.TestCase):
         broken = {**self.NOTHING, "broken_existing_connections": [{"net": "GND"}]}
         culprits = self.route(SIGNAL=self.DIRECT, OTHER=self.LOOP)
         for names in (("SIGNAL", "OTHER"), ("OTHER", "SIGNAL")):
-            self.assertEqual(culprits(names, broken), {"OTHER"})
+            self.assertEqual(culprits(names, broken), set())
+            self.assertEqual(culprits.cutting(names), {"OTHER"})
 
     def test_one_of_two_nets_that_cut_a_pour_together_stays(self):
-        broken = {**self.NOTHING, "broken_existing_connections": [{"net": "GND"}]}
         culprits = self.route(
             OTHER=((14, 0.65), (14, 4)), THIRD=((14.4, 3.5), (14.4, 7.35))
         )
         for names in (("OTHER", "THIRD"), ("THIRD", "OTHER")):
-            self.assertEqual(culprits(names, broken), {names[-1]})
+            self.assertEqual(culprits.cutting(names), {names[-1]})
 
     def test_a_finding_on_new_copper_names_the_net_routed_last(self):
         culprits = self.route(SIGNAL=self.DIRECT, OTHER=self.LOOP)
@@ -149,27 +180,8 @@ class CulpritTests(unittest.TestCase):
         Outputs:
             The nets kept, the evidence for them and the number of further checks.
         """
-        proposal = {
-            "order": list(paths),
-            "scope": "whole_net",
-            "route_contracts": [
-                {
-                    "net": name,
-                    "start": [mm(value) for value in corners[0]],
-                    "start_layer": "F.Cu",
-                    "end": [mm(value) for value in corners[-1]],
-                    "end_layer": "F.Cu",
-                }
-                for name, corners in paths.items()
-            ],
-            "unvalidated_campaign_changes": [
-                change
-                for name, corners in paths.items()
-                for change in self.tracks(name, corners)
-            ],
-        }
         with Snapshot(self.source) as snapshot:
-            copper = batch.BatchCopper(snapshot, [proposal], MoveScope())
+            copper = batch.BatchCopper(snapshot, [self.proposal(paths)], MoveScope())
             evidence = copper.evidence(copper.names)
             self.assertEqual(evidence["status"], "rejected")
             self.assertEqual(evidence["new_violations"], [])

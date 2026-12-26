@@ -287,6 +287,7 @@ class Configurations:
                 "recovery_stage",
                 "recovery_bounds_mm",
                 "joint",
+                "mend",
             },
             "net planner",
         )

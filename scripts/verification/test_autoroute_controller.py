@@ -432,6 +432,46 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(steps(20000), [0.400003])
         self.assertEqual(steps(9999), [])
 
+    def test_every_request_carries_a_search_for_the_poured_nets(self):
+        from pcb.net_routing.controller import make_work_plan
+
+        preparation = {
+            "unqualified_nets": ["SHIELD"],
+            "board_bounds_mm": [0.0, 0.0, 50.0, 40.0],
+            "work": {
+                "items": [
+                    {
+                        "name": name,
+                        "priority": 0,
+                        "window": (0.0, 0.0, 8.0, 8.0),
+                        "island_count": 2,
+                    }
+                    for name in ("A", "B")
+                ],
+                "poured_nets": ["GND", "SHIELD", "USB", "VBUS", "VCC"],
+            },
+            "reference_copper": {"high_speed_nets": ["USB"]},
+        }
+        policy = {
+            "route": {"layers": ["F.Cu", "B.Cu"], "step_mm": 0.1},
+            "exclude_nets": ["VBUS"],
+        }
+
+        def requests():
+            """Every request of the work plan."""
+            plan = make_work_plan(preparation, policy)
+            return [r for round_ in (*plan["opening"], *plan["rounds"]) for r in round_]
+
+        self.assertEqual(len(requests()), 3)
+        for request in requests():
+            mend = request["mend"]
+            self.assertEqual([net["name"] for net in mend["nets"]], ["GND", "VCC"])
+            self.assertEqual(mend["shared"]["bounds_mm"], [0.0, 0.0, 50.0, 40.0])
+            self.assertEqual({net["step_mm"] for net in mend["nets"]}, {0.133335})
+            self.assertTrue(mend["joint"])
+        preparation["work"]["poured_nets"] = ["SHIELD"]
+        self.assertFalse(any("mend" in request for request in requests()))
+
     def test_adaptive_step_respects_each_override_cell_limit(self):
         from pcb.net_routing.controller import bounded_step
 

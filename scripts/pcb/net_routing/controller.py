@@ -133,7 +133,8 @@ class WorkPlan:
         Outputs:
             ``rounds`` of requests for nearby nets, ``opening`` rounds that
             each plan every net together over the whole board, the nets left out with
-            the reason, and island counts by net.
+            the reason, and island counts by net. Each request carries as ``mend`` a
+            search for the nets whose pours its tracks may cut apart.
         """
         if not isinstance(preparation, dict) or not isinstance(policy, dict):
             raise ValueError("A board preparation and routing policy are required")
@@ -166,27 +167,31 @@ class WorkPlan:
             raise ValueError(
                 "Routing checkpoints require a maximum of at least two islands"
             )
+        reasons = {
+            **dict.fromkeys(
+                unqualified,
+                "protected: its net class is not in the policy's working_scope",
+            ),
+            **dict.fromkeys(excluded, "excluded by routing policy"),
+            **dict.fromkeys(
+                policy.get("conflict_nets", ()),
+                "the schematic gives one of its pads another net; "
+                "update the board from the schematic first",
+            ),
+            **dict.fromkeys(
+                critical,
+                "needs a coupled route; the ordinary router preserves differential "
+                "copper",
+            ),
+        }
         items = []
         blocked = {}
         for raw in work:
             item = WorkItem(
                 raw["name"], raw["priority"], tuple(raw["window"]), raw["island_count"]
             )
-            if item.name in critical:
-                blocked[item.name] = (
-                    "needs a coupled route; the ordinary router preserves differential copper"
-                )
-            elif item.name in policy.get("conflict_nets", ()):
-                blocked[item.name] = (
-                    "the schematic gives one of its pads another net; "
-                    "update the board from the schematic first"
-                )
-            elif item.name in excluded:
-                blocked[item.name] = "excluded by routing policy"
-            elif item.name in unqualified:
-                blocked[item.name] = (
-                    "protected: its net class is not in the policy's working_scope"
-                )
+            if item.name in reasons:
+                blocked[item.name] = reasons[item.name]
             else:
                 items.append(item)
         if len({item.name for item in items}) + len(blocked) != len(work):
@@ -203,7 +208,9 @@ class WorkPlan:
             ):
                 requests = []
                 for batch in round_.batches:
-                    request = self._request(batch.items, batch.window, policy)
+                    request = self._request(
+                        [item.name for item in batch.items], batch.window, policy
+                    )
                     requests.append(
                         {
                             **request,
@@ -221,7 +228,20 @@ class WorkPlan:
         opening = []
         bounds = preparation.get("board_bounds_mm")
         if bounds and len(items) > 1 and max_batch_nets > 1:
-            opening = self._opening(self._request(tuple(items), bounds, policy))
+            opening = self._opening(
+                self._request([item.name for item in items], bounds, policy)
+            )
+        if bounds:
+            poured = [
+                name
+                for name in board_work.get("poured_nets", ())
+                if name not in reasons
+            ]
+            if poured and (
+                finest := self._opening(self._request(poured, bounds, policy))[-1:]
+            ):
+                for request in (r for round_ in (*opening, *rounds) for r in round_):
+                    request["mend"] = finest[0][0]
         return {
             "opening": opening,
             "rounds": rounds,
@@ -267,11 +287,11 @@ class WorkPlan:
             if step <= max(finest, pitch + StepBound.MASK_SLACK_MM)
         ]
 
-    def _request(self, items: tuple[WorkItem, ...], window, policy: dict) -> dict:
+    def _request(self, names: list[str], window, policy: dict) -> dict:
         """Build the settings that every search request carries.
 
         Inputs:
-            items: nets to search.
+            names: nets to search.
             window: search bounds in mm.
             policy: routing policy.
         """
@@ -280,11 +300,11 @@ class WorkPlan:
         # floating-point noise introduced by window arithmetic.
         shared["bounds_mm"] = [round(value, 6) for value in window]
         nets = []
-        for item in items:
-            fields = deepcopy(policy.get("net_overrides", {}).get(item.name, {}))
+        for name in names:
+            fields = deepcopy(policy.get("net_overrides", {}).get(name, {}))
             if "bounds_mm" in fields:
                 raise ValueError(
-                    f"Per-net bounds override the scheduled window: {item.name}"
+                    f"Per-net bounds override the scheduled window: {name}"
                 )
             layers = fields.get(
                 "layers",
@@ -297,11 +317,11 @@ class WorkPlan:
                 or not isinstance(cells, int)
                 or cells < 1
             ):
-                raise ValueError(f"Invalid layer or grid settings for {item.name}")
+                raise ValueError(f"Invalid layer or grid settings for {name}")
             # The checkpoint engine adapts grid size after shrinking to selected
             # islands, retaining fine resolution where possible.
             fields["step_mm"] = fields.get("step_mm", shared.get("step_mm", 0.25))
-            nets.append({"name": item.name, **fields})
+            nets.append({"name": name, **fields})
         return {
             "shared": shared,
             "nets": nets,

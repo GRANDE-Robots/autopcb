@@ -59,7 +59,7 @@ from pcb.net_routing.recovery import (
 from pcb.net_routing.reroute import compile_reroutes
 from pcb.net_routing.scheduler import SearchWindow, work_from_board
 from pcb.net_routing.style import audit_style, normalize_segment_identities
-from pcb.net_routing.take_back import next_connection, take_back
+from pcb.net_routing.take_back import take_back
 from pcb.route_validation import (
     _broken_existing_connections,
     _net_identities,
@@ -2770,6 +2770,8 @@ class RunSession:
             )
         self.attempted = set(state.get("attempted_searches", []))
         self.target_attempts = state.setdefault("target_attempts", {})
+        if "take_back" in state:
+            state["take_back"]["failed"] = 0
         self.start = time.monotonic()
         self.rounds = 0
 
@@ -3286,13 +3288,15 @@ class TakeBackRound(SearchRound):
         """Say whether the next round takes copper back.
 
         It does once the rounds that plan the whole board are over, until some in a
-        row brought nothing. Another accepted preview or a new sweep allows as many
-        again.
+        row brought nothing. Another accepted preview, a new sweep or a new call of the
+        run allows as many again. The copper of a preview that another router drew
+        stays.
         """
         return bool(
             state["best_preview_opens"]
             and state["accepted_preview_batches"]
             and not state["single_net_search"]
+            and "external_provenance" not in state
             and state.get("take_back", {}).get("failed", 0) < cls.FAILURES
             and not any("joint" in r for round_ in state["queue"] for r in round_)
         )
@@ -3306,13 +3310,14 @@ class TakeBackRound(SearchRound):
         run = self.run
         state = run.state
         self.memory = state.setdefault("take_back", {"failed": 0, "tries": {}})
-        self.trimmed = None
-        choice = next_connection(state["open_items"], self.memory["tries"])
-        if choice is not None:
-            self.connection, places, reach = choice
-            self.trimmed = run_native(
-                take_back, run.snapshot.source, run.snapshot.board_path, places, reach
-            )
+        self.trimmed = run_native(
+            take_back,
+            run.snapshot.source,
+            run.snapshot.board_path,
+            state["open_items"],
+            self.memory["tries"],
+            tuple(state["blocked_nets"]),
+        )
         if self.trimmed is None:
             self.memory["failed"] = self.FAILURES
             return False
@@ -3331,12 +3336,15 @@ class TakeBackRound(SearchRound):
         )
 
     def preview(self) -> None:
-        """Plan the branch and check it. A branch that fails a check is given up."""
+        """Plan the branch and check it. One that a plan or a check refuses is given
+        up."""
         try:
             with Snapshot(self.run.snapshot.source) as branch:
                 branch.board_path.write_bytes(self.trimmed.board)
                 self.result = self._checked(branch, self._planned(branch))
-        except RuntimeError as error:
+        except MemoryError:
+            raise
+        except (RuntimeError, ValueError) as error:
             self.attempts.append({"status": "take_back_failed", "reason": str(error)})
             self.result = {"status": "take_back_failed"}
         self.result["attempts"] = self.attempts
@@ -3345,12 +3353,12 @@ class TakeBackRound(SearchRound):
         """Route a branch with rounds that plan the whole board.
 
         Outputs:
-            Its open connections. The branch holds the board of the last round that
-            helped.
+            Its open connections, or infinity when no round helped. The branch holds
+            the board of the last round that did.
         """
         run = self.run
         prepared = run_native(prepare_project, branch.directory)
-        opens = prepared["drc"]["open_connections"]
+        opens, planned = prepared["drc"]["open_connections"], math.inf
         rounds = make_work_plan(prepared, run.policy, workers=run.workers)["opening"]
         for plan in range(self.PLANS):
             if plan:
@@ -3383,9 +3391,9 @@ class TakeBackRound(SearchRound):
                 validation.get("reference_comparison", {}),
             ):
                 branch.board_path.write_bytes(_validated_board(branch, result))
-                opens = validation["candidate_unconnected"]
+                opens = planned = validation["candidate_unconnected"]
                 rounds.insert(0, requests)
-        return opens
+        return planned
 
     def _checked(self, branch: Snapshot, opens: int) -> dict:
         """Check a branch with fewer open connections as a resumed run is checked.
@@ -3429,8 +3437,8 @@ class TakeBackRound(SearchRound):
 
     def _tried(self) -> None:
         """Count the try of the connection: its next one reaches further."""
-        tries = self.memory["tries"]
-        tries[self.connection] = tries.get(self.connection, 0) + 1
+        tries, connection = self.memory["tries"], self.trimmed.connection
+        tries[connection] = tries.get(connection, 0) + 1
 
     def retry_failed(self) -> None:
         """Count the failure."""

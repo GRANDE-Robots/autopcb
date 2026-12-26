@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
-from itertools import product
 import json
 import math
 import os
@@ -30,6 +29,7 @@ from core.pcb_io import (
     quiet_duplicate_image_handlers,
 )
 from core.compat import strict_zip
+from pcb.net_routing.open_ends import OpenEnds
 
 
 class BoardGeometry:
@@ -140,30 +140,10 @@ class BoardGeometry:
             coincide when an end is a zone, which has no place of its own, and a
             connection of two zones is left out.
         """
-        board_items = {
-            item.m_Uuid.AsString(): item
-            for item in (
-                *self.board.GetPads(),
-                *self.board.GetTracks(),
-                *self.board.GetDrawings(),
-            )
-        }
-        lines = []
+        locate, lines = OpenEnds(self.board), []
         for ends in items:
-            places = []
-            for end in ends:
-                item = board_items.get(end["uuid"])
-                if isinstance(item, pcb.PCB_TRACK) and not isinstance(
-                    item, pcb.PCB_VIA
-                ):
-                    places.append([item.GetStart(), item.GetEnd()])
-                elif item is not None:
-                    places.append([item.GetPosition()])
-            if places:
-                start, end = min(
-                    product(places[0], places[-1]),
-                    key=lambda pair: (pair[0] - pair[1]).EuclideanNorm(),
-                )
+            if place := locate(ends):
+                start, end, _net = place
                 lines.append(
                     {
                         "start": self.point(start),

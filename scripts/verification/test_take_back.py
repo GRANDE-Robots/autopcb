@@ -17,10 +17,12 @@ from unittest.mock import patch
 import pcbnew
 
 from core.kicad_campaign import CampaignPlanner
+from core.native_command import NativeResourceError
 from pcb.net_routing import runner
 from pcb.net_routing.controller import encode_checkpoint
 from pcb.net_routing.mend import added
-from pcb.net_routing.take_back import DraftedCopper, next_connection
+from pcb.net_routing.open_ends import OpenEnds
+from pcb.net_routing.take_back import DraftedCopper, NextConnection
 from verification import test_autoroute_single as single_fixtures
 from verification.test_culprits import PouredBoardCase
 
@@ -38,7 +40,8 @@ class DraftedCopperTests(PouredBoardCase):
 
     def left(self, draft: Path, *places, reach: float = 1) -> set[str] | None:
         """The UUIDs of the tracks and vias left without the branches near places."""
-        left = DraftedCopper(self.source, draft).without(places, reach)
+        ends = [pcbnew.VECTOR2I_MM(*place) for place in places]
+        left = DraftedCopper(self.source, draft).without(ends, reach)
         if left is None:
             return None
         self.nets = left.nets
@@ -63,6 +66,10 @@ class DraftedCopperTests(PouredBoardCase):
     def test_a_board_without_drafted_copper_has_nothing_to_take_back(self):
         self.saved_tracks("SIGNAL", self.DIRECT)
         self.assertIsNone(self.left(self.draft(), (2, 3)))
+
+    def test_a_reach_beyond_the_board_takes_all_drafted_copper_back(self):
+        draft = self.draft(*self.tracks("SIGNAL", self.DIRECT))
+        self.assertEqual(self.left(draft, (3, 7), reach=2.0**40), set())
 
     def test_the_box_spans_both_ends_of_an_open_connection(self):
         beside = self.tracks("OTHER", self.LOOP)
@@ -117,35 +124,64 @@ class DraftedCopperTests(PouredBoardCase):
         self.assertIsNone(self.left(draft, (2, 3)))
 
 
-class NextConnectionTests(unittest.TestCase):
+class OpenConnectionTests(PouredBoardCase):
     """Tests of the choice of the open connection to plan again next."""
 
-    def connection(self, name: str, *places) -> list[dict]:
-        """An open connection as native checks list it."""
-        return [
-            {"uuid": f"{name}{index}", "pos": {"x": x, "y": y}}
-            for index, (x, y) in enumerate(places)
+    def uuid(self, reference: str) -> str:
+        """The UUID of a part's only pad on the saved board."""
+        board = pcbnew.LoadBoard(str(self.source))
+        (pad,) = board.FindFootprintByReference(reference).Pads()
+        return pad.m_Uuid.AsString()
+
+    def choose(self, *connections, tries=None, blocked=()):
+        """The key, the ends in mm and the reach of the next connection.
+
+        Inputs:
+            connections: the UUIDs of the ends of each open connection.
+        """
+        board = pcbnew.LoadBoard(str(self.source))
+        items = [
+            [{"uuid": uuid, "pos": {"x": 0, "y": 0}} for uuid in ends]
+            for ends in connections
         ]
+        choice = NextConnection(OpenEnds(board), blocked)(items, tries or {})
+        if choice is None:
+            return None
+        key, ends, reach = choice
+        return key, [(pcbnew.ToMM(end.x), pcbnew.ToMM(end.y)) for end in ends], reach
 
     def test_the_shortest_of_the_connections_tried_least_is_next(self):
-        far = self.connection("far", (0, 0), (30, 40))
-        near = self.connection("near", (5, 5), (5, 6))
-        tries = {}
-        picked = []
+        far = self.uuid("J1"), self.uuid("J4")
+        near = self.uuid("J1"), self.uuid("J2")
+        tries, picked = {}, []
         for _ in range(4):
-            key, places, reach = next_connection([far, near], tries)
+            key, _ends, reach = self.choose(far, near, tries=tries)
             tries[key] = tries.get(key, 0) + 1
-            picked.append((len(places), places[1][1], reach))
-        self.assertEqual(picked, [(2, 6, 2), (2, 40, 2), (2, 6, 4), (2, 40, 4)])
+            picked.append((set(key.split()) == set(near), reach))
+        self.assertEqual(picked, [(True, 2), (False, 2), (True, 4), (False, 4)])
+        self.assertEqual(
+            self.choose(near)[0], self.choose(near[::-1])[0], "one key for both ways"
+        )
 
-    def test_both_directions_are_the_same_connection(self):
-        near = self.connection("near", (5, 5), (5, 6))
-        key, _places, _reach = next_connection([near], {})
-        self.assertEqual(next_connection([near[::-1]], {})[0], key)
+    def test_a_connection_lies_between_the_nearest_ends_of_its_copper(self):
+        (track,) = self.saved_tracks("SIGNAL", ((7, 4), (4, 4)))
+        _key, ends, _reach = self.choose((self.uuid("J1"), track))
+        self.assertEqual(ends, [(2, 2), (4, 4)])
 
-    def test_a_connection_without_a_place_is_left_out(self):
-        self.assertIsNone(next_connection([[{"uuid": "a"}, {"uuid": "b"}]], {}))
-        self.assertIsNone(next_connection([], {}))
+    def test_a_pour_has_no_place_of_its_own(self):
+        board = pcbnew.LoadBoard(str(self.source))
+        zone = next(iter(board.Zones())).m_Uuid.AsString()
+        pad = self.uuid("J1")
+        _key, ends, _reach = self.choose((zone, pad))
+        self.assertEqual(ends, [(2, 2), (2, 2)])
+        self.assertIsNone(self.choose((zone, zone)))
+
+    def test_nets_that_the_run_may_not_route_are_left_out(self):
+        signal = self.uuid("J1"), self.uuid("J2")
+        other = self.uuid("J3"), self.uuid("J4")
+        key, _ends, _reach = self.choose(signal, other, blocked=("SIGNAL",))
+        self.assertEqual(set(key.split()), set(other))
+        self.assertIsNone(self.choose(signal, blocked=("SIGNAL",)))
 
 
 class TakeBackRoundTests(unittest.TestCase):
@@ -228,6 +264,38 @@ class TakeBackRoundTests(unittest.TestCase):
         with patch.object(runner, "verify_resume_board", side_effect=refuse):
             self.assert_draft_retained("a new finding")
 
+    def test_a_branch_that_a_plan_refuses_leaves_the_draft_and_the_run(self):
+        error = ValueError("an island has no access")
+        with patch.object(runner, "make_work_plan", side_effect=error):
+            self.assert_draft_retained("an island has no access")
+
+    def test_a_run_out_of_memory_stops(self):
+        error = NativeResourceError("no memory")
+        with (
+            patch.object(runner, "make_work_plan", side_effect=error),
+            self.assertRaises(MemoryError),
+        ):
+            self.resumed()
+        self.assertEqual(self.state()["status"], "resource_blocked")
+
+    def test_a_branch_needs_a_round_that_helped(self):
+        round_ = runner.TakeBackRound(
+            SimpleNamespace(policy={}, workers=1, state={"reference": {}})
+        )
+        prepared = {"drc": {"open_connections": 0}}
+        with (
+            patch.object(runner, "run_native", return_value=prepared),
+            patch.object(runner, "make_work_plan", return_value={"opening": []}),
+        ):
+            opens = round_._planned(SimpleNamespace(directory=None))
+        self.assertGreater(opens, 1000)
+
+    def test_another_call_of_the_run_may_take_copper_back_again(self):
+        state = self.state()
+        state["take_back"] = {"failed": 3, "tries": {}}
+        self.path.write_text(json.dumps(state), encoding="utf-8")
+        self.assertEqual(self.resumed()["best_preview_opens"], 0)
+
     def test_copper_goes_back_only_between_whole_board_rounds_and_three_failures(self):
         ordinary = [[{"nets": [{"name": "A"}]}]]
         state = {
@@ -245,6 +313,7 @@ class TakeBackRoundTests(unittest.TestCase):
             {"best_preview_opens": 0},
             {"accepted_preview_batches": 0},
             {"single_net_search": True},
+            {"external_provenance": {"router": "krt"}},
         ):
             with self.subTest(other=other):
                 self.assertFalse(due({**state, **other}))
@@ -266,7 +335,8 @@ class TakeBackRoundTests(unittest.TestCase):
             workers=1,
         )
         accepted = runner.TakeBackRound(run)
-        accepted.memory, accepted.connection = state["take_back"], "x y"
+        accepted.memory = state["take_back"]
+        accepted.trimmed = SimpleNamespace(connection="x y")
         plan = {"rounds": rounds, "blocked_nets": {}, "island_counts": {"A": 2, "B": 2}}
         with (
             patch.object(runner, "_replan", return_value=plan),

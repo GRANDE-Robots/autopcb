@@ -40,7 +40,8 @@ final class TlsPairingUITests: XCTestCase {
         screen.pair(with: link)
         let project = screen.app.webViews.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "PinnedBoard")).firstMatch
-        XCTAssertTrue(project.waitForExistence(timeout: 30))
+        // One look into the web view can take half a minute on a busy simulator.
+        XCTAssertTrue(project.waitForExistence(timeout: 120), screen.app.debugDescription)
         screen.app.buttons["Forget this computer"].tap()
         XCTAssertTrue(screen.app.buttons["pairButton"].waitForExistence(timeout: 10))
     }

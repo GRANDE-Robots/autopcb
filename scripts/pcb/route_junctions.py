@@ -83,7 +83,7 @@ class JunctionChanges:
         """Split same-net straight tracks at their exact new contacts, on a copy.
 
         New tracks also end at the position of each pad and via that they pass over. A
-        new track shorter than half its width is left out inside a pad of the net.
+        new track shorter than a tenth of its width is left out inside a pad of the net.
         Existing tracks may be replaced only if their original expression is a
         plain unlocked, ungrouped segment. Their width, layer, net and endpoints
         are preserved. Unrepresentable fractional-nanometre intersections are
@@ -264,15 +264,15 @@ class JunctionChanges:
 
     @staticmethod
     def _needless_in_pad(board, segment: Segment, net: str, width: int) -> bool:
-        """Whether a pad of the net joins both ends of a track shorter than its round
-        ends reach.
+        """Whether a pad of the net joins both ends of a track shorter than a tenth of
+        its width.
 
         Pads whose positions differ by a few nanometres leave such steps in a route.
         """
         import pcbnew
 
         start, end = segment.start, segment.end
-        if 2 * math.hypot(end.x - start.x, end.y - start.y) >= width:
+        if 10 * math.hypot(end.x - start.x, end.y - start.y) >= width:
             return False
         ends = [pcbnew.VECTOR2I(at.x, at.y) for at in (start, end)]
         layer = board.GetLayerID(segment.layer)

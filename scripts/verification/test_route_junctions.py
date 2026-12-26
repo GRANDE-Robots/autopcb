@@ -732,12 +732,12 @@ class JunctionTests(unittest.TestCase):
             with self.subTest(net=name):
                 self.assertEqual(len(changes), pieces)
 
-    def test_a_track_shorter_than_its_round_end_is_left_out_inside_a_pad(self):
+    def test_a_tiny_track_is_left_out_inside_a_pad(self):
         at = Point(mm(5) + 3, mm(2))
         for name, jog, pieces in (
             ("SIGNAL", at, 1),
             ("OTHER", at, 2),
-            ("SIGNAL", point(5.2, 2), 2),
+            ("SIGNAL", point(5.05, 2), 2),
         ):
             board = pcbnew.BOARD()
             board.Add(pcbnew.NETINFO_ITEM(board, name))

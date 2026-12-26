@@ -247,4 +247,9 @@ Copyright (C) 2026 GRANDE Robots and Aaron John Sabu.
 
 AutoPCB and its documentation are free software: you may use, change and share them under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 or, at your option, any later version. They come without any warranty. See [LICENSE](LICENSE).
 
-KiCad, whose `pcbnew` module AutoPCB loads, has the same license and is installed separately. The license does not cover the designs, reports and production files that you make with AutoPCB: they are yours.
+KiCad, whose `pcbnew` module AutoPCB loads, has the same license and is installed separately.
+
+As additional permissions under section 7 of the license, you may:
+
+- use, change and share without conditions the parts of AutoPCB that it copies into your designs, reports and production files. What you make with AutoPCB is yours.
+- share AutoPCB together with the Microsoft Visual C++ runtime, which its Windows installer contains.

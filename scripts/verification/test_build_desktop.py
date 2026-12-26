@@ -120,6 +120,11 @@ class ThirdPartyLicensesTests(unittest.TestCase):
             (target / "GPL-3.0.txt").read_text(encoding="utf-8"),
         )
 
+    def test_a_windows_bundle_brings_the_terms_of_the_microsoft_runtime(self):
+        with patch.object(sys, "platform", "win32"):
+            target = self.write(self.site / "demo.py")
+        self.assertTrue((target / "Microsoft" / "microsoft.txt").is_file())
+
     def test_a_distribution_without_a_license_text_stops_the_build(self):
         (self.site / "demo-1.0.dist-info" / "RECORD").write_text(
             "demo.py,,\n", encoding="utf-8"

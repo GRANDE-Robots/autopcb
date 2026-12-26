@@ -36,6 +36,11 @@ Public License as published by the Free Software Foundation, version 3 or, at yo
 any later version. It comes without any warranty. GPL-3.0.txt is the license, and the
 source code is at https://github.com/GRANDE-Robots/autopcb.
 
+As additional permissions under section 7 of the license, you may use, change and share
+without conditions the parts of AutoPCB that it copies into your designs, reports and
+production files, and you may share AutoPCB together with the Microsoft Visual C++
+runtime, which its Windows version contains.
+
 AutoPCB contains the software below. Each part keeps its own license, and its folder holds
 the texts.
 
@@ -61,6 +66,9 @@ https://download.qt.io/official_releases/ (folders qt and QtForPython).
         shutil.copy2(ROOT / "LICENSE", target / "GPL-3.0.txt")
         lines = [f"Python {platform.python_version()}: PSF-2.0"]
         self._copy([TEXTS / "python.txt"], target / "Python")
+        if sys.platform == "win32":
+            lines.append("Microsoft Visual C++ runtime: see the folder Microsoft")
+            self._copy([TEXTS / "microsoft.txt"], target / "Microsoft")
         for part in self.distributions(self.sources(work)):
             name = part.metadata["Name"]
             texts = [

@@ -1001,7 +1001,9 @@ class RelocationTests(unittest.TestCase):
                 copies = PoseSampler.copies(selected, (("R50", x, 5.0, 0.0),))
                 with self.subTest(x=x):
                     self.assertEqual(PoseLegality(board)(selected, copies), allowed)
-                    self.assertEqual(misplaced_parts(board, moved), not allowed)
+                    self.assertEqual(
+                        misplaced_parts(board, moved), [] if allowed else ["R50"]
+                    )
 
     def test_a_supply_capacitor_stays_as_near_to_its_chip_as_it_is(self):
         def part(board, reference, at, supply_pin, net="GND"):
@@ -1045,22 +1047,22 @@ class RelocationTests(unittest.TestCase):
                 part(board, "R1", (6.7, 2.5), "passive", net="SIGNAL")
                 pcbnew.SaveBoard(str(source), board)
                 board = pcbnew.LoadBoard(str(source))
-                for poses, near in (
-                    ({"C1": (4.8, 2.5)}, True),
-                    ({"C1": (5.5, 2.5)}, False),
+                for poses, stretched in (
+                    ({"C1": (4.8, 2.5)}, []),
+                    ({"C1": (5.5, 2.5)}, ["C1"]),
                     # Nearer to the typed pin, but further from the pins beside it.
-                    ({"C1": (5, 2)}, False),
+                    ({"C1": (5, 2)}, ["C1"]),
                     # Next to another chip, but further from the one it serves.
-                    ({"C1": (5, 5.5)}, False),
-                    ({"U1": (3.5, 2.5)}, False),
-                    ({"U1": (3.5, 3), "C1": (4.5, 3)}, True),
-                    ({"U2": (5, 5.5)}, True),
-                    ({"C2": (2.4, 3.8)}, True),
+                    ({"C1": (5, 5.5)}, ["C1"]),
+                    ({"U1": (3.5, 2.5)}, ["C1"]),
+                    ({"U1": (3.5, 3), "C1": (4.5, 3)}, []),
+                    ({"U2": (5, 5.5)}, []),
+                    ({"C2": (2.4, 3.8)}, []),
                     # Nearer to both chips. A later round would count it for U2 and
                     # could take it away from U1.
-                    ({"C2": (2.4, 4.1)}, False),
-                    ({"U2": (3.5, 5)}, False),
-                    ({"R1": (6, 5.5)}, True),
+                    ({"C2": (2.4, 4.1)}, ["C2"]),
+                    ({"U2": (3.5, 5)}, ["C2"]),
+                    ({"R1": (6, 5.5)}, []),
                 ):
                     moved = pcbnew.LoadBoard(str(source))
                     for reference, (x, y) in poses.items():
@@ -1076,9 +1078,11 @@ class RelocationTests(unittest.TestCase):
                         tuple((name, x, y, 0.0) for name, (x, y) in poses.items()),
                     )
                     with self.subTest(supply_pin=supply_pin, poses=poses):
-                        allowed = near or not kept
-                        self.assertEqual(PoseLegality(board)(selected, copies), allowed)
-                        self.assertEqual(misplaced_parts(board, moved), not allowed)
+                        misplaced = stretched if kept else []
+                        self.assertEqual(
+                            PoseLegality(board)(selected, copies), not misplaced
+                        )
+                        self.assertEqual(misplaced_parts(board, moved), misplaced)
 
     def test_a_part_without_a_courtyard_keeps_the_space_of_its_body(self):
         with tempfile.TemporaryDirectory() as folder:

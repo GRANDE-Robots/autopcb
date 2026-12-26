@@ -2267,7 +2267,7 @@ class NativeClearanceChecker:
                             if via
                             else obstacle.min_track_clearance
                         )
-                        if (
+                        if not obstacle.stops(via=via) or (
                             obstacle.net == piece.net
                             and obstacle.kind != "keepout"
                             and (not via or (obstacle.kind != "via" and not minimum))
@@ -2336,7 +2336,7 @@ class ShortcutClearanceChecker:
                 maximum = profile.maximum_clearance if profile else 0
                 radius = (item.width + 1) // 2
                 for obstacle in by_layer[item.layer]:
-                    if (
+                    if not obstacle.stops() or (
                         obstacle.net
                         and obstacle.net == item.net
                         and obstacle.kind != "keepout"

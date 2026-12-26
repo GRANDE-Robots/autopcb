@@ -24,7 +24,15 @@ from pcb.net_routing.net_parts import NetParts
 from pcb.net_routing.schedule import BoardPlan
 from pcb.net_routing.topology import EMPTY_ROUTE
 from pcb.net_routing.tree_growth import Connection, PlanningNet, TreeGrowth
-from pcb.route_optimizer import GridRouter, Point, Route, Segment, Via
+from pcb.route_optimizer import (
+    DIRECTIONS,
+    GridRouter,
+    Obstacle,
+    Point,
+    Route,
+    Segment,
+    Via,
+)
 from pcb.topology_bound import grid_bounds
 
 
@@ -54,6 +62,7 @@ class PlanningGrid:
             (via + clearance) / first.step,
         )
         self._growth = TreeGrowth(self.shape)
+        self._cuts: dict[Obstacle, tuple[tuple[int, int], ...]] = {}
         self.nets = tuple(self._net(net, backend) for net in nets)
 
     @staticmethod
@@ -80,6 +89,8 @@ class PlanningGrid:
         via_blocked = bytearray(b"\1" * shape.area)
         for index, layer in enumerate(self.layers):
             self._open(blocked, router, index, router.width, router.blocked[layer])
+            if math.sqrt(2) * self.step > router.width:
+                self._shut(blocked, router, index)
         if router.allow_new_vias:
             self._open(via_blocked, router, 0, router.via_size, router.via_blocked)
         weights = settings.weights
@@ -151,6 +162,39 @@ class PlanningGrid:
             mask[start + left : start + right + 1] = bytes(right + 1 - left)
         for x, y in blocked:
             mask[base + y * columns + x] = 1
+
+    def _shut(self, mask: bytearray, router: GridRouter, layer: int) -> None:
+        """Block a cell of each move that crosses a keepout between two free cells.
+
+        Copper of other nets has clearance on both sides, which always covers a cell.
+        A keepout has none, so a narrow one can lie between the grid lines.
+        """
+        base = layer * self.shape.area
+        for obstacle in router.foreign_obstacles[self.layers[layer]]:
+            if obstacle.kind != "keepout":
+                continue
+            if obstacle not in self._cuts:
+                self._cuts[obstacle] = tuple(self._cut_moves(obstacle, router))
+            for cell, other in self._cuts[obstacle]:
+                if not (mask[base + cell] or mask[base + other]):
+                    mask[base + cell] = 1
+
+    def _cut_moves(self, obstacle: Obstacle, router: GridRouter):
+        """Yield the cells at both ends of each move that crosses an obstacle."""
+        inside = router._covered(obstacle, 0)
+        reach = math.ceil(self.step / math.sqrt(2))
+        for x, y in sorted(router._covered(obstacle, reach) - inside):
+            for dx, dy in DIRECTIONS:
+                other = x + dx, y + dy
+                if (
+                    other not in inside
+                    and 0 <= other[0] < self.columns
+                    and 0 <= other[1] < self.shape.rows
+                    and GridRouter._intersects_box(
+                        router._point(x, y), router._point(*other), obstacle, 0
+                    )
+                ):
+                    yield y * self.columns + x, other[1] * self.columns + other[0]
 
     def _island(self, net: Net, sites: tuple[Site, ...]) -> frozenset[int]:
         """States from which a track is already on an island.

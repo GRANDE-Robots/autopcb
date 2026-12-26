@@ -887,7 +887,11 @@ class NativeBackend:
                     and obstacle.kind != "keepout"
                 )
                 for piece, width in pieces:
-                    if same_net or piece.layer not in obstacle.layers:
+                    if (
+                        same_net
+                        or piece.layer not in obstacle.layers
+                        or not obstacle.stops()
+                    ):
                         continue
                     retained = tuple(
                         segment
@@ -926,7 +930,9 @@ class NativeBackend:
                                 f"{obstacle.kind} on {', '.join(obstacle.layers)}"
                             )
                 for via in vias:
-                    if same_net and obstacle.kind not in {"pad", "via"}:
+                    if (
+                        same_net and obstacle.kind not in {"pad", "via"}
+                    ) or not obstacle.stops(via=True):
                         continue
                     if (
                         original_obstacle
@@ -1400,6 +1406,7 @@ class NativeBackend:
             min_via_clearance=obstacle.min_via_clearance,
             boundary_only=obstacle.boundary_only,
             outline=obstacle.outline,
+            open_to=obstacle.open_to,
         )
 
     def envelopes(
@@ -1464,7 +1471,9 @@ class NativeBackend:
             return False
         for obstacle in obstacles:
             same_net = obstacle.net == net.name and obstacle.kind != "keepout"
-            if same_net and obstacle.kind not in {"pad", "via"}:
+            if (same_net and obstacle.kind not in {"pad", "via"}) or not obstacle.stops(
+                via=True
+            ):
                 continue
             margin = math.ceil(setting.size / 2) + obstacle.gap(
                 setting.clearance, via=True

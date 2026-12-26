@@ -19,6 +19,7 @@ from pathlib import Path
 
 from core.kicad_sexpr import parse, select_direct_children
 from core.pcb_io import copper_width
+from pcb.convex_pieces import convex_pieces
 from pcb.route_constraints import ExistingVia
 from pcb.route_optimizer import COPPER_LAYERS, Obstacle, Point, convex_hull, mm
 from core.compat import strict_zip
@@ -192,18 +193,38 @@ class RuleAreaObstacles:
     """Builds the obstacle of a rule area, when the area restricts routing."""
 
     def __call__(self, area, layers: tuple[str, ...]) -> tuple[Obstacle, ...]:
-        """Make a keepout from a rule area that forbids tracks or vias.
+        """Make keepouts from a rule area that forbids tracks or vias.
 
         Inputs:
             area: Native KiCad rule area.
             layers: Copper layers the area is on.
         Outputs:
-            The area's bounding box, which also keeps out what the area alone allows, or
-            nothing for an area that only places parts or limits copper fills.
+            Convex pieces that cover the area, or nothing for an area that only places
+            parts or limits copper fills.
         """
-        if area.GetDoNotAllowTracks() or area.GetDoNotAllowVias():
-            return (_box(area, layers, "", "keepout"),)
-        return ()
+        import pcbnew
+
+        tracks, vias = area.GetDoNotAllowTracks(), area.GetDoNotAllowVias()
+        if not (tracks or vias):
+            return ()
+        shape = pcbnew.SHAPE_POLY_SET(area.Outline())
+        shape.Simplify()
+        shape.Fracture()
+        keepout = replace(
+            _box(area, layers, "", "keepout"),
+            open_to="" if tracks and vias else "track" if vias else "via",
+        )
+        outlines = (shape.Outline(index) for index in range(shape.OutlineCount()))
+        return tuple(
+            _outlined(keepout, tuple(Point(*corner) for corner in piece), 0)
+            for outline in outlines
+            for piece in convex_pieces(
+                [
+                    (int(corner.x), int(corner.y))
+                    for corner in map(outline.CPoint, range(outline.PointCount()))
+                ]
+            )
+        )
 
 
 rule_area_obstacles = RuleAreaObstacles()

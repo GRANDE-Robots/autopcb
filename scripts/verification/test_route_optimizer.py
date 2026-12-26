@@ -3580,40 +3580,101 @@ class RouteOptimizerTests(unittest.TestCase):
             self.assertEqual(board.read_text(), original)
 
     def test_only_a_rule_area_that_forbids_tracks_or_vias_is_an_obstacle(self):
-        import pcbnew
-
         with tempfile.TemporaryDirectory() as directory:
             source = self.make_board(Path(directory))
-            for name, tracks, vias in (
-                ("placement", False, False),
-                ("tracks", True, False),
-                ("vias", False, True),
+            for tracks, vias, stopped in (
+                (False, False, []),
+                (True, False, [(True, False)]),
+                (False, True, [(False, True)]),
+                (True, True, [(True, True)]),
             ):
-                board = pcbnew.LoadBoard(str(source))
-                area = pcbnew.ZONE(board)
-                area.SetIsRuleArea(True)
-                area.SetDoNotAllowTracks(tracks)
-                area.SetDoNotAllowVias(vias)
-                area.SetDoNotAllowZoneFills(True)
-                area.SetLayerSet(pcbnew.LSET.AllCuMask())
-                area.AddPolygon(
-                    pcbnew.VECTOR_VECTOR2I(
-                        [
-                            pcbnew.VECTOR2I(mm(x), mm(y))
-                            for x, y in ((3, 3), (5, 3), (5, 5), (3, 5))
-                        ]
-                    )
+                path = self.with_rule_area(
+                    source,
+                    ((3, 3), (5, 3), (5, 5), (3, 5)),
+                    tracks=tracks,
+                    vias=vias,
                 )
-                board.Add(area)
-                path = source.with_name(f"{name}.kicad_pcb")
-                board.Save(str(path))
                 areas = [
                     item
                     for item in read_native_obstacles(path, "SIGNAL").obstacles
-                    if item.kind == "keepout" and item.centerline is None
+                    if item.kind == "keepout" and item.outline
                 ]
-                with self.subTest(area=name):
-                    self.assertEqual(len(areas), tracks or vias)
+                with self.subTest(tracks=tracks, vias=vias):
+                    self.assertEqual(
+                        [(item.stops(), item.stops(via=True)) for item in areas],
+                        stopped,
+                    )
+
+    def test_a_route_beside_a_bent_rule_area_passes_native_drc(self):
+        bent = ((9.2, 0.3), (9.7, 0.3), (9.7, 7.7), (0.3, 7.7), (0.3, 6.5), (9.2, 6.5))
+        result = self.route_beside_area(bent)
+        self.assertFalse(result["vias"])
+
+    def test_a_rule_area_lets_through_what_it_allows(self):
+        band = ((4.5, 0.2), (5.5, 0.2), (5.5, 7.8), (4.5, 7.8))
+        self.assertFalse(self.route_beside_area(band, tracks=False)["vias"])
+        self.assertEqual(
+            len(self.route_beside_area(band, vias=False, layers=("F.Cu",))["vias"]), 2
+        )
+        with self.assertRaises(NoGridRoute):
+            self.route_beside_area(band)
+
+    def route_beside_area(self, corners, **area) -> dict:
+        """Route the net SIGNAL on a board with a rule area and check it with KiCad.
+
+        Inputs:
+            corners, area: as for ``with_rule_area``.
+        Outputs:
+            The route plan. Raises NoGridRoute when the area leaves no way.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            source = self.make_board(project)
+            self.with_rule_area(source, corners, **area).replace(source)
+            data = {**self.config(), "board_snapshot": "pcb"}
+            result = plan(data, project, include_changes=True, validate=True)
+        self.assertEqual(
+            result["validation"]["status"],
+            "no_new_drc_violations",
+            result["validation"],
+        )
+        return result
+
+    @staticmethod
+    def with_rule_area(
+        source: Path, corners, *, tracks=True, vias=True, layers=("F.Cu", "B.Cu")
+    ) -> Path:
+        """Save a copy of a board with a rule area that also forbids copper fills.
+
+        Inputs:
+            source: The board.
+            corners: Corners of the area in mm.
+            tracks, vias: Whether the area forbids them.
+            layers: Copper layers of the area.
+        Outputs:
+            The path of the copy.
+        """
+        import pcbnew
+
+        board = pcbnew.LoadBoard(str(source))
+        area = pcbnew.ZONE(board)
+        area.SetIsRuleArea(True)
+        area.SetDoNotAllowTracks(tracks)
+        area.SetDoNotAllowVias(vias)
+        area.SetDoNotAllowPads(False)
+        area.SetDoNotAllowFootprints(False)
+        area.SetDoNotAllowZoneFills(True)
+        chosen = pcbnew.LSET()
+        for layer in layers:
+            chosen.AddLayer(board.GetLayerID(layer))
+        area.SetLayerSet(chosen)
+        area.AddPolygon(
+            pcbnew.VECTOR_VECTOR2I([pcbnew.VECTOR2I(mm(x), mm(y)) for x, y in corners])
+        )
+        board.Add(area)
+        path = source.with_name("area.kicad_pcb")
+        board.Save(str(path))
+        return path
 
     @staticmethod
     def make_board(project: Path, *, crossing: bool = False) -> Path:

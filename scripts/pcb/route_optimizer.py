@@ -292,6 +292,8 @@ class Obstacle:
         min_track_clearance, min_via_clearance: least gaps in nm.
         boundary_only: whether copper may touch the edge.
         outline: corners of a convex polygon, in order.
+        open_to: the copper that a keepout lets through, "track" or "via"; empty when
+            it stops both.
     """
 
     lower: Point
@@ -306,6 +308,7 @@ class Obstacle:
     min_via_clearance: int = 0
     boundary_only: bool = False
     outline: tuple[Point, ...] = ()
+    open_to: str = ""
 
     def __post_init__(self) -> None:
         """Check the obstacle's geometry.
@@ -325,6 +328,10 @@ class Obstacle:
             self.boundary_only and self.kind in {"pad", "via"}
         ):
             raise ValueError("A pad or a via needs a copper gap")
+        if self.open_to and (
+            self.kind != "keepout" or self.open_to not in {"track", "via"}
+        ):
+            raise ValueError("Only a keepout can be open to tracks or to vias")
         if (
             isinstance(self.copper_radius, bool)
             or not isinstance(self.copper_radius, int)
@@ -401,6 +408,10 @@ class Obstacle:
         return bool(self.outline) and (
             len({self._side(*line, point) for line in self.lines} - {0}) <= 1
         )
+
+    def stops(self, *, via: bool = False) -> bool:
+        """Whether the obstacle keeps out the tracks, or the vias, of other nets."""
+        return self.open_to != ("via" if via else "track")
 
     def gap(self, clearance: int, *, via: bool = False) -> int:
         """Rule areas and board edges already define where the copper must stop."""
@@ -1164,7 +1175,7 @@ class GridRouter:
                             self.existing_vias.setdefault(cell, set()).update(
                                 obstacle.layers
                             )
-            if affected and not same_net:
+            if affected and not same_net and obstacle.stops():
                 for layer in affected:
                     self.foreign_obstacles[layer].append(obstacle)
                     for cell in self._spatial_cells(obstacle.lower, obstacle.upper):
@@ -1181,7 +1192,9 @@ class GridRouter:
                     self.blocked[layer].update(cells)
             # Through vias cross every layer, including layers not selected for
             # routing. The caller must include obstacles on all copper layers.
-            if not same_net or obstacle.kind in {"pad", "via"}:
+            if (not same_net or obstacle.kind in {"pad", "via"}) and obstacle.stops(
+                via=True
+            ):
                 via_margin = math.ceil(self.via_size / 2) + obstacle.gap(
                     self.clearance, via=True
                 )

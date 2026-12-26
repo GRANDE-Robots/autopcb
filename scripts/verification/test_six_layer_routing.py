@@ -67,7 +67,8 @@ class SixLayerRoutingTests(unittest.TestCase):
     def test_bottom_reference_is_in4_and_middle_references_are_adjacent(self):
         board = pcbnew.BOARD()
         board.SetCopperLayerCount(6)
-        board.Add(pcbnew.NETINFO_ITEM(board, "HS"))
+        for name in ("HS", "GND"):
+            board.Add(pcbnew.NETINFO_ITEM(board, name))
         for layer, y in ((pcbnew.B_Cu, 0), (pcbnew.In2_Cu, 4)):
             track = pcbnew.PCB_TRACK(board)
             track.SetLayer(layer)

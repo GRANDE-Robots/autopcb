@@ -99,6 +99,27 @@ class RoutabilityTests(unittest.TestCase):
             opened = GridModel(board, footprints={walls[0].m_Uuid.AsString(): None})
             self.assertEqual(opened.groups("SIGNAL"), [("J1.1", "J2.1")])
 
+    def test_a_rule_area_of_a_part_cuts_the_board_until_the_part_is_left_out(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = self.board(folder)
+            wall = pcbnew.FOOTPRINT(board)
+            wall.SetReference("U1")
+            area = pcbnew.ZONE(wall)
+            area.SetIsRuleArea(True)
+            area.SetDoNotAllowTracks(True)
+            area.SetDoNotAllowVias(True)
+            area.SetLayerSet(pcbnew.LSET.AllCuMask())
+            area.Outline().NewOutline()
+            for x, y in ((4.5, -1), (5.5, -1), (5.5, 9), (4.5, 9)):
+                area.Outline().Append(mm(x), mm(y))
+            wall.Add(area)
+            board.Add(wall)
+            cut = Routability(board).report()
+            self.assertEqual(cut["unroutable"], ["SIGNAL"])
+            self.assertEqual(cut["nets"]["SIGNAL"]["blockers"], ["U1"])
+            opened = GridModel(board, footprints={wall.m_Uuid.AsString(): None})
+            self.assertEqual(opened.groups("SIGNAL"), [("J1.1", "J2.1")])
+
     def test_a_first_search_names_a_net_that_no_search_can_join(self):
         with tempfile.TemporaryDirectory() as folder:
             board = self.board(folder)

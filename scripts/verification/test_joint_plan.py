@@ -117,6 +117,20 @@ class JointPlanTests(unittest.TestCase):
         self.assertEqual(sorted(request.route()), ["A", "B"])
         self.assertEqual(request.budget.calls, 2)
 
+    def test_a_plan_goes_around_a_thin_rule_area_between_the_grid_lines(self):
+        # No grid point is near enough to the area to be blocked by it.
+        area = Obstacle(
+            site(4.7, -2).point,
+            site(4.8, 8.2).point,
+            ("F.Cu",),
+            kind="keepout",
+            boundary_only=True,
+        )
+        request = PlannedRequest({"A": [(0, 5), (10, 5)]}, [area], alone=True)
+        planned = request.plan.search.planned["A"]
+        tops = [max(s.start.y, s.end.y) for s in planned.route.segments]
+        self.assertGreater(max(tops), mm(8.2))
+
     def test_a_plan_that_fails_names_the_place_and_offers_no_order(self):
         request = PlannedRequest(
             {name: [(0, y), (10, y)] for name, y in (("A", 3), ("B", 5), ("C", 7))},

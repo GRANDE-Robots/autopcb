@@ -33,6 +33,7 @@ from pcb.route_optimizer import (
     DIRECTIONS,
     GridRouter,
     NoGridRoute,
+    Obstacle,
     Point,
     Route,
     SearchBudgetExceeded,
@@ -90,8 +91,9 @@ class CopperItem:
 class BoardObstacles:
     """Every copper item and keepout on a board as router obstacles.
 
-    Pads are grouped by their footprint's UUID and tracks and vias keyed by
-    their own, so a caller can relax exactly the items it may move or replace.
+    Pads are grouped by their footprint's UUID, together with its zones and rule
+    areas, and tracks and vias keyed by their own, so a caller can relax exactly the
+    items it may move or replace.
     """
 
     pads: dict
@@ -107,28 +109,37 @@ class BoardObstacles:
 
         physical = enabled_copper_layers(board)
         pads, copper, fixed = {}, {}, []
+
+        def layers(item) -> tuple[str, ...]:
+            """The copper layers that an item is on."""
+            return tuple(
+                layer for layer in physical if item.IsOnLayer(board.GetLayerID(layer))
+            )
+
+        def zone_shapes(zone) -> tuple[Obstacle, ...]:
+            """The obstacles of a rule area, or of a copper zone that stays filled."""
+            active = layers(zone)
+            if active and zone.GetIsRuleArea():
+                return rule_area_obstacles(zone, active)
+            if active and not assume_zone_refill:
+                return (_box(zone, active, zone.GetNetname(), "copper"),)
+            return ()
+
         for footprint in board.GetFootprints():
             owner = footprint.m_Uuid.AsString()
             part = (footprints or {}).get(owner, footprint)
-            for pad in () if part is None else part.Pads():
-                active = (
-                    physical
-                    if pad.GetDrillSize().x or pad.GetDrillSize().y
-                    else tuple(
-                        layer
-                        for layer in physical
-                        if pad.IsOnLayer(board.GetLayerID(layer))
-                    )
-                )
+            if part is None:
+                continue
+            shapes = [shape for zone in part.Zones() for shape in zone_shapes(zone)]
+            for pad in part.Pads():
+                drill = pad.GetDrillSize()
+                active = physical if drill.x or drill.y else layers(pad)
                 if active:
-                    pads[owner] = (
-                        *pads.get(owner, ()),
-                        _pad_obstacle(board, pad, active),
-                    )
+                    shapes.append(_pad_obstacle(board, pad, active))
+            if shapes:
+                pads[owner] = tuple(shapes)
         for item in board.GetTracks():
-            active = tuple(
-                layer for layer in physical if item.IsOnLayer(board.GetLayerID(layer))
-            )
+            active = layers(item)
             if not active:
                 continue
             is_via = isinstance(item, pcbnew.PCB_VIA)
@@ -142,13 +153,7 @@ class BoardObstacles:
                 shapes, is_via, 0 if is_via else item.GetLength()
             )
         for zone in board.Zones():
-            active = tuple(
-                layer for layer in physical if zone.IsOnLayer(board.GetLayerID(layer))
-            )
-            if active and zone.GetIsRuleArea():
-                fixed.extend(rule_area_obstacles(zone, active))
-            elif active and not assume_zone_refill:
-                fixed.append(_box(zone, active, zone.GetNetname(), "copper"))
+            fixed.extend(zone_shapes(zone))
         fixed.extend(reference_corridors(board, set(critical_nets)).obstacles)
         return cls(pads, copper, tuple(fixed))
 

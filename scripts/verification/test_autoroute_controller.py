@@ -455,6 +455,12 @@ class AutoControllerTests(unittest.TestCase):
         ((request,),) = rounds(20000)
         self.assertNotIn("max_cells", request["nets"][0])
 
+        for microns in range(100, 310, 5):
+            with self.subTest(microns=microns):
+                rule = {"width_mm": microns / 1000, "clearance_mm": microns / 1000}
+                fitted = opening({"route": {"layers": ["F.Cu"], **rule}})
+                self.assertTrue(fitted, "one step to a track pitch fits every rule")
+
     def test_every_request_carries_a_search_for_the_poured_nets(self):
         from pcb.net_routing.controller import make_work_plan
 

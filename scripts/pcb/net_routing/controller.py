@@ -284,7 +284,8 @@ class WorkPlan:
                 bounded_step(window, step, layers, cells, pitch)
                 for step in (finest, max(finest, pitch / 2))
             }
-            widest = max(finest, pitch + StepBound.MASK_SLACK_MM)
+            # A fitted step is rounded up to a whole nanometre.
+            widest = max(finest, pitch + StepBound.MASK_SLACK_MM + 1e-6)
             return sorted((step for step in steps if step <= widest), reverse=True)
 
         changes = [

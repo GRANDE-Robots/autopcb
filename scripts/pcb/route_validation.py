@@ -1341,7 +1341,7 @@ class RouteBatchValidation:
                 from pcb.net_routing.reference import (
                     comparable_missing_samples,
                     compare_reference,
-                    project_high_speed_nets,
+                    high_speed_nets,
                     sample_reference,
                 )
 
@@ -1355,9 +1355,7 @@ class RouteBatchValidation:
                     )
                     if item.GetNetname()
                 }
-                critical = project_high_speed_nets(
-                    before, rules.read_bytes(), board_nets
-                )
+                critical = high_speed_nets(rules.read_bytes(), board_nets)
                 if critical:
                     previous_reference = sample_reference(original, critical)
                     current_reference = sample_reference(routed, critical)

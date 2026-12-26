@@ -3316,7 +3316,7 @@ class SearchRound:
 
 class TakeBackRound(SearchRound):
     """A round that takes back drafted copper around an open connection and plans it
-    again, together with all else that is open.
+    again, together with the nets that are open there.
 
     The plan is made on a branch of the saved board. The retained preview stays unless
     the branch ends with fewer open connections and passes the checks of a resumed run
@@ -3402,7 +3402,8 @@ class TakeBackRound(SearchRound):
         raise RuntimeError("No copper can be taken back here without an error")
 
     def _planned(self, branch: Snapshot, prepared: dict) -> int:
-        """Route a branch with rounds that plan the whole board.
+        """Route the nets around the open connection with rounds that plan them
+        together.
 
         Inputs:
             branch: the trimmed draft.
@@ -3413,7 +3414,13 @@ class TakeBackRound(SearchRound):
         """
         run = self.run
         opens, planned = prepared["drc"]["open_connections"], math.inf
-        rounds = make_work_plan(prepared, run.policy, workers=run.workers)["opening"]
+        # The others have a turn of their own. Here they would take most of the time.
+        rounds = make_work_plan(
+            prepared,
+            run.policy,
+            workers=run.workers,
+            together={*self.trimmed.nets, *self.trimmed.beside},
+        )["opening"]
         for plan in range(self.PLANS):
             if plan:
                 left = _replan(

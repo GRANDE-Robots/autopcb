@@ -12,6 +12,7 @@ import base64
 import hashlib
 import math
 import zlib
+from collections.abc import Collection
 from copy import deepcopy
 from statistics import mode
 
@@ -128,10 +129,14 @@ class WorkPlan:
         workers: int = 2,
         max_batch_nets: int = 3,
         checkpoint_offset: int = 0,
+        together: Collection[str] | None = None,
     ) -> dict:
         """Schedule all ordinary unfinished nets; expose every deferred high-speed
         net.
 
+        Inputs:
+            together: the nets that the ``opening`` rounds plan. None for all, when
+                there are at least two.
         Outputs:
             ``rounds`` of requests for nearby nets, ``opening`` rounds that
             each plan every net together over the whole board, the nets left out with
@@ -230,10 +235,9 @@ class WorkPlan:
         opening = []
         bounds = preparation.get("board_bounds_mm")
         most = RecoveryPolicy.from_config(policy.get("recovery")).max_cells
-        if bounds and len(items) > 1 and max_batch_nets > 1:
-            opening = self._opening(
-                self._request([item.name for item in items], bounds, policy), most
-            )
+        names = [i.name for i in items if together is None or i.name in together]
+        if bounds and max_batch_nets > 1 and len(names) >= (1 if together else 2):
+            opening = self._opening(self._request(names, bounds, policy), most)
         if bounds:
             refused = {
                 *reasons,

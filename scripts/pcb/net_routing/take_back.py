@@ -12,6 +12,7 @@ from hashlib import sha256
 from heapq import heapify, heappop, heapreplace
 from pathlib import Path
 
+from core.compat import strict_zip
 from core.kicad_campaign import CampaignPlanner
 from core.kicad_sexpr import select_direct_children
 from pcb.move_scope import moved_parts
@@ -19,6 +20,7 @@ from pcb.net_routing.branches import Branch
 from pcb.net_routing.culprits import Culprits
 from pcb.net_routing.open_ends import OpenEnds
 from pcb.net_routing.recovery import RecoveryPolicy
+from pcb.route_native import native_zones
 from pcb.route_optimizer import mm
 
 
@@ -172,13 +174,16 @@ class TrimmedDraft:
     Inputs:
         board: the board file.
         nets: the nets that lost copper, sorted.
+        beside: the nets with an open end near that connection or between two zones,
+            sorted.
         connection: the key of the open connection that it was taken back for.
         tries: how often that connection has been tried with this one.
-        digest: names the copper that is left.
+        digest: names the copper that is left and the nets above.
     """
 
     board: bytes
     nets: tuple[str, ...]
+    beside: tuple[str, ...]
     connection: str
     tries: int
     digest: str
@@ -208,20 +213,37 @@ class DraftedCopper:
             and not moved_parts(self.text, self.draft.read_bytes())
         )
 
-    def beside(self, places: Iterable, reach: float) -> tuple[Branch, ...]:
-        """The branches that stay when those near some places go.
-
-        Branches that lead nowhere without them go too.
+    def around(self, places: Iterable, reach: float):
+        """A box around some places that drafted copper reaches into.
 
         Inputs:
             places: pcbnew vectors.
             reach: distance in mm around the box that spans the places. It doubles
-                until it meets drafted copper. From 1 m on it takes in all of it.
+                until it meets drafted copper.
+        Outputs:
+            A pcbnew box, or None for the whole board, from 1 m on.
         """
-        places = list(places)
-        while not (near := self._near(places, reach)):
+        import pcbnew
+
+        columns, rows = zip(*((place.x, place.y) for place in places))
+        low, high = (pcbnew.VECTOR2I(pick(columns), pick(rows)) for pick in (min, max))
+        while reach < self.WHOLE_BOARD_MM:
+            box = pcbnew.BOX2I(low, high - low)
+            box.Inflate(mm(reach))
+            if self._reaching(box):
+                return box
             reach *= 2
-        return self.copper.joining(self.copper.branches, near)
+        return None
+
+    def outside(self, box) -> tuple[Branch, ...]:
+        """The branches that stay when those that reach into a box go.
+
+        Branches that lead nowhere without them go too.
+
+        Inputs:
+            box: as from ``around``.
+        """
+        return self.copper.joining(self.copper.branches, self._reaching(box))
 
     def only(self, kept: tuple[Branch, ...]) -> tuple[bytes, tuple[str, ...]]:
         """The draft with only some of its branches.
@@ -267,21 +289,14 @@ class DraftedCopper:
         )
         return plan.after, tuple(sorted(nets))
 
-    def _near(self, places: list, reach: float) -> set:
-        """The branches with a track or via that reaches into the box of some places."""
-        import pcbnew
-
-        if reach >= self.WHOLE_BOARD_MM:
-            return set(self.copper.branches)
-        columns, rows = zip(*((place.x, place.y) for place in places))
-        low, high = (pcbnew.VECTOR2I(pick(columns), pick(rows)) for pick in (min, max))
-        box = pcbnew.BOX2I(low, high - low)
-        box.Inflate(mm(reach))
+    def _reaching(self, box) -> set[Branch]:
+        """The branches with a track or via that reaches into a box, or all for None."""
         copper = self.copper.copper
         return {
             branch
             for branch in self.copper.branches
-            if any(copper[uuid].HitTest(box, False) for uuid in branch.items)
+            if box is None
+            or any(copper[uuid].HitTest(box, False) for uuid in branch.items)
         }
 
 
@@ -302,20 +317,40 @@ class TakeBack:
         Inputs:
             saved, draft: as for DraftedCopper.
             open_items, tries, blocked: as for NextConnection.
-            seen: digests of the trims of this draft that rounds have tried.
+            seen: digests of the trims of this draft that rounds have tried. The same
+                copper may go again for a connection whose net was not planned then.
         Outputs:
             None when there is nothing new to take back.
         """
         copper = DraftedCopper(saved, draft)
         if not copper.known():
             return None
-        choices = NextConnection(OpenEnds(copper.copper.source), blocked)
+        board = copper.copper.source
+        locate = OpenEnds(board)
+        places = list(map(locate, open_items))
+        zones = {z.m_Uuid.AsString(): z.GetNetname() for z in native_zones(board)}
+        # A connection of two zones has no place, so it never has a turn of its own.
+        parted = {
+            net
+            for items, place in strict_zip(open_items, places)
+            if not place and (net := zones.get(items[0]["uuid"]))
+        }
+        choices = NextConnection(locate, blocked)
         for connection, ends, reach, count in choices(open_items, tries):
-            kept = copper.beside(ends, reach)
+            box = copper.around(ends, reach)
+            kept = copper.outside(box)
             left = sorted(uuid for branch in kept for uuid in branch.items)
-            digest = sha256(" ".join(left).encode()).hexdigest()
+            beside = parted.union(
+                net
+                for start, end, net in filter(None, places)
+                if box is None or box.Contains(start) or box.Contains(end)
+            )
+            beside = tuple(sorted(beside))
+            digest = sha256(" ".join((*left, *beside)).encode()).hexdigest()
             if digest not in seen:
-                return TrimmedDraft(*copper.only(kept), connection, count, digest)
+                return TrimmedDraft(
+                    *copper.only(kept), beside, connection, count, digest
+                )
         return None
 
 

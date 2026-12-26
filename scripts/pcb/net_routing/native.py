@@ -31,6 +31,7 @@ from pcb.route_validation import (
 )
 from pcb.net_routing.geometry import branch_sites
 from pcb.net_routing.model import Budget, Island, Net, Site
+from pcb.net_routing.pour_pieces import PourPieces
 from core.compat import file_sha256, strict_zip
 
 
@@ -537,6 +538,7 @@ class NativeNetDiscovery:
             for site in sites
             if site.point == point(pads[uid])
         )
+        pours = PourPieces(board, name)
         connectivity = board.GetConnectivity()
         copper = dict(pads)
         copper.update(
@@ -557,12 +559,20 @@ class NativeNetDiscovery:
             linked[uid] = copper[uid]
             members = tuple(sorted(set(linked) & pads.keys()))
             pending.difference_update(set(linked) & copper.keys())
+            # KiCad counts no spokes to a piece of a pour that touches only this pad
+            # once a track leaves the pad, so the track has to join the piece.
+            alone = pours.alone(pads[members[0]]) if len(members) == 1 else set()
+            joining = {layer for layer in layers if layer_ids[layer] in alone}
             sites: set[Site] = set()
             segments = []
             for identifier, item in linked.items():
                 active = [layer for layer in layers if item.IsOnLayer(layer_ids[layer])]
                 if identifier in places:
-                    sites.update(places[identifier])
+                    sites.update(
+                        site
+                        for site in places[identifier]
+                        if not joining or site.layer in joining
+                    )
                 elif isinstance(item, pcbnew.PCB_VIA):
                     sites.update(Site(point(item), layer) for layer in active)
                 elif isinstance(item, pcbnew.PCB_TRACK):

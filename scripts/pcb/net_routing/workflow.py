@@ -719,15 +719,22 @@ class NetPlanner:
                         )
                         joint_report = joint.report
                         if joint.order:
-                            with budget.order_slice(
-                                reserve_alternative=not data.get("joint")
-                            ):
+                            joint_nets = tuple(n for n in nets if n.name in joint.order)
+                            # An alone plan leaves the rest of the time to a last pass.
+                            with budget.order_slice(reserve_alternative=True):
                                 solved, order_trials = search_orders(
-                                    tuple(n for n in nets if n.name in joint.order),
+                                    joint_nets,
                                     budget,
                                     lambda net, prior: solve(net, prior, joint),
                                     [list(joint.order)],
-                                    skip_failed=data.get("joint", False),
+                                    skip_failed=joint.search.partial,
+                                )
+                            if joint.search.partial:
+                                solved = tuple(
+                                    joint.search.completed(
+                                        joint_nets, board, joint.backend, budget
+                                    )
+                                    for board in solved
                                 )
                             joint_report["routed_all_nets"] = any(
                                 len(board.plans) == len(nets) and not board.left_open

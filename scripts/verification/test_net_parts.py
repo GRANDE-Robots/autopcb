@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import unittest
 
+from pcb.net_routing.model import NetPlan
 from pcb.net_routing.net_parts import NetParts
 from pcb.route_optimizer import Via
 from verification.test_net_routing import make_net, route, segment, site
@@ -47,6 +48,21 @@ class NetPartsTests(unittest.TestCase):
         ):
             with self.subTest(name):
                 self.assertEqual(self.parts(path), ())
+
+    def test_the_parts_of_a_plan_have_their_own_copper(self):
+        net = make_net("A", [(0, 0), (4, 0), (0, 5), (4, 5), (0, 9)])
+        lower = (segment((0, 0), (3, 0)), segment((3, 0), (4, 0), "B.Cu"))
+        upper = (segment((0, 5), (4, 5)),)
+        via = Via(site(3, 0).point, "F.Cu", "B.Cu")
+        groups = ({2, 3}, {0, 1}, {4})
+        plan = NetPlan("A", route(*lower, *upper, vias=(via,)), parts=groups)
+        parts = NetParts.planned(net, plan)
+        self.assertEqual(parts.islands, groups)
+        self.assertEqual(parts.route, plan.route)
+        self.assertEqual(
+            [(set(t.route.segments), t.route.vias) for t in parts.trees],
+            [(set(upper), ()), (set(lower), (via,)), (set(), ())],
+        )
 
     def test_a_via_of_another_part_is_met(self):
         first = route(

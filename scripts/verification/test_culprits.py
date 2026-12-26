@@ -86,6 +86,26 @@ class PouredBoardCase(unittest.TestCase):
         pcbnew.ZONE_FILLER(board).Fill(board.Zones())
         pcbnew.SaveBoard(str(self.source), board)
 
+    def fence(self) -> None:
+        """Save the plated pad J9 of GND alone on a piece of the pour.
+
+        A track of THIRD around it cuts the piece off.
+        """
+        self.pads(("J9", (26, 4), "GND"))
+        self.plate("J9")
+        self.saved_tracks("THIRD", ((24, 2), (28, 2), (28, 6), (24, 6), (24, 2)))
+
+    def plate(self, *parts: str) -> None:
+        """Save the pads of some parts as plated ones of 1 mm with a 0.5 mm hole."""
+        board = pcbnew.LoadBoard(str(self.source))
+        for part in parts:
+            for pad in board.FindFootprintByReference(part).Pads():
+                pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
+                pad.SetLayerSet(pcbnew.PAD.PTHMask())
+                pad.SetSize(pcbnew.VECTOR2I(mm(1), mm(1)))
+                pad.SetDrillSize(pcbnew.VECTOR2I(mm(0.5), mm(0.5)))
+        pcbnew.SaveBoard(str(self.source), board)
+
     @staticmethod
     def insertion(name: str, item: str) -> dict:
         """The change that adds a track or via.
@@ -251,6 +271,27 @@ class CulpritTests(PouredBoardCase):
                     culprits.branches, {**self.NOTHING, "new_violations": [starved]}
                 )
                 self.assertEqual(self.nets(faulty), {nearest})
+
+    def test_a_pad_alone_on_its_piece_of_a_pour_gives_up_its_own_track(self):
+        self.fence()
+        # KiCad counts the first bend, which is above the piece, as the only spoke.
+        joined = [
+            *self.tracks("GND", ((26, 4), (27, 5), (27, 7), (22, 7)), "B.Cu"),
+            self.via("GND", (22, 7)),
+        ]
+        proposal = self.proposal({"GND": ((26, 4), (17, 4)), "SIGNAL": self.DIRECT})
+        proposal["scope"] = "checkpoint"
+        changes = [*joined, *self.tracks("SIGNAL", self.DIRECT)]
+        proposal["unvalidated_campaign_changes"] = changes
+        with Snapshot(self.source) as snapshot:
+            copper = batch.BatchCopper(snapshot, [proposal], MoveScope())
+            evidence = copper.evidence(copper.everything)
+        self.assertEqual(
+            [found["type"] for found in evidence["new_violations"]], ["starved_thermal"]
+        )
+        share, evidence, _ = self.salvaged(proposal)
+        self.assertEqual(evidence["status"], "no_new_drc_violations")
+        self.assertEqual(share.names, ("SIGNAL",))
 
     def test_new_copper_one_nanometre_beside_a_divided_track_is_no_piece_of_it(self):
         (split,) = self.saved_tracks("SIGNAL", ((2, 2), (5, 5)))

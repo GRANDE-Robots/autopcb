@@ -5,11 +5,11 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-from collections.abc import Set
+from collections.abc import Iterable, Set
 from dataclasses import dataclass, replace
 
 from pcb.net_routing.geometry import meet, touches
-from pcb.net_routing.model import Net
+from pcb.net_routing.model import Net, NetPlan
 from pcb.net_routing.topology import EMPTY_ROUTE, Tree
 from pcb.route_optimizer import Route
 
@@ -33,6 +33,34 @@ class NetParts:
         """A net before its first connection."""
         islands = range(len(net.islands))
         return cls(net, tuple(Tree(frozenset({i}), EMPTY_ROUTE) for i in islands))
+
+    @classmethod
+    def planned(cls, net: Net, plan: NetPlan) -> NetParts:
+        """The parts that a plan of the net joins."""
+        pieces = [
+            *(replace(EMPTY_ROUTE, segments=(s,)) for s in plan.route.segments),
+            *(replace(EMPTY_ROUTE, vias=(v,)) for v in plan.route.vias),
+        ]
+        trees = []
+        for group in plan.parts:
+            sites = [site for index in group for site in net.islands[index].sites]
+            copper, met = [], [p for p in pieces if any(touches(s, p) for s in sites)]
+            while met:
+                pieces = [piece for piece in pieces if piece not in met]
+                copper += met
+                met = [p for p in pieces if any(meet(p, other) for other in met)]
+            trees.append(Tree(frozenset(group), cls._together(copper)))
+        return cls(net, tuple(trees), plan.route)
+
+    @staticmethod
+    def _together(routes: Iterable[Route]) -> Route:
+        """The tracks and new vias of some routes, without measures."""
+        routes = tuple(routes)
+        return replace(
+            EMPTY_ROUTE,
+            segments=tuple(s for route in routes for s in route.segments),
+            vias=tuple(v for route in routes for v in route.vias),
+        )
 
     @property
     def islands(self) -> tuple[Set[int], ...]:
@@ -69,14 +97,9 @@ class NetParts:
                 for site in self.net.islands[index].sites
             )
         ]
-        copper = [path, *(tree.route for tree in met)]
         whole = Tree(
             frozenset().union(*(tree.connected for tree in met)),
-            replace(
-                EMPTY_ROUTE,
-                segments=tuple(s for part in copper for s in part.segments),
-                vias=tuple(v for part in copper for v in part.vias),
-            ),
+            self._together((path, *(tree.route for tree in met))),
         )
         others = tuple(tree for tree in self.trees if tree not in met)
         return NetParts(self.net, (whole, *others), route)

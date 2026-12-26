@@ -20,7 +20,7 @@ from pcb.route_optimizer import Point, Route, Segment, Via
 
 @dataclass(frozen=True, eq=False)
 class Piece:
-    """A stretch of a track, or a via on one of its layers.
+    """A stretch of a track, or the contact of a via.
 
     Inputs:
         source: the track or via.
@@ -66,19 +66,18 @@ class LeanPath:
         )
         pieces = tuple(self._pieces(path, copper))
         needed = self._needed(pieces)
-        if len(needed) == len(pieces):
-            return path
         used = {piece.source for piece in needed}
-        return replace(
-            EMPTY_ROUTE,
-            segments=tuple(
+        left = {
+            "segments": tuple(
                 track
                 for source in path.segments
                 for track in self._left(source, pieces, needed)
             ),
-            vias=tuple(via for via in path.vias if via in used),
-            reused_vias=tuple(via for via in path.reused_vias if via in used),
-        )
+            "vias": tuple(via for via in path.vias if via in used),
+            "reused_vias": tuple(via for via in path.reused_vias if via in used),
+        }
+        whole = all(getattr(path, kind) == items for kind, items in left.items())
+        return path if whole else replace(EMPTY_ROUTE, **left)
 
     def _pieces(self, path: Route, copper: tuple) -> Iterator[Piece]:
         """Split a path wherever it meets itself or a part of its net."""
@@ -100,16 +99,25 @@ class LeanPath:
                 ends = tuple(self._place(p, track.layer, copper) for p in (a, b))
                 yield Piece(track, ends, Segment(a, b, track.layer))
         for via in vias:
-            hole = self._place(via.at, None, copper)
-            for layer in (via.from_layer, via.to_layer):
-                yield Piece(via, (hole, self._place(via.at, layer, copper)))
+            # Whichever two layers it names, a via meets the copper of all of them.
+            met = dict.fromkeys(
+                self._place(via.at, track.layer, copper)
+                for track in path.segments
+                if on_segment(via.at, track)
+            )
+            for place in (*met, *self._parts(via.at, None, copper)):
+                yield Piece(via, (via.at, place))
+
+    def _place(self, point: Point, layer: str, copper: tuple) -> Hashable:
+        """The index of the part of the net at a point, or else a site of its own."""
+        return next(self._parts(point, layer, copper), Site(point, layer))
 
     @staticmethod
-    def _place(point: Point, layer: str | None, copper: tuple) -> Hashable:
-        """The index of the part of the net at a point, or else a site of its own.
+    def _parts(point: Point, layer: str | None, copper: tuple) -> Iterator[int]:
+        """The indices of the parts of the net at a point.
 
         Inputs:
-            layer: the layer, or None for a hole, which meets the copper of every layer.
+            layer: the layer, or None for all of them.
         """
         for index, (sites, tree) in enumerate(copper):
             if (
@@ -120,8 +128,7 @@ class LeanPath:
                     for track in tree.route.segments
                 )
             ):
-                return index
-        return Site(point, layer)
+                yield index
 
     def _needed(self, pieces: tuple[Piece, ...]) -> set[Piece]:
         """The pieces on the shortest ways from one part of the net to the next."""

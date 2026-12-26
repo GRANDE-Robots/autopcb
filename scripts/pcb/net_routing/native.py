@@ -496,7 +496,7 @@ class NativeNetDiscovery:
             include_zone_access: also sample access sites on filled zones.
             zone_via_margin: clearance in nm kept around pads at sampled zone sites. A
                 pad alone on a piece of a pour is reached only on the layer of the piece
-                when that leaves a via room beside the pad.
+                when the piece has a place that far from other copper.
         Outputs:
             The NativeNet. Raises ValueError for an unknown or unconnected net, a
             margin that is not a nonnegative integer, layers not enabled on the board,

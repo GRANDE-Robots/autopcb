@@ -14,8 +14,8 @@ from verification.test_net_routing import make_net, route, segment, site
 
 
 class LeanPathTests(unittest.TestCase):
-    """Tests of paths beside a track from (0, 0) to (10, 0) and pads at (5, 5) and
-    (5, 9), in mm."""
+    """Tests of paths beside a track from (0, 0) to (10, 0) and pads at (5, 5), (5, 9)
+    and, on the back, (8, 0), in mm."""
 
     LAYERS = ("F.Cu", "B.Cu")
 
@@ -28,7 +28,7 @@ class LeanPathTests(unittest.TestCase):
         Outputs:
             The path, and what is left of it.
         """
-        net = make_net("A", [(0, 0), (10, 0), (5, 5), (5, 9)])
+        net = make_net("A", [(0, 0), (10, 0), (5, 5), (5, 9), (8, 0, "B.Cu")])
         track = route(segment((0, 0), (10, 0)))
         parts = NetParts.apart(net)
         parts = parts.joined(parts.of(0), 1, track, track)
@@ -110,4 +110,23 @@ class LeanPathTests(unittest.TestCase):
         self.assertEqual(left.segments, (segment((5, 0), (5, 5), "B.Cu"),))
         self.assertEqual(
             [via.at for via in left.vias], [site(5, 0).point, site(5, 5).point]
+        )
+
+    def test_a_via_joins_the_tracks_of_every_layer(self):
+        path, left = self.lean(
+            segment((0, 0), (0, 5), "In1.Cu"),
+            segment((0, 5), (5, 5), "In1.Cu"),
+            vias=((0, 0), (5, 5)),
+        )
+        self.assertIs(left, path)
+
+    def test_a_via_joins_the_track_to_a_pad_below_it(self):
+        _, left = self.lean(
+            segment((0, 0), (0, 2)),
+            segment((0, 2), (8, 2)),
+            segment((8, 2), (8, 0)),
+            vias=((8, 0),),
+        )
+        self.assertEqual(
+            (left.segments, left.vias), ((), (Via(site(8, 0).point, *self.LAYERS),))
         )

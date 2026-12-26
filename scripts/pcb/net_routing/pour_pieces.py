@@ -26,10 +26,12 @@ class PourPieces:
         """
         import pcbnew
 
-        self.copper = [
+        items = (*board.GetPads(), *board.GetTracks())
+        self.copper = [item for item in items if item.GetNetname() == net]
+        self._obstacles = [
             item
-            for item in (*board.GetPads(), *board.GetTracks())
-            if item.GetNetname() == net
+            for item in items
+            if item.GetNetname() != net or isinstance(item, pcbnew.PAD)
         ]
         self._pieces = [
             (layer, piece, piece.BBox(self.TOUCHING), zone)
@@ -60,25 +62,22 @@ class PourPieces:
 
         Inputs:
             pad: a native pad of the net.
-            room: distance in nm from the middle of a via to copper of other nets that
-                one of these pieces has to leave beside the pad.
+            room: distance in nm that the middle of a via keeps from other copper. One
+                of these pieces has to have a place for it.
         """
         uuid, reached = pad.m_Uuid.AsString(), defaultdict(list)
         for layer, piece, box, zone in self._pieces:
             if self._spoked(pad, zone) and self._touches(pad, layer, piece, box):
-                reached[layer].append((piece, box, zone))
+                reached[layer].append((piece, box))
         return {
             layer
             for layer, pieces in reached.items()
             if not any(
                 item.m_Uuid.AsString() != uuid
-                for piece, box, _ in pieces
+                for piece, box in pieces
                 for item in self._touching(layer, piece, box)
             )
-            and any(
-                self._holds(piece, pad, layer, room - zone.GetOwnClearance(layer))
-                for piece, _, zone in pieces
-            )
+            and any(self._holds(piece, box, room) for piece, box in pieces)
         }
 
     @staticmethod
@@ -94,25 +93,27 @@ class PourPieces:
             and pad.GetAttribute() == pcbnew.PAD_ATTRIB_PTH
         )
 
-    def _holds(self, piece, pad, layer: int, inset: int) -> bool:
-        """Whether a via that joins a piece has room beside a pad.
+    def _holds(self, piece, box, room: int) -> bool:
+        """Whether the middle of a new via has a place on a piece of a pour.
 
         Inputs:
-            piece: a piece of a pour.
-            pad: the pad that it surrounds. The middle of the via may not lie on it.
-            layer: the layer of the piece.
-            inset: distance in nm from the middle of the via to the outer edge of the
-                piece, or less.
+            piece: the piece.
+            box: its bounding box.
+            room: distance in nm that it keeps from every pad and from the tracks and
+                vias of other nets, on any layer.
         """
         import pcbnew
 
-        whole, places = pcbnew.SHAPE_POLY_SET(piece), pcbnew.SHAPE_POLY_SET()
-        whole.Simplify()
-        for index in range(whole.OutlineCount()):
-            places.AddOutline(whole.Outline(index))
-        corners = pcbnew.CORNER_STRATEGY_CHAMFER_ALL_CORNERS
-        places.Deflate(max(inset, 0), corners, self.TOUCHING)
-        places.BooleanSubtract(pad.GetEffectivePolygon(layer, pcbnew.ERROR_INSIDE))
+        places, taken = pcbnew.SHAPE_POLY_SET(piece), pcbnew.SHAPE_POLY_SET()
+        near = pcbnew.BOX2I(box.GetPosition(), box.GetSize())
+        near.Inflate(room)
+        for item in self._obstacles:
+            if near.Intersects(item.GetBoundingBox()):
+                for layer in item.GetLayerSet().CuStack():
+                    item.TransformShapeToPolygon(
+                        taken, layer, room, self.TOUCHING, pcbnew.ERROR_INSIDE
+                    )
+        places.BooleanSubtract(taken)
         return places.OutlineCount() > 0
 
     def _touching(self, layer: int, piece, box) -> Iterator:

@@ -13,6 +13,7 @@ from pcb.net_routing import batch
 from pcb.net_routing.model import Budget, Limits
 from pcb.net_routing.native import discover, load_board
 from pcb.net_routing.pour_pieces import PourPieces
+from pcb.route_optimizer import mm
 from verification import test_net_routing as nets
 from verification.test_culprits import PouredBoardCase
 
@@ -77,6 +78,39 @@ class PourPiecesTests(PouredBoardCase):
 
     def test_a_piece_without_room_for_a_via_leaves_the_other_layers_open(self):
         self.assertEqual(self.sites("F.Cu", "B.Cu", via=2.6), {"F.Cu", "B.Cu"})
+
+    def test_a_piece_too_small_for_a_via_beside_its_pad_leaves_the_other_layers_open(
+        self,
+    ):
+        self.source.write_bytes(self.empty)
+        self.plate("J7", "J8")
+        board = pcbnew.LoadBoard(str(self.source))
+        for pour in board.Zones():
+            pour.SetLocalClearance(mm(0.2))
+            pour.SetThermalReliefGap(mm(0.2))
+        pcbnew.SaveBoard(str(self.source), board)
+        self.empty = self.source.read_bytes()
+        self.fenced(1.3)
+        self.assertEqual(self.sites("F.Cu", "B.Cu"), {"F.Cu", "B.Cu"})
+        self.assertEqual(self.round()["status"], "validated_preview")
+
+    def test_copper_on_another_layer_takes_the_room_of_a_via(self):
+        self.plate("J7", "J8")
+        # They leave a lane for a track from J8, and no place for a via beside J9.
+        around = ((18.4, 0.55), (24.9, 0.55), (25.2, 0.85), (27.05, 0.85), (27.05, 0))
+        self.saved(
+            *(
+                track
+                for side in (-1, 1)
+                for corners in (around, ((18.4, 1.4), (27.6, 1.4)))
+                for track in self.tracks(
+                    "THIRD", [(x, 4 + side * y) for x, y in corners], "B.Cu"
+                )
+            )
+        )
+        self.board = load_board(self.source, refill_zones=True)
+        self.assertEqual(self.sites("F.Cu", "B.Cu"), {"F.Cu", "B.Cu"})
+        self.assertEqual(self.round()["status"], "validated_preview")
 
     def test_a_pad_without_spokes_is_reached_on_every_layer(self):
         self.fenced(1.05, pcbnew.ZONE_CONNECTION_FULL)

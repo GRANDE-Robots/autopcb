@@ -633,6 +633,16 @@ class JointPlanBoardTests(unittest.TestCase):
         (trial,) = result["trials"]
         self.assertTrue(trial["joint_plan"]["routed_all_nets"])
 
+    def test_a_plan_whose_last_pass_joins_nothing_either_has_no_candidate(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(PlannedTreeSearch, "_connect", return_value=None),
+        ):
+            result = self.request(folder, (2.5, 5.5), joint=True)
+        self.assertEqual(result["status"], "no_complete_candidate_found")
+        (trial,) = result["trials"]
+        self.assertFalse(trial["joint_plan"]["routed_all_nets"])
+
     def test_a_connection_without_an_end_leaves_time_for_a_last_pass(self):
         connect, call = PlannedTreeSearch._connect, PlannedTreeSearch.completed
         last = []

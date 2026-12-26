@@ -2022,15 +2022,14 @@ class NetSearchTests(unittest.TestCase):
             ("A", ["JOINED", "B", "C"]),
             ("C", ["JOINED", "A", "B"]),
             ("", ["JOINED", "A", "B", "C"]),
-            ("ABC", None),
+            ("ABC", ["JOINED"]),
         ):
             with self.subTest(failing=failing):
                 boards, _ = search_orders(
                     nets, Budget(Limits()), solver, order, skip_failed=True
                 )
                 self.assertEqual(
-                    [[plan.net for plan in board.plans] for board in boards],
-                    [planned] if planned else [],
+                    [[plan.net for plan in board.plans] for board in boards], [planned]
                 )
 
     def test_a_net_that_uses_up_its_time_does_not_stop_the_nets_after_it(self):

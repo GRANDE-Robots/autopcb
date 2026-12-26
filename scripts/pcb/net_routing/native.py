@@ -356,6 +356,40 @@ class ZoneAccessSites:
 zone_access_sites = ZoneAccessSites()
 
 
+class PadPlaces:
+    """Finds the places on a pad where a track may end."""
+
+    def __call__(self, pad, layers: dict[str, int]) -> tuple[Site, ...]:
+        """Find the places on each layer that the pad is on.
+
+        Inputs:
+            pad: native pad.
+            layers: native layer identifiers by copper layer name.
+        Outputs:
+            The pad's position, and on a pad of custom shape more places spread over its
+            copper: the position of a solder jumper's pad lies close to the next pad.
+        """
+        import pcbnew
+
+        at, result = pad.GetPosition(), []
+        for name, layer in layers.items():
+            if not pad.IsOnLayer(layer):
+                continue
+            result.append(Site(Point(int(at.x), int(at.y)), name))
+            if pad.GetShape(layer) == pcbnew.PAD_SHAPE_CUSTOM:
+                copper = pad.GetEffectivePolygon(layer, pcbnew.ERROR_INSIDE)
+                box = copper.BBox()
+                for column, row in itertools.product((1, 3, 5), repeat=2):
+                    x = int(box.GetX() + box.GetWidth() * column // 6)
+                    y = int(box.GetY() + box.GetHeight() * row // 6)
+                    if copper.Contains(pcbnew.VECTOR2I(x, y)):
+                        result.append(Site(Point(x, y), name))
+        return tuple(result)
+
+
+pad_places = PadPlaces()
+
+
 class PadShapes:
     """Reads the copper of a pad as rounded rectangles, one per routing layer."""
 
@@ -459,12 +493,9 @@ class NativeNetDiscovery:
             p = item.GetPosition()
             return Point(int(p.x), int(p.y))
 
-        pad_sites = frozenset(
-            Site(point(p), layer)
-            for p in pads.values()
-            for layer in layers
-            if p.IsOnLayer(layer_ids[layer])
-        )
+        routing = {layer: layer_ids[layer] for layer in layers}
+        places = {uid: pad_places(pad, routing) for uid, pad in pads.items()}
+        pad_sites = frozenset(itertools.chain.from_iterable(places.values()))
         connectivity = board.GetConnectivity()
         copper = dict(pads)
         copper.update(
@@ -487,9 +518,11 @@ class NativeNetDiscovery:
             pending.difference_update(set(linked) & copper.keys())
             sites: set[Site] = set()
             segments = []
-            for item in linked.values():
+            for identifier, item in linked.items():
                 active = [layer for layer in layers if item.IsOnLayer(layer_ids[layer])]
-                if isinstance(item, (pcbnew.PAD, pcbnew.PCB_VIA)):
+                if identifier in places:
+                    sites.update(places[identifier])
+                elif isinstance(item, pcbnew.PCB_VIA):
                     sites.update(Site(point(item), layer) for layer in active)
                 elif isinstance(item, pcbnew.PCB_TRACK):
                     a, b = item.GetStart(), item.GetEnd()
@@ -565,7 +598,6 @@ class NativeNetDiscovery:
                     board, name, layers, islands, pad_sites, budget, zone_via_margin
                 )
             )
-        routing = {layer: layer_ids[layer] for layer in layers}
         copper = PadCopper(
             tuple(shape for pad in pads.values() for shape in pad_shapes(pad, routing))
         )

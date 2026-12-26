@@ -44,6 +44,7 @@ from pcb.net_routing.native import (
     Snapshot,
     discover,
     load_board,
+    pad_places,
     pad_shapes,
 )
 from pcb.net_routing.runner import _same_snapshot_inputs
@@ -2402,6 +2403,21 @@ class NativeNetRoutingTests(unittest.TestCase):
                         pad.HitTest(pcbnew.VECTOR2I(x, y)),
                         (shape, angle, x, y),
                     )
+
+    def test_a_track_may_end_across_the_copper_of_a_custom_pad(self):
+        layers = {"F.Cu": pcbnew.F_Cu, "B.Cu": pcbnew.B_Cu}
+        for shape in (pcbnew.PAD_SHAPE_RECT, pcbnew.PAD_SHAPE_CUSTOM):
+            with self.subTest(shape=shape):
+                _, pad = route_tests.RouteOptimizerTests.surface_pad(shape, 0)
+                center, *others = pad_places(pad, layers)
+                self.assertEqual(center, site(4, 4))
+                self.assertEqual(bool(others), shape == pcbnew.PAD_SHAPE_CUSTOM)
+                for place in others:
+                    at = pcbnew.VECTOR2I(place.point.x, place.point.y)
+                    self.assertEqual(place.layer, "F.Cu")
+                    self.assertTrue(pad.HitTest(at), place)
+        across = [place.point.x for place in others]
+        self.assertGreater(max(across) - min(across), mm(1))
 
     def test_a_start_knows_the_runs_of_the_tree_that_reach_it(self):
         net = make_net("SIGNAL", [(0, 3), (5, 1), (9, 5)])

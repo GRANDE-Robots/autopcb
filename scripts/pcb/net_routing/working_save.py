@@ -613,7 +613,8 @@ class SavedPreview:
             allow_rule_changes: Accept an intentionally updated rule file.
         Outputs:
             A copy of the state with the rebound checkpoint, equal saved and preview open
-            counts, reset sweep counters and, with a policy, the new queue and reference.
+            counts, reset sweep counters and, with a policy, the new queue, turns and
+            reference.
             Raises RuntimeError when the native open count differs from the preview's.
         """
         result = dict(state)
@@ -641,14 +642,20 @@ class SavedPreview:
         result.pop("fast_retry", None)
         if policy is not None:
             from pcb.net_routing.controller import conflict_policy, make_work_plan
+            from pcb.net_routing.recovery import RecoveryPolicy
+            from pcb.net_routing.take_back import TakeBackTurns
 
+            single = bool(state.get("single_net_search"))
             plan = make_work_plan(
                 checked,
                 conflict_policy(policy, checked["drc"]),
                 workers=2,
-                max_batch_nets=1 if state.get("single_net_search") else 3,
+                max_batch_nets=1 if single else 3,
             )
             result.update(
+                take_back=TakeBackTurns.begin(
+                    single, RecoveryPolicy.from_config(policy.get("recovery"))
+                ),
                 queue=plan["rounds"],
                 island_counts=plan["island_counts"],
                 blocked_nets=plan["blocked_nets"],

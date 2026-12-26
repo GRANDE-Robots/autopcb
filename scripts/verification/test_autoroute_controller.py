@@ -2128,7 +2128,12 @@ class AutoControllerTests(unittest.TestCase):
     def test_stalled_checkpoint_can_be_resumed_with_a_new_plan(self):
         from pcb.net_routing.runner import resume_stalled
 
-        state = {"status": "stalled", "best_preview_opens": 7, "failed_sweeps": 3}
+        state = {
+            "status": "stalled",
+            "best_preview_opens": 7,
+            "failed_sweeps": 3,
+            "take_back": {"failed": 3},
+        }
         plan = {
             "rounds": [[{"nets": [{"name": "N"}]}]],
             "blocked_nets": {},
@@ -2139,6 +2144,7 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(state["sweep_start_opens"], 7)
         self.assertEqual(state["resume_count"], 1)
         self.assertEqual(state["queue"], plan["rounds"])
+        self.assertEqual(state["take_back"]["failed"], 0)
 
     def test_reference_repair_is_progress_only_when_coverage_improves_without_new_opens(
         self,

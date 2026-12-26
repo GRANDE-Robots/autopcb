@@ -242,13 +242,12 @@ class TakeBackTurnsTests(unittest.TestCase):
 
     def turns(self, **state) -> TakeBackTurns:
         """The turns of a run whose rounds that plan the whole board are over."""
-        plan = {"opening": [[{"joint": True}]]}
         return TakeBackTurns(
             {
                 "best_preview_opens": 2,
                 "accepted_preview_batches": 1,
                 "queue": [[{"nets": [{"name": "A"}]}]],
-                "take_back": TakeBackTurns.begin(plan, RecoveryPolicy()),
+                "take_back": TakeBackTurns.begin(False, RecoveryPolicy()),
                 **state,
             }
         )
@@ -286,6 +285,16 @@ class TakeBackTurnsTests(unittest.TestCase):
         turns.exhausted()
         self.assertFalse(turns.due())
 
+    def test_an_empty_queue_leaves_the_turn_to_the_rounds_that_take_copper_back(self):
+        turns, kinds = self.turns(queue=[]), []
+        while turns.due():
+            kinds.append("back")
+            turns.failed(True)
+        self.assertEqual(kinds, ["back"] * 3)
+        state = {**turns.state, "take_back": {"next": False, "failed": 2}}
+        self.assertEqual(runner.PreviewStatus.stopped(state), "paused")
+        self.assertEqual(runner.PreviewStatus.stopped(turns.state), "stalled")
+
     def test_copper_goes_back_only_where_a_plan_of_the_whole_board_can_follow(self):
         joint = [{"nets": [{"name": "A"}], "joint": True}]
         for other in (
@@ -300,11 +309,10 @@ class TakeBackTurnsTests(unittest.TestCase):
                 turns = self.turns(**other)
                 turns.failed(False)
                 self.assertEqual(turns.due(), not other)
-        whole, none = {"opening": [[joint]]}, {"opening": []}
         greedy = RecoveryPolicy(rip_up_candidates=0)
-        self.assertIsNone(TakeBackTurns.begin(none, RecoveryPolicy()))
-        self.assertIsNone(TakeBackTurns.begin(whole, greedy))
-        self.assertIsNotNone(TakeBackTurns.begin(whole, RecoveryPolicy()))
+        self.assertIsNone(TakeBackTurns.begin(True, RecoveryPolicy()))
+        self.assertIsNone(TakeBackTurns.begin(False, greedy))
+        self.assertIsNotNone(TakeBackTurns.begin(False, RecoveryPolicy()))
 
 
 class TakeBackRoundTests(unittest.TestCase):
@@ -402,37 +410,69 @@ class TakeBackRoundTests(unittest.TestCase):
             self.resumed()
         self.assertEqual(self.state()["status"], "resource_blocked")
 
-    def test_copper_whose_loss_adds_an_error_stays(self):
-        trims = [TrimmedDraft(bytes([n]), ("A",), "x y", n, str(n)) for n in (1, 2)]
-        errors = {b"\x01": 1, b"\x02": 0}
+    def prepared(self, errors: list[int], measured=(0, 5, 0)) -> tuple[bytes, dict]:
+        """The branch that a round puts trims on, and the state of the run after it.
+
+        Inputs:
+            errors: the native errors of the trims, in the order of their choice.
+            measured: those of the boards that the run retained, the saved one first.
+        Outputs:
+            The number of the trim on the branch as its only byte, and the state.
+        """
+        trims = [
+            TrimmedDraft(bytes([n]), ("A",), "x y", n, str(n))
+            for n in range(len(errors))
+        ]
         state = {
             "open_items": [],
             "blocked_nets": {},
-            "progress_samples": [{"other_errors": 0}, {"other_errors": 5}],
+            "progress_samples": [{"other_errors": n} for n in measured],
             "take_back": {"next": True, "failed": 0, "tries": {}, "seen": []},
         }
         board = self.folder / "branch.kicad_pcb"
-        saved = SimpleNamespace(source=None, board_path=None)
         round_ = runner.TakeBackRound(
-            SimpleNamespace(state=state, snapshot=saved, stage=lambda message: None)
+            SimpleNamespace(
+                state=state,
+                snapshot=SimpleNamespace(source=None, board_path=None),
+                stage=lambda message: None,
+            )
         )
 
         def native(function, *_arguments):
             """Give the next trim, or the errors of the branch."""
             if function is runner.take_back:
                 return trims.pop(0) if trims else None
-            return {"drc": {"errors": errors[board.read_bytes()]}}
+            return {"drc": {"errors": errors[board.read_bytes()[0]]}}
 
-        branch = SimpleNamespace(board_path=board, directory=self.folder)
         with patch.object(runner, "run_native", side_effect=native):
-            self.assertTrue(round_.select())
-            self.assertEqual(round_._prepared(branch), {"drc": {"errors": 0}})
-            self.assertEqual(board.read_bytes(), b"\x02")
-            self.assertEqual(state["take_back"]["seen"], ["1", "2"])
-            errors[b"\x02"] = 1
-            with self.assertRaisesRegex(RuntimeError, "Nothing"):
-                round_._prepared(branch)
+            round_.select()
+            try:
+                round_._prepared(
+                    SimpleNamespace(board_path=board, directory=self.folder)
+                )
+            except RuntimeError as error:
+                state["reason"] = str(error)
+        return board.read_bytes(), state
+
+    def test_copper_whose_loss_adds_an_error_stays(self):
+        board, state = self.prepared([1, 0, 0])
+        self.assertEqual(board, b"\x01")
+        self.assertEqual(state["take_back"]["seen"], ["0", "1"])
+        _, state = self.prepared([1, 2])
+        self.assertIn("without an error", state["reason"])
         self.assertFalse(runner.TakeBackTurns(state).due())
+
+    def test_an_error_of_the_saved_board_is_no_error_of_a_trim(self):
+        # The preview may lack it, and new rules may find it only now.
+        for measured in ((1, 0), (0, 1)):
+            with self.subTest(measured=measured):
+                board, _ = self.prepared([1, 0], measured)
+                self.assertEqual(board, b"\x00")
+
+    def test_a_round_gives_up_after_some_trims_with_errors(self):
+        _, state = self.prepared([1] * 50)
+        self.assertIn("without an error", state["reason"])
+        self.assertEqual(len(state["take_back"]["seen"]), runner.TakeBackRound.TRIMS)
 
     def test_a_branch_needs_a_round_that_helped(self):
         round_ = runner.TakeBackRound(
@@ -523,6 +563,41 @@ class TakeBackRoundTests(unittest.TestCase):
         self.assertEqual(self.state()["queue"], queue)
         self.resumed()
         self.assertNotEqual(self.state()["queue"], queue)
+
+    def test_searches_that_were_all_tried_give_the_turn_away(self):
+        state = self.state()
+        state["take_back"]["next"] = False
+        state["attempted_searches"] = ["tried"]
+        state["attempted_board_sha256"] = state["checkpoint"]["candidate_sha256"]
+        self.path.write_text(json.dumps(state), encoding="utf-8")
+        with patch.object(runner, "search_key", return_value="tried"):
+            result = self.resumed()
+        self.assertEqual(result["best_preview_opens"], 0)
+        self.assertEqual(result["attempted_rounds"], 1)
+
+    def test_a_run_ends_only_when_no_copper_is_left_to_take_back(self):
+        state = self.state()
+        state["queue"] = []
+        state["take_back"]["next"] = False
+        self.path.write_text(json.dumps(state), encoding="utf-8")
+        with patch.object(runner, "resume_stalled", return_value=False):
+            result = self.resumed()
+        self.assertEqual(result["best_preview_opens"], 0)
+
+    def test_a_renewed_run_with_one_open_net_takes_copper_back(self):
+        state = self.state()
+        state["queue"] = []
+        state["take_back"].update(next=True, failed=3)
+        self.path.write_text(json.dumps(state), encoding="utf-8")
+        renewed = runner.run_project(
+            self.folder, renew=self.run_id, max_rounds=0, workers=2
+        )
+        path = self.path.with_name(f"{renewed['run_id']}.json")
+        state = json.loads(path.read_text(encoding="utf-8"))
+        self.assertFalse(any("joint" in r for round_ in state["queue"] for r in round_))
+        self.assertEqual(
+            state["take_back"], {"next": False, "failed": 0, "tries": {}, "seen": []}
+        )
 
     def test_a_run_goes_on_when_nothing_can_be_taken_back(self):
         state = self.state()

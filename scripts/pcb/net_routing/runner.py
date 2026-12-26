@@ -81,11 +81,11 @@ class PreviewStatus:
         Inputs:
             state: Run state with the queue and best_preview_opens.
         Outputs:
-            paused when work remains queued, preview_zero_opens when the best preview
-            has
-            no open connections, otherwise stalled.
+            paused when work remains queued or copper can be taken back,
+            preview_zero_opens when the best preview has no open connections, otherwise
+            stalled.
         """
-        if state["queue"]:
+        if state["queue"] or TakeBackTurns(state).due():
             return "paused"
         opens = state.get("best_preview_opens")
         return "preview_zero_opens" if type(opens) is int and opens == 0 else "stalled"
@@ -2168,7 +2168,7 @@ class StalledResume:
         Outputs:
             False when the plan has no rounds. Otherwise True, after the state is set to
             running with the new queue, blocked nets and island counts, no failed sweeps
-            and one more resume.
+            or rounds that took copper back, and one more resume.
         """
         if not plan["rounds"]:
             return False
@@ -2181,6 +2181,7 @@ class StalledResume:
             sweep_start_opens=state["best_preview_opens"],
             resume_count=state.get("resume_count", 0) + 1,
         )
+        TakeBackTurns(state).renew()
         return True
 
 
@@ -2631,7 +2632,9 @@ class RunSession:
             sweep_start_opens=state["best_preview_opens"],
             reference=verified["reference_copper"],
             reference_repair_blockers=repairs["blockers"],
-            take_back=TakeBackTurns.begin(plan, self.recovery),
+            take_back=TakeBackTurns.begin(
+                state.get("single_net_search", False), self.recovery
+            ),
         )
         if self.run_id == previous_id:
             state.pop("renewed_from", None)
@@ -2702,7 +2705,7 @@ class RunSession:
             "island_counts": plan["island_counts"],
             "baseline_blockers": preparation["completion_issues"],
             "queue": plan["opening"] + plan["rounds"],
-            "take_back": TakeBackTurns.begin(plan, self.recovery),
+            "take_back": TakeBackTurns.begin(self.single_net_search, self.recovery),
             "last_result": None,
             "elapsed_seconds": 0.0,
         }
@@ -2776,18 +2779,20 @@ class RunSession:
         self.rounds = 0
 
     def search(self) -> None:
-        """Run search rounds until the queue empties or the round limit is reached.
+        """Run search rounds until no copper can be taken back and the queue is empty, or
+        the round limit is reached.
 
         A failure keeps the last committed state and records the failure on it.
         """
-        state = self.state
+        state, turns = self.state, TakeBackTurns(self.state)
         with RunState.record_failures(self.state_path, state):
-            while state["queue"] and (
-                self.max_rounds is None or self.rounds < self.max_rounds
-            ):
-                taking = TakeBackTurns(state).due()
-                kind = TakeBackRound if taking else SearchRound
-                kind(self).execute()
+            while self.max_rounds is None or self.rounds < self.max_rounds:
+                if turns.due():
+                    TakeBackRound(self).execute()
+                elif state["queue"]:
+                    SearchRound(self).execute()
+                else:
+                    break
 
     def finish(self) -> None:
         """Record the final status and progress, then save the run state."""
@@ -2867,6 +2872,7 @@ class SearchRound:
         )
         requests = fresh
         if not requests:
+            TakeBackTurns(state).failed(False)
             return False
         paired = RoundQueue.pair_ordinary(
             state["queue"],
@@ -3316,6 +3322,7 @@ class TakeBackRound(SearchRound):
     """
 
     TAKES_BACK = True
+    TRIMS = 5
     PLANS = 2
 
     def select(self) -> bool:
@@ -3374,18 +3381,23 @@ class TakeBackRound(SearchRound):
         and the last check would refuse them all. Such a trim gives way to the next.
 
         Outputs:
-            The native preparation of the branch. Raises RuntimeError when no trim is
-            left.
+            The native preparation of the branch. Raises RuntimeError when none of
+            ``TRIMS`` trims will do.
         """
-        saved = self.run.state["progress_samples"][0]
-        while True:
+        # The preview may lack errors of the saved board, and the rules may have changed
+        # since that was measured.
+        samples = self.run.state["progress_samples"]
+        errors = max(samples[at]["other_errors"] for at in (0, -1))
+        for trim in range(self.TRIMS):
+            if trim:
+                if not self.select():
+                    break
+                self.announce()
             branch.board_path.write_bytes(self.trimmed.board)
             prepared = run_native(prepare_project, branch.directory)
-            if prepared["drc"]["errors"] <= saved["other_errors"]:
+            if prepared["drc"]["errors"] <= errors:
                 return prepared
-            if not self.select():
-                raise RuntimeError("Nothing else can be taken back without an error")
-            self.announce()
+        raise RuntimeError("No copper can be taken back here without an error")
 
     def _planned(self, branch: Snapshot, prepared: dict) -> int:
         """Route a branch with rounds that plan the whole board.

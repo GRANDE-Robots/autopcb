@@ -27,23 +27,24 @@ class TakeBackTurns:
     copper back.
 
     A kind of round goes on while it helps. One that brings nothing gives the turn to
-    the other kind.
+    the other kind, and so does an ordinary one whose searches were all tried before.
     """
 
     FAILURES = 3
 
     @staticmethod
-    def begin(plan: dict, recovery: RecoveryPolicy) -> dict | None:
-        """The turns of a new or renewed run, as its state keeps them.
+    def begin(single: bool, recovery: RecoveryPolicy) -> dict | None:
+        """The turns of a run whose copper no round has taken back yet, as its state
+        keeps them.
 
         Inputs:
-            plan: the work plan of the run.
+            single: whether the run searches one net at a time.
             recovery: the limits of the run.
         Outputs:
-            None when no round takes copper back: without a plan of the whole board
-            there is nothing to try, and the policy may forbid to replace copper.
+            None when no round takes copper back, since these plan the whole board and
+            replace copper.
         """
-        if not plan["opening"] or not recovery.rip_up_candidates:
+        if single or not recovery.rip_up_candidates:
             return None
         return {"next": False, "failed": 0, "tries": {}, "seen": []}
 
@@ -68,13 +69,14 @@ class TakeBackTurns:
     def due(self) -> bool:
         """Whether the next round takes copper back.
 
-        The rounds that plan the whole board come first. The copper of a preview that
-        another router drew stays.
+        The rounds that plan the whole board come first. An empty queue holds no other
+        round that could have the turn. The copper of a preview that another router
+        drew stays.
         """
         state = self.state
         return bool(
             self._turns
-            and self._turns["next"]
+            and (self._turns["next"] or not state["queue"])
             and self._turns["failed"] < self.FAILURES
             and state["best_preview_opens"]
             and state["accepted_preview_batches"]

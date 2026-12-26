@@ -31,6 +31,7 @@ from unittest import mock
 from autopcb import cli
 from autopcb.serve import (
     PAGE,
+    Job,
     JobRunner,
     PairingCode,
     ServeApp,
@@ -231,6 +232,14 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(
             self.runner.command(job, None)[-3:], ["--project", self.entry, "verify"]
         )
+
+    def test_a_job_s_report_leaves_out_the_list_of_open_connections(self):
+        report = {"status": "paused", "best_preview_opens": 2, "open_items": [[], []]}
+        done = subprocess.CompletedProcess([], 0, json.dumps(report), "")
+        with mock.patch("autopcb.serve.subprocess.run", return_value=done):
+            JobRunner._run(self.runner, job := Job("route", self.entry), None)
+        self.assertEqual(job.status, "paused")
+        self.assertEqual(job.report, {"status": "paused", "best_preview_opens": 2})
 
     def test_server_answers_over_http_with_the_token(self):
         server = Server(self.app, "127.0.0.1", 0)

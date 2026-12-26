@@ -139,6 +139,8 @@ class JobRunner:
                 if done.stdout.strip()
                 else {"error": done.stderr[-2000:]}
             )
+            # The page asks for every report again and again, and shows only the count.
+            job.report.pop("open_items", None)
             job.status = job.report.get("status", "failed")
         except (OSError, ValueError) as error:
             job.report, job.status = {"error": str(error)}, "failed"

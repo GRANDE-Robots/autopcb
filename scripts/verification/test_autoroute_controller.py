@@ -32,6 +32,11 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(request["shared"]["width_mm"], 0.5)
         self.assertEqual(request["shared"]["clearance_mm"], 0.2)
         self.assertEqual(request["nets"][0]["width_mm"], 0.6)
+        request["mend"] = {"nets": [{"name": "GND"}], "search": {"seconds": 120}}
+        apply_search_budget([request], {"max_cells": 100000}, 30)
+        for search in (request, request["mend"]):
+            self.assertEqual(search["search"]["seconds"], 30)
+            self.assertEqual(search["nets"][0]["max_cells"], 100000)
         for limits in (
             {"width_mm": 0.1},
             {"max_cells": -1},
@@ -431,6 +436,48 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(steps(120000), [0.200002, 0.133335])
         self.assertEqual(steps(20000), [0.400003])
         self.assertEqual(steps(9999), [])
+
+    def test_every_request_carries_a_search_for_the_poured_nets(self):
+        from pcb.net_routing.controller import make_work_plan
+
+        preparation = {
+            "unqualified_nets": ["SHIELD"],
+            "board_bounds_mm": [0.0, 0.0, 50.0, 40.0],
+            "work": {
+                "items": [
+                    {
+                        "name": name,
+                        "priority": 0,
+                        "window": (0.0, 0.0, 8.0, 8.0),
+                        "island_count": 2,
+                    }
+                    for name in ("A", "B")
+                ],
+                "poured_nets": ["BATT", "GND", "LOOSE", "SHIELD", "USB", "VBUS", "VCC"],
+                "unplaced": {"BATT": ("J9",)},
+                "blocked_nets": ["LOOSE"],
+            },
+            "reference_copper": {"high_speed_nets": ["USB"]},
+        }
+        policy = {
+            "route": {"layers": ["F.Cu", "B.Cu"], "step_mm": 0.1},
+            "exclude_nets": ["VBUS"],
+        }
+
+        def requests():
+            """Every request of the work plan."""
+            plan = make_work_plan(preparation, policy)
+            return [r for round_ in (*plan["opening"], *plan["rounds"]) for r in round_]
+
+        self.assertEqual(len(requests()), 3)
+        for request in requests():
+            mend = request["mend"]
+            self.assertEqual([net["name"] for net in mend["nets"]], ["GND", "VCC"])
+            self.assertEqual(mend["shared"]["bounds_mm"], [0.0, 0.0, 50.0, 40.0])
+            self.assertEqual({net["step_mm"] for net in mend["nets"]}, {0.133335})
+            self.assertTrue(mend["joint"])
+        preparation["work"]["poured_nets"] = ["SHIELD"]
+        self.assertFalse(any("mend" in request for request in requests()))
 
     def test_adaptive_step_respects_each_override_cell_limit(self):
         from pcb.net_routing.controller import bounded_step
@@ -1520,7 +1567,7 @@ class AutoControllerTests(unittest.TestCase):
             ]
 
         self.assertEqual(queue_after("AC"), [("AC", True), ("A", False), ("C", False)])
-        self.assertEqual(queue_after("A"), [("A", False)])
+        self.assertEqual(queue_after("A"), [("A", True), ("A", False)])
         self.assertEqual(queue_after("AC", joint=False), [("A", False), ("C", False)])
 
     def test_a_queue_of_repeated_searches_goes_on_to_the_next_sweep(self):
@@ -2140,9 +2187,11 @@ class AutoControllerTests(unittest.TestCase):
                         "disconnected_items": ["via-b", "pad-c"],
                     }
                 ],
+                "unjoined_nets": ["VDD"],
             },
         }
         diagnostic = summarize_attempts(result)[-1]
+        self.assertIn("leave parts of their net apart: VDD", diagnostic["reason"])
         self.assertIn("new schematic parity", diagnostic["reason"])
         self.assertIn("broken existing connections", diagnostic["reason"])
         self.assertTrue(
@@ -2321,6 +2370,27 @@ class AutoControllerTests(unittest.TestCase):
         self.assertIn("net requires separate review (1)", output.getvalue())
         self.assertNotIn("Reference conflict a", output.getvalue())
         self.assertEqual(report["reference_repair_blockers"], reasons)
+
+    def test_the_summary_names_the_connections_that_stay_open(self):
+        from io import StringIO
+        from core.console import Console
+        from pcb.net_routing.presentation import show_run
+
+        report = {
+            "status": "stalled",
+            "open_items": [
+                [{"description": f"Pad 1 of R{i}"}, {"description": f"Pad 2 of C{i}"}]
+                for i in range(12)
+            ],
+        }
+        for verbose, named in ((False, 10), (True, 12)):
+            output = StringIO()
+            show_run(Console(verbose=verbose, stream=output), report)
+            with self.subTest(verbose=verbose):
+                text = output.getvalue()
+                self.assertIn("Open: Pad 1 of R0 to Pad 2 of C0", text)
+                self.assertEqual(text.count("Pad 1 of R"), named)
+                self.assertEqual("Open: 2 more" in text, not verbose)
 
     def test_heartbeat_reports_during_a_long_search_and_stops(self):
         from queue import Queue

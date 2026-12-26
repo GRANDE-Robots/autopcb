@@ -12,10 +12,18 @@ import random
 from array import array
 from unittest import mock
 
-from pcb.route_optimizer import GridRouter, NoGridRoute, Obstacle, Point, Weights, mm
+from pcb.route_optimizer import (
+    GridRouter,
+    NoGridRoute,
+    Obstacle,
+    Point,
+    SearchBudgetExceeded,
+    Weights,
+    mm,
+)
 from pcb.topology_bound import (
     UNREACHABLE,
-    enclosed_cells,
+    GridIslands,
     minimum_vias,
     relaxed_costs,
 )
@@ -73,23 +81,237 @@ class GridFixtures:
 class TopologyBoundTests(unittest.TestCase):
     """Tests that the topology bound stays optimistic and agrees with the exact router."""
 
-    def test_a_walled_in_start_is_proved_by_visiting_only_its_own_cells(self):
-        def count(top, max_cells=10_000):
-            """Cells enclosed at (1, 1) mm by a wall at x = 3 mm up to a height in mm."""
+    def test_a_wall_divides_the_grid_into_two_islands_until_it_leaves_a_gap(self):
+        def numbers(top, layers=("F.Cu", "B.Cu")):
+            """Islands left and right of a wall at x = 3 mm up to a height in mm."""
             wall = Obstacle(
                 GridFixtures.point(2.9, 0),
                 GridFixtures.point(3.1, top),
+                layers,
+                "OTHER",
+            )
+            islands = GridIslands(GridFixtures.model((wall,)))
+            return islands.of((4, 4, 0)), islands.of((32, 4, 1)), islands.of((12, 4, 0))
+
+        left, right, wall = numbers(10)
+        self.assertNotEqual(left, right)
+        self.assertEqual(wall, -1)
+        for joined in (numbers(8), numbers(10, ("F.Cu",))):
+            self.assertEqual(joined[0], joined[1])
+
+    def test_islands_agree_with_the_relaxed_map_on_seeded_boards(self):
+        rng = random.Random(20270101)
+        divided = 0
+        for trial in range(30):
+            obstacles = [
+                Obstacle(
+                    GridFixtures.point(x - 0.1, y - 0.1),
+                    GridFixtures.point(x + 0.1, y + 0.1),
+                    tuple(rng.sample(("F.Cu", "In1.Cu", "B.Cu"), rng.randint(1, 3))),
+                    "OTHER",
+                )
+                for x in range(9)
+                for y in range(9)
+                if rng.random() < 0.55
+            ]
+            obstacles.append(
+                Obstacle(
+                    GridFixtures.point(3.7, 3.7),
+                    GridFixtures.point(4.3, 4.3),
+                    ("F.Cu", "B.Cu"),
+                    "SIGNAL",
+                    "via",
+                )
+            )
+            router = GridRouter(
+                GridFixtures.point(0, 0),
+                GridFixtures.point(8, 8),
+                mm(1),
+                ("F.Cu", "In1.Cu", "B.Cu"),
+                "SIGNAL",
+                mm(0.2),
+                mm(0.1),
+                mm(0.6),
+                mm(0.3),
+                obstacles=obstacles,
+                allow_new_vias=trial % 3 > 0,
+            )
+            islands = GridIslands(router)
+            cells = [
+                (x, y, layer)
+                for layer in range(3)
+                for y in range(1, 8)
+                for x in range(1, 8)
+                if (x, y) not in router.blocked[router.layers[layer]]
+            ]
+            goal = rng.choice(cells)
+            costs = relaxed_costs(router, goal)
+            for x, y, layer in cells:
+                reached = math.isfinite(costs[(layer * router.ny + y) * router.nx + x])
+                self.assertEqual(islands.of((x, y, layer)) == islands.of(goal), reached)
+                divided += not reached
+        self.assertGreater(divided, 100)
+
+    def test_access_points_on_another_island_start_no_search(self):
+        wall = Obstacle(
+            GridFixtures.point(4.5, 0),
+            GridFixtures.point(5.5, 10),
+            ("F.Cu", "B.Cu"),
+            "OTHER",
+        )
+        router = GridFixtures.model((wall,))
+        ends = (
+            GridFixtures.point(2.1, 5.1),
+            "B.Cu",
+            GridFixtures.point(8.1, 5.1),
+            "B.Cu",
+        )
+        with (
+            mock.patch.object(router, "route", wraps=router.route) as search,
+            self.assertRaises(NoGridRoute),
+        ):
+            router.route(*ends)
+        self.assertEqual(search.call_count, 1)
+
+    def test_access_points_count_once_the_other_end_reaches_their_island(self):
+        # The start leaves its corridor only by a vertex farther than the first one. The
+        # end first reaches the pocket around it, whose way out is off the grid.
+        walls = tuple(
+            Obstacle(
+                GridFixtures.point(*lower),
+                GridFixtures.point(*upper),
+                ("F.Cu",),
+                "OTHER",
+            )
+            for lower, upper in (
+                ((0, 0), (1.45, 6.0)),
+                ((2.35, 0), (4.0, 6.0)),
+                ((1.45, 0), (2.35, 0.6)),
+                ((6.0, 0), (7.6, 4.0)),
+                ((8.9, 0), (11, 4.0)),
+                ((7.6, 0), (8.9, 1.4)),
+                ((7.6, 2.7), (7.93, 4.0)),
+                ((8.57, 2.7), (8.9, 4.0)),
+            )
+        )
+        router = GridRouter(
+            GridFixtures.point(0, 0),
+            GridFixtures.point(11, 10),
+            mm(0.5),
+            ("F.Cu",),
+            "SIGNAL",
+            mm(0.2),
+            mm(0.2),
+            mm(0.6),
+            mm(0.3),
+            obstacles=walls,
+        )
+        route = router.route(
+            GridFixtures.point(1.8, 3.0), "F.Cu", GridFixtures.point(8.25, 2.0), "F.Cu"
+        )
+        self.assertLess(route.length_mm, 15)
+        self.assertTrue(
+            all(router.edge_clear(s.start, s.end, s.layer) for s in route.segments)
+        )
+
+    def test_a_cut_off_endpoint_looks_only_for_other_islands(self):
+        fence = tuple(
+            Obstacle(
+                GridFixtures.point(*lower),
+                GridFixtures.point(*upper),
                 ("F.Cu", "B.Cu"),
                 "OTHER",
             )
-            return enclosed_cells(
-                GridFixtures.model((wall,)), (4, 4, 0), (32, 4, 1), max_cells=max_cells
+            for lower, upper in (
+                ((1.0, 1.0), (4.2, 1.2)),
+                ((1.0, 4.0), (4.2, 4.2)),
+                ((1.0, 1.0), (1.2, 4.2)),
+                ((4.0, 1.0), (4.2, 4.2)),
             )
+        )
+        router = GridFixtures.model(fence)
+        ends = (
+            GridFixtures.point(2.6, 2.6),
+            "B.Cu",
+            GridFixtures.point(8.1, 8.1),
+            "B.Cu",
+        )
+        with (
+            mock.patch.object(router, "_stub_paths", wraps=router._stub_paths) as stubs,
+            self.assertRaises(NoGridRoute),
+        ):
+            router.route(*ends)
+        self.assertLess(stubs.call_count, 400)
 
-        enclosed = count(10)
-        self.assertTrue(100 < enclosed < 41 * 41)
-        self.assertEqual(count(8), 0)
-        self.assertEqual(count(10, enclosed - 1), 0)
+    def test_the_scan_for_escapes_misses_none_when_it_stops_early(self):
+        rng = random.Random(20270102)
+        stopped = 0
+        for _ in range(100):
+            endpoint = GridFixtures.point(
+                *(3 + rng.choice((0, 0.05, 0.1, 0.2)) for _ in "xy")
+            )
+            obstacles = [
+                Obstacle(
+                    GridFixtures.point(x / 20, y / 20),
+                    GridFixtures.point(
+                        (x + rng.randint(1, 20)) / 20, (y + rng.randint(1, 20)) / 20
+                    ),
+                    ("F.Cu",),
+                    "OTHER",
+                )
+                for x, y in (
+                    (rng.randint(0, 120), rng.randint(0, 120))
+                    for _ in range(rng.randint(10, 60))
+                )
+            ]
+            router = GridRouter(
+                GridFixtures.point(0, 0),
+                GridFixtures.point(7, 7),
+                mm(0.25),
+                ("F.Cu",),
+                "SIGNAL",
+                mm(0.1),
+                mm(0.1),
+                mm(0.6),
+                mm(0.3),
+                obstacles=obstacles,
+            )
+            expected = {
+                stub
+                for x in range(router.nx)
+                for y in range(router.ny)
+                if (x, y) not in router.blocked["F.Cu"]
+                and router._inside(x, y, mm(0.15))
+                for stub in router._stub_paths(endpoint, router._point(x, y))
+                if all(router.edge_clear(a, b, "F.Cu") for a, b in zip(stub, stub[1:]))
+            }
+            with mock.patch.object(
+                router, "_stub_paths", wraps=router._stub_paths
+            ) as stubs:
+                rings = list(
+                    router._endpoint_option_groups(endpoint, "F.Cu", reverse=False)
+                )
+            self.assertEqual({stub for ring in rings for stub in ring}, expected)
+            free = router.nx * router.ny - len(router.blocked["F.Cu"])
+            stopped += bool(expected) and stubs.call_count < free // 2
+        self.assertGreater(stopped, 5)
+
+    def test_time_that_ends_while_numbering_islands_keeps_a_found_route(self):
+        router = GridFixtures.model()
+        router.weights = Weights(length=1, bend=1, via=10, diagonal=1)
+        ends = (
+            GridFixtures.point(2.1, 2.1),
+            "B.Cu",
+            GridFixtures.point(8.1, 5.1),
+            "B.Cu",
+        )
+        with mock.patch(
+            "pcb.topology_bound.GridIslands", side_effect=SearchBudgetExceeded("time")
+        ) as numbered:
+            result = router.route(*ends)
+        self.assertEqual(numbered.call_count, 1)
+        self.assertTrue(result.search_truncated)
+        self.assertEqual(result.segments[-1].end, ends[2])
 
     def test_grid_bounds_are_exact_without_constructing_points(self):
         router = GridRouter(

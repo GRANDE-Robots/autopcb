@@ -1,8 +1,8 @@
 """topology_bound.py: optimistic lower bounds on the cost of a grid search.
 
 The bounds ignore bends and the direction of travel. They count the new vias a
-route needs or relax the cost of the search so that the real search can use
-them to steer or to prove that no route exists.
+route needs, relax the cost of the search to steer it, or number the islands of
+free cells to prove that no route exists.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -12,7 +12,9 @@ from __future__ import annotations
 from array import array
 from collections import deque
 import heapq
+import itertools
 import math
+import re
 
 from pcb.route_optimizer import DIRECTIONS, GridRouter
 
@@ -37,6 +39,21 @@ class GridBounds:
 grid_bounds = GridBounds()
 
 
+class CellMask:
+    """Lays grid cells out row by row as one byte each."""
+
+    def __call__(self, router: GridRouter, cells: set[tuple[int, int]]) -> bytearray:
+        """Return a byte per cell of one layer: 1 for the given cells, 0 for others."""
+        nx = router.nx
+        mask = bytearray(nx * router.ny)
+        for x, y in cells:
+            mask[y * nx + x] = 1
+        return mask
+
+
+cell_mask = CellMask()
+
+
 class MinimumVias:
     """Counts, for every grid state, the fewest new vias that reach a goal."""
 
@@ -57,15 +74,8 @@ class MinimumVias:
         area = nx * ny
         nstates = area * len(router.layers)
         distance = array("H", [UNREACHABLE]) * nstates
-        occupied = []
-        for layer in router.layers:
-            cells = bytearray(area)
-            for x, y in router.blocked[layer]:
-                cells[y * nx + x] = 1
-            occupied.append(cells)
-        via_blocked = bytearray(area)
-        for x, y in router.via_blocked:
-            via_blocked[y * nx + x] = 1
+        occupied = [cell_mask(router, router.blocked[layer]) for layer in router.layers]
+        via_blocked = cell_mask(router, router.via_blocked)
         queue = deque()
         for gx, gy, glayer in (goal, *more_goals):
             goal_id = glayer * area + gy * nx + gx
@@ -121,62 +131,137 @@ class MinimumVias:
 minimum_vias = MinimumVias()
 
 
-class EnclosedCells:
-    """Counts the grid cells around a start that is cut off from every goal."""
+class GridIslands:
+    """Numbers the islands of free grid cells that a router can move within.
 
-    def __call__(
-        self,
-        router: GridRouter,
-        start: tuple[int, int, int],
-        goal: tuple[int, int, int],
-        more_goals: tuple[tuple[int, int, int], ...] = (),
-        *,
-        max_cells: int,
-    ) -> int:
-        """Prove that no chain of free grid cells joins the start to a goal.
+    Steps between free neighbours and permitted layer changes join cells. Headings,
+    bends and swept edges are ignored, so different islands prove that no route
+    joins two cells, while one island does not prove that a route exists.
+    """
 
-        Two cells are joined whenever the router could ever step between them, so
-        headings, bends, swept edges and via costs are ignored.
+    _FREE = re.compile(rb"\0+")
 
-        Inputs:
-            start, goal, more_goals: grid states as (x, y, layer index).
-            max_cells: cells to visit before the fill gives up.
-        Outputs:
-            The number of cells joined to the start when none of them is a goal, or 0
-            when a goal was met or the limit stopped the fill.
+    def __init__(self, router: GridRouter):
+        """Join the runs of free cells in every row, between rows and across layers.
+
+        Raises SearchBudgetExceeded from the router's budget check.
         """
-        goals = {goal, *more_goals}
-        gx, gy, _ = goal
-        blocked = [router.blocked[layer] for layer in router.layers]
+        self._nx, self._area = router.nx, router.nx * router.ny
+        self._run_of = array("i", [-1]) * (self._area * len(router.layers))
+        self._parent: list[int] = []
+        rows = [
+            self._layer_rows(router, index, cell_mask(router, router.blocked[layer]))
+            for index, layer in enumerate(router.layers)
+        ]
+        self._join_layers(router, rows)
+        self._join_vias(router)
+
+    def of(self, cell: tuple[int, int, int]) -> int:
+        """Island of an (x, y, layer index) cell, or -1 for a cell without room."""
+        x, y, layer = cell
+        run = self._run_of[layer * self._area + y * self._nx + x]
+        return run if run < 0 else self._island(run)
+
+    def _island(self, run: int) -> int:
+        """First run of a run's island, shortening the way to it for later calls."""
+        parent = self._parent
+        while parent[run] != run:
+            parent[run] = parent[parent[run]]
+            run = parent[run]
+        return run
+
+    def _unite(self, first: int, second: int) -> None:
+        """Make two runs part of one island."""
+        self._parent[self._island(second)] = self._island(first)
+
+    def _layer_rows(
+        self, router: GridRouter, layer: int, blocked: bytearray
+    ) -> dict[int, list[tuple[int, int, int]]]:
+        """Number the free runs of a layer and join those that touch between rows.
+
+        Outputs:
+            The runs of every row as (first x, last x, run number), from left to right.
+        """
+        nx = self._nx
         xmin, ymin, xmax, ymax = grid_bounds(
             router, router.clearance + math.ceil(router.width / 2)
         )
-        seen = {start}
-        frontier = [(0, start)]
-        visited = 0
-        while frontier:
-            state = heapq.heappop(frontier)[1]
-            visited += 1
-            if state in goals or visited > max_cells:
-                return 0
-            if visited % 128 == 0:
+        rows = {}
+        for y in range(ymin, ymax + 1):
+            if y % 128 == 127:
                 router.check_budget()
-            x, y, layer = state
-            neighbours = [
-                (x + dx, y + dy, layer)
-                for dx, dy in DIRECTIONS
-                if xmin <= x + dx <= xmax and ymin <= y + dy <= ymax
+            runs = []
+            for free in self._FREE.finditer(blocked, y * nx + xmin, y * nx + xmax + 1):
+                first, end = free.span()
+                run = len(self._parent)
+                self._parent.append(run)
+                offset = layer * self._area
+                self._run_of[offset + first : offset + end] = array("i", [run]) * (
+                    end - first
+                )
+                runs.append((first - y * nx, end - 1 - y * nx, run))
+            for _, _, upper, lower in self._overlaps(rows.get(y - 1, ()), runs, 1):
+                self._unite(upper, lower)
+            rows[y] = runs
+        return rows
+
+    @staticmethod
+    def _overlaps(upper, lower, reach: int):
+        """Pairs of runs of two rows that share columns or lie within reach.
+
+        Inputs:
+            upper, lower: runs as (first x, last x, run number), from left to right.
+            reach: columns by which two runs may miss each other.
+        Outputs:
+            Tuples of the first and last shared column and the two run numbers.
+        """
+        i = j = 0
+        while i < len(upper) and j < len(lower):
+            (a, b, above), (c, d, below) = upper[i], lower[j]
+            first, last = max(a, c), min(b, d)
+            if first <= last + reach:
+                yield first, last, above, below
+            if b < d:
+                i += 1
+            else:
+                j += 1
+
+    def _join_layers(self, router: GridRouter, rows: list[dict]) -> None:
+        """Join runs of two layers where a new via fits in a column they share."""
+        if not router.allow_new_vias:
+            return
+        blocked = cell_mask(router, router.via_blocked)
+        xmin, ymin, xmax, ymax = grid_bounds(
+            router, router.clearance + math.ceil(router.via_size / 2)
+        )
+        for upper, lower in itertools.combinations(rows, 2):
+            for y in range(ymin, ymax + 1):
+                if y % 128 == 127:
+                    router.check_budget()
+                row = y * self._nx
+                for first, last, above, below in self._overlaps(
+                    upper.get(y, ()), lower.get(y, ()), 0
+                ):
+                    first, last = max(first, xmin), min(last, xmax)
+                    if blocked.find(0, row + first, row + last + 1) >= 0:
+                        self._unite(above, below)
+
+    def _join_vias(self, router: GridRouter) -> None:
+        """Join the layers that the net's existing vias already connect."""
+        xmin, ymin, xmax, ymax = grid_bounds(
+            router, router.clearance + math.ceil(router.via_size / 2)
+        )
+        for (x, y), layers in router.existing_vias.items():
+            if not (xmin <= x <= xmax and ymin <= y <= ymax):
+                continue
+            runs = [
+                run
+                for index, layer in enumerate(router.layers)
+                if layer in layers
+                and (run := self._run_of[index * self._area + y * self._nx + x]) >= 0
             ]
-            neighbours.extend((x, y, other) for other in range(len(blocked)))
-            for cell in neighbours:
-                if cell not in seen and cell[:2] not in blocked[cell[2]]:
-                    seen.add(cell)
-                    distance = max(abs(gx - cell[0]), abs(gy - cell[1]))
-                    heapq.heappush(frontier, (distance, cell))
-        return visited
-
-
-enclosed_cells = EnclosedCells()
+            for run in runs[1:]:
+                self._unite(runs[0], run)
 
 
 class RelaxedCosts:
@@ -226,15 +311,8 @@ class RelaxedCosts:
             else None
         )
         partial = False
-        occupied = []
-        for layer in router.layers:
-            cells = bytearray(area)
-            for x, y in router.blocked[layer]:
-                cells[y * nx + x] = 1
-            occupied.append(cells)
-        via_blocked = bytearray(area)
-        for x, y in router.via_blocked:
-            via_blocked[y * nx + x] = 1
+        occupied = [cell_mask(router, router.blocked[layer]) for layer in router.layers]
+        via_blocked = cell_mask(router, router.via_blocked)
         queue = []
         for gx, gy, glayer in (goal, *more_goals):
             goal_id = glayer * area + gy * nx + gx

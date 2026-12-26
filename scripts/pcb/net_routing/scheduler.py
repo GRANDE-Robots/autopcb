@@ -109,6 +109,7 @@ class BoardWork:
         blocked_nets: Nets that cannot be scheduled.
         blockers: Reasons for the blocked nets and unassigned copper.
         unplaced: Unfinished nets with pads beside the board, each with those parts.
+        poured_nets: Nets with a pour.
     """
 
     items: tuple[WorkItem, ...]
@@ -117,6 +118,7 @@ class BoardWork:
     blocked_nets: tuple[str, ...]
     blockers: tuple[str, ...]
     unplaced: dict[str, tuple[str, ...]]
+    poured_nets: tuple[str, ...]
 
 
 class WorkFromBoard:
@@ -282,6 +284,7 @@ class WorkFromBoard:
             tuple(sorted(blocked_nets)),
             tuple(sorted(blockers)),
             unplaced,
+            tuple(sorted(net.name for net in inventory.nets if net.zone_ids)),
         )
 
 

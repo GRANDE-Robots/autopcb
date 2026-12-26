@@ -148,7 +148,11 @@ class BoardInventoryTests(unittest.TestCase):
     def test_whole_net_validation_rejects_a_remaining_orphan_island(self):
         from pcb.route_cli import campaign_changes
         from pcb.route_optimizer import Point, Route, Segment
-        from pcb.route_validation import RouteContract, validate_routes
+        from pcb.route_validation import (
+            CandidateRejected,
+            RouteContract,
+            validate_routes,
+        )
 
         self.assertIn(
             "require_full_nets", inspect.signature(validate_routes).parameters
@@ -169,7 +173,9 @@ class BoardInventoryTests(unittest.TestCase):
             candidate = Route(segments, (), (), 0, 0, 0, 0)
             changes = campaign_changes(candidate, "SIGNAL", mm(0.2), mm(0.6), mm(0.3))
             contract = RouteContract("SIGNAL", a, "F.Cu", b, "F.Cu")
-            with self.assertRaisesRegex(RuntimeError, "copper.*island"):
+            with self.assertRaisesRegex(
+                CandidateRejected, "copper.*island"
+            ) as rejected:
                 validate_routes(
                     source,
                     hashlib.sha256(source.read_bytes()).hexdigest(),
@@ -177,6 +183,9 @@ class BoardInventoryTests(unittest.TestCase):
                     [contract],
                     require_full_nets=True,
                 )
+            evidence = rejected.exception.evidence
+            self.assertEqual(evidence["status"], "rejected")
+            self.assertEqual(evidence["unjoined_nets"], ["SIGNAL"])
 
     def test_single_pad_net_still_gets_a_whole_net_contract(self):
         from pcb.net_routing.native import contracts

@@ -254,6 +254,77 @@ class NegotiationTests(unittest.TestCase):
         result = PlanningCase(self.WALLED_IN)(leave_out=True)
         self.assertEqual((result.order, result.left_out), (("A",), ("B",)))
 
+    def test_only_the_walled_in_island_of_a_net_is_left_open(self):
+        for rows in (
+            ("B...B", ".....", "###.B", "B#...", "###.."),
+            ("B#...", "###..", "....B", ".....", "B...B"),
+        ):
+            with self.subTest(rows=rows):
+                case = PlanningCase(rows)
+                self.assertEqual(case().unreachable, "B")
+                result = case(leave_out=True)
+                self.assertEqual((result.order, result.left_out), (("B",), ()))
+                self.assertEqual(len(result.connections["B"]), 2)
+                joined = {
+                    state for link in result.connections["B"] for state in link.states
+                }
+                (net,) = case.nets
+                (walled,) = (i for i in net.islands if joined.isdisjoint(i))
+                self.assertIn(rows[min(walled) // 5], ("B#...",))
+
+    def test_only_the_contested_connection_of_a_net_is_left_open(self):
+        # The gap holds two of the three tracks; net C also has a pad beside its own.
+        case = PlanningCase(
+            (*self.GAP_FOR_TWO[:4], "C..C........C", *self.GAP_FOR_TWO[5:])
+        )
+        result = case(leave_out=True)
+        self.assertTrue(result.converged)
+        self.assertGreaterEqual(case.spacing(result), 2)
+        planned = {name: len(links) for name, links in result.connections.items()}
+        self.assertEqual(sum(planned.values()), 3)
+        self.assertEqual(planned["C"], 1 if len(planned) == 3 else 2)
+
+    @staticmethod
+    def net(name: str, islands, columns: int) -> PlanningNet:
+        """A net with the given islands on one open row of a planning grid."""
+        clear = bytearray(columns)
+        islands = tuple(frozenset(island) for island in islands)
+        return PlanningNet(name, clear, clear, islands, (1.0,), 6.0)
+
+    def test_an_island_outside_the_grid_is_left_open(self):
+        planner = NegotiatedPlan(GridShape(9, 1, 1, 1.5, 1.5, 1.5))
+        for islands in ([{0}, {5}, set()], [set(), {0}, {5}]):
+            with self.subTest(islands=islands):
+                net = self.net("A", islands, 9)
+                result = planner((net,), lambda: False, leave_out=True)
+                self.assertEqual(len(result.connections["A"]), 1)
+                self.assertEqual(result.left_open, ("A",))
+                result = planner((net,), lambda: False)
+                self.assertEqual(result.unreachable, "A")
+
+    def test_islands_that_share_a_place_stay_joined_when_a_connection_goes(self):
+        planner = NegotiatedPlan(GridShape(100, 1, 1, 1.5, 1.5, 1.5))
+        net = self.net("A", [{0, 1}, {1, 2}, {40}, {42}, {95}], 100)
+        tree = planner((net,), lambda: False).connections["A"]
+        kept, apart = planner._uncontested(net, tree, {70: 1}, {})
+        self.assertEqual((len(kept), apart), (3, {4}))
+
+    def test_a_net_that_gives_up_a_connection_is_routed_last(self):
+        # The gap holds one track. The nets also have a pad each on the near side.
+        case = PlanningCase(
+            (
+                "A..A...#....A",
+                ".......#.....",
+                "B..B........B",
+                ".............",
+                ".......#.....",
+                "C..C...#....C",
+            )
+        )
+        result = case(leave_out=True)
+        self.assertEqual(len(result.left_open), 2)
+        self.assertEqual({*result.order[1:]}, {*result.left_open})
+
     def test_contested_nets_are_left_out_when_the_time_is_up(self):
         case = PlanningCase(self.GAP_FOR_TWO)
         # The time is checked before each of the three searches of the first round.

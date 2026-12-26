@@ -1,0 +1,270 @@
+"""test_mend.py: check that tracks join the pours that a round cuts apart.
+
+Copyright: GRANDE Robots and Aaron John Sabu
+"""
+
+from __future__ import annotations
+
+import unittest
+from unittest.mock import patch
+
+import pcbnew
+
+from pcb.footprint_pose import native_pose_change
+from pcb.move_scope import MoveScope
+from pcb.net_routing.batch import BatchCopper
+from pcb.net_routing.mend import mend_pours, settled
+from pcb.net_routing.native import Snapshot
+from pcb.route_optimizer import mm
+from verification import test_net_routing as nets
+from verification.test_culprits import PouredBoardCase
+
+
+class MendTests(PouredBoardCase):
+    """Tests of rounds whose tracks part the GND pads J7 and J8."""
+
+    def setUp(self):
+        """Prepare a search for GND over the whole board on both copper layers."""
+        super().setUp()
+        base = nets.NativeNetRoutingTests.config()
+        self.search = {
+            **base,
+            "shared": {
+                **base["shared"],
+                "bounds_mm": [0, 0, 30, 8],
+                "layers": ["F.Cu", "B.Cu"],
+            },
+            "nets": [{"name": "THIRD"}, {"name": "GND"}],
+            "joint": True,
+        }
+
+    def copper(self, snapshot: Snapshot, search: dict | None, **paths) -> BatchCopper:
+        """The copper of a round with a track for each net, given by its corners."""
+        return BatchCopper(snapshot, [self.proposal(paths)], MoveScope(), search)
+
+    def test_a_round_that_only_cuts_a_pour_is_kept_whole(self):
+        with Snapshot(self.source) as snapshot:
+            copper = self.copper(
+                snapshot, self.search, SIGNAL=self.DIRECT, OTHER=self.LOOP
+            )
+            evidence = copper.evidence(copper.everything)
+            self.assertEqual(evidence["status"], "rejected")
+            whole = copper.whole(evidence)
+        self.assertEqual(whole["status"], "no_new_drc_violations")
+        self.assertEqual(whole["candidate_unconnected"], 0)
+        self.assertEqual(copper.mended_nets, ("GND",))
+
+    def test_a_pad_that_a_cut_leaves_short_of_spokes_is_no_other_fault(self):
+        with Snapshot(self.source) as snapshot:
+            copper = self.copper(snapshot, self.search, OTHER=self.LOOP)
+            evidence = copper.evidence(copper.everything)
+            pads = {
+                pad.GetNetname(): pad.m_Uuid.AsString()
+                for pad in pcbnew.LoadBoard(str(self.source)).GetPads()
+            }
+
+            def whole(kind, net, **more):
+                """Mend the round when a finding on the pad of a net comes on top."""
+                found = {"type": kind, "items": [{"uuid": pads[net]}]}
+                return copper.whole({**evidence, "new_violations": [found], **more})
+
+            self.assertIsNone(whole("clearance", "GND"))
+            self.assertIsNone(whole("starved_thermal", "GND", new_via_in_pad=["J1.1"]))
+            self.assertIsNone(whole("starved_thermal", "SIGNAL"))
+            self.assertIsNotNone(whole("starved_thermal", "GND"))
+
+    def test_a_faulty_net_goes_and_the_pour_is_joined_around_the_others(self):
+        over_a_pad = ((2, 2), (4, 4), (12, 4), (11, 5), (8, 5))
+        with Snapshot(self.source) as snapshot:
+            copper = self.copper(
+                snapshot, self.search, OTHER=self.LOOP, SIGNAL=over_a_pad
+            )
+            share, evidence = copper.salvage(copper.evidence(copper.everything))
+        self.assertEqual(evidence["status"], "no_new_drc_violations")
+        self.assertEqual((share.names, copper.mended_nets), (("OTHER",), ("GND",)))
+
+    def test_tracks_left_beside_a_split_saved_track_go_before_a_pour_is_joined(self):
+        self.edited(
+            lambda board: nets.NativeNetRoutingTests.add_pad(board, "J9", (12, 2))
+        )
+        self.saved_tracks("SIGNAL", self.DIRECT[:2])
+        (split,) = self.saved_tracks("SIGNAL", self.DIRECT[1:])
+        # The way to J9 crosses the pad J7 of GND.
+        proposal = self.proposal(
+            {"OTHER": self.LOOP, "SIGNAL": ((12, 2), (12, 4), (7, 4))}
+        )
+        proposal["route_contracts"][-1]["end"] = [mm(8), mm(5)]
+        proposal["unvalidated_campaign_changes"] += [
+            self.removal(split),
+            *self.tracks("SIGNAL", ((5, 5), (6, 5), (8, 5))),
+            *self.tracks("SIGNAL", ((6, 5), (7, 4), (8, 5))),
+        ]
+        with Snapshot(self.source) as snapshot:
+            copper = BatchCopper(snapshot, [proposal], MoveScope(), self.search)
+            share, evidence = copper.salvage(copper.evidence(copper.everything))
+        self.assertEqual(evidence["status"], "no_new_drc_violations")
+        self.assertEqual((share.names, copper.mended_nets), (("OTHER",), ("GND",)))
+
+    def test_a_pour_may_be_joined_at_a_saved_track_that_a_faulty_branch_split(self):
+        self.pads(("J9", (19, 3), "GND"), connection=pcbnew.ZONE_CONNECTION_NONE)
+        self.pads(("J11", (17.3, 2.9), "THIRD"))
+        (split,) = self.saved_tracks("GND", ((15.5, 2.5), (15.5, 5.5)))
+        self.saved_tracks("GND", ((15.5, 5.5), (17, 4)))
+        self.edited(lambda board: None)
+        # The way from J9 crosses the pad J11 of THIRD.
+        proposal = self.proposal({"GND": ((19, 3), (15.5, 3)), "OTHER": self.LOOP})
+        proposal["unvalidated_campaign_changes"] += [
+            self.removal(split),
+            *self.tracks("GND", ((15.5, 2.5), (15.5, 3), (15.5, 5.5))),
+        ]
+        with Snapshot(self.source) as snapshot:
+            copper = BatchCopper(snapshot, [proposal], MoveScope(), self.search)
+            share, evidence = copper.salvage(copper.evidence(copper.everything))
+        self.assertEqual(evidence["status"], "no_new_drc_violations")
+        self.assertEqual((share.names, copper.mended_nets), (("OTHER",), ("GND",)))
+        self.assertIn(self.removal(split), copper.mended)
+
+    def test_a_pour_that_no_track_can_join_costs_the_net_that_cuts_it(self):
+        self.search["shared"]["layers"] = ["F.Cu"]
+        for search in (self.search, None):
+            with self.subTest(search=bool(search)), Snapshot(self.source) as snapshot:
+                copper = self.copper(
+                    snapshot, search, SIGNAL=self.DIRECT, OTHER=self.LOOP
+                )
+                evidence = copper.evidence(copper.everything)
+                with patch(
+                    "pcb.net_routing.batch.mend_pours", wraps=mend_pours
+                ) as searches:
+                    self.assertIsNone(copper.whole(evidence))
+                    share, evidence = copper.salvage(evidence)
+                self.assertEqual(searches.call_count, 1 if search else 0)
+                self.assertEqual((share.names, copper.mended_nets), (("SIGNAL",), ()))
+                self.assertEqual(evidence["status"], "no_new_drc_violations")
+
+    def edited(self, edit) -> None:
+        """Change the saved board with a function, and fill its pours again."""
+        board = pcbnew.LoadBoard(str(self.source))
+        edit(board)
+        pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+        pcbnew.SaveBoard(str(self.source), board)
+
+    @staticmethod
+    def area(board, corners, layer) -> pcbnew.ZONE:
+        """Add an area without a net to a board, given by its corners in mm."""
+        zone = pcbnew.ZONE(board)
+        zone.SetLayer(layer)
+        zone.AddPolygon(
+            pcbnew.VECTOR_VECTOR2I([pcbnew.VECTOR2I(mm(x), mm(y)) for x, y in corners])
+        )
+        board.Add(zone)
+        return zone
+
+    def test_a_pad_that_was_open_before_may_stay_open(self):
+        def fence_in_a_pad(board):
+            """Add a GND pad on the back that no track or via may reach."""
+            nets.NativeNetRoutingTests.add_pad(
+                board, "J9", (28, 3), bottom=True, net_name="GND"
+            )
+            corners = ((26, 1), (30, 1), (30, 5), (26, 5))
+            fence = self.area(board, corners, pcbnew.B_Cu)
+            fence.SetIsRuleArea(True)
+            fence.SetDoNotAllowTracks(True)
+            fence.SetDoNotAllowVias(True)
+            fence.SetDoNotAllowPads(False)
+
+        self.edited(fence_in_a_pad)
+        with Snapshot(self.source) as snapshot:
+            copper = self.copper(snapshot, self.search, OTHER=self.LOOP)
+            whole = copper.whole(copper.evidence(copper.everything))
+        self.assertEqual(whole["status"], "no_new_drc_violations")
+        self.assertEqual(copper.mended_nets, ("GND",))
+        self.assertNotIn("whole_net_copper_connectivity", whole)
+
+    def test_a_pour_is_joined_at_the_pads_of_a_moved_part(self):
+        with Snapshot(self.source) as snapshot:
+            proposal = self.proposal({"OTHER": self.LOOP})
+            move = native_pose_change(snapshot.board_path, "J7", 12, 5, 0)
+            proposal["placement"] = {"J7": [12, 5, 0]}
+            proposal["unvalidated_campaign_changes"].insert(0, move)
+            copper = BatchCopper(snapshot, [proposal], MoveScope(), self.search)
+            whole = copper.whole(copper.evidence(copper.everything))
+        self.assertEqual(whole["status"], "no_new_drc_violations")
+        self.assertEqual(whole["footprint_moves"], ["J7"])
+
+    def test_a_pour_may_be_joined_where_a_track_lost_an_arm(self):
+        self.pads(
+            *((part, (15.5, y), "GND") for part, y in (("J9", 2.5), ("J10", 5.5))),
+            ("J11", (19, 4), "GND"),
+            connection=pcbnew.ZONE_CONNECTION_NONE,
+        )
+        # The arm to J11 crosses this pad, and OTHER parts the pour.
+        self.pads(("J12", (16.5, 5), "THIRD"))
+        proposal = self.proposal(
+            {"GND": ((15.5, 2.5), (15.5, 4), (15.5, 5.5)), "OTHER": self.LOOP}
+        )
+        proposal["scope"] = "checkpoint"
+        contract = proposal["route_contracts"][0]
+        proposal["route_contracts"].insert(1, {**contract, "end": [mm(19), mm(4)]})
+        proposal["unvalidated_campaign_changes"] += self.tracks(
+            "GND", ((15.5, 4), (17, 5.5), (17.5, 5.5), (19, 4))
+        )
+        with Snapshot(self.source) as snapshot:
+            copper = BatchCopper(snapshot, [proposal], MoveScope(), self.search)
+            share, evidence = copper.salvage(copper.evidence(copper.everything))
+        self.assertEqual((share.names, share.cut), (("GND", "OTHER"), {"GND"}))
+        self.assertEqual(copper.mended_nets, ("GND",))
+        self.assertEqual(evidence["status"], "no_new_drc_violations")
+
+    def test_tracks_that_cut_another_pour_are_dropped_again(self):
+        def add_a_strip(board):
+            """Join two THIRD pads on the back by a pour that parts the board."""
+            board.Add(pcbnew.NETINFO_ITEM(board, "THIRD"))
+            for part, y in (("J9", 0.7), ("J10", 7.3)):
+                nets.NativeNetRoutingTests.add_pad(
+                    board, part, (14, y), bottom=True, net_name="THIRD"
+                )
+            corners = ((13, 0.2), (15, 0.2), (15, 7.8), (13, 7.8))
+            strip = self.area(board, corners, pcbnew.B_Cu)
+            strip.SetNet(board.FindNet("THIRD"))
+
+        self.edited(add_a_strip)
+        self.search["shared"]["assume_zone_refill"] = True
+        with Snapshot(self.source) as snapshot:
+            copper = self.copper(
+                snapshot, self.search, SIGNAL=self.DIRECT, OTHER=self.LOOP
+            )
+            evidence = copper.evidence(copper.everything)
+            self.assertIsNone(copper.whole(evidence))
+            share, evidence = copper.salvage(evidence)
+        self.assertEqual((share.names, copper.mended_nets), (("SIGNAL",), ()))
+        self.assertEqual(evidence["status"], "no_new_drc_violations")
+
+    def test_changes_to_new_copper_become_part_of_the_first_changes(self):
+        def insert(uuid):
+            """A change that adds a track."""
+            return {"op": "insert", "expression": f'(segment (uuid "{uuid}"))'}
+
+        def remove(uuid):
+            """A change that removes a track."""
+            return {"op": "remove", "target": {"kind": "segment", "uuid": uuid}}
+
+        move = {"op": "set", "target": {"kind": "footprint", "uuid": "part"}}
+        self.assertEqual(
+            settled(
+                [move, insert("a"), insert("b"), remove("old")],
+                [remove("b"), remove("saved"), insert("b1"), insert("b2")],
+                {"old", "saved"},
+            ),
+            [
+                move,
+                insert("a"),
+                remove("old"),
+                remove("saved"),
+                insert("b1"),
+                insert("b2"),
+            ],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

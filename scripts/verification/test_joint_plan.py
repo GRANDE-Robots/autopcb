@@ -8,7 +8,9 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import DEFAULT, patch
 
 import pcbnew
@@ -20,7 +22,8 @@ from pcb.net_routing.joint_plan import JointPlan, PlannedTreeSearch
 from pcb.net_routing.model import Budget, BudgetExhausted, Limits, NetPlan
 from pcb.net_routing.native import NativeNet
 from pcb.net_routing.schedule import search_orders
-from pcb.net_routing.workflow import plan_nets
+from pcb.net_routing.topology import EMPTY_ROUTE
+from pcb.net_routing.workflow import TerminalRefinement, plan_nets
 from pcb.route_optimizer import COPPER_LAYERS, Obstacle, mm
 from verification import test_cut_certificate as cuts
 from verification import test_net_routing as net_fixtures
@@ -126,6 +129,10 @@ class JointPlanTests(unittest.TestCase):
         self.assertEqual(request.plan.report["status"], "skipped")
         self.assertEqual(request.plan.order, ())
 
+    def test_one_open_net_is_planned_when_no_other_search_follows(self):
+        nets = {"A": [(0, 5), (10, 5)], "B": [(0, 3)]}
+        self.assertEqual(sorted(PlannedRequest(nets, alone=True).route()), ["A", "B"])
+
     def test_a_plan_no_other_search_follows_gets_half_of_the_time(self):
         nets = {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}
         request = PlannedRequest(nets)
@@ -135,6 +142,27 @@ class JointPlanTests(unittest.TestCase):
             ) as slices:
                 JointPlan(request.nets, request.backend, request.budget, alone=alone)
             self.assertEqual(slices.call_args_list[0].args[1], share)
+
+    def test_a_connection_without_an_end_keeps_time_for_another_try(self):
+        paths, tries = NativeBackend.paths, []
+
+        def stall(backend, net, prior, tree, start, end):
+            """Never end the first search for net A."""
+            if net.name == "A":
+                tries.append((len(prior), start, end))
+                while len(tries) == 1:
+                    backend.budget.check()
+            return paths(backend, net, prior, tree, start, end)
+
+        request = PlannedRequest(
+            {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}, alone=True
+        )
+        request.plan.order = ("A", "B")
+        request.budget.limits = Limits(seconds=6)
+        with patch.object(NativeBackend, "paths", stall):
+            self.assertEqual(sorted(request.route()), ["A", "B"])
+        self.assertEqual(len(set(tries)), len(tries))
+        self.assertGreater(len(tries), 1)
 
     def test_nets_on_different_grids_are_not_planned(self):
         request = PlannedRequest(
@@ -158,7 +186,7 @@ class JointPlanTests(unittest.TestCase):
 
             def search(self, net, *others):
                 """Connect the other pads."""
-                tree = others[-2]
+                tree = others[-3]
                 if net.name == "A" and len(tree.connected) > 1:
                     if error:
                         raise error
@@ -250,13 +278,11 @@ class JointPlanBoardTests(unittest.TestCase):
     def test_other_orders_get_time_when_the_plan_s_order_uses_all_of_its_own(self):
         connect = PlannedTreeSearch._connect
 
-        def stall(search, net, prior, reserved, backend, budget, tree, connection):
+        def stall(search, net, prior, reserved, backend, budget, *others):
             """Connect every net but the last, whose search never ends."""
             while len(prior) == 2:
                 budget.check()
-            return connect(
-                search, net, prior, reserved, backend, budget, tree, connection
-            )
+            return connect(search, net, prior, reserved, backend, budget, *others)
 
         with tempfile.TemporaryDirectory() as folder:
             with patch.object(PlannedTreeSearch, "_connect", stall):
@@ -299,19 +325,33 @@ class JointPlanBoardTests(unittest.TestCase):
         self.assertFalse(plan["routed_all_nets"])
         self.assertEqual(trial["orders"][0]["nets_reached"], 2)
 
+    def test_a_pad_the_plan_leaves_open_is_not_searched_for(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("pcb.net_routing.workflow.whole_net", side_effect=AssertionError),
+        ):
+            # The third pad lies beside the board.
+            result = self.request(folder, (2.5, 5.5), joint=True, third_pad=(12, 4))
+        self.assertEqual(result["status"], "validated_sampled_candidate")
+        self.assertEqual(result["scope"], "partial_net_checkpoint")
+        (trial,) = result["trials"]
+        self.assertEqual(trial["joint_plan"]["status"], "partial")
+        self.assertEqual(trial["joint_plan"]["left_open"], ["SIGNAL"])
+        self.assertEqual(result["order"][-1], "SIGNAL")
+
     def test_a_request_for_the_plan_alone_keeps_part_of_a_net(self):
         connect = PlannedTreeSearch._connect
 
         def fail(search, net, *others):
             """Connect all pads but the third one of net SIGNAL."""
-            if net.name == "SIGNAL" and others[-1].island == 2:
+            if net.name == "SIGNAL" and others[-2].island == 2:
                 return None
             return connect(search, net, *others)
 
         with (
             tempfile.TemporaryDirectory() as folder,
             patch.object(PlannedTreeSearch, "_connect", fail),
-            patch("pcb.net_routing.workflow.whole_net", return_value=()),
+            patch("pcb.net_routing.workflow.whole_net", side_effect=AssertionError),
         ):
             result = self.request(folder, (2.5, 5.5), joint=True, third_pad=(9, 7))
         self.assertEqual(result["status"], "validated_sampled_candidate")
@@ -323,6 +363,63 @@ class JointPlanBoardTests(unittest.TestCase):
         )
         (trial,) = result["trials"]
         self.assertFalse(trial["joint_plan"]["routed_all_nets"])
+
+    def test_a_connection_without_an_end_leaves_the_others_their_time(self):
+        connect = PlannedTreeSearch._connect
+
+        def stall(search, net, prior, reserved, backend, budget, tree, *others):
+            """Never end the search for the first connection of net SIGNAL."""
+            while others[0] is search.connections["SIGNAL"][0]:
+                budget.check()
+            return connect(search, net, prior, reserved, backend, budget, tree, *others)
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(PlannedTreeSearch, "_connect", stall),
+            patch("pcb.net_routing.workflow.whole_net", side_effect=AssertionError),
+        ):
+            result = self.request(
+                folder, (2.5, 5.5), joint=True, seconds=10, third_pad=(9, 7)
+            )
+        self.assertEqual(result["status"], "validated_sampled_candidate")
+        self.assertEqual(sorted(result["order"]), ["A", "B", "SIGNAL"])
+        check = result["validation"]
+        self.assertEqual(
+            check["baseline_unconnected"] - check["candidate_unconnected"], 3
+        )
+
+    def test_each_connection_has_a_first_try_before_one_has_more(self):
+        connect, tries = PlannedTreeSearch._connect, []
+
+        def once(search, net, *others):
+            """Fail the first try for the first connection of net SIGNAL."""
+            if net.name == "SIGNAL":
+                *_, connection, most = others
+                tries.append((search.connections["SIGNAL"].index(connection), most))
+                if tries[-1] == (0, 1):
+                    return None
+            return connect(search, net, *others)
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(PlannedTreeSearch, "_connect", once),
+            patch("pcb.net_routing.workflow.whole_net", side_effect=AssertionError),
+        ):
+            result = self.request(folder, (2.5, 5.5), joint=True, third_pad=(9, 7))
+        self.assertEqual(tries, [(0, 1), (1, 1), (0, None)])
+        self.assertEqual(result["scope"], "whole_net")
+
+    def test_a_plan_for_the_whole_board_goes_on_with_one_candidate_of_each_net(self):
+        def plan(cost, *left_open):
+            """A candidate with a cost and the islands it leaves open."""
+            route = replace(EMPTY_ROUTE, cost=cost)
+            return NetPlan("A", route, left_open=frozenset(left_open))
+
+        part, dear, cheap = variants = [plan(1, 2), plan(5), plan(4)]
+        for partial, kept in ((True, (cheap,)), (False, (dear, cheap))):
+            joint = SimpleNamespace(search=SimpleNamespace(partial=partial))
+            self.assertEqual(TerminalRefinement._kept(variants, joint), kept)
+        self.assertEqual(TerminalRefinement._kept([part], None), (part,))
 
     def test_a_catalog_board_is_routed_whole_on_one_layer(self):
         try:

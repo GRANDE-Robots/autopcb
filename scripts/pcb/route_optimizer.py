@@ -12,7 +12,9 @@ import heapq
 import itertools
 import math
 from collections import OrderedDict
+from collections.abc import Set
 from dataclasses import dataclass, replace
+from functools import cached_property, partial
 from decimal import Decimal, InvalidOperation
 from typing import Callable, ClassVar, Iterable, Iterator
 from core.compat import strict_zip
@@ -274,7 +276,22 @@ class Point:
 
 @dataclass(frozen=True)
 class Obstacle:
-    """Conservative bounds, optionally with capsule or rounded-pad geometry."""
+    """Conservative bounds, optionally with the shape of the copper inside them.
+
+    Inputs:
+        lower, upper: corners of the bounds in nm.
+        layers: copper layers.
+        net: net name; empty for none.
+        kind: pad, copper, via or keepout.
+        centerline: ends of the line that the copper surrounds, such as a trace or a
+            slanted oval pad; the centre twice for a circular pad.
+        copper_radius: distance in nm from the centerline or outline to the copper edge.
+        corner_radius: radius in nm of the corners of an upright pad that fills the
+            bounds.
+        min_track_clearance, min_via_clearance: least gaps in nm.
+        boundary_only: whether copper may touch the edge.
+        outline: corners of a convex polygon, in order.
+    """
 
     lower: Point
     upper: Point
@@ -287,14 +304,15 @@ class Obstacle:
     min_track_clearance: int = 0
     min_via_clearance: int = 0
     boundary_only: bool = False
+    outline: tuple[Point, ...] = ()
 
     def __post_init__(self) -> None:
         """Check the obstacle's geometry.
 
         Raises ValueError for reversed bounds, a layer that is not a copper layer, an
-        unknown kind, a boundary-only flag on anything but a keepout, a radius or
-        clearance that is not a nonnegative integer, rounded corners on anything but a
-        plain pad rectangle, or a capsule that is malformed or leaves the bounds.
+        unknown kind, a boundary-only flag on a pad or via, a radius or clearance that is not a nonnegative integer, rounded corners on anything but a
+        plain pad rectangle, a capsule that is malformed, an outline that is not a
+        convex polygon, or a shape that leaves the bounds.
         """
         if self.lower.x > self.upper.x or self.lower.y > self.upper.y:
             raise ValueError("Obstacle bounds are reversed")
@@ -303,11 +321,9 @@ class Obstacle:
         if self.kind not in {"pad", "copper", "via", "keepout"}:
             raise ValueError("Obstacle kind must be pad, copper, via, or keepout")
         if not isinstance(self.boundary_only, bool) or (
-            self.boundary_only and self.kind != "keepout"
+            self.boundary_only and self.kind in {"pad", "via"}
         ):
-            raise ValueError(
-                "Only a rule area or a board edge can go without a copper gap"
-            )
+            raise ValueError("A pad or a via needs a copper gap")
         if (
             isinstance(self.copper_radius, bool)
             or not isinstance(self.copper_radius, int)
@@ -322,7 +338,7 @@ class Obstacle:
             > min(self.upper.x - self.lower.x, self.upper.y - self.lower.y)
             or (
                 self.corner_radius
-                and (self.kind != "pad" or self.centerline is not None)
+                and (self.kind != "pad" or self.centerline is not None or self.outline)
             )
         ):
             raise ValueError("Rounded corners require a valid pad rectangle")
@@ -333,11 +349,19 @@ class Obstacle:
             raise ValueError(
                 "Obstacle clearances must be nonnegative integer distances"
             )
-        if self.centerline is None:
+        if self.outline:
+            corners = len(self.outline)
+            turns = {
+                self._side(self.outline[i - 2], self.outline[i - 1], self.outline[i])
+                for i in range(corners)
+            }
+            if self.centerline is not None or corners < 3 or turns not in ({1}, {-1}):
+                raise ValueError("An outline requires a convex polygon")
+        elif self.centerline is None:
             if self.copper_radius:
                 raise ValueError("Copper radius requires a trace centerline")
             return
-        if (
+        elif (
             self.kind not in {"copper", "pad", "keepout"}
             or not isinstance(self.centerline, tuple)
             or len(self.centerline) != 2
@@ -346,16 +370,36 @@ class Obstacle:
             raise ValueError(
                 "A copper capsule requires two points and a supported kind"
             )
-        if self.kind == "pad" and self.centerline[0] != self.centerline[1]:
-            raise ValueError("A circular pad requires a single center point")
         if any(
             point.x - self.copper_radius < self.lower.x
             or point.x + self.copper_radius > self.upper.x
             or point.y - self.copper_radius < self.lower.y
             or point.y + self.copper_radius > self.upper.y
-            for point in self.centerline
+            for point in self.outline or self.centerline
         ):
-            raise ValueError("Trace bounds must include the whole copper capsule")
+            raise ValueError("The bounds must include the whole shape")
+
+    @staticmethod
+    def _side(first: Point, last: Point, point: Point) -> int:
+        """The side of a line that a point lies on: 1, -1, or 0 for on the line."""
+        cross = (last.x - first.x) * (point.y - first.y) - (last.y - first.y) * (
+            point.x - first.x
+        )
+        return (cross > 0) - (cross < 0)
+
+    @cached_property
+    def lines(self) -> tuple[tuple[Point, Point], ...]:
+        """The lines that the copper radius surrounds; none for a shape that fills the
+        bounds."""
+        if self.centerline is not None:
+            return (self.centerline,)
+        return tuple(zip(self.outline, (*self.outline[1:], *self.outline[:1])))
+
+    def encloses(self, point: Point) -> bool:
+        """Whether a point lies inside the outline."""
+        return bool(self.outline) and (
+            len({self._side(*line, point) for line in self.lines} - {0}) <= 1
+        )
 
     def gap(self, clearance: int, *, via: bool = False) -> int:
         """Rule areas and board edges already define where the copper must stop."""
@@ -364,6 +408,36 @@ class Obstacle:
         return max(
             clearance, self.min_track_clearance, self.min_via_clearance if via else 0
         )
+
+
+class ConvexHull:
+    """Finds the corners of the convex hull of points."""
+
+    def __call__(self, points: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+        """Return the corners in order around the hull, or the sorted points when there
+        are fewer than three."""
+        points = sorted(set(points))
+        if len(points) < 3:
+            return points
+
+        def cross(a, b, c):
+            """Return twice the signed area of triangle a, b, c; positive for a left
+            turn."""
+            return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+        lower, upper = [], []
+        for point in points:
+            while len(lower) >= 2 and cross(lower[-2], lower[-1], point) <= 0:
+                lower.pop()
+            lower.append(point)
+        for point in reversed(points):
+            while len(upper) >= 2 and cross(upper[-2], upper[-1], point) <= 0:
+                upper.pop()
+            upper.append(point)
+        return lower[:-1] + upper[:-1]
+
+
+convex_hull = ConvexHull()
 
 
 class PointNearSegment:
@@ -721,6 +795,79 @@ class Coverage:
         return cells
 
 
+class GridAccesses:
+    """The clear escapes of one endpoint to the grid, each with the island it reaches.
+
+    Another vertex on an island that the other endpoint has not reached cannot
+    join the two, so such islands are passed over until it does.
+    """
+
+    def __init__(
+        self, router: GridRouter, endpoint: Point, layer: str, *, reverse: bool
+    ):
+        """Start without escapes.
+
+        Inputs:
+            router: Router whose grid the escapes lead to.
+            endpoint, layer: The endpoint to leave.
+            reverse: Whether the escapes lead from the grid to the endpoint.
+        """
+        self._router, self._layer = router, router.layers.index(layer)
+        self._vertex = 0 if reverse else -1
+        self._idle: set[int] = set()
+        self._scan = partial(
+            router._endpoint_option_groups,
+            endpoint,
+            layer,
+            reverse=reverse,
+            idle=self._idle,
+        )
+        self._rings = self._scan()
+        self.escapes: tuple[tuple[int, tuple[Point, ...]], ...] = ()
+
+    def grow(self) -> tuple[tuple[int, tuple[Point, ...]], ...]:
+        """Add the next ring of escapes and return it, empty when none is left."""
+        router = self._router
+        known = {escape for _, escape in self.escapes}
+        for escapes in self._rings:
+            ring = tuple(
+                (
+                    router.islands.of(
+                        (*router._index(escape[self._vertex]), self._layer)
+                    ),
+                    escape,
+                )
+                for escape in escapes
+                if escape not in known
+            )
+            if ring:
+                self.escapes += ring
+                return ring
+        return ()
+
+    def pass_over(self, other: GridAccesses) -> None:
+        """Offer no vertices on islands that only this endpoint has reached.
+
+        Those passed over on an island that the other one has reached since then are
+        offered after all.
+        """
+        reached = {island for island, _ in other.escapes}
+        if not self._idle.isdisjoint(reached):
+            self._rings = self._scan()
+        self._idle.clear()
+        self._idle.update({island for island, _ in self.escapes} - reached)
+
+    @staticmethod
+    def joined(starts, ends) -> Iterator[tuple[tuple[Point, ...], tuple[Point, ...]]]:
+        """Pairs of a start escape and an end escape that reach the same island."""
+        reached: dict[int, list[tuple[Point, ...]]] = {}
+        for island, last in ends:
+            reached.setdefault(island, []).append(last)
+        for island, first in starts:
+            for last in reached.get(island, ()):
+                yield first, last
+
+
 class GridRouter:
     """Search one net over a bounded grid; every layer transition is a through via."""
 
@@ -786,7 +933,7 @@ class GridRouter:
             enforce_endpoint_spacing: Apply min_segment_length to the first and last
                 segment too.
             topology_heuristic: Use a relaxed multilayer cost bound to guide the
-                search.
+                search, also instead of guessing a detour over two vias first.
             heuristic_weight: Factor of at least 1 applied to the search estimate.
             check_budget: Called periodically; raising SearchBudgetExceeded ends the
                 search.
@@ -980,6 +1127,13 @@ class GridRouter:
                 via_margin = math.ceil(via_size / 2) + obstacle.gap(clearance, via=True)
                 self.via_blocked.update(coverage(obstacle, via_margin, self._covered))
 
+    @cached_property
+    def islands(self):
+        """Numbered islands of free grid cells, found when first needed."""
+        from pcb.topology_bound import GridIslands
+
+        return GridIslands(self)
+
     def _spatial_cells(self, first: Point, last: Point, margin: int = 0):
         """Yield the spatial index cells that a box touches.
 
@@ -1090,7 +1244,7 @@ class GridRouter:
         )
         rows = max(0, y1 - y0 + 1)
         columns = max(0, x1 - x0 + 1)
-        if obstacle.centerline is None:
+        if not obstacle.lines:
             # Euclidean clearance around a rectangle has round corners.
             # Rasterize each column with integer distances rather than
             # blocking the entire inflated bounding square.
@@ -1112,8 +1266,38 @@ class GridRouter:
                 hi = min(y1, (bottom + vertical - self.lower.y) // self.step)
                 result.update((x, y) for y in range(lo, hi + 1))
             return result
-        first, last = obstacle.centerline
         radius = obstacle.copper_radius + margin + 1
+        window = x0, y0, x1, y1
+        result = set()
+        for line in obstacle.lines:
+            result |= self._near_line(*line, radius, window)
+        if obstacle.outline:
+            for x in range(x0, x1 + 1):
+                px = self.lower.x + x * self.step
+                # The capsules around the lines absorb the rounding.
+                crossed = [
+                    a.y + (px - a.x) * (b.y - a.y) // (b.x - a.x)
+                    for a, b in obstacle.lines
+                    if a.x != b.x and min(a.x, b.x) <= px <= max(a.x, b.x)
+                ]
+                if crossed:
+                    lo = -((self.lower.y - min(crossed)) // self.step)
+                    hi = (max(crossed) - self.lower.y) // self.step
+                    result.update((x, y) for y in range(max(y0, lo), min(y1, hi) + 1))
+        return result
+
+    def _near_line(
+        self, first: Point, last: Point, radius: int, window: tuple[int, int, int, int]
+    ) -> set[tuple[int, int]]:
+        """Grid cells whose vertex lies within a distance of a line.
+
+        Inputs:
+            first, last: ends of the line.
+            radius: distance in nanometres.
+            window: first column and row, then last column and row, to look at.
+        """
+        x0, y0, x1, y1 = window
+        rows, columns = max(0, y1 - y0 + 1), max(0, x1 - x0 + 1)
         if first.x > last.x:
             first, last = last, first
         dx, dy = last.x - first.x, last.y - first.y
@@ -1800,17 +1984,16 @@ class GridRouter:
 
     @staticmethod
     def _intersects_box(a: Point, b: Point, obstacle: Obstacle, margin: int) -> bool:
-        """Check a route segment against an inflated copper capsule or box."""
-        if obstacle.centerline is not None:
-            c, d = obstacle.centerline
+        """Check a route segment against an inflated copper shape or box."""
+        if obstacle.lines:
             radius = obstacle.copper_radius + margin + 1
-            return _segments_intersect(a, b, c, d) or any(
-                (
-                    _point_near_segment(a, c, d, radius),
-                    _point_near_segment(b, c, d, radius),
-                    _point_near_segment(c, a, b, radius),
-                    _point_near_segment(d, a, b, radius),
-                )
+            return obstacle.encloses(a) or any(
+                _segments_intersect(a, b, c, d)
+                or _point_near_segment(a, c, d, radius)
+                or _point_near_segment(b, c, d, radius)
+                or _point_near_segment(c, a, b, radius)
+                or _point_near_segment(d, a, b, radius)
+                for c, d in obstacle.lines
             )
         corner = obstacle.corner_radius
         radius = margin + corner + 1
@@ -1932,8 +2115,24 @@ class GridRouter:
             for dx, dy in DIRECTIONS
         )
 
-    def _endpoint_option_groups(self, endpoint: Point, layer: str, *, reverse: bool):
-        """Yield increasingly distant, clear grid escapes only as needed."""
+    def _endpoint_option_groups(
+        self,
+        endpoint: Point,
+        layer: str,
+        *,
+        reverse: bool,
+        idle: Set[int] = frozenset(),
+    ) -> Iterator[list[tuple[Point, ...]]]:
+        """Yield increasingly distant, clear grid escapes only as needed.
+
+        Inputs:
+            endpoint, layer: The endpoint to leave.
+            reverse: Whether the escapes lead from the grid to the endpoint.
+            idle: Islands whose further vertices are passed over. The caller may
+                change them between two groups.
+        Outputs:
+            The escapes of one ring of grid vertices at a time, the nearest first.
+        """
         margin = self.clearance + math.ceil(self.width / 2)
         if not self._inside_point(endpoint, margin):
             raise NoGridRoute("An endpoint is outside the supplied routing bounds")
@@ -1959,6 +2158,30 @@ class GridRouter:
         # Each ring is disjoint; construct only its perimeter instead of
         # repeatedly sorting every cell in the enclosing square.
         max_radius = max(x0, y0, self.nx - 1 - x1, self.ny - 1 - y1, 0)
+        layer_index = self.layers.index(layer)
+        blocked_legs: dict[tuple[Point, int], int] = {}
+
+        def leg(first: Point, last: Point) -> tuple[tuple[Point, int], int]:
+            """Start and heading of a stub's leg, and the coordinates it spans."""
+            span = max(abs(last.x - first.x), abs(last.y - first.y))
+            return (first, self._direction(first, last)), span
+
+        def blocked_for_good(first: Point, last: Point) -> bool:
+            """Whether known copper blocks this leg and every longer one."""
+            key, span = leg(first, last)
+            return span >= blocked_legs.get(key, math.inf)
+
+        def clear(first: Point, last: Point) -> bool:
+            """Whether a leg is clear, noting copper that blocks it at any width."""
+            if blocked_for_good(first, last):
+                return False
+            if self.edge_clear(first, last, layer):
+                return True
+            if self._minimum_envelope_blocked(first, last, layer):
+                key, span = leg(first, last)
+                blocked_legs[key] = span
+            return False
+
         for radius in range(max_radius + 1):
             if radius:
                 self.check_budget()
@@ -1973,8 +2196,20 @@ class GridRouter:
                     ((x, y) for x in range(left, right + 1) for y in (bottom, top)),
                     ((x, y) for y in range(bottom + 1, top) for x in (left, right)),
                 )
+            fitting = [
+                (x, y)
+                for x, y in candidates
+                if 0 <= x < self.nx
+                and 0 <= y < self.ny
+                and (x, y) not in self.blocked[layer]
+                and self._inside(x, y, margin)
+            ]
             candidates = sorted(
-                candidates,
+                (
+                    (x, y)
+                    for x, y in fitting
+                    if not idle or self.islands.of((x, y, layer_index)) not in idle
+                ),
                 key=lambda cell: (
                     (self.lower.x + cell[0] * self.step - endpoint.x) ** 2
                     + (self.lower.y + cell[1] * self.step - endpoint.y) ** 2,
@@ -1982,18 +2217,20 @@ class GridRouter:
                 ),
             )
             options = []
+            extendable = len(candidates) < len(fitting) or any(
+                blocked_legs.get((endpoint, heading), math.inf) > radius * self.step
+                for heading in range(8)
+            )
             for index, (x, y) in enumerate(candidates):
                 if index and index % 128 == 0:
                     self.check_budget()
-                if not (0 <= x < self.nx and 0 <= y < self.ny):
-                    continue
-                if (x, y) in self.blocked[layer] or not self._inside(x, y, margin):
-                    continue
                 for stub in self._stub_paths(endpoint, self._point(x, y)):
-                    if any(
-                        not self.edge_clear(a, b, layer) for a, b in zip(stub, stub[1:])
-                    ):
+                    legs = tuple(zip(stub, stub[1:]))
+                    obstructed = next((ends for ends in legs if not clear(*ends)), None)
+                    if obstructed:
+                        extendable = extendable or not blocked_for_good(*obstructed)
                         continue
+                    extendable = True
                     oriented = tuple(reversed(stub)) if reverse else stub
                     allowed = (
                         self.final_directions if reverse else self.initial_directions
@@ -2005,6 +2242,10 @@ class GridRouter:
                     options.append(oriented)
             if options:
                 yield options
+            if not extendable:
+                # The way to a farther vertex contains a way to this ring or a
+                # first leg longer than this radius, and copper blocks them all.
+                return
 
     def _join_off_grid(
         self,
@@ -2262,16 +2503,15 @@ class GridRouter:
                     # Board-wide connectivity takes precedence over path-cost
                     # refinement. Mark the remaining alternatives as unsearched.
                     return replace(best, search_truncated=True)
-        start_groups = self._endpoint_option_groups(start, start_layer, reverse=False)
-        end_groups = self._endpoint_option_groups(end, end_layer, reverse=True)
+        starts = GridAccesses(self, start, start_layer, reverse=False)
+        ends = GridAccesses(self, end, end_layer, reverse=True)
         try:
-            starts = next(start_groups, [])
-            ends = next(end_groups, [])
+            pairs = list(GridAccesses.joined(starts.grow(), ends.grow()))
         except SearchBudgetExceeded:
             if best is None:
                 raise
             return replace(best, search_truncated=True)
-        if not starts or not ends:
+        if not starts.escapes or not ends.escapes:
             if best is not None:
                 return best
             if context_rejected:
@@ -2293,12 +2533,11 @@ class GridRouter:
                 The (x, y, layer index) states, on the end layer.
             """
             layer = self.layers.index(end_layer)
-            return frozenset((*self._index(last[0]), layer) for last in ends)
+            return frozenset((*self._index(last[0]), layer) for _, last in ends.escapes)
 
         grid_cache: dict[tuple, tuple[Route, Route | None] | None] = {}
         allowed_turns = {0, 1, 7} if self.gentle_turns else {0, 1, 3, 5, 7}
         pad_turns = {0, 1, 2, 3, 5, 6, 7}
-        pairs = list(itertools.product(starts, ends))
         work = [(first, last, False) for first, last in pairs]
         work.append((None, None, False))
         # In warm-start mode a large endpoint cross-product previously gave
@@ -2309,20 +2548,22 @@ class GridRouter:
         pilot = (
             self.max_expansions
             if len(pairs) == 1
-            else max(1, self.max_expansions // (4 * pilot_shares))
+            else max(1, self.max_expansions // (4 * max(1, pilot_shares)))
         )
         for first, last, retry in work:
             if first is None:
                 if best is not None or remaining <= 0:
                     break
-                more_starts = next(start_groups, [])
-                more_ends = next(end_groups, [])
+                starts.pass_over(ends)
+                ends.pass_over(starts)
+                known_starts, known_ends = starts.escapes, ends.escapes
+                more_starts, more_ends = starts.grow(), ends.grow()
                 if not more_starts and not more_ends:
                     break
                 alternatives = (
-                    itertools.product(more_starts, ends),
-                    itertools.product(starts, more_ends),
-                    itertools.product(more_starts, more_ends),
+                    GridAccesses.joined(more_starts, known_ends),
+                    GridAccesses.joined(known_starts, more_ends),
+                    GridAccesses.joined(more_starts, more_ends),
                 )
                 # Interleave the three expansion types and cap each ring to
                 # avoid materializing an unbounded endpoint cross-product.
@@ -2337,8 +2578,6 @@ class GridRouter:
                 if len(pairs) > pair_limit:
                     access_truncated = True
                     pairs.pop()
-                starts.extend(more_starts)
-                ends.extend(more_ends)
                 pilot_shares = min(len(pairs), 4) if self.first_feasible else len(pairs)
                 pilot = max(1, self.max_expansions // (4 * max(1, pilot_shares)))
                 work.extend((a, b, False) for a, b in pairs)
@@ -2729,7 +2968,8 @@ class GridRouter:
             direct = self._direct_warm_route(start, end, start_layer, candidate_check)
             if direct is not None:
                 return direct
-            if _expansion_budget is None:
+            # The relaxed bound already leads a search to the vias around a wall.
+            if _expansion_budget is None and not self.topology_heuristic:
                 direct = self._direct_two_via_route(
                     start, end, start_layer, candidate_check
                 )
@@ -2807,15 +3047,8 @@ class GridRouter:
         goal = (ex, ey, goal_layer)
         seeds = self._goal_seeds if goal in self._goal_seeds else frozenset({goal})
         more_goals = tuple(sorted(seeds - {goal}))
-        from pcb.topology_bound import enclosed_cells, relaxed_costs
-
-        enclosed = enclosed_cells(
-            self, start_state[:3], goal, more_goals, max_cells=self.max_expansions
-        )
-        if enclosed:
-            raise NoGridRoute(
-                "No chain of free grid cells joins the endpoints", expanded=enclosed
-            )
+        if self.islands.of(start_state[:3]) != self.islands.of(goal):
+            raise NoGridRoute("No chain of free grid cells joins the endpoints")
         max_run = math.ceil(self.min_segment_length / self.step)
 
         def long_enough(direction: int, steps: int) -> bool:
@@ -2840,6 +3073,8 @@ class GridRouter:
         topology = None
         if self.topology_heuristic:
             if seeds not in self._topology_cache:
+                from pcb.topology_bound import relaxed_costs
+
                 self._topology_cache[seeds] = relaxed_costs(
                     self,
                     goal,
@@ -2851,9 +3086,6 @@ class GridRouter:
                     self._topology_cache.popitem(last=False)
             self._topology_cache.move_to_end(seeds)
             topology = self._topology_cache[seeds]
-            area = self.nx * self.ny
-            if math.isinf(topology[start_state[2] * area + sy * self.nx + sx]):
-                raise NoGridRoute("No route exists in the relaxed grid topology")
 
         def relaxed_cost(x: int, y: int, layer: int) -> float:
             """Relaxed topology cost from a grid state to the goal.

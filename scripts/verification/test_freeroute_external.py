@@ -43,6 +43,7 @@ class ExternalRunStateTests(unittest.TestCase):
         old = {
             "run_id": "a" * 32,
             "best_preview_opens": 262,
+            "open_items": ["before"],
             "accepted_preview_batches": 22,
             "elapsed_seconds": 100.0,
             "progress_samples": [],
@@ -55,8 +56,16 @@ class ExternalRunStateTests(unittest.TestCase):
             "island_counts": {},
         }
         state = PreviewState.accepted_state(
-            old, "b" * 32, 250, plan, {"status": "sampled_unverified"}, [], 45.0
+            old,
+            "b" * 32,
+            250,
+            plan,
+            {"status": "sampled_unverified"},
+            [],
+            45.0,
+            open_items=["after"],
         )
+        self.assertEqual(state["open_items"], ["after"])
         self.assertEqual(old["best_preview_opens"], 262)
         self.assertEqual(old["queue"], [["old"]])
         self.assertEqual(state["best_preview_opens"], 250)
@@ -72,6 +81,7 @@ class ExternalRunStateTests(unittest.TestCase):
             {"status": "sampled_unverified"},
             [],
             10.0,
+            open_items=[],
             allow_equal=True,
         )
         self.assertEqual(optimized["best_preview_opens"], 262)
@@ -81,7 +91,9 @@ class ExternalRunStateTests(unittest.TestCase):
         old = {"run_id": "a" * 32, "best_preview_opens": 262}
         plan = {"rounds": [], "blocked_nets": {}, "island_counts": {}}
         with self.assertRaisesRegex(ValueError, "improvement"):
-            PreviewState.accepted_state(old, "b" * 32, 262, plan, {}, [], 0.0)
+            PreviewState.accepted_state(
+                old, "b" * 32, 262, plan, {}, [], 0.0, open_items=[]
+            )
 
     def test_via_optimization_requires_no_connectivity_or_length_regression(self):
         before = {"via_count": 10, "track_length_mm": 100.0, "degree_two_joints": 20}

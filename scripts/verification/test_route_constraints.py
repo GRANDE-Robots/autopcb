@@ -18,6 +18,7 @@ from pcb.route_cli import main, plan
 from pcb.route_constraints import ElectricalConstraints, ExistingVia
 from pcb.route_native import read_native_obstacles
 from pcb.route_optimizer import (
+    GridRouter,
     COPPER_LAYERS,
     NoGridRoute,
     Point,
@@ -424,6 +425,13 @@ class RouteConstraintTests(unittest.TestCase):
                 drawing(pcbnew.SHAPE_T_ARC, at(4, 2), at(5, 1), at(6, 2)),
                 drawing(pcbnew.SHAPE_T_POLY, at(4, 3), at(6, 3), at(5, 4)),
                 drawing(
+                    pcbnew.SHAPE_T_POLY,
+                    at(6.5, 5.8),
+                    at(9, 5.8),
+                    at(6.5, 7.1),
+                    filled=True,
+                ),
+                drawing(
                     pcbnew.SHAPE_T_SEGMENT, at(4, 5), at(6, 5), layer=pcbnew.F_SilkS
                 ),
             ):
@@ -437,10 +445,9 @@ class RouteConstraintTests(unittest.TestCase):
 
         def covered(x, y, layer="F.Cu"):
             """Whether a drawing's obstacle covers a place given in mm."""
+            at = Point(mm(x), mm(y))
             return any(
-                layer in item.layers
-                and item.lower.x <= mm(x) <= item.upper.x
-                and item.lower.y <= mm(y) <= item.upper.y
+                layer in item.layers and GridRouter._intersects_box(at, at, item, 0)
                 for item in drawings
             )
 
@@ -450,10 +457,11 @@ class RouteConstraintTests(unittest.TestCase):
             *((8, 2), (8.4, 2.4)),  # the filled circle
             *((4.3, 1.29), (5, 1), (5.7, 1.29)),  # the arc
             *((5, 3), (4.5, 3.5), (5.5, 3.5)),  # the polygon
+            *((7, 6.2), (8, 6)),  # the filled polygon
         ):
             self.assertTrue(covered(x, y), (x, y))
         self.assertTrue(covered(5, 6, "B.Cu"))
-        for x, y in ((5, 5), (7, 4), (5, 2), (3, 5)):
+        for x, y in ((5, 5), (7, 4), (5, 2), (3, 5), (8.8, 6.9)):
             self.assertFalse(covered(x, y), (x, y))
         self.assertFalse(covered(5, 6))
 

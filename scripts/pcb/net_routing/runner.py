@@ -587,8 +587,7 @@ class AttemptSummary:
             One summary per attempt, limited to four trials and four orders each and
             three
             rejected candidates. A rejected native validation adds one summary that
-            lists
-            the new violations, parity findings and broken connections.
+            lists the new violations, parity findings and connections that are not there.
         """
         summaries = []
         for attempt in result.get("attempts", []):
@@ -676,6 +675,11 @@ class AttemptSummary:
                 reasons.append(
                     "new routing style issues: "
                     + ", ".join(validation["new_style_issues"])
+                )
+            if validation.get("unjoined_nets"):
+                reasons.append(
+                    "new tracks that leave parts of their net apart: "
+                    + ", ".join(validation["unjoined_nets"])
                 )
             for field, label in (
                 ("net_identity_changes", "changed net assignments"),
@@ -1358,8 +1362,6 @@ class RoundQueue:
     def drop_connected(queue: list, open_nets) -> None:
         """Remove connected nets, and work left without a net, from the queue.
 
-        A plan for the whole board needs two nets; its last one has a round of its own.
-
         Inputs:
             queue: Queued rounds without compiled repairs, changed in place.
             open_nets: Names of the nets that still have an open connection.
@@ -1373,11 +1375,7 @@ class RoundQueue:
                 }
                 for request in batch
             ]
-            if remaining := [
-                request
-                for request in remaining
-                if len(request["nets"]) > int(request.get("joint", False))
-            ]:
+            if remaining := [request for request in remaining if request["nets"]]:
                 result.append(remaining)
         queue[:] = result
 
@@ -2041,8 +2039,7 @@ class NeutralLookahead:
             )
             for request in choices[:2]:
                 request = deepcopy(request)
-                if seconds_per_batch is not None:
-                    request["search"]["seconds"] = seconds_per_batch
+                apply_search_budget([request], {}, seconds_per_batch)
                 if progress:
                     progress(
                         {
@@ -2112,6 +2109,7 @@ class NeutralLookahead:
                     "validation": {
                         **validation,
                         "candidate_unconnected": native["open_connections"],
+                        "candidate_open_items": native["open_items"],
                         "candidate_errors": native["errors"],
                         "candidate_warnings": native["warnings"],
                         "candidate_schematic_parity": native["parity_findings"],
@@ -2158,8 +2156,17 @@ resume_stalled = StalledResume()
 class SearchBudget:
     """Applies runtime search limits to routing requests."""
 
-    def __call__(self, requests: list[dict], limits: dict) -> None:
-        """Override bounded search controls without changing physical rules or costs."""
+    def __call__(
+        self, requests: list[dict], limits: dict, seconds: float | None = None
+    ) -> None:
+        """Override bounded search controls without changing physical rules or costs.
+
+        Inputs:
+            requests: requests to change in place, with the searches that join their
+                cut pours.
+            limits: grid cells, expansions, grid step or heuristic weight.
+            seconds: time for each search; None keeps the time it has.
+        """
         ceilings = {"max_cells": 8_000_000, "max_expansions": 2_000_000}
         ranges = {"step_mm": (0.025, 0.5), "heuristic_weight": (1.0, 20.0)}
         if not isinstance(limits, dict) or set(limits) - (set(ceilings) | set(ranges)):
@@ -2180,7 +2187,10 @@ class SearchBudget:
                 )
             if not valid:
                 raise ValueError("Invalid runtime search budget")
-        for request in requests:
+        mends = [request["mend"] for request in requests if "mend" in request]
+        for request in (*requests, *mends):
+            if seconds is not None:
+                request.setdefault("search", {})["seconds"] = seconds
             for options in (request.setdefault("shared", {}), *request.get("nets", [])):
                 updated = dict(limits)
                 if "step_mm" in limits and "step_mm" in options:
@@ -2488,6 +2498,7 @@ class RunSession:
         self.check_sources()
         state.pop("failure", None)
         state["reference"] = verified["reference_copper"]
+        state["open_items"] = verified["drc"]["open_items"]
         self.measured = verified
         if self.renew or mode_changed:
             _save(self.state_path, state)
@@ -2640,6 +2651,7 @@ class RunSession:
             "reference_repair_blockers": repairs["blockers"],
             "saved_board_opens": preparation["drc"]["open_connections"],
             "best_preview_opens": preparation["drc"]["open_connections"],
+            "open_items": preparation["drc"]["open_items"],
             "accepted_preview_batches": 0,
             "attempted_rounds": 0,
             "failed_sweeps": 0,
@@ -2787,10 +2799,7 @@ class SearchRound:
         state = run.state
         priorities = run.policy.get("priorities", {})
         requests = RoundQueue.pop_fair(state["queue"], run.target_attempts, priorities)
-        if run.seconds_per_batch is not None:
-            for request in requests:
-                request["search"]["seconds"] = run.seconds_per_batch
-        apply_search_budget(requests, run.search_limits)
+        apply_search_budget(requests, run.search_limits, run.seconds_per_batch)
         fresh = [
             request for request in requests if search_key(request) not in run.attempted
         ]
@@ -2809,9 +2818,7 @@ class SearchRound:
         )
         if len(paired) > len(requests):
             other = paired[-1]
-            if run.seconds_per_batch is not None:
-                other["search"]["seconds"] = run.seconds_per_batch
-            apply_search_budget([other], run.search_limits)
+            apply_search_budget([other], run.search_limits, run.seconds_per_batch)
             if search_key(other) in run.attempted:
                 state["skipped_duplicate_batches"] += 1
             else:
@@ -3054,6 +3061,7 @@ class SearchRound:
         state["accepted_preview_batches"] += 1
         state["reference"] = self.result["candidate_reference"]
         validation = self.result["validation"]
+        state["open_items"] = validation["candidate_open_items"]
         _progress_sample(
             state,
             sha(run.snapshot.board_path),

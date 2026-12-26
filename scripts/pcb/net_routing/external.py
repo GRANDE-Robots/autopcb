@@ -142,6 +142,7 @@ class PreviewState:
         repair_blockers: list,
         elapsed: float,
         *,
+        open_items: list,
         allow_equal: bool = False,
     ) -> dict:
         """Create a new resumable state without changing the preceding run.
@@ -154,6 +155,7 @@ class PreviewState:
             reference: Reference-copper record of the retained preview.
             repair_blockers: Reference repair blockers for the new plan.
             elapsed: Search seconds spent on this candidate.
+            open_items: The connections that the retained preview leaves open.
             allow_equal: Accept a preview whose open count equals the previous best.
         Outputs:
             A copy of the old state with the new run, plan and counters and no failure
@@ -181,6 +183,7 @@ class PreviewState:
             status="paused",
             publication_enabled=False,
             best_preview_opens=opens,
+            open_items=open_items,
             accepted_preview_batches=old["accepted_preview_batches"] + 1,
             elapsed_seconds=old["elapsed_seconds"] + elapsed,
             queue=plan["rounds"],
@@ -884,6 +887,7 @@ class CandidateRetention:
                 verified["reference_copper"],
                 repairs["blockers"],
                 routing_seconds + time.monotonic() - started,
+                open_items=verified["drc"]["open_items"],
                 allow_equal=objective
                 in {
                     "minimize-vias",

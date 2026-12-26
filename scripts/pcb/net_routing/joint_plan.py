@@ -210,7 +210,10 @@ class PlannedTreeSearch:
 
         The planned copper of the nets still to come is kept clear, so that each of them
         finds its own path free when its turn comes. A connection that fails that way is
-        tried once more without it.
+        tried once more without it. In a partial search every connection has its own
+        share of the time, so that one that finds no path leaves the others theirs. It
+        first spends it on the nearest pair of access sites. One more share and the time
+        that is left go to the other pairs of those that failed.
 
         Outputs:
             One plan, or none. A plan that leaves islands open names them and is
@@ -222,28 +225,44 @@ class PlannedTreeSearch:
             for name, plan in self.planned.items()
             if name not in done and self.connections[name]
         )
-        tree = Tree(frozenset({0}), EMPTY_ROUTE)
+        waiting = list(self.connections[net.name])
+        tree = Tree(frozenset({self._root(net.name, waiting)}), EMPTY_ROUTE)
         try:
-            for connection in self.connections[net.name]:
-                if connection.island in tree.connected:
-                    continue
-                route = self._connect(
-                    net, prior, reserved, backend, budget, tree, connection
-                )
-                if route is None:
-                    if self.partial:
+            for most in (1, None) if self.partial else (None,):
+                failed = []
+                for index, connection in enumerate(waiting):
+                    if connection.island in tree.connected:
                         continue
-                    return ()
-                tree = Tree(
-                    tree.connected
-                    | {connection.island}
-                    | {
+                    share = 1
+                    if self.partial:
+                        share = len(waiting) - index + (most is not None)
+                    route = None
+                    try:
+                        with budget.tree_slice(share):
+                            route = self._connect(
+                                net,
+                                prior,
+                                reserved,
+                                backend,
+                                budget,
+                                tree,
+                                connection,
+                                most,
+                            )
+                    except BudgetExhausted:
+                        budget.check()
+                    if route is None:
+                        if not self.partial:
+                            return ()
+                        failed.append(connection)
+                        continue
+                    joined = {connection.island}.union(
                         index
                         for index, island in enumerate(net.islands)
                         if any(touches(site, route) for site in island.sites)
-                    },
-                    route,
-                )
+                    )
+                    tree = Tree(tree.connected | joined, route)
+                waiting = failed
         except BudgetExhausted:
             if not self.partial:
                 raise
@@ -261,9 +280,30 @@ class PlannedTreeSearch:
             ),
         )
 
-    def _connect(self, net, prior, reserved, backend, budget, tree: Tree, connection):
+    def _root(self, name: str, connections: list[Connection]) -> int:
+        """The island of a net that its planned connections start from."""
+        if not connections:
+            return 0
+        (islands,) = (net.islands for net in self.grid.nets if net.name == name)
+        start = connections[0].states[0]
+        return next(i for i, states in enumerate(islands) if start in states)
+
+    def _connect(
+        self,
+        net,
+        prior,
+        reserved,
+        backend,
+        budget,
+        tree: Tree,
+        connection,
+        most: int | None = None,
+    ):
         """Extend a tree by one planned connection.
 
+        Inputs:
+            most: how many pairs of access sites to try; None for all of them, in a
+                partial search those not tried yet first.
         Outputs:
             The enlarged tree's route, or None when no pair of access sites near the
             planned ends gives a route that joins it.
@@ -275,7 +315,9 @@ class PlannedTreeSearch:
             net.islands[connection.island].sites, connection.states[-1], self.ENDS
         )
         obstacles = ((*prior, *reserved), prior) if reserved else (prior,)
-        trials = tuple(product(obstacles, starts, ends))
+        trials = tuple(product(obstacles, starts, ends))[:most]
+        if self.partial and most is None:
+            trials = (*trials[1:], trials[0])
         for index, (others, start, end) in enumerate(trials):
             routes = ()
             try:
@@ -335,7 +377,7 @@ class JointPlan:
         """
         self.order: tuple[str, ...] = ()
         open_nets = tuple(net for net in nets if len(net.islands) > 1)
-        if len(open_nets) < 2:
+        if len(open_nets) < (1 if alone else 2):
             self.report = {"status": "skipped", "reason": "fewer than two open nets"}
             return
         if not PlanningGrid.shared(open_nets, backend):
@@ -407,7 +449,8 @@ class JointPlan:
     @staticmethod
     def _report(result: Negotiation, grid: PlanningGrid) -> dict:
         """Describe a negotiation for the result file, with places in mm."""
-        planned = "partial" if result.left_out else "converged"
+        partial = result.left_out or result.left_open
+        planned = "partial" if partial else "converged"
         report = {
             "status": planned if result.order else "not_converged",
             "rounds": len(result.shared_states),
@@ -416,6 +459,8 @@ class JointPlan:
             report["order"] = list(result.order)
         if result.left_out:
             report["left_out"] = list(result.left_out)
+        if result.left_open:
+            report["left_open"] = list(result.left_open)
         if result.out_of_time:
             report["reason"] = "the plan's share of the time was used up"
         if result.unreachable is not None:

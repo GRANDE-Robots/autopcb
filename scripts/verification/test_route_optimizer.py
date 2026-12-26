@@ -364,6 +364,32 @@ class RouteOptimizerTests(unittest.TestCase):
         )
         self.assertTrue(result.search_truncated)
 
+    def test_a_search_that_knows_the_walls_does_not_guess_two_vias_first(self):
+        wall = Obstacle(point(4, -1), point(6, 6), ("B.Cu",), "OTHER", "copper")
+        values = dict(
+            lower=point(0, 0),
+            upper=point(10, 5),
+            step=mm(0.5),
+            layers=("B.Cu", "In1.Cu"),
+            width=mm(0.1),
+            clearance=mm(0.1),
+            via_size=mm(0.4),
+            via_drill=mm(0.2),
+            obstacles=(wall,),
+            first_feasible=True,
+        )
+        for guided in (False, True):
+            model = router(**values, topology_heuristic=guided)
+            with (
+                self.subTest(guided=guided),
+                mock.patch.object(
+                    model, "_direct_two_via_route", wraps=model._direct_two_via_route
+                ) as guess,
+            ):
+                result = model.route(point(1, 2), "B.Cu", point(9, 2), "B.Cu")
+                self.assertEqual(guess.called, not guided)
+                self.assertEqual(len(result.vias), 2)
+
     def test_two_via_warm_route_obeys_reference_obstacles_and_context(self):
         wall = Obstacle(point(4, -1), point(6, 6), ("B.Cu",), "OTHER", "copper")
         reference = Obstacle(point(4, -1), point(6, 6), ("In1.Cu",), "", "keepout")
@@ -1050,7 +1076,9 @@ class RouteOptimizerTests(unittest.TestCase):
             mock.patch.object(
                 model,
                 "_endpoint_option_groups",
-                side_effect=lambda endpoint, layer, reverse: iter(groups[endpoint]),
+                side_effect=lambda endpoint, layer, reverse, idle: iter(
+                    groups[endpoint]
+                ),
             ),
             mock.patch.object(model, "route", side_effect=search),
         ):
@@ -1644,7 +1672,7 @@ class RouteOptimizerTests(unittest.TestCase):
                         ]
                         self.assertEqual(bool(conflicts), expected, report)
 
-    def test_oval_pad_uses_rounded_envelope_only_for_supported_rotation(self):
+    def test_an_upright_oval_pad_has_rounded_corners(self):
         import pcbnew
         from pcb.route_native import _pad_obstacle
 
@@ -1666,32 +1694,68 @@ class RouteOptimizerTests(unittest.TestCase):
         self.assertTrue(
             GridRouter._intersects_box(point(5.2, 3.3), point(5.2, 3.3), oval, mm(0.5))
         )
-        pad.SetOrientationDegrees(45)
-        self.assertEqual(_pad_obstacle(board, pad, ("F.Cu",)).corner_radius, 0)
 
-    def test_rounded_pad_obstacles_conservatively_cover_native_shapes(self):
+    @staticmethod
+    def surface_pad(shape, angle):
+        """Return a 2 mm by 1 mm pad at (4, 4) mm on its own board, and the board.
+
+        Inputs:
+            shape: KiCad's pad shape; a custom pad is a rectangle with a pointed end.
+            angle: orientation in degrees.
+        """
+        import pcbnew
+
+        board = pcbnew.BOARD()
+        footprint = pcbnew.FOOTPRINT(board)
+        pad = pcbnew.PAD(footprint)
+        pad.SetPosition(pcbnew.VECTOR2I(mm(4), mm(4)))
+        pad.SetShape(shape)
+        pad.SetSize(pcbnew.VECTOR2I(mm(2), mm(1)))
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        pad.SetLayerSet(pcbnew.LSET.FrontMask())
+        if shape == pcbnew.PAD_SHAPE_ROUNDRECT:
+            pad.SetRoundRectRadiusRatio(0.25)
+        if shape == pcbnew.PAD_SHAPE_CHAMFERED_RECT:
+            pad.SetChamferRectRatio(0.3)
+            pad.SetChamferPositions(1)
+        if shape == pcbnew.PAD_SHAPE_TRAPEZOID:
+            pad.SetDelta(pcbnew.VECTOR2I(0, mm(0.4)))
+        if shape == pcbnew.PAD_SHAPE_CUSTOM:
+            pad.SetSize(pcbnew.VECTOR2I(mm(0.4), mm(0.4)))
+            corners = ((-1, -0.5), (0.6, -0.5), (1, 0), (0.6, 0.5), (-1, 0.5))
+            pad.AddPrimitivePoly(
+                pcbnew.F_Cu,
+                pcbnew.VECTOR_VECTOR2I(
+                    [pcbnew.VECTOR2I(mm(x), mm(y)) for x, y in corners]
+                ),
+                0,
+                True,
+            )
+        pad.SetOrientationDegrees(angle)
+        footprint.Add(pad)
+        board.Add(footprint)
+        return board, pad
+
+    def test_pad_obstacles_follow_the_copper_of_every_shape(self):
         import pcbnew
         import random
         from pcb.route_native import _pad_obstacle
 
         rng = random.Random(917)
-        for shape in (pcbnew.PAD_SHAPE_OVAL, pcbnew.PAD_SHAPE_ROUNDRECT):
-            for angle in (0, 90, 45):
-                board = pcbnew.BOARD()
-                footprint = pcbnew.FOOTPRINT(board)
-                pad = pcbnew.PAD(footprint)
-                pad.SetPosition(pcbnew.VECTOR2I(mm(4), mm(4)))
-                pad.SetSize(pcbnew.VECTOR2I(mm(2), mm(1)))
-                pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
-                pad.SetLayerSet(pcbnew.LSET.FrontMask())
-                footprint.Add(pad)
-                board.Add(footprint)
-                pad.SetShape(shape)
-                if shape == pcbnew.PAD_SHAPE_ROUNDRECT:
-                    pad.SetRoundRectRadiusRatio(0.25)
-                pad.SetOrientationDegrees(angle)
-                obstacle = _pad_obstacle(board, pad, ("F.Cu",))
-                native = pad.GetEffectiveShape(pcbnew.F_Cu)
+        turned = (45, 225, 30, 17.3)
+        cases = [
+            *((pcbnew.PAD_SHAPE_RECT, angle, mm(0.01)) for angle in turned),
+            *((pcbnew.PAD_SHAPE_OVAL, angle, mm(0.01)) for angle in (0, 90, *turned)),
+            *((pcbnew.PAD_SHAPE_ROUNDRECT, a, mm(0.01)) for a in (0, 90, *turned)),
+            *((pcbnew.PAD_SHAPE_CUSTOM, angle, mm(0.02)) for angle in (0, *turned)),
+            *((pcbnew.PAD_SHAPE_TRAPEZOID, a, mm(0.02)) for a in (0, *turned)),
+            *((pcbnew.PAD_SHAPE_CHAMFERED_RECT, a, mm(0.02)) for a in (0, *turned)),
+        ]
+        for shape, angle, excess in cases:
+            board, pad = self.surface_pad(shape, angle)
+            obstacle = _pad_obstacle(board, pad, ("F.Cu",))
+            native = pad.GetEffectiveShape(pcbnew.F_Cu)
+            with self.subTest(shape=shape, angle=angle):
                 for _ in range(2500):
                     x, y = rng.randrange(mm(2), mm(6)), rng.randrange(mm(2), mm(6))
                     radius = rng.randrange(0, mm(0.5))
@@ -1700,12 +1764,195 @@ class RouteOptimizerTests(unittest.TestCase):
                         x + rng.choice((-1, 0, 1)) * 100_000,
                         y + rng.choice((-1, 0, 1)) * 100_000,
                     )
+                    blocked = GridRouter._intersects_box(a, b, obstacle, radius)
                     native_segment = pcbnew.SEG(x, y, b.x, b.y)
                     if native.Collide(native_segment, radius):
-                        self.assertTrue(
-                            GridRouter._intersects_box(a, b, obstacle, radius),
-                            f"KiCad collision missed for shape {shape}, angle {angle}",
+                        self.assertTrue(blocked, "KiCad collision missed")
+                    elif not native.Collide(native_segment, radius + excess):
+                        self.assertFalse(blocked, "Blocked away from the copper")
+
+    def test_grid_cells_agree_with_the_outline_of_a_pad(self):
+        import pcbnew
+        from pcb.route_native import _pad_obstacle
+
+        for shape, angle in (
+            (pcbnew.PAD_SHAPE_RECT, 30),
+            (pcbnew.PAD_SHAPE_ROUNDRECT, 45),
+            (pcbnew.PAD_SHAPE_OVAL, 17.3),
+            (pcbnew.PAD_SHAPE_CUSTOM, 0),
+        ):
+            obstacle = _pad_obstacle(*self.surface_pad(shape, angle), ("F.Cu",))
+            model = router(lower=point(0, 0), upper=point(8, 8), step=mm(0.05))
+            for margin in (0, mm(0.3)):
+                with self.subTest(shape=shape, angle=angle, margin=margin):
+                    self.assertEqual(
+                        model._covered(obstacle, margin),
+                        {
+                            (x, y)
+                            for x in range(model.nx)
+                            for y in range(model.ny)
+                            if GridRouter._intersects_box(
+                                model._point(x, y), model._point(x, y), obstacle, margin
+                            )
+                        },
+                    )
+
+    def test_a_slanted_fine_pitch_row_leaves_its_pads_open(self):
+        import pcbnew
+        from pcb.route_native import _pad_obstacle
+
+        board = pcbnew.BOARD()
+        footprint = pcbnew.FOOTPRINT(board)
+        board.Add(footprint)
+        for index in range(3):
+            pad = pcbnew.PAD(footprint)
+            pad.SetShape(pcbnew.PAD_SHAPE_ROUNDRECT)
+            pad.SetRoundRectRadiusRatio(0.25)
+            pad.SetSize(pcbnew.VECTOR2I(mm(1.475), mm(0.3)))
+            pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+            pad.SetLayerSet(pcbnew.LSET.FrontMask())
+            pad.SetPosition(pcbnew.VECTOR2I(mm(4), mm(3.5 + 0.5 * index)))
+            footprint.Add(pad)
+        footprint.Rotate(pcbnew.VECTOR2I(mm(4), mm(4)), pcbnew.EDA_ANGLE(45))
+        first, middle, last = (
+            _pad_obstacle(board, pad, ("F.Cu",)) for pad in footprint.Pads()
+        )
+        model = router(
+            lower=point(0, 0),
+            upper=point(8, 8),
+            step=mm(0.05),
+            width=mm(0.15),
+            clearance=mm(0.15),
+            layers=("F.Cu",),
+            obstacles=(first, last),
+        )
+        self.assertTrue(middle.encloses(point(4, 4)))
+        self.assertTrue(model.edge_clear(point(4, 4), point(6, 2), "F.Cu"))
+        self.assertTrue(model.edge_clear(point(4, 4), point(2, 6), "F.Cu"))
+        self.assertFalse(model.edge_clear(point(4, 4), point(6, 4), "F.Cu"))
+
+    def test_a_drawn_mask_opening_admits_only_the_net_of_its_pads(self):
+        import pcbnew
+        from pcb.route_validation import _drc
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make_board(Path(folder), crossing=True)
+            board = pcbnew.LoadBoard(str(source))
+            for left, top, right, bottom in ((1, 1, 3, 3.5), (4.5, 1, 5.5, 3.5)):
+                opening = pcbnew.PCB_SHAPE(board)
+                opening.SetShape(pcbnew.SHAPE_T_RECT)
+                opening.SetStart(pcbnew.VECTOR2I(mm(left), mm(top)))
+                opening.SetEnd(pcbnew.VECTOR2I(mm(right), mm(bottom)))
+                opening.SetWidth(0)
+                opening.SetFilled(True)
+                opening.SetLayer(pcbnew.F_Mask)
+                board.Add(opening)
+            (track,) = board.GetTracks()
+            tracks = {"OTHER": track, "SIGNAL": track.Duplicate()}
+            tracks["SIGNAL"].SetNetCode(board.FindNet("SIGNAL").GetNetCode())
+            # KiCad may save touching tracks of two nets as one net.
+            tracks["SIGNAL"].SetStart(pcbnew.VECTOR2I(mm(2), mm(2)))
+            tracks["SIGNAL"].SetEnd(pcbnew.VECTOR2I(mm(2), mm(3)))
+            board.Add(tracks["SIGNAL"])
+            pcbnew.SaveBoard(str(source), board)
+            clear = {
+                net: router(
+                    net=net,
+                    step=mm(0.1),
+                    clearance=mm(0.1),
+                    layers=("F.Cu",),
+                    obstacles=tuple(
+                        o
+                        for o in read_native_obstacles(source, net).obstacles
+                        if o.kind != "copper"
+                    ),
+                ).edge_clear
+                for net in tracks
+            }
+            # Beside the pad of SIGNAL, across the other opening, and along its edge.
+            for signal, other, conflict in (
+                (((2, 2), (2, 3)), ((2.8, 3.2), (9, 3.2)), True),
+                (((5, 1.5), (5, 7)), ((2, 7.5), (9, 7.5)), False),
+                (((2, 2), (2, 7)), ((3.7, 3.61), (9, 3.61)), False),
+            ):
+                lines = {"SIGNAL": signal, "OTHER": other}
+                for net, (start, end) in lines.items():
+                    tracks[net].SetStart(pcbnew.VECTOR2I(mm(start[0]), mm(start[1])))
+                    tracks[net].SetEnd(pcbnew.VECTOR2I(mm(end[0]), mm(end[1])))
+                pcbnew.SaveBoard(str(source), board)
+                output = Path(folder) / f"mask-{other[0][0]}.json"
+                bridges = [
+                    item
+                    for item in _drc(kicad_cli(), source, output)["violations"]
+                    if item["type"] == "solder_mask_bridge"
+                ]
+                with self.subTest(signal=signal, other=other):
+                    self.assertEqual(bool(bridges), conflict, bridges)
+                    if conflict:
+                        self.assertFalse(
+                            clear["OTHER"](point(*other[0]), point(*other[1]), "F.Cu")
                         )
+            self.assertTrue(clear["SIGNAL"](point(2, 2), point(2, 7), "F.Cu"))
+            self.assertTrue(clear["OTHER"](point(3.7, 3.61), point(9, 3.61), "F.Cu"))
+            for net in tracks:
+                self.assertFalse(clear[net](point(5, 1.5), point(5, 7), "F.Cu"), net)
+
+    def test_a_mask_opening_is_closed_to_no_pad_that_kicad_allows(self):
+        import pcbnew
+        from pcb.route_native import mask_openings
+
+        def openings(kind, *corners, width=0.0, clearance=0.0, bridges=False):
+            """Obstacles of an opening beside SIGNAL pads at (4, 4) and OTHER at (8, 4).
+
+            Inputs:
+                kind: KiCad's shape; a polygon is filled.
+                corners: its points in mm.
+                width: stroke in mm.
+                clearance: the board's gap between mask and copper in mm.
+                bridges: whether the part of the opening allows bridges.
+            """
+            board, pad = self.surface_pad(pcbnew.PAD_SHAPE_RECT, 0)
+            part = pad.GetParentFootprint()
+            other = pcbnew.PAD(pad)
+            other.SetPosition(pcbnew.VECTOR2I(mm(8), mm(4)))
+            part.Add(other)
+            for item, name in ((pad, "SIGNAL"), (other, "OTHER")):
+                net = pcbnew.NETINFO_ITEM(board, name)
+                board.Add(net)
+                item.SetNet(net)
+            opening = pcbnew.PCB_SHAPE(part)
+            opening.SetShape(kind)
+            opening.SetLayer(pcbnew.F_Mask)
+            opening.SetWidth(mm(width))
+            points = [pcbnew.VECTOR2I(mm(x), mm(y)) for x, y in corners]
+            if kind == pcbnew.SHAPE_T_POLY:
+                opening.SetFilled(True)
+                opening.SetPolyPoints(points)
+            else:
+                opening.SetStart(points[0])
+                opening.SetEnd(points[1])
+            part.Add(opening)
+            part.SetAllowSolderMaskBridges(bridges)
+            rules = board.GetDesignSettings()
+            rules.m_SolderMaskToCopperClearance = mm(clearance)
+            return mask_openings(board, ("F.Cu",))
+
+        polygon = pcbnew.SHAPE_T_POLY
+        around = ((2.9, 3.4), (5.1, 3.4), (5.1, 4.6), (2.9, 4.6))
+        (opening,) = openings(polygon, *around)
+        self.assertEqual((opening.net, opening.gap(mm(0.2))), ("SIGNAL", 0))
+        (wider,) = openings(polygon, *around, clearance=0.05)
+        self.assertEqual(opening.lower.x - wider.lower.x, mm(0.05))
+        self.assertEqual(openings(polygon, *around, bridges=True), [])
+        # A hook goes round pads that its hull covers.
+        for left, nets in ((6, {"OTHER"}), (3, set())):
+            hook = ((left, 3), (10, 3), (10, 5), (9.5, 5), (9.5, 3.2), (left, 3.2))
+            self.assertEqual({o.net for o in openings(polygon, *hook)}, nets)
+        ring = openings(pcbnew.SHAPE_T_CIRCLE, (4, 4), (4.3, 4), width=0.1)
+        self.assertEqual({o.net for o in ring}, {"SIGNAL"})
+        # A polygon without area has no copper outline; KiCad loads such a board.
+        (point,) = openings(polygon, (6, 1), (6, 1), (6, 1))
+        self.assertEqual((point.net, point.kind), ("", "keepout"))
 
     def test_npth_slot_uses_board_edge_clearance_during_search(self):
         import pcbnew
@@ -2552,7 +2799,9 @@ class RouteOptimizerTests(unittest.TestCase):
             mock.patch.object(
                 model,
                 "_endpoint_option_groups",
-                side_effect=lambda endpoint, layer, reverse: iter(groups[endpoint]),
+                side_effect=lambda endpoint, layer, reverse, idle: iter(
+                    groups[endpoint]
+                ),
             ),
         ):
             result = model._route_off_grid(
@@ -2582,7 +2831,9 @@ class RouteOptimizerTests(unittest.TestCase):
             mock.patch.object(
                 model,
                 "_endpoint_option_groups",
-                side_effect=lambda endpoint, layer, reverse: iter(groups[endpoint]),
+                side_effect=lambda endpoint, layer, reverse, idle: iter(
+                    groups[endpoint]
+                ),
             ),
         ):
             with self.assertRaises(SearchLimitReached):
@@ -2612,7 +2863,9 @@ class RouteOptimizerTests(unittest.TestCase):
             mock.patch.object(
                 model,
                 "_endpoint_option_groups",
-                side_effect=lambda endpoint, layer, reverse: iter(groups[endpoint]),
+                side_effect=lambda endpoint, layer, reverse, idle: iter(
+                    groups[endpoint]
+                ),
             ),
         ):
             result = model._route_off_grid(start, "F.Cu", end, "F.Cu")
@@ -2633,7 +2886,7 @@ class RouteOptimizerTests(unittest.TestCase):
         with mock.patch.object(
             model,
             "_endpoint_option_groups",
-            side_effect=lambda endpoint, layer, reverse: iter(groups[endpoint]),
+            side_effect=lambda endpoint, layer, reverse, idle: iter(groups[endpoint]),
         ):
             with mock.patch.object(model, "route", side_effect=NoGridRoute("blocked")):
                 with self.assertRaises(SearchLimitReached):

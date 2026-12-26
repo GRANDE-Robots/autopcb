@@ -111,8 +111,10 @@ class TerminalRefinement:
     ):
         """Keep a greedy tree when local cleanup cannot improve or validate it.
 
-        With a joint plan the net follows it; only a net whose planned tree fails is
-        searched freely. What the plan joined of it is kept when that fails too.
+        With a joint plan the net follows it; only a net whose planned tree joins every
+        island and fails is searched freely. What the plan joined of it is kept when
+        that fails too. A plan for the whole board keeps one candidate of each net and
+        searches none freely, so that the time goes to the nets after it.
         """
         variants = []
         setting = backend.settings[net.name]
@@ -167,8 +169,12 @@ class TerminalRefinement:
 
         if joint is not None:
             collect(net, joint.backend, joint.search)
-            if any(not plan.left_open for plan in variants):
-                return tuple(variants)
+            if (
+                joint.search.partial
+                or len(joint.search.connections[net.name]) < len(net.islands) - 1
+                or any(not plan.left_open for plan in variants)
+            ):
+                return self._kept(variants, joint)
         # After earlier nets have been placed, try a tighter window around this
         # net's islands. Use a separate cache and retain the wider search as a
         # fallback; neither bounded search establishes infeasibility.
@@ -241,6 +247,21 @@ class TerminalRefinement:
         except BudgetExhausted:
             if not variants:
                 raise
+        return self._kept(variants, joint)
+
+    @staticmethod
+    def _kept(variants: list, joint) -> tuple:
+        """The candidates of a net that go on to the nets after it.
+
+        Inputs:
+            variants: its candidates.
+            joint: the joint plan, or None.
+        Outputs:
+            Those that join every island, or all when none does. With a plan for the
+            whole board only the cheapest of those that join the most islands.
+        """
+        if variants and joint is not None and joint.search.partial:
+            return (min(variants, key=lambda plan: (len(plan.left_open), plan.cost)),)
         return tuple(plan for plan in variants if not plan.left_open) or tuple(variants)
 
 
@@ -287,6 +308,7 @@ class Configurations:
                 "recovery_stage",
                 "recovery_bounds_mm",
                 "joint",
+                "mend",
             },
             "net planner",
         )
@@ -424,6 +446,8 @@ class NetPlanner:
             a
             candidate is chosen, its routes, costs and validation evidence.
         """
+        import pcbnew
+
         data, requests, limits = configurations(data)
         move_scope = MoveScope.from_config(data.get("placement"))
         source_name = data.get("board_snapshot", "pcb")
@@ -816,6 +840,10 @@ class NetPlanner:
             materialized = []
             for candidate in candidates:
                 junction_board = load_board(junction_path)
+                for reference, (x, y, angle) in candidate.poses.items():
+                    footprint = junction_board.FindFootprintByReference(reference)
+                    footprint.SetPosition(pcbnew.VECTOR2I(mm(x), mm(y)))
+                    footprint.SetOrientationDegrees(angle)
                 changes = list(candidate.moves)
                 candidate_contracts = list(candidate.contracts)
                 pruned_tails = []

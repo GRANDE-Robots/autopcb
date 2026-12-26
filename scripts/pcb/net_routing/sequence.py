@@ -23,8 +23,7 @@ from core.kicad_sexpr import parse
 from core.paths import results_path
 from pcb import checkpoints
 from pcb.net_routing.geometry import aggregate
-from pcb.net_routing.model import Site
-from pcb.net_routing.native import Snapshot, pad_shapes, sha
+from pcb.net_routing.native import Snapshot, pad_places, pad_shapes, sha
 from pcb.route_optimizer import (
     COPPER_LAYERS,
     GridRouter,
@@ -181,13 +180,11 @@ class SequentialPreview:
                         segments.append(segment)
                     else:
                         existing.append(segment)
-                pad_sites = frozenset(
-                    Site(Point(int(p.GetPosition().x), int(p.GetPosition().y)), layer)
-                    for p in board.GetPads()
-                    if p.GetNetname() == net
+                layers = {
+                    layer: board.GetLayerID(layer)
                     for layer in enabled_copper_layers(board)
-                    if p.IsOnLayer(board.GetLayerID(layer))
-                )
+                }
+                pads = [p for p in board.GetPads() if p.GetNetname() == net]
                 try:
                     aggregate(
                         (Route(tuple(segments), tuple(vias), (), 0, 0, 0, 0),),
@@ -195,19 +192,12 @@ class SequentialPreview:
                         weights=Weights(),
                         layer_penalties={},
                         guide=(),
-                        pad_sites=pad_sites,
+                        pad_sites=frozenset(
+                            place for p in pads for place in pad_places(p, layers)
+                        ),
                         pad_copper=PadCopper(
                             tuple(
-                                shape
-                                for p in board.GetPads()
-                                if p.GetNetname() == net
-                                for shape in pad_shapes(
-                                    p,
-                                    {
-                                        layer: board.GetLayerID(layer)
-                                        for layer in enabled_copper_layers(board)
-                                    },
-                                )
+                                shape for p in pads for shape in pad_shapes(p, layers)
                             )
                         ),
                         forbid_staircase=True,

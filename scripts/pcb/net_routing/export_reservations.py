@@ -10,6 +10,7 @@ from pathlib import Path
 import pcbnew
 
 from pcb.net_routing.reference import high_speed_nets, reference_corridors
+from pcb.route_optimizer import convex_hull
 
 
 class ReservedNativeInput:
@@ -84,30 +85,6 @@ class ReservationGeometry:
     nanometres."""
 
     @staticmethod
-    def hull(points):
-        """Return the convex hull of points in counter-clockwise order, or the sorted
-        points when there are fewer than three."""
-        points = sorted(set(points))
-        if len(points) < 3:
-            return points
-
-        def cross(a, b, c):
-            """Return twice the signed area of triangle a, b, c; positive for a left
-            turn."""
-            return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-
-        lower, upper = [], []
-        for point in points:
-            while len(lower) >= 2 and cross(lower[-2], lower[-1], point) <= 0:
-                lower.pop()
-            lower.append(point)
-        for point in reversed(points):
-            while len(upper) >= 2 and cross(upper[-2], upper[-1], point) <= 0:
-                upper.pop()
-            upper.append(point)
-        return lower[:-1] + upper[:-1]
-
-    @staticmethod
     def outline(points):
         """Return a polygon set with one outline through the points."""
         shape = pcbnew.SHAPE_POLY_SET()
@@ -145,7 +122,7 @@ class ReservationGeometry:
             (radius, -shoulder),
         )
         return ReservationGeometry.outline(
-            ReservationGeometry.hull(
+            convex_hull(
                 (point.x + dx, point.y + dy)
                 for point in obstacle.centerline
                 for dx, dy in offsets

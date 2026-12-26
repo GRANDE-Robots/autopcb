@@ -121,6 +121,9 @@ class AutoLookaheadTests(unittest.TestCase):
         self.assertEqual(original, b"best")
         self.assertEqual(result["board"], b"improved")
         self.assertEqual(result["validation"]["candidate_unconnected"], 9)
+        self.assertEqual(
+            result["validation"]["candidate_open_items"], [{"net": "SIGNAL"}]
+        )
         self.assertIn("native final verification", seen)
         self.assertIn("cumulative reference verification", seen)
 
@@ -263,6 +266,7 @@ class AutoLookaheadTests(unittest.TestCase):
                 return {
                     "drc": {
                         "open_connections": 9,
+                        "open_items": [{"net": "SIGNAL"}],
                         "errors": 0,
                         "warnings": 0,
                         "parity_findings": 0,

@@ -124,8 +124,9 @@ class BoardView(QGraphicsView):
         """Draw a board and fit it in the view.
 
         Inputs:
-            board: Geometry from the inspect job, in mm. An empty record, or one without
-                positive bounds, clears the view.
+            board: Geometry from the inspect job, in mm, or the preview of the compare
+                job with its open connections. An empty record, or one without positive
+                bounds, clears the view.
         """
         scene = self.scene()
         scene.clear()
@@ -207,6 +208,17 @@ class BoardView(QGraphicsView):
                 QPointF(*label_at) - text.boundingRect().center() * text.scale()
             )
             text.setZValue(7)
+        for connection in board.get("open", ()):
+            start, end = connection["start"], connection["end"]
+            missing = QPen(QColor("#ff7ae6"), 0.15)
+            parts = [scene.addLine(*start, *end, missing)]
+            parts.extend(
+                scene.addEllipse(x - 0.4, y - 0.4, 0.8, 0.8, missing)
+                for x, y in (start, end)
+            )
+            for part in parts:
+                part.setZValue(8)
+                part.setToolTip(f"Open: {connection['label']}")
         region = QRectF(x0, y0, x1 - x0, y1 - y0).adjusted(-3, -3, 3, 3)
         scene.setSceneRect(region)
         self.fitInView(region, Qt.AspectRatioMode.KeepAspectRatio)

@@ -2421,6 +2421,35 @@ class NativeNetRoutingTests(unittest.TestCase):
         self.assertGreater(max(across) - min(across), mm(1))
         self.assertLessEqual(len(others), 2)
 
+    def test_a_notched_pad_offers_a_place_away_from_the_pad_that_points_into_it(self):
+        # The pads of KiCad's 1.3 mm triangular solder jumper.
+        board, pointed = route_tests.RouteOptimizerTests.surface_pad(
+            pcbnew.PAD_SHAPE_CUSTOM, 0
+        )
+        notched = pcbnew.PAD(pointed)
+        notched.ResetUuid()
+        notched.DeletePrimitivesList()
+        notched.SetPosition(pcbnew.VECTOR2I(mm(5.45), mm(4)))
+        corners = ((0.5, 0.75), (-0.65, 0.75), (-0.15, 0), (-0.65, -0.75), (0.5, -0.75))
+        notched.AddPrimitivePoly(
+            pcbnew.F_Cu,
+            pcbnew.VECTOR_VECTOR2I([pcbnew.VECTOR2I(mm(x), mm(y)) for x, y in corners]),
+            0,
+            True,
+        )
+        for pad, name in ((pointed, "SIGNAL"), (notched, "OTHER")):
+            net = pcbnew.NETINFO_ITEM(board, name)
+            board.Add(net)
+            pad.SetNet(net)
+        pointed.GetParentFootprint().Add(notched)
+        copper = pointed.GetEffectivePolygon(pcbnew.F_Cu, pcbnew.ERROR_OUTSIDE)
+        room = [
+            copper.SquaredDistance(pcbnew.VECTOR2I(place.point.x, place.point.y)) ** 0.5
+            for place in pad_places(notched, {"F.Cu": pcbnew.F_Cu})
+        ]
+        self.assertLess(room[0], mm(0.5))
+        self.assertGreater(min(room[1:]), mm(0.7))
+
     def test_the_position_of_every_pad_comes_before_its_other_places(self):
         board, pad = route_tests.RouteOptimizerTests.surface_pad(
             pcbnew.PAD_SHAPE_CUSTOM, 0

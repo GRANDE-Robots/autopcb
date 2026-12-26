@@ -381,7 +381,7 @@ class BatchCopper:
                 faulty = culprits(
                     kept, {**evidence, "new_violations": self._beside_cuts(evidence)}
                 )
-                kept = tuple(branch for branch in kept if branch not in faulty)
+                kept = culprits.joining(kept, faulty)
                 parted = self._parted(evidence)
                 cutting = culprits.cutting(kept) if parted else set()
                 if not faulty | cutting:
@@ -392,9 +392,7 @@ class BatchCopper:
                         self._write(candidate, self.everything)
                         culprits.hold(candidate, frozenset(added(self.mended)))
                         cutting = culprits.cutting(kept)
-                kept = culprits.joining(
-                    tuple(branch for branch in kept if branch not in cutting)
-                )
+                kept = culprits.joining(kept, cutting)
                 if not kept:
                     return None if self.mended else (self.nets(()), None)
                 share = self._share(culprits, kept)

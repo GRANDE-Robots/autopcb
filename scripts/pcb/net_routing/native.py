@@ -367,8 +367,9 @@ class PadPlaces:
             layers: native layer identifiers by copper layer name.
         Outputs:
             The pad's position. On a pad of custom shape also up to two sampled places on
-            its copper, far from the position and each other: the position of a solder
-            jumper's pad lies close to the next pad. A thin shape may have none.
+            its copper, far from the position, each other and the part's pads of other
+            nets: the position of a solder jumper's pad lies close to the next pad. A
+            thin shape may have none.
         """
         import pcbnew
 
@@ -380,6 +381,11 @@ class PadPlaces:
             # An unused inner layer keeps no more than the barrel of the hole.
             if pad.GetShape(layer) == pcbnew.PAD_SHAPE_CUSTOM and pad.FlashLayer(layer):
                 copper = pad.GetEffectivePolygon(layer, pcbnew.ERROR_INSIDE)
+                others = [
+                    other.GetEffectivePolygon(layer, pcbnew.ERROR_OUTSIDE)
+                    for other in pad.GetParentFootprint().Pads()
+                    if other.IsOnLayer(layer) and other.GetNetCode() != pad.GetNetCode()
+                ]
                 box = copper.BBox()
                 samples = {
                     (
@@ -388,20 +394,28 @@ class PadPlaces:
                     )
                     for column, row in itertools.product((1, 3, 5), repeat=2)
                 }
-                samples = {
-                    place
+                room = {
+                    place: math.sqrt(
+                        min(
+                            (
+                                other.SquaredDistance(pcbnew.VECTOR2I(*place))
+                                for other in others
+                            ),
+                            default=math.inf,
+                        )
+                    )
                     for place in samples
                     if copper.Contains(pcbnew.VECTOR2I(*place)) and place not in chosen
                 }
-                while samples and len(chosen) <= self.MORE:
+                while room and len(chosen) <= self.MORE:
                     farthest = max(
-                        samples,
+                        room,
                         key=lambda place: (
-                            min(math.dist(place, other) for other in chosen),
+                            min(room[place], *(math.dist(place, p) for p in chosen)),
                             place,
                         ),
                     )
-                    samples.remove(farthest)
+                    del room[farthest]
                     chosen.append(farthest)
             result.extend(Site(Point(*place), name) for place in chosen)
         return tuple(result)

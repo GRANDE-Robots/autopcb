@@ -126,6 +126,27 @@ class PouredBoardCase(unittest.TestCase):
             ],
         }
 
+    def saved_tracks(self, name: str, corners) -> list[str]:
+        """Save tracks on the board and return their UUIDs."""
+        changes = self.tracks(name, corners)
+        plan = CampaignPlanner(self.folder).plan("pcb", changes)
+        self.source.write_bytes(plan.after)
+        return list(added(changes))
+
+    @staticmethod
+    def removal(track: str) -> dict:
+        """The change that removes a saved track.
+
+        Inputs:
+            track: its UUID.
+        """
+        return {
+            "document": "pcb",
+            "target": {"kind": "segment", "uuid": track},
+            "op": "remove",
+            "path": [],
+        }
+
 
 class CulpritTests(PouredBoardCase):
     """Tests of the tracks that a failed check points at."""
@@ -311,27 +332,6 @@ class CulpritTests(PouredBoardCase):
         self.assertEqual(
             sum("(start 5 5) (end 8 5)" in c["expression"] for c in changes), 1
         )
-
-    def saved_tracks(self, name: str, corners) -> list[str]:
-        """Save tracks on the board and return their UUIDs."""
-        changes = self.tracks(name, corners)
-        plan = CampaignPlanner(self.folder).plan("pcb", changes)
-        self.source.write_bytes(plan.after)
-        return list(added(changes))
-
-    @staticmethod
-    def removal(track: str) -> dict:
-        """The change that removes a saved track.
-
-        Inputs:
-            track: its UUID.
-        """
-        return {
-            "document": "pcb",
-            "target": {"kind": "segment", "uuid": track},
-            "op": "remove",
-            "path": [],
-        }
 
     def test_a_branch_from_a_saved_track_stays_when_another_net_goes(self):
         board = pcbnew.LoadBoard(str(self.source))

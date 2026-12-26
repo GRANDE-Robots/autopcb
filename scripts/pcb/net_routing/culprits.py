@@ -424,12 +424,16 @@ class Culprits:
             self._holding[uuid] = set().union(*(self._holding[u] for u in pieces))
         return self._straight[pieces]
 
-    def joining(self, kept: tuple[Branch, ...]) -> tuple[Branch, ...]:
-        """Those of some branches that still join saved copper without the others."""
+    def joining(
+        self, kept: tuple[Branch, ...], dropped: set[Branch]
+    ) -> tuple[Branch, ...]:
+        """Those of some branches that still join saved copper without the dropped."""
         return tuple(
             branch
-            for name, net in self.nets.items()
-            for branch in net.joining(b for b in kept if b.net == name)
+            for net in self.nets.values()
+            for branch in net.joining(
+                b for b in kept if b.net == net.name and b not in dropped
+            )
         )
 
     def contracts(self, name: str, kept: tuple[Branch, ...]) -> list[RouteContract]:

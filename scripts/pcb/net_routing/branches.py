@@ -113,6 +113,7 @@ class NetBranches:
             tracks, vias: its new copper; tracks that touch share an end or a via.
             island: the island of the net's saved copper at a place, or None.
         """
+        self.name = net
         shared, self.islands, self._saved = SharedEnds(), set(), set()
         self.tracks, self.vias = tuple(tracks), tuple(vias)
         places = {end for track in self.tracks for end in (track.start, track.end)}

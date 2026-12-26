@@ -83,6 +83,28 @@ class MendTests(PouredBoardCase):
         self.assertEqual(evidence["status"], "no_new_drc_violations")
         self.assertEqual((share.names, copper.mended_nets), (("OTHER",), ("GND",)))
 
+    def test_tracks_left_beside_a_split_saved_track_go_before_a_pour_is_joined(self):
+        self.edited(
+            lambda board: nets.NativeNetRoutingTests.add_pad(board, "J9", (12, 2))
+        )
+        self.saved_tracks("SIGNAL", self.DIRECT[:2])
+        (split,) = self.saved_tracks("SIGNAL", self.DIRECT[1:])
+        # The way to J9 crosses the pad J7 of GND.
+        proposal = self.proposal(
+            {"OTHER": self.LOOP, "SIGNAL": ((12, 2), (12, 4), (7, 4))}
+        )
+        proposal["route_contracts"][-1]["end"] = [mm(8), mm(5)]
+        proposal["unvalidated_campaign_changes"] += [
+            self.removal(split),
+            *self.tracks("SIGNAL", ((5, 5), (6, 5), (8, 5))),
+            *self.tracks("SIGNAL", ((6, 5), (7, 4), (8, 5))),
+        ]
+        with Snapshot(self.source) as snapshot:
+            copper = BatchCopper(snapshot, [proposal], MoveScope(), self.search)
+            share, evidence = copper.salvage(copper.evidence(copper.everything))
+        self.assertEqual(evidence["status"], "no_new_drc_violations")
+        self.assertEqual((share.names, copper.mended_nets), (("OTHER",), ("GND",)))
+
     def test_a_pour_that_no_track_can_join_costs_the_net_that_cuts_it(self):
         self.search["shared"]["layers"] = ["F.Cu"]
         for search in (self.search, None):

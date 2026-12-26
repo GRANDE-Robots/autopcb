@@ -173,7 +173,9 @@ class Culprits:
             names: the nets with new copper, in routing order; None for all of them,
                 sorted.
             cut: whether the pieces that the new copper leaves of a pour are islands of
-                their own. Tracks that join them lead somewhere then.
+                their own. Tracks that join them lead somewhere then. Otherwise the
+                pours are those of the original board, and one that touches no copper
+                there joins none, since the new copper may cut it.
         """
         import pcbnew
 
@@ -211,7 +213,7 @@ class Culprits:
             names = sorted({item.GetNetname() for item in self.copper.values()})
         poured = self._cut_pours(original) if cut else self.original
         self.islands = {name: SavedIslands(poured, name) for name in names}
-        self.nets = {name: self._divided(name) for name in names}
+        self.nets = {name: self._divided(name, cut) for name in names}
         self.branches = tuple(b for net in self.nets.values() for b in net.branches)
         self._holding = defaultdict(set)
         for branch in self.branches:
@@ -249,8 +251,13 @@ class Culprits:
             copper_width(item),
         )
 
-    def _divided(self, name: str) -> NetBranches:
-        """The new copper of a net as branches."""
+    def _divided(self, name: str, cut: bool) -> NetBranches:
+        """The new copper of a net as branches.
+
+        Inputs:
+            name: net name.
+            cut: whether a piece of a pour that touches no saved copper joins them.
+        """
         import pcbnew
 
         tracks, vias = [], []
@@ -266,7 +273,8 @@ class Culprits:
             else:
                 tracks.append(self._track(item))
         islands = self.islands[name]
-        return NetBranches(name, tracks, vias, islands, islands.piece, islands.poured)
+        piece = islands.piece if cut else lambda _: None
+        return NetBranches(name, tracks, vias, islands, piece, islands.poured)
 
     def hold(
         self, candidate: Path, mended: frozenset[str], whole: frozenset[str]

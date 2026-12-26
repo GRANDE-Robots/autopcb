@@ -263,6 +263,20 @@ class CulpritTests(PouredBoardCase):
             cutting = culprits.cutting(self.of(culprits, *names))
             self.assertEqual(self.nets(cutting), {names[-1]})
 
+    def test_a_cut_through_a_pour_that_joined_nothing_drops_no_branch(self):
+        board = pcbnew.LoadBoard(str(self.source))
+        next(iter(board.Zones())).SetLayer(pcbnew.B_Cu)
+        pcbnew.SaveBoard(str(self.source), board)
+        self.pads(("J9", (12, 1), "GND"), ("J10", (17, 1), "GND"))
+        changes = self.tracks("THIRD", ((14.5, 0.3), (14.5, 7.7)), "B.Cu")
+        for pad, via in ((12, 11), (17, 18)):
+            for y in (4, 1):
+                changes += self.tracks("GND", ((pad, y), (via, y)))
+                changes.append(self.via("GND", (via, y)))
+            changes += self.tracks("GND", ((via, 4), (via, 1)), "B.Cu")
+        culprits = self.search(changes, "GND", "THIRD")
+        self.assertEqual(culprits.cutting(culprits.branches), set())
+
     def test_a_finding_on_new_copper_names_the_net_routed_last(self):
         culprits = self.route(SIGNAL=self.DIRECT, OTHER=self.LOOP)
         items = [{"uuid": identifier} for identifier in culprits.copper]

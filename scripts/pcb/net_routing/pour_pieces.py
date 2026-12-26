@@ -49,11 +49,15 @@ class PourPieces:
             if on == layer and box.Contains(place) and piece.Contains(place):
                 yield from self._touching(layer, piece, box)
 
-    def covers(self, layer: int, place) -> bool:
-        """Whether some piece lies at a place on a layer."""
-        return any(
-            on == layer and box.Contains(place) and piece.Contains(place)
-            for on, piece, box, _ in self._pieces
+    def piece(self, layer: int, place) -> int | None:
+        """The number of the piece at a place on a layer; None beside the pours."""
+        return next(
+            (
+                number
+                for number, (on, piece, box, _) in enumerate(self._pieces)
+                if on == layer and box.Contains(place) and piece.Contains(place)
+            ),
+            None,
         )
 
     def alone(self, pad, room: int = 0) -> set[int]:

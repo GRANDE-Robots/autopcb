@@ -119,6 +119,12 @@ class SavedIslands:
         touching = next(self._pours.at(layer, at), None)
         return touching and self._islands[touching.m_Uuid.AsString()]
 
+    def piece(self, place: Place) -> int | None:
+        """The number of the piece of a pour at a place; None beside the pours."""
+        return self._pours.piece(
+            self.board.GetLayerID(place[2]), self._point(*place[:2])
+        )
+
     def holds(self, place: Place) -> bool:
         """Whether a saved pad or via is at a place or a saved track ends there."""
         import pcbnew
@@ -260,7 +266,7 @@ class Culprits:
             else:
                 tracks.append(self._track(item))
         islands = self.islands[name]
-        return NetBranches(name, tracks, vias, islands, islands.poured)
+        return NetBranches(name, tracks, vias, islands, islands.piece, islands.poured)
 
     def hold(
         self, candidate: Path, mended: frozenset[str], whole: frozenset[str]
@@ -374,7 +380,7 @@ class Culprits:
             for uuid, item in self.placed.items():
                 ends = item.GetStart(), item.GetEnd()
                 if item.GetNetname() == pad.GetNetname() and any(
-                    pad.HitTest(near) and pieces.covers(layer, far)
+                    pad.HitTest(near) and pieces.piece(layer, far) is not None
                     for near, far in (ends, ends[::-1])
                     for layer in alone
                 ):

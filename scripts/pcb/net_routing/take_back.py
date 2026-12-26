@@ -6,20 +6,118 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
-from dataclasses import dataclass, replace
+from collections.abc import Collection, Iterable, Iterator
+from dataclasses import dataclass
+from hashlib import sha256
+from heapq import heapify, heappop, heapreplace
 from pathlib import Path
 
 from core.kicad_campaign import CampaignPlanner
 from core.kicad_sexpr import select_direct_children
 from pcb.move_scope import moved_parts
+from pcb.net_routing.branches import Branch
 from pcb.net_routing.culprits import Culprits
 from pcb.net_routing.open_ends import OpenEnds
+from pcb.net_routing.recovery import RecoveryPolicy
 from pcb.route_optimizer import mm
 
 
+class TakeBackTurns:
+    """Shares the rounds of a run between ordinary ones and those that take drafted
+    copper back.
+
+    A kind of round goes on while it helps. One that brings nothing gives the turn to
+    the other kind.
+    """
+
+    FAILURES = 3
+
+    @staticmethod
+    def begin(plan: dict, recovery: RecoveryPolicy) -> dict | None:
+        """The turns of a new or renewed run, as its state keeps them.
+
+        Inputs:
+            plan: the work plan of the run.
+            recovery: the limits of the run.
+        Outputs:
+            None when no round takes copper back: without a plan of the whole board
+            there is nothing to try, and the policy may forbid to replace copper.
+        """
+        if not plan["opening"] or not recovery.rip_up_candidates:
+            return None
+        return {"next": False, "failed": 0, "tries": {}, "seen": []}
+
+    def __init__(self, state: dict):
+        """Read the turns of a run.
+
+        Inputs:
+            state: the state of the run. Its turns change in place.
+        """
+        self.state, self._turns = state, state.get("take_back")
+
+    @property
+    def tries(self) -> dict[str, int]:
+        """How often the copper around each open connection was taken back."""
+        return self._turns["tries"]
+
+    @property
+    def seen(self) -> list[str]:
+        """Digests of the copper that was taken back from the retained preview."""
+        return self._turns["seen"]
+
+    def due(self) -> bool:
+        """Whether the next round takes copper back.
+
+        The rounds that plan the whole board come first. The copper of a preview that
+        another router drew stays.
+        """
+        state = self.state
+        return bool(
+            self._turns
+            and self._turns["next"]
+            and self._turns["failed"] < self.FAILURES
+            and state["best_preview_opens"]
+            and state["accepted_preview_batches"]
+            and "external_provenance" not in state
+            and not any("joint" in r for round_ in state["queue"] for r in round_)
+        )
+
+    def helped(self, taken: bool) -> None:
+        """Go on after a round that improved the preview.
+
+        Inputs:
+            taken: whether the round took copper back.
+        """
+        if self._turns:
+            self._turns.update(next=taken, failed=0, seen=[])
+
+    def failed(self, taken: bool) -> None:
+        """Change turns after a round that brought nothing.
+
+        Inputs:
+            taken: whether the round took copper back.
+        """
+        if self._turns:
+            self._turns["next"] = not taken
+            self._turns["failed"] += taken
+
+    def tried(self, connection: str, tries: int, digest: str) -> None:
+        """Note what a round took back, and for which open connection."""
+        self.tries[connection] = tries
+        self.seen.append(digest)
+
+    def exhausted(self) -> None:
+        """Take no more copper back until the preview improves or a sweep begins."""
+        self._turns["failed"] = self.FAILURES
+
+    def renew(self) -> None:
+        """Allow as many failures again, for a new sweep of the open nets."""
+        if self._turns:
+            self._turns["failed"] = 0
+
+
 class NextConnection:
-    """Chooses the open connection whose surroundings are planned again next."""
+    """Orders the open connections whose surroundings may be planned again."""
 
     REACH_MM = 2
 
@@ -34,27 +132,35 @@ class NextConnection:
 
     def __call__(
         self, open_items: list[list[dict]], tries: dict[str, int]
-    ) -> tuple[str, tuple, float] | None:
-        """The connection tried least, the shortest first among equals.
+    ) -> Iterator[tuple[str, tuple, float, int]]:
+        """The choices, the connection tried least first and then the shortest.
 
         Inputs:
             open_items: the open connections as native checks list them.
             tries: how often each connection was tried, by its key.
         Outputs:
-            Its key, its two ends as pcbnew vectors and the reach in mm around them,
-            which doubles with each try. None when no connection can be tried.
+            For each choice the key of the connection, its two ends as pcbnew vectors,
+            the reach in mm around them and how often it is tried then. The reach
+            doubles with each try, until it takes in the whole board.
         """
-        choices = []
+        ends = {}
         for items in open_items:
             place = self.locate(items)
             if place and place[2] not in self.blocked:
-                key = " ".join(sorted(item["uuid"] for item in items))
-                length = (place[0] - place[1]).EuclideanNorm()
-                choices.append(((tries.get(key, 0), length, key), place[:2]))
-        if not choices:
-            return None
-        (count, _length, key), ends = min(choices, key=lambda choice: choice[0])
-        return key, ends, self.REACH_MM * 2**count
+                ends[" ".join(sorted(item["uuid"] for item in items))] = place[:2]
+        choices = [
+            (tries.get(key, 0), (start - end).EuclideanNorm(), key)
+            for key, (start, end) in ends.items()
+        ]
+        heapify(choices)
+        while choices:
+            count, length, key = choices[0]
+            reach = self.REACH_MM * 2**count
+            if reach < DraftedCopper.WHOLE_BOARD_MM:
+                heapreplace(choices, (count + 1, length, key))
+            else:
+                heappop(choices)
+            yield key, ends[key], reach, count + 1
 
 
 @dataclass(frozen=True)
@@ -64,12 +170,16 @@ class TrimmedDraft:
     Inputs:
         board: the board file.
         nets: the nets that lost copper, sorted.
-        connection: the key of the open connection it was taken back for, if any.
+        connection: the key of the open connection that it was taken back for.
+        tries: how often that connection has been tried with this one.
+        digest: names the copper that is left.
     """
 
     board: bytes
     nets: tuple[str, ...]
-    connection: str | None = None
+    connection: str
+    tries: int
+    digest: str
 
 
 class DraftedCopper:
@@ -87,30 +197,39 @@ class DraftedCopper:
         self.draft, self.text = draft, saved.read_bytes()
         self.copper = Culprits(saved, draft, cut=True)
 
-    def without(self, places: Iterable, reach: float) -> TrimmedDraft | None:
-        """The draft without its branches near some places.
+    def known(self) -> bool:
+        """Whether there is drafted copper, and the board without it is known: the
+        draft moved no part and replaced no saved copper."""
+        return bool(
+            self.copper.splits
+            and self.copper.branches
+            and not moved_parts(self.text, self.draft.read_bytes())
+        )
 
-        Branches that lead nowhere without them go too. A saved track that only they
-        divided is whole again.
+    def beside(self, places: Iterable, reach: float) -> tuple[Branch, ...]:
+        """The branches that stay when those near some places go.
+
+        Branches that lead nowhere without them go too.
 
         Inputs:
             places: pcbnew vectors.
             reach: distance in mm around the box that spans the places. It doubles
                 until it meets drafted copper. From 1 m on it takes in all of it.
-        Outputs:
-            None without drafted copper, or when the draft moved a part or replaced
-            saved copper: what it would leave is not known then.
         """
-        copper, places = self.copper, list(places)
-        if (
-            not copper.splits
-            or not copper.branches
-            or moved_parts(self.text, self.draft.read_bytes())
-        ):
-            return None
+        places = list(places)
         while not (near := self._near(places, reach)):
             reach *= 2
-        kept = copper.joining(copper.branches, near)
+        return self.copper.joining(self.copper.branches, near)
+
+    def only(self, kept: tuple[Branch, ...]) -> tuple[bytes, tuple[str, ...]]:
+        """The draft with only some of its branches.
+
+        A saved track that only the others divided is whole again.
+
+        Outputs:
+            The board file and the nets that lose copper, sorted.
+        """
+        copper = self.copper
         items = {uuid for branch in kept for uuid in branch.items}
         left_out = copper.copper.keys() - items
         nets = {copper.copper[uuid].GetNetname() for uuid in left_out}
@@ -144,7 +263,7 @@ class DraftedCopper:
         plan = CampaignPlanner(self.draft.parent).plan(
             "pcb", [*changes, *redrawn, *restored]
         )
-        return TrimmedDraft(plan.after, tuple(sorted(nets)))
+        return plan.after, tuple(sorted(nets))
 
     def _near(self, places: list, reach: float) -> set:
         """The branches with a track or via that reaches into the box of some places."""
@@ -173,19 +292,29 @@ class TakeBack:
         draft: Path,
         open_items: list[list[dict]],
         tries: dict[str, int],
+        seen: Collection[str],
         blocked: Collection[str],
     ) -> TrimmedDraft | None:
-        """Choose the connection and trim the draft: see NextConnection and
-        DraftedCopper for the inputs. None when there is nothing to take back."""
+        """Take back what no round took back from this draft before.
+
+        Inputs:
+            saved, draft: as for DraftedCopper.
+            open_items, tries, blocked: as for NextConnection.
+            seen: digests of the trims of this draft that rounds have tried.
+        Outputs:
+            None when there is nothing new to take back.
+        """
         copper = DraftedCopper(saved, draft)
-        choice = NextConnection(OpenEnds(copper.copper.source), blocked)(
-            open_items, tries
-        )
-        if choice is None:
+        if not copper.known():
             return None
-        connection, ends, reach = choice
-        trimmed = copper.without(ends, reach)
-        return trimmed and replace(trimmed, connection=connection)
+        choices = NextConnection(OpenEnds(copper.copper.source), blocked)
+        for connection, ends, reach, count in choices(open_items, tries):
+            kept = copper.beside(ends, reach)
+            left = sorted(uuid for branch in kept for uuid in branch.items)
+            digest = sha256(" ".join(left).encode()).hexdigest()
+            if digest not in seen:
+                return TrimmedDraft(*copper.only(kept), connection, count, digest)
+        return None
 
 
 take_back = TakeBack()

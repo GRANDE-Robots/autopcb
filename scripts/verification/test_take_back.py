@@ -22,7 +22,9 @@ from pcb.net_routing import runner
 from pcb.net_routing.controller import encode_checkpoint
 from pcb.net_routing.mend import added
 from pcb.net_routing.open_ends import OpenEnds
-from pcb.net_routing.take_back import DraftedCopper, NextConnection
+from pcb.net_routing.recovery import RecoveryPolicy
+from pcb.net_routing.take_back import DraftedCopper, NextConnection, TakeBackTurns
+from pcb.net_routing.take_back import take_back
 from verification import test_autoroute_single as single_fixtures
 from verification.test_culprits import PouredBoardCase
 
@@ -41,12 +43,12 @@ class DraftedCopperTests(PouredBoardCase):
     def left(self, draft: Path, *places, reach: float = 1) -> set[str] | None:
         """The UUIDs of the tracks and vias left without the branches near places."""
         ends = [pcbnew.VECTOR2I_MM(*place) for place in places]
-        left = DraftedCopper(self.source, draft).without(ends, reach)
-        if left is None:
+        copper = DraftedCopper(self.source, draft)
+        if not copper.known():
             return None
-        self.nets = left.nets
+        board, self.nets = copper.only(copper.beside(ends, reach))
         self.result = self.folder / "result.kicad_pcb"
-        self.result.write_bytes(left.board)
+        self.result.write_bytes(board)
         tracks = pcbnew.LoadBoard(str(self.result)).GetTracks()
         return {item.m_Uuid.AsString() for item in tracks}
 
@@ -72,11 +74,10 @@ class DraftedCopperTests(PouredBoardCase):
         self.assertEqual(self.left(draft, (3, 7), reach=2.0**40), set())
 
     def test_the_box_spans_both_ends_of_an_open_connection(self):
-        beside = self.tracks("OTHER", self.LOOP)
-        draft = self.draft(*self.tracks("SIGNAL", self.DIRECT), *beside)
-        self.assertEqual(
-            self.left(draft, (3, 7), (7, 3), reach=0.1), set(added(beside))
+        draft = self.draft(
+            *self.tracks("SIGNAL", self.DIRECT), *self.tracks("OTHER", self.LOOP)
         )
+        self.assertEqual(self.left(draft, (3, 7), (14.5, 3), reach=0.1), set())
 
     def test_a_branch_that_leads_nowhere_without_the_others_goes_too(self):
         self.pads(("J10", (8, 7), "SIGNAL"))
@@ -87,7 +88,7 @@ class DraftedCopperTests(PouredBoardCase):
         self.assertEqual(self.left(draft, (2, 2)), set(added(ways)))
         # Without the way to J10, the stem still joins J1 and J2.
         self.assertEqual(len(self.left(draft, (8, 7))), 2)
-        self.assertEqual(self.left(draft, (2, 2), (8, 7), reach=0.1), set())
+        self.assertEqual(self.left(draft, (8, 5), (8, 7), reach=0.1), set())
 
     def test_tracks_that_join_a_cut_pour_stay_with_the_track_that_cuts_it(self):
         cut = self.tracks("OTHER", self.LOOP)
@@ -100,6 +101,24 @@ class DraftedCopperTests(PouredBoardCase):
         self.assertEqual(
             self.left(draft, (10, 6), reach=0.1), set(added([*cut, *apart]))
         )
+
+    def test_links_through_a_pour_that_touches_no_saved_copper_stay(self):
+        board = pcbnew.LoadBoard(str(self.source))
+        for zone in board.Zones():
+            zone.SetLayer(pcbnew.B_Cu)
+        pcbnew.SaveBoard(str(self.source), board)
+        links = [
+            change
+            for x in (12, 17)
+            for change in (
+                *self.tracks("GND", ((x, 4), (x, 6))),
+                self.via("GND", (x, 6)),
+            )
+        ]
+        draft = self.draft(*links, *self.tracks("SIGNAL", self.DIRECT))
+        self.assertEqual(self.left(draft, (2, 3)), set(added(links)))
+        # A single link to the pour joins nothing.
+        self.assertEqual(self.left(draft, (2, 3), (12, 6)), set())
 
     def test_a_saved_track_that_the_draft_divided_is_whole_again(self):
         (saved,) = self.saved_tracks("SIGNAL", ((2, 2), (5, 5)))
@@ -133,8 +152,8 @@ class OpenConnectionTests(PouredBoardCase):
         (pad,) = board.FindFootprintByReference(reference).Pads()
         return pad.m_Uuid.AsString()
 
-    def choose(self, *connections, tries=None, blocked=()):
-        """The key, the ends in mm and the reach of the next connection.
+    def choices(self, *connections, tries=None, blocked=()):
+        """The key, the ends in mm and the reach of each choice, the next one first.
 
         Inputs:
             connections: the UUIDs of the ends of each open connection.
@@ -144,44 +163,143 @@ class OpenConnectionTests(PouredBoardCase):
             [{"uuid": uuid, "pos": {"x": 0, "y": 0}} for uuid in ends]
             for ends in connections
         ]
-        choice = NextConnection(OpenEnds(board), blocked)(items, tries or {})
-        if choice is None:
-            return None
-        key, ends, reach = choice
-        return key, [(pcbnew.ToMM(end.x), pcbnew.ToMM(end.y)) for end in ends], reach
+        choices = NextConnection(OpenEnds(board), blocked)(items, tries or {})
+        return [
+            (key, [(pcbnew.ToMM(end.x), pcbnew.ToMM(end.y)) for end in ends], reach)
+            for key, ends, reach, _tries in choices
+        ]
 
     def test_the_shortest_of_the_connections_tried_least_is_next(self):
         far = self.uuid("J1"), self.uuid("J4")
         near = self.uuid("J1"), self.uuid("J2")
-        tries, picked = {}, []
-        for _ in range(4):
-            key, _ends, reach = self.choose(far, near, tries=tries)
-            tries[key] = tries.get(key, 0) + 1
-            picked.append((set(key.split()) == set(near), reach))
-        self.assertEqual(picked, [(True, 2), (False, 2), (True, 4), (False, 4)])
+        found = self.choices(far, near)
         self.assertEqual(
-            self.choose(near)[0], self.choose(near[::-1])[0], "one key for both ways"
+            [(set(key.split()) == set(near), reach) for key, _, reach in found[:4]],
+            [(True, 2), (False, 2), (True, 4), (False, 4)],
         )
+        self.assertEqual(found[0][0], self.choices(near[::-1])[0][0], "one key")
+        (first, *_), (second, *_) = found[:2]
+        self.assertEqual(self.choices(far, near, tries={first: 1}), found[1:])
+        self.assertEqual(
+            self.choices(far, near, tries={first: 1, second: 1}), found[2:]
+        )
+
+    def test_the_choices_end_with_the_whole_board(self):
+        found = self.choices((self.uuid("J1"), self.uuid("J2")))
+        self.assertEqual([reach for _, _, reach in found], [2**n for n in range(1, 11)])
+        self.assertGreaterEqual(found[-1][2], DraftedCopper.WHOLE_BOARD_MM)
 
     def test_a_connection_lies_between_the_nearest_ends_of_its_copper(self):
         (track,) = self.saved_tracks("SIGNAL", ((7, 4), (4, 4)))
-        _key, ends, _reach = self.choose((self.uuid("J1"), track))
+        _key, ends, _reach = self.choices((self.uuid("J1"), track))[0]
         self.assertEqual(ends, [(2, 2), (4, 4)])
 
     def test_a_pour_has_no_place_of_its_own(self):
         board = pcbnew.LoadBoard(str(self.source))
         zone = next(iter(board.Zones())).m_Uuid.AsString()
         pad = self.uuid("J1")
-        _key, ends, _reach = self.choose((zone, pad))
+        _key, ends, _reach = self.choices((zone, pad))[0]
         self.assertEqual(ends, [(2, 2), (2, 2)])
-        self.assertIsNone(self.choose((zone, zone)))
+        self.assertEqual(self.choices((zone, zone)), [])
 
     def test_nets_that_the_run_may_not_route_are_left_out(self):
         signal = self.uuid("J1"), self.uuid("J2")
         other = self.uuid("J3"), self.uuid("J4")
-        key, _ends, _reach = self.choose(signal, other, blocked=("SIGNAL",))
-        self.assertEqual(set(key.split()), set(other))
-        self.assertIsNone(self.choose(signal, blocked=("SIGNAL",)))
+        found = self.choices(signal, other, blocked=("SIGNAL",))
+        self.assertEqual({key for key, *_ in found}, {" ".join(sorted(other))})
+        self.assertEqual(self.choices(signal, blocked=("SIGNAL",)), [])
+
+
+class TakeBackTests(PouredBoardCase):
+    """Tests of what is taken back from the same draft again and again."""
+
+    def test_the_same_copper_is_taken_back_only_once(self):
+        near = self.tracks("SIGNAL", self.DIRECT)
+        changes = [*near, *self.tracks("OTHER", self.LOOP)]
+        folder = self.folder / "draft"
+        shutil.copytree(self.folder, folder, ignore=lambda *_: ["draft"])
+        draft = folder / self.source.name
+        draft.write_bytes(CampaignPlanner(folder).plan("pcb", changes).after)
+        (pad,) = pcbnew.LoadBoard(str(draft)).FindFootprintByReference("J1").Pads()
+        items = [[{"uuid": pad.m_Uuid.AsString()}]]
+        turns, taken = {}, []
+        seen = []
+        while trimmed := take_back(self.source, draft, items, turns, seen, ()):
+            turns[trimmed.connection] = trimmed.tries
+            seen.append(trimmed.digest)
+            taken.append(trimmed.nets)
+        self.assertEqual(taken, [("SIGNAL",), ("OTHER", "SIGNAL")])
+        self.assertIsNone(take_back(self.source, draft, items, {}, (), ("SIGNAL",)))
+
+
+class TakeBackTurnsTests(unittest.TestCase):
+    """Tests of the turns that ordinary and take-back rounds take."""
+
+    def turns(self, **state) -> TakeBackTurns:
+        """The turns of a run whose rounds that plan the whole board are over."""
+        plan = {"opening": [[{"joint": True}]]}
+        return TakeBackTurns(
+            {
+                "best_preview_opens": 2,
+                "accepted_preview_batches": 1,
+                "queue": [[{"nets": [{"name": "A"}]}]],
+                "take_back": TakeBackTurns.begin(plan, RecoveryPolicy()),
+                **state,
+            }
+        )
+
+    def test_a_round_that_brings_nothing_gives_the_turn_to_the_other_kind(self):
+        turns, kinds = self.turns(), []
+        # Ordinary rounds help twice, then those that take copper back once.
+        for helps in (True, True, False, True, False, False, False, False, False):
+            taken = turns.due()
+            kinds.append("back" if taken else "ordinary")
+            (turns.helped if helps else turns.failed)(taken)
+        self.assertEqual(
+            kinds,
+            ["ordinary"] * 3 + ["back"] * 2 + ["ordinary", "back", "ordinary", "back"],
+        )
+        turns.failed(False)
+        self.assertFalse(turns.due(), "three tries in a row brought nothing")
+        turns.renew()
+        self.assertTrue(turns.due())
+        turns.helped(False)
+        self.assertFalse(turns.due(), "the kind that helped goes on")
+
+    def test_an_accepted_preview_forgets_what_was_taken_back_before(self):
+        turns = self.turns()
+        turns.tried("x y", 2, "a digest")
+        self.assertEqual((turns.tries, turns.seen), ({"x y": 2}, ["a digest"]))
+        turns.renew()
+        self.assertEqual(turns.seen, ["a digest"])
+        turns.helped(True)
+        self.assertEqual((turns.tries, turns.seen), ({"x y": 2}, []))
+
+    def test_no_copper_is_taken_back_when_nothing_is_left_to_take(self):
+        turns = self.turns()
+        turns.failed(False)
+        turns.exhausted()
+        self.assertFalse(turns.due())
+
+    def test_copper_goes_back_only_where_a_plan_of_the_whole_board_can_follow(self):
+        joint = [{"nets": [{"name": "A"}], "joint": True}]
+        for other in (
+            {},
+            {"queue": [joint]},
+            {"best_preview_opens": 0},
+            {"accepted_preview_batches": 0},
+            {"external_provenance": {"router": "krt"}},
+            {"take_back": None},
+        ):
+            with self.subTest(other=other):
+                turns = self.turns(**other)
+                turns.failed(False)
+                self.assertEqual(turns.due(), not other)
+        whole, none = {"opening": [[joint]]}, {"opening": []}
+        greedy = RecoveryPolicy(rip_up_candidates=0)
+        self.assertIsNone(TakeBackTurns.begin(none, RecoveryPolicy()))
+        self.assertIsNone(TakeBackTurns.begin(whole, greedy))
+        self.assertIsNotNone(TakeBackTurns.begin(whole, RecoveryPolicy()))
 
 
 class TakeBackRoundTests(unittest.TestCase):
@@ -212,6 +330,7 @@ class TakeBackRoundTests(unittest.TestCase):
             best_preview_opens=1,
             accepted_preview_batches=1,
         )
+        state["take_back"]["next"] = True
         self.path.write_text(json.dumps(state), encoding="utf-8")
 
     def state(self) -> dict:
@@ -290,33 +409,95 @@ class TakeBackRoundTests(unittest.TestCase):
             opens = round_._planned(SimpleNamespace(directory=None))
         self.assertGreater(opens, 1000)
 
-    def test_another_call_of_the_run_may_take_copper_back_again(self):
-        state = self.state()
-        state["take_back"] = {"failed": 3, "tries": {}}
-        self.path.write_text(json.dumps(state), encoding="utf-8")
-        self.assertEqual(self.resumed()["best_preview_opens"], 0)
+    def test_a_branch_that_loses_reference_copper_leaves_the_draft(self):
+        measured = runner._branch_measurements
 
-    def test_copper_goes_back_only_between_whole_board_rounds_and_three_failures(self):
-        ordinary = [[{"nets": [{"name": "A"}]}]]
-        state = {
-            "best_preview_opens": 2,
-            "accepted_preview_batches": 1,
-            "single_net_search": False,
-            "queue": ordinary,
-        }
-        due = runner.TakeBackRound.due
-        self.assertTrue(due(state))
-        self.assertTrue(due({**state, "take_back": {"failed": 2, "tries": {}}}))
-        for other in (
-            {"take_back": {"failed": 3, "tries": {}}},
-            {"queue": [[{"nets": [{"name": "A"}], "joint": True}], *ordinary]},
-            {"best_preview_opens": 0},
-            {"accepted_preview_batches": 0},
-            {"single_net_search": True},
-            {"external_provenance": {"router": "krt"}},
+        def degraded(*arguments):
+            """The measurements of a branch with less reference copper."""
+            result = measured(*arguments)
+            result["validation"]["reference_comparison"] = {"status": "degraded"}
+            return result
+
+        with patch.object(runner, "_branch_measurements", side_effect=degraded):
+            self.assert_draft_retained("reference copper degraded")
+
+    def test_reference_copper_is_compared_with_the_retained_preview(self):
+        compared = []
+        native = runner.run_native
+
+        def noting(function, *arguments, **options):
+            """Note the board that a comparison starts from."""
+            if function is runner._verify_cumulative_reference_native:
+                compared.append(Path(arguments[0]).read_bytes())
+            return native(function, *arguments, **options)
+
+        with patch.object(runner, "run_native", side_effect=noting):
+            self.resumed()
+        self.assertEqual(compared[-1], self.draft)
+
+    def test_a_branch_that_changes_a_protected_item_ends_the_run(self):
+        with (
+            patch.object(
+                runner.ProtectedState, "differences", return_value=["outline"]
+            ),
+            self.assertRaisesRegex(RuntimeError, "protected"),
         ):
-            with self.subTest(other=other):
-                self.assertFalse(due({**state, **other}))
+            self.resumed()
+
+    def test_an_accepted_round_and_a_new_sweep_allow_more_tries(self):
+        state = self.state()
+        state["take_back"].update(failed=3, seen=["a digest"])
+        checks = {
+            "candidate_open_items": [],
+            "candidate_errors": 0,
+            "candidate_warnings": 0,
+            "candidate_schematic_parity": 0,
+        }
+        board = self.folder / "retained.kicad_pcb"
+        run = SimpleNamespace(
+            state=state,
+            policy={},
+            snapshot=SimpleNamespace(board_path=board),
+            start=0,
+            target_attempts={},
+            workers=1,
+        )
+        accepted = runner.SearchRound(run)
+        accepted.result = {
+            "candidate_reference": {},
+            "candidate_geometry": {},
+            "validation": checks,
+        }
+        with patch.object(runner, "_progress_sample"):
+            accepted.accept(b"a board", 1)
+        self.assertEqual(state["take_back"]["failed"], 0)
+        self.assertEqual(state["take_back"]["seen"], [])
+        self.assertFalse(state["take_back"]["next"])
+        state.update(queue=[], sweep_start_opens=1)
+        state["take_back"].update(failed=3, seen=["a digest"])
+        plan = {"rounds": [], "blocked_nets": {}, "island_counts": {}}
+        with patch.object(runner, "_replan", return_value=plan):
+            accepted.next_sweep()
+        self.assertEqual(state["take_back"]["failed"], 0)
+        self.assertEqual(state["take_back"]["seen"], ["a digest"])
+
+    def test_a_run_of_single_rounds_changes_turns(self):
+        nothing = {"opening": [], "rounds": [], "island_counts": {}}
+        queue = self.state()["queue"]
+        with patch.object(runner, "make_work_plan", return_value=nothing):
+            self.resumed()
+        self.assertEqual(self.state()["queue"], queue)
+        self.resumed()
+        self.assertNotEqual(self.state()["queue"], queue)
+
+    def test_a_run_goes_on_when_nothing_can_be_taken_back(self):
+        state = self.state()
+        state["blocked_nets"] = {"SIGNAL": "excluded"}
+        self.path.write_text(json.dumps(state), encoding="utf-8")
+        result = self.resumed()
+        self.assertEqual(result["attempted_rounds"], 1)
+        self.assertEqual(self.state()["take_back"]["failed"], 3)
+        self.assertEqual(self.state()["take_back"]["tries"], {})
 
     def test_nets_that_are_open_again_are_queued(self):
         rounds = [[{"nets": [{"name": name}]}] for name in "AB"]
@@ -324,7 +505,6 @@ class TakeBackRoundTests(unittest.TestCase):
             "queue": rounds[:1],
             "reference": {},
             "best_preview_opens": 2,
-            "take_back": {"failed": 0, "tries": {"x y": 1}},
         }
         run = SimpleNamespace(
             state=state,
@@ -335,8 +515,6 @@ class TakeBackRoundTests(unittest.TestCase):
             workers=1,
         )
         accepted = runner.TakeBackRound(run)
-        accepted.memory = state["take_back"]
-        accepted.trimmed = SimpleNamespace(connection="x y")
         plan = {"rounds": rounds, "blocked_nets": {}, "island_counts": {"A": 2, "B": 2}}
         with (
             patch.object(runner, "_replan", return_value=plan),
@@ -346,5 +524,4 @@ class TakeBackRoundTests(unittest.TestCase):
         self.assertEqual(state["queue"], rounds)
         self.assertEqual(state["island_counts"], {"A": 2, "B": 2})
         self.assertEqual(state["sweep_start_opens"], 2)
-        self.assertEqual(state["take_back"]["tries"], {"x y": 2})
         self.assertEqual((run.attempted, run.target_attempts), (set(), {}))

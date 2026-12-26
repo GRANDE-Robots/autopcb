@@ -1607,15 +1607,21 @@ class AutoControllerTests(unittest.TestCase):
             return [{"nets": [{"name": name}], "rip_up": removal, "recovery_stage": 0}]
 
         ordinary = [{"nets": [{"name": "A"}]}]
+        # A search for A that would replace copper of the board before.
+        marker = {"nets": [{"name": "A"}], "recovery_stage": 4, "checkpoint_offset": 0}
+        compiled = {**marker, "rip_up": {"B": [{"kind": "via", "uuid": "gone"}]}}
         plan = {
             "rounds": [ordinary],
             "blocked_nets": {},
-            "island_counts": {"A": 2},
+            "island_counts": {"A": 2, "CLOCK": 2},
         }
-        for kind in (runner.SearchRound, runner.TakeBackRound):
+        for kind, left in (
+            (runner.SearchRound, [ordinary, [marker]]),
+            (runner.TakeBackRound, [ordinary]),
+        ):
             with self.subTest(kind=kind.__name__):
                 state = {
-                    "queue": [ordinary, repair("CLOCK", "old")],
+                    "queue": [ordinary, repair("CLOCK", "old"), [compiled]],
                     "reference": {},
                     "best_preview_opens": 1,
                 }
@@ -1631,8 +1637,6 @@ class AutoControllerTests(unittest.TestCase):
                 accepted = kind(run)
                 accepted.requests, accepted.unfinished_combined = [], []
                 accepted.parallel_ordinary = accepted.combined_ordinary = False
-                accepted.memory = {"failed": 0, "tries": {}}
-                accepted.trimmed = SimpleNamespace(connection="x y")
                 # The round divided the track of CLOCK.
                 repairs = {
                     "rounds": [repair("CLOCK", "new")],
@@ -1645,7 +1649,7 @@ class AutoControllerTests(unittest.TestCase):
                     patch.object(runner, "sha", return_value=""),
                 ):
                     accepted.requeue_accepted()
-                self.assertEqual(state["queue"], [ordinary, repair("CLOCK", "new")])
+                self.assertEqual(state["queue"], [*left, repair("CLOCK", "new")])
                 self.assertEqual(state["island_counts"], {"A": 2, "CLOCK": 2})
 
     def test_a_queue_of_repeated_searches_goes_on_to_the_next_sweep(self):

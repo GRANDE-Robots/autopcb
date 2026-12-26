@@ -59,7 +59,7 @@ from pcb.net_routing.recovery import (
 from pcb.net_routing.reroute import compile_reroutes
 from pcb.net_routing.scheduler import SearchWindow, work_from_board
 from pcb.net_routing.style import audit_style, normalize_segment_identities
-from pcb.net_routing.take_back import take_back
+from pcb.net_routing.take_back import TakeBackTurns, take_back
 from pcb.route_validation import (
     _broken_existing_connections,
     _net_identities,
@@ -2631,6 +2631,7 @@ class RunSession:
             sweep_start_opens=state["best_preview_opens"],
             reference=verified["reference_copper"],
             reference_repair_blockers=repairs["blockers"],
+            take_back=TakeBackTurns.begin(plan, self.recovery),
         )
         if self.run_id == previous_id:
             state.pop("renewed_from", None)
@@ -2701,6 +2702,7 @@ class RunSession:
             "island_counts": plan["island_counts"],
             "baseline_blockers": preparation["completion_issues"],
             "queue": plan["opening"] + plan["rounds"],
+            "take_back": TakeBackTurns.begin(plan, self.recovery),
             "last_result": None,
             "elapsed_seconds": 0.0,
         }
@@ -2770,8 +2772,6 @@ class RunSession:
             )
         self.attempted = set(state.get("attempted_searches", []))
         self.target_attempts = state.setdefault("target_attempts", {})
-        if "take_back" in state:
-            state["take_back"]["failed"] = 0
         self.start = time.monotonic()
         self.rounds = 0
 
@@ -2785,7 +2785,8 @@ class RunSession:
             while state["queue"] and (
                 self.max_rounds is None or self.rounds < self.max_rounds
             ):
-                kind = TakeBackRound if TakeBackRound.due(state) else SearchRound
+                taking = TakeBackTurns(state).due()
+                kind = TakeBackRound if taking else SearchRound
                 kind(self).execute()
 
     def finish(self) -> None:
@@ -2810,6 +2811,8 @@ class SearchRound:
     The round holds the requests and results of this pass; run-wide state such
     as the queue, attempt counts and best open count stays on the session.
     """
+
+    TAKES_BACK = False
 
     def __init__(self, run: RunSession):
         """Start a round on a session.
@@ -2836,10 +2839,12 @@ class SearchRound:
         self.preview()
         run.check_sources()
         self.judge()
-        if not self.accepted:
-            self.retry_failed()
-        else:
+        if self.accepted:
             self.requeue_accepted()
+        else:
+            self.retry_failed()
+            if not any(request.get("joint") for request in self.requests):
+                TakeBackTurns(run.state).failed(self.TAKES_BACK)
         self.record()
 
     def select(self) -> bool:
@@ -3119,8 +3124,7 @@ class SearchRound:
             state["elapsed_seconds"] + time.monotonic() - run.start,
         )
         self.accepted = True
-        if "take_back" in state:
-            state["take_back"]["failed"] = 0
+        TakeBackTurns(state).helped(self.TAKES_BACK)
 
     def retry_failed(self) -> None:
         """Split the failed requests back into the queue and count the attempt."""
@@ -3256,8 +3260,7 @@ class SearchRound:
             state["island_counts"] = plan["island_counts"]
             state["sweep_start_opens"] = state["best_preview_opens"]
             run.target_attempts.clear()
-            if "take_back" in state:
-                state["take_back"]["failed"] = 0
+            TakeBackTurns(state).renew()
 
     def record(self) -> None:
         """Save the round: counters, last result, sweep replanning, checkpoint and
@@ -3312,26 +3315,8 @@ class TakeBackRound(SearchRound):
     against the saved board.
     """
 
-    FAILURES = 3
+    TAKES_BACK = True
     PLANS = 2
-
-    @classmethod
-    def due(cls, state: dict) -> bool:
-        """Say whether the next round takes copper back.
-
-        It does once the rounds that plan the whole board are over, until some in a
-        row brought nothing. Another accepted preview, a new sweep or a new call of the
-        run allows as many again. The copper of a preview that another router drew
-        stays.
-        """
-        return bool(
-            state["best_preview_opens"]
-            and state["accepted_preview_batches"]
-            and not state["single_net_search"]
-            and "external_provenance" not in state
-            and state.get("take_back", {}).get("failed", 0) < cls.FAILURES
-            and not any("joint" in r for round_ in state["queue"] for r in round_)
-        )
 
     def select(self) -> bool:
         """Choose an open connection and take back the drafted copper around it.
@@ -3340,21 +3325,22 @@ class TakeBackRound(SearchRound):
             False when there is none that can be taken back; True otherwise.
         """
         run = self.run
-        state = run.state
-        self.memory = state.setdefault("take_back", {"failed": 0, "tries": {}})
+        turns = TakeBackTurns(run.state)
         self.trimmed = run_native(
             take_back,
             run.snapshot.source,
             run.snapshot.board_path,
-            state["open_items"],
-            self.memory["tries"],
-            tuple(state["blocked_nets"]),
+            run.state["open_items"],
+            turns.tries,
+            turns.seen,
+            tuple(run.state["blocked_nets"]),
         )
         if self.trimmed is None:
-            self.memory["failed"] = self.FAILURES
+            turns.exhausted()
             return False
+        turns.tried(self.trimmed.connection, self.trimmed.tries, self.trimmed.digest)
         self.names = list(self.trimmed.nets)
-        self.attempts = []
+        self.requests, self.attempts = [], []
         return True
 
     def recover(self) -> None:
@@ -3467,21 +3453,13 @@ class TakeBackRound(SearchRound):
         else:
             self.reason = "reference copper degraded"
 
-    def _tried(self) -> None:
-        """Count the try of the connection: its next one reaches further."""
-        tries, connection = self.memory["tries"], self.trimmed.connection
-        tries[connection] = tries.get(connection, 0) + 1
-
     def retry_failed(self) -> None:
-        """Count the failure."""
-        self._tried()
-        self.memory["failed"] += 1
+        """Do nothing: this round took no request from the queue."""
 
     def requeue_accepted(self) -> None:
         """Start a sweep of the nets that are open now, some of them open again."""
         run = self.run
         state = run.state
-        self._tried()
         plan = _replan(
             run.snapshot,
             run.policy,

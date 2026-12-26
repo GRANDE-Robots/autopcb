@@ -232,7 +232,7 @@ All keys are optional. An unknown key, a boolean where a number is needed, a non
 | `max_expansions` | integer | search states | `800000` | 1 or more | Expansion limit of escalated searches. | [`recovery.py`](../scripts/pcb/net_routing/recovery.py), [`reroute.py`](../scripts/pcb/net_routing/reroute.py) |
 | `path_candidates` | integer | paths | `3` | 1 or more | Alternative paths per endpoint pair in escalated searches. | [`recovery.py`](../scripts/pcb/net_routing/recovery.py) |
 | `heuristic_weight` | number | none | `2.0` | 1 or more | Weight on the heuristic in escalated searches. | [`recovery.py`](../scripts/pcb/net_routing/recovery.py), [`reroute.py`](../scripts/pcb/net_routing/reroute.py) |
-| `rip_up_candidates` | integer | candidates | `3` | 0 to 16 | Copper replacement candidates. 0 turns copper replacement off. | [`reroute.py`](../scripts/pcb/net_routing/reroute.py), [`runner.py`](../scripts/pcb/net_routing/runner.py) |
+| `rip_up_candidates` | integer | candidates | `3` | 0 to 16 | Copper replacement candidates. 0 turns copper replacement off, and with it the rounds that take new copper back. | [`reroute.py`](../scripts/pcb/net_routing/reroute.py), [`runner.py`](../scripts/pcb/net_routing/runner.py) |
 | `rip_up_items` | integer | copper items | `12` | 1 to 64 | Copper items one replacement may remove. | [`reroute.py`](../scripts/pcb/net_routing/reroute.py) |
 | `whole_net_rip_up_items` | integer | copper items | `32` | 0 to 64 | Copper items of a whole-net replacement. | [`reroute.py`](../scripts/pcb/net_routing/reroute.py) |
 | `rip_up_nets` | integer | nets | `3` | 1 to 8 | Nets one replacement may touch. | [`reroute.py`](../scripts/pcb/net_routing/reroute.py) |

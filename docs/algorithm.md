@@ -89,7 +89,7 @@ $$
 
 ## Geometry and rework
 
-**Route rules.** Use headings in 45° increments and odd multiples of 45° at bends. Inside same-net pad copper any turn but a reversal is allowed. Check branches as junctions. Enforce clearance, width, via access, keepouts, and the project's clearance to the outline and cut-outs. Reject shorts and broken connections.
+**Route rules.** Use headings in 45° increments and odd multiples of 45° at bends. Inside same-net pad copper any turn but a reversal is allowed. Check branches as junctions. Enforce clearance, width, via access, keepouts, and the project's clearance to the outline and cut-outs. A pad blocks other nets along its copper, or along the convex hull of a pad with notches. A track may end at the centre of a pad, and at places spread over a pad of custom shape. An opening drawn in the solder mask admits only the net whose pads lie in it. Reject shorts and broken connections.
 
 **Cost.** Default local cost is $L+L_{45}+10V+J$ plus configured layer and guide costs. For trace $e$, $d_e$ is the length removed or changed in position, layer, or width. For via $v$, $m_v$ is 1 when the via is removed or changes position, span, drill, or diameter, and 0 otherwise.
 

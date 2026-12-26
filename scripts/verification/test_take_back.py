@@ -23,8 +23,13 @@ from pcb.net_routing.controller import encode_checkpoint
 from pcb.net_routing.mend import added
 from pcb.net_routing.open_ends import OpenEnds
 from pcb.net_routing.recovery import RecoveryPolicy
-from pcb.net_routing.take_back import DraftedCopper, NextConnection, TakeBackTurns
-from pcb.net_routing.take_back import take_back
+from pcb.net_routing.take_back import (
+    DraftedCopper,
+    NextConnection,
+    TakeBackTurns,
+    TrimmedDraft,
+    take_back,
+)
 from verification import test_autoroute_single as single_fixtures
 from verification.test_culprits import PouredBoardCase
 
@@ -397,16 +402,45 @@ class TakeBackRoundTests(unittest.TestCase):
             self.resumed()
         self.assertEqual(self.state()["status"], "resource_blocked")
 
+    def test_copper_whose_loss_adds_an_error_stays(self):
+        trims = [TrimmedDraft(bytes([n]), ("A",), "x y", n, str(n)) for n in (1, 2)]
+        errors = {b"\x01": 1, b"\x02": 0}
+        state = {
+            "open_items": [],
+            "blocked_nets": {},
+            "progress_samples": [{"other_errors": 0}, {"other_errors": 5}],
+            "take_back": {"next": True, "failed": 0, "tries": {}, "seen": []},
+        }
+        board = self.folder / "branch.kicad_pcb"
+        saved = SimpleNamespace(source=None, board_path=None)
+        round_ = runner.TakeBackRound(
+            SimpleNamespace(state=state, snapshot=saved, stage=lambda message: None)
+        )
+
+        def native(function, *_arguments):
+            """Give the next trim, or the errors of the branch."""
+            if function is runner.take_back:
+                return trims.pop(0) if trims else None
+            return {"drc": {"errors": errors[board.read_bytes()]}}
+
+        branch = SimpleNamespace(board_path=board, directory=self.folder)
+        with patch.object(runner, "run_native", side_effect=native):
+            self.assertTrue(round_.select())
+            self.assertEqual(round_._prepared(branch), {"drc": {"errors": 0}})
+            self.assertEqual(board.read_bytes(), b"\x02")
+            self.assertEqual(state["take_back"]["seen"], ["1", "2"])
+            errors[b"\x02"] = 1
+            with self.assertRaisesRegex(RuntimeError, "Nothing"):
+                round_._prepared(branch)
+        self.assertFalse(runner.TakeBackTurns(state).due())
+
     def test_a_branch_needs_a_round_that_helped(self):
         round_ = runner.TakeBackRound(
             SimpleNamespace(policy={}, workers=1, state={"reference": {}})
         )
         prepared = {"drc": {"open_connections": 0}}
-        with (
-            patch.object(runner, "run_native", return_value=prepared),
-            patch.object(runner, "make_work_plan", return_value={"opening": []}),
-        ):
-            opens = round_._planned(SimpleNamespace(directory=None))
+        with patch.object(runner, "make_work_plan", return_value={"opening": []}):
+            opens = round_._planned(SimpleNamespace(directory=None), prepared)
         self.assertGreater(opens, 1000)
 
     def test_a_branch_that_loses_reference_copper_leaves_the_draft(self):

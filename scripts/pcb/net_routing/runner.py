@@ -3358,8 +3358,8 @@ class TakeBackRound(SearchRound):
         up."""
         try:
             with Snapshot(self.run.snapshot.source) as branch:
-                branch.board_path.write_bytes(self.trimmed.board)
-                self.result = self._checked(branch, self._planned(branch))
+                opens = self._planned(branch, self._prepared(branch))
+                self.result = self._checked(branch, opens)
         except MemoryError:
             raise
         except (RuntimeError, ValueError) as error:
@@ -3367,15 +3367,37 @@ class TakeBackRound(SearchRound):
             self.result = {"status": "take_back_failed"}
         self.result["attempts"] = self.attempts
 
-    def _planned(self, branch: Snapshot) -> int:
+    def _prepared(self, branch: Snapshot) -> dict:
+        """Put the trimmed draft on a branch and check it.
+
+        Its rounds would take an error that the trim adds for one of the saved board,
+        and the last check would refuse them all. Such a trim gives way to the next.
+
+        Outputs:
+            The native preparation of the branch. Raises RuntimeError when no trim is
+            left.
+        """
+        saved = self.run.state["progress_samples"][0]
+        while True:
+            branch.board_path.write_bytes(self.trimmed.board)
+            prepared = run_native(prepare_project, branch.directory)
+            if prepared["drc"]["errors"] <= saved["other_errors"]:
+                return prepared
+            if not self.select():
+                raise RuntimeError("Nothing else can be taken back without an error")
+            self.announce()
+
+    def _planned(self, branch: Snapshot, prepared: dict) -> int:
         """Route a branch with rounds that plan the whole board.
 
+        Inputs:
+            branch: the trimmed draft.
+            prepared: its native preparation.
         Outputs:
             Its open connections, or infinity when no round helped. The branch holds
             the board of the last round that did.
         """
         run = self.run
-        prepared = run_native(prepare_project, branch.directory)
         opens, planned = prepared["drc"]["open_connections"], math.inf
         rounds = make_work_plan(prepared, run.policy, workers=run.workers)["opening"]
         for plan in range(self.PLANS):

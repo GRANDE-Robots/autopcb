@@ -241,6 +241,18 @@ class CulpritTests(PouredBoardCase):
                 )
                 self.assertEqual(self.nets(faulty), {nearest})
 
+    def test_new_copper_one_nanometre_beside_a_divided_track_is_no_piece_of_it(self):
+        (split,) = self.saved_tracks("SIGNAL", ((2, 2), (5, 5)))
+        beside = 2.000001
+        changes = [
+            self.removal(split),
+            *self.tracks("SIGNAL", ((2, 2), (4, 4), (5, 5))),
+            *self.tracks("SIGNAL", ((2, beside), (4, 2 + beside), (4, 6), (8, 5))),
+        ]
+        culprits = self.search(changes, "SIGNAL")
+        self.assertTrue(culprits.splits)
+        self.assertEqual(len(culprits.copper), 3)
+
     def test_a_track_on_another_layer_takes_no_spoke_of_a_pad(self):
         board = pcbnew.LoadBoard(str(self.source))
         pour = pcbnew.ZONE(next(iter(board.Zones())))

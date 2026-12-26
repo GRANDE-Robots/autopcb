@@ -12,6 +12,7 @@ from pathlib import Path
 
 from core.pcb_io import copper_width
 from pcb.net_routing.branches import Branch, NetBranches, NewTrack, NewVia, Place
+from pcb.net_routing.geometry import on_segment
 from pcb.net_routing.mend import added
 from pcb.net_routing.native import load_board
 from pcb.route_cli import campaign_changes
@@ -220,16 +221,19 @@ class Culprits:
 
     @staticmethod
     def _piece(item, track) -> bool:
-        """Whether a new track lies on a removed one."""
+        """Whether a new track lies on a removed one.
+
+        A track is only divided at whole nanometres, so its pieces lie on it exactly.
+        """
         import pcbnew
 
         if pcbnew.PCB_VIA_T in (item.Type(), track.Type()):
             return False
-        line = pcbnew.SEG(track.GetStart(), track.GetEnd())
+        line = Segment(track.GetStart(), track.GetEnd(), "")
         return (
             item.GetNetname() == track.GetNetname()
             and item.GetLayer() == track.GetLayer()
-            and all(line.Distance(end) <= 1 for end in (item.GetStart(), item.GetEnd()))
+            and all(on_segment(end, line) for end in (item.GetStart(), item.GetEnd()))
         )
 
     def _track(self, item) -> NewTrack:

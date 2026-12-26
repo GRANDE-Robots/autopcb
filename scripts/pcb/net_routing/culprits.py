@@ -12,6 +12,7 @@ from pathlib import Path
 
 from core.pcb_io import copper_width
 from pcb.net_routing.branches import Branch, NetBranches, NewTrack, NewVia, Place
+from pcb.net_routing.cut_pours import cut_pours
 from pcb.net_routing.geometry import on_segment
 from pcb.net_routing.mend import added
 from pcb.net_routing.native import load_board
@@ -182,12 +183,11 @@ class Culprits:
         self.original = load_board(original, refill_zones=True)
         # A second copy receives the copper under test.
         self.board = load_board(original)
+        pours = [zone for zone in self.board.Zones() if not zone.GetIsRuleArea()]
         self.poured = {
-            layer
-            for zone in self.board.Zones()
-            if not zone.GetIsRuleArea()
-            for layer in zone.GetLayerSet().CuStack()
+            layer for zone in pours for layer in zone.GetLayerSet().CuStack()
         }
+        self._first = {zone.GetNetname() for zone in pours if cut}
         self.source = load_board(candidate)
         known = {item.m_Uuid.AsString(): item for item in self.original.GetTracks()}
         present = {item.m_Uuid.AsString(): item for item in self.source.GetTracks()}
@@ -211,7 +211,7 @@ class Culprits:
         )
         if names is None:
             names = sorted({item.GetNetname() for item in self.copper.values()})
-        poured = self._cut_pours(original) if cut else self.original
+        poured = cut_pours(original, self.copper.values()) if cut else self.original
         self.islands = {name: SavedIslands(poured, name) for name in names}
         self.nets = {name: self._divided(name, cut) for name in names}
         self.branches = tuple(b for net in self.nets.values() for b in net.branches)
@@ -291,7 +291,7 @@ class Culprits:
         self._whole = whole.intersection(self._pieces)
         for item in board.GetTracks():
             if item.m_Uuid.AsString() in mended:
-                self._mended.append(self._place(item, self.board))
+                self._mended.append(cut_pours.place(item, self.board))
                 self._ends.update(
                     (int(end.x), int(end.y), board.GetStandardLayerName(layer))
                     for end in (item.GetStart(), item.GetEnd())
@@ -299,34 +299,6 @@ class Culprits:
                 )
         # The tracks that these divide there are drawn anew and go for their parts.
         self._ends -= self._passed
-
-    @staticmethod
-    def _place(item, board):
-        """Add a copy of a track or via to a board and return it."""
-        copy = item.Duplicate()
-        copy.SetNet(board.FindNet(item.GetNetname()))
-        board.Add(copy)
-        return copy
-
-    @staticmethod
-    def _pour(board) -> None:
-        """Fill the pours of a board around its copper and connect both."""
-        import pcbnew
-
-        board.GetConnectivity().Build(board)
-        if not pcbnew.ZONE_FILLER(board).Fill(board.Zones()):
-            raise RuntimeError("KiCad could not refill temporary copper zones")
-        board.GetConnectivity().Build(board)
-
-    def _cut_pours(self, original: Path):
-        """The original board with its pours as the new copper leaves them."""
-        board = load_board(original)
-        placed = [self._place(item, board) for item in self.copper.values()]
-        self._pour(board)
-        for item in placed:
-            board.Delete(item)
-        board.GetConnectivity().Build(board)
-        return board
 
     def __call__(self, kept: tuple[Branch, ...], evidence: dict) -> set[Branch]:
         """Find the branches whose copper breaks a rule.
@@ -438,12 +410,19 @@ class Culprits:
     def cutting(self, kept: tuple[Branch, ...]) -> set[Branch]:
         """The branches that have to go for the others and the pours to join their nets.
 
+        Tracks between the pieces of cut pours are tried before the tracks that cut them.
+
         Inputs:
             kept: the branches that may stay, in routing order.
         Outputs:
             Some of those on layers with a pour; none when the others fail on their own.
         """
-        suspects = tuple(branch for branch in kept if self._on_pours(branch))
+        suspects = tuple(
+            sorted(
+                filter(self._on_pours, kept),
+                key=lambda branch: branch.net not in self._first,
+            )
+        )
         beside = tuple(branch for branch in kept if branch not in suspects)
         if not self._cut(kept) or self._cut(beside):
             return set()
@@ -460,8 +439,8 @@ class Culprits:
         for uuid in self.placed.keys() - wanted:
             self.board.Delete(self.placed.pop(uuid))
         for uuid in sorted(wanted - self.placed.keys()):
-            self.placed[uuid] = self._place(self.copper[uuid], self.board)
-        self._pour(self.board)
+            self.placed[uuid] = cut_pours.place(self.copper[uuid], self.board)
+        cut_pours.fill(self.board)
 
     def _cut(self, kept: tuple[Branch, ...]) -> bool:
         """Whether branches part copper that was joined or that they claim to join."""

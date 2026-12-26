@@ -22,6 +22,7 @@ from pcb.route_optimizer import COPPER_LAYERS, Point, mm
 from pcb.move_scope import MoveScope
 from pcb.routability import GridModel
 from pcb.route_validation import CandidateRejected, RouteContract, validate_routes
+from pcb.net_routing.cut_pours import cut_pours
 from pcb.net_routing.checkpoint import (
     CheckpointWindowUnavailable,
     route_access_inset,
@@ -435,6 +436,7 @@ class NetPlanner:
         validate: bool = False,
         details: bool = False,
         include_changes: bool = False,
+        cut_by: Path | None = None,
     ) -> dict:
         """Plan the requested nets without changing the saved design.
 
@@ -445,6 +447,8 @@ class NetPlanner:
             details: Keep route segments and vias in the net payloads.
             include_changes: Return the unvalidated campaign changes and route
                 contracts.
+            cut_by: The board with the copper of an earlier plan. The pieces that it
+                leaves of a pour are islands of their own then.
         Outputs:
             A result dict with the status, search report, trials, checkpoints and, when
             a
@@ -517,6 +521,7 @@ class NetPlanner:
                     )
                     zone_count = sum(not zone.GetIsRuleArea() for zone in board.Zones())
                     native, islands = {}, {}
+                    parted = cut_by and cut_pours.between(snapshot.board_path, cut_by)
                     effective_requests = {
                         name: dict(settings) for name, settings in requests.items()
                     }
@@ -555,6 +560,12 @@ class NetPlanner:
                             include_zone_access=refill_zones,
                             zone_via_margin=zone_via_margin,
                         )
+                        if parted:
+                            # The new plan may cut the pieces elsewhere, so they are
+                            # reached at their pads and tracks only.
+                            pieces = discover(parted, name, tuple(layers), budget)
+                            if len(pieces.net.islands) > len(native[name].net.islands):
+                                native[name] = pieces
                         islands[name] = native[name].net.islands
                         if name in removed_copper:
                             native[name] = replace(

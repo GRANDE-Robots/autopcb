@@ -102,6 +102,8 @@ class BatchCopper:
         proposals: list[dict],
         scope: MoveScope,
         mend: dict | None = None,
+        *,
+        cut: bool = False,
     ):
         """Collect the changes and contracts of the searches that found a candidate.
 
@@ -111,6 +113,8 @@ class BatchCopper:
             scope: the part moves that the policy allows.
             mend: a joint search for the nets whose pours the round may join again with
                 tracks; None when it may not.
+            cut: whether the searches joined the pieces that an earlier plan left of the
+                pours.
         Raises ValueError for a mix of whole-net and partial proposals and
         RuntimeError for a net without a contract or a removal without a net.
         """
@@ -140,7 +144,7 @@ class BatchCopper:
         )
         if {c.net for c in self.everything.contracts} != set(self.everything.names):
             raise RuntimeError("A candidate is missing its endpoint contracts")
-        self._mend = mend or {"nets": []}
+        self._mend, self._cut = mend or {"nets": []}, cut
         self._searched, self._found = None, None
         self.leave_cut()
 
@@ -190,6 +194,12 @@ class BatchCopper:
             return parse(change["expression"]).children("net")[0].atoms()[1].value
         return None
 
+    def of_pieces(self, proposal: dict) -> BatchCopper:
+        """The copper of a plan that joins the pieces that this one left of the pours."""
+        return BatchCopper(
+            self.snapshot, [proposal], self.move_scope, self._mend, cut=True
+        )
+
     def nets(self, names: tuple[str, ...]) -> Share:
         """All the new copper of some of the nets."""
         contracts = self.everything.contracts
@@ -222,8 +232,7 @@ class BatchCopper:
         Outputs:
             Whether there are new tracks. They stay part of the round.
         """
-        parted = self._parted(evidence)
-        nets = [net for net in self._mend["nets"] if net["name"] in parted]
+        nets = self.parted_pours(evidence)
         if not nets:
             return False
         changes = self.part(share)
@@ -275,6 +284,11 @@ class BatchCopper:
         if not passed:
             self.leave_cut()
         return passed
+
+    def parted_pours(self, evidence: dict) -> list[dict]:
+        """The nets that a check found parted and whose pours tracks may join."""
+        parted = self._parted(evidence)
+        return [net for net in self._mend["nets"] if net["name"] in parted]
 
     @staticmethod
     def _parted(evidence: dict) -> set[str]:
@@ -372,8 +386,10 @@ class BatchCopper:
         """
         with tempfile.TemporaryDirectory(prefix="autopcb-round-") as directory:
             candidate = Path(directory) / self.snapshot.board_path.name
-            self._write(candidate, self.everything)
-            culprits = Culprits(self.snapshot.board_path, candidate, self.changed)
+            self.write(candidate, self.everything)
+            culprits = Culprits(
+                self.snapshot.board_path, candidate, self.changed, cut=self._cut
+            )
             if not culprits.splits:
                 return None
             kept = culprits.branches
@@ -390,7 +406,7 @@ class BatchCopper:
                     mendable = False
                     share = self._share(culprits, kept)
                     if self.mend(share, evidence):
-                        self._write(candidate, share)
+                        self.write(candidate, share)
                         mended = frozenset(added(self.mended))
                         culprits.hold(candidate, mended, share.left_out)
                         cutting = culprits.cutting(kept)
@@ -405,7 +421,7 @@ class BatchCopper:
                 if evidence["status"] == "no_new_drc_violations":
                     return share, evidence
 
-    def _write(self, board: Path, share: Share) -> None:
+    def write(self, board: Path, share: Share) -> None:
         """Write the saved board with the copper of a share."""
         campaign = CampaignPlanner(self.snapshot.directory)
         board.write_bytes(campaign.plan("pcb", self.part(share)).after)
@@ -440,6 +456,77 @@ class BatchCopper:
             frozenset(cut),
             redrawn,
         )
+
+
+class CheckedPlan:
+    """All the copper that searches propose and what the native checks say about it.
+
+    ``evidence`` is that of a plan that passes, with the tracks that join the pours it
+    cuts; ``rejection`` tells what is wrong with one that fails.
+    """
+
+    def __init__(self, copper: BatchCopper):
+        """Check the copper of a round."""
+        self.copper = copper
+        self.evidence, self.rejection = None, None
+        try:
+            found = copper.evidence(copper.everything)
+        except CandidateRejected as error:
+            copper.snapshot.check()
+            self.rejection = {"reason": str(error)}
+            return
+        passed = found["status"] == "no_new_drc_violations"
+        self.evidence = found if passed else copper.whole(found)
+        if not self.evidence:
+            self.rejection = {"validation": found}
+
+    @property
+    def findings(self) -> dict | None:
+        """The evidence for a plan that fails, unless the checks gave only a reason."""
+        return (self.rejection or {}).get("validation")
+
+    def beats(self, other: CheckedPlan) -> bool:
+        """Whether this plan leaves fewer connections open, or as many and passes."""
+        mine, others = (
+            (plan.evidence or plan.findings or {}).get("candidate_unconnected")
+            for plan in (self, other)
+        )
+        return mine is not None and (
+            mine < others or (mine == others and not self.rejection)
+        )
+
+    def again(self, request: dict) -> tuple[CheckedPlan, dict] | None:
+        """Plan the round once more when its tracks cut pours apart.
+
+        The pieces compete for the room with the other connections then, while tracks
+        that join them afterwards only get what is left.
+
+        Inputs:
+            request: the joint search that found this plan.
+        Outputs:
+            A plan that beats this one and the planner's result for it, or None.
+        """
+        copper = self.copper
+        nets = copper.parted_pours(self.findings) if self.findings else []
+        if not nets:
+            return None
+        first, *_ = request["nets"]
+        grid = {key: first[key] for key in ("step_mm", "max_cells") if key in first}
+        planned = {net["name"] for net in request["nets"]}
+        pours = [{**net, **grid} for net in nets if net["name"] not in planned]
+        with tempfile.TemporaryDirectory(prefix="autopcb-round-") as directory:
+            candidate = Path(directory) / copper.snapshot.board_path.name
+            copper.write(candidate, copper.everything)
+            result = plan_nets(
+                {**request, "nets": [*request["nets"], *pours]},
+                copper.snapshot.directory,
+                include_changes=True,
+                cut_by=candidate,
+            )
+        if result["status"] != "geometric_candidate_only":
+            return None
+        plan = CheckedPlan(copper.of_pieces(result))
+        return (plan, result) if plan.beats(self) else None
 
 
 class PreviewRound:
@@ -569,20 +656,16 @@ class PreviewRound:
                     "attempts": results,
                     "reason": "No sampled candidate; feasibility remains unknown.",
                 }
-            copper = BatchCopper(
-                snapshot, successful, move_scope, requests[0].get("mend")
+            joint = requests[0].get("joint")
+            plan = CheckedPlan(
+                BatchCopper(snapshot, successful, move_scope, requests[0].get("mend"))
             )
-            share, rejection = copper.everything, None
-            try:
-                evidence = copper.evidence(share)
-                if evidence["status"] != "no_new_drc_violations":
-                    rejection = {"validation": evidence}
-            except CandidateRejected as error:
-                snapshot.check()
-                rejection = {"reason": str(error)}
-            if rejection and (whole := copper.whole(rejection.get("validation"))):
-                evidence, rejection = whole, None
-            if rejection and requests[0].get("joint"):
+            if joint and (second := plan.again(requests[0])):
+                plan, results = second[0], [second[1]]
+            snapshot.check()
+            copper, evidence, rejection = plan.copper, plan.evidence, plan.rejection
+            share = copper.everything
+            if rejection and joint:
                 share, evidence = copper.salvage(rejection.get("validation"))
                 snapshot.check()
                 if share.names:

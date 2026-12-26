@@ -254,6 +254,36 @@ class NegotiationTests(unittest.TestCase):
         result = PlanningCase(self.WALLED_IN)(leave_out=True)
         self.assertEqual((result.order, result.left_out), (("A",), ("B",)))
 
+    def test_only_the_walled_in_island_of_a_net_is_left_open(self):
+        for rows in (
+            ("B...B", ".....", "###.B", "B#...", "###.."),
+            ("B#...", "###..", "....B", ".....", "B...B"),
+        ):
+            with self.subTest(rows=rows):
+                case = PlanningCase(rows)
+                self.assertEqual(case().unreachable, "B")
+                result = case(leave_out=True)
+                self.assertEqual((result.order, result.left_out), (("B",), ()))
+                self.assertEqual(len(result.connections["B"]), 2)
+                joined = {
+                    state for link in result.connections["B"] for state in link.states
+                }
+                (net,) = case.nets
+                (walled,) = (i for i in net.islands if joined.isdisjoint(i))
+                self.assertIn(rows[min(walled) // 5], ("B#...",))
+
+    def test_only_the_contested_connection_of_a_net_is_left_open(self):
+        # The gap holds two of the three tracks; net C also has a pad beside its own.
+        case = PlanningCase(
+            (*self.GAP_FOR_TWO[:4], "C..C........C", *self.GAP_FOR_TWO[5:])
+        )
+        result = case(leave_out=True)
+        self.assertTrue(result.converged)
+        self.assertGreaterEqual(case.spacing(result), 2)
+        planned = {name: len(links) for name, links in result.connections.items()}
+        self.assertEqual(sum(planned.values()), 3)
+        self.assertEqual(planned["C"], 1 if len(planned) == 3 else 2)
+
     def test_contested_nets_are_left_out_when_the_time_is_up(self):
         case = PlanningCase(self.GAP_FOR_TWO)
         # The time is checked before each of the three searches of the first round.

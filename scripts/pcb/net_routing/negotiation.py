@@ -112,6 +112,7 @@ class Negotiation:
         contested: contested states by net when the rounds ended without agreement.
         unreachable: a net with no path even alone, or None.
         left_out: nets that got no tree so that the others could agree.
+        left_open: nets whose tree misses some of their islands.
         out_of_time: whether the time for planning ended the rounds.
     """
 
@@ -122,6 +123,7 @@ class Negotiation:
     contested: dict[str, frozenset[int]] = field(default_factory=dict)
     unreachable: str | None = None
     left_out: tuple[str, ...] = ()
+    left_open: tuple[str, ...] = ()
     out_of_time: bool = False
 
 
@@ -270,9 +272,10 @@ class NegotiatedPlan:
         Inputs:
             nets: nets to plan, each with at least one island.
             expired: tells whether the time for planning is used up.
-            leave_out: plan the nets that fit. A net without a path is left out, and so
-                is the most contested net when more rounds stop helping. When the time
-                is up, contested nets are left out until the rest agree.
+            leave_out: plan the connections that fit. An island without a path is left
+                open. When more rounds stop helping, so is the smaller part of the most
+                contested net on either side of its contested connections. When the time
+                is up, this goes on until the rest agree.
         Outputs:
             The negotiation. Without ``leave_out`` it does not converge when a net has
             no path even alone, when more rounds stop helping or when the time is up.
@@ -281,11 +284,14 @@ class NegotiatedPlan:
         trees: dict[str, tuple[Connection, ...]] = {}
         alone: dict[str, float] = {}
         shared_states = []
+        given_up = {net.name: set() for net in nets}
         waiting, late = {net.name for net in nets}, False
         while waiting and not late:
             for net in (net for net in nets if net.name in waiting):
                 claims.release(net.name)
-                tree = self._tree(net, claims, prices, expired)
+                tree = self._tree(
+                    net, claims, prices, expired, given_up[net.name], leave_out
+                )
                 late = tree is None and expired()
                 if tree is not None:
                     trees[net.name] = tree
@@ -315,10 +321,16 @@ class NegotiatedPlan:
             while contested and (late or prices.settled):
                 worst = max(
                     (net for net in nets if net.name in contested),
-                    key=lambda net: prices.pressure[net.name] / (len(net.islands) - 1),
-                ).name
-                claims.release(worst)
-                del trees[worst]
+                    key=lambda net: prices.pressure[net.name] / len(trees[net.name]),
+                )
+                claims.release(worst.name)
+                tree, apart = self._uncontested(
+                    worst, trees.pop(worst.name), *contested[worst.name]
+                )
+                given_up[worst.name] |= apart
+                if tree:
+                    trees[worst.name] = tree
+                    claims.claim(worst.name, *self._copper(tree))
                 contested = self._contested(trees, claims)
                 if not late:
                     prices = Prices(self.shape, 1.0)
@@ -330,6 +342,7 @@ class NegotiatedPlan:
             trees,
             self._order(planned, trees, alone),
             left_out=tuple(net.name for net in nets if net.name not in trees),
+            left_open=tuple(net.name for net in planned if given_up[net.name]),
             out_of_time=late,
         )
 
@@ -392,8 +405,49 @@ class NegotiatedPlan:
         }
         return {name: pair for name, pair in places.items() if any(pair)}
 
+    def _uncontested(
+        self,
+        net: PlanningNet,
+        tree: tuple[Connection, ...],
+        tracks: dict[int, int],
+        vias: dict[int, int],
+    ) -> tuple[tuple[Connection, ...], set[int]]:
+        """Cut a tree at its contested connections and keep the largest part.
+
+        Inputs:
+            net: the net of the tree.
+            tree: its planned connections.
+            tracks: contested track states.
+            vias: contested via cells.
+        Outputs:
+            The connections of the part and the islands outside it.
+        """
+        parts = list(range(len(net.islands)))
+        owner = {state: i for i, states in enumerate(net.islands) for state in states}
+        kept = []
+        for connection in tree:
+            states, cells = self._copper((connection,))
+            start = owner.get(connection.states[0])
+            if start is None or states & tracks.keys() or cells & vias.keys():
+                continue
+            whole, part = parts[start], parts[connection.island]
+            parts = [whole if other == part else other for other in parts]
+            owner |= dict.fromkeys(states, start)
+            kept.append(connection)
+        ((largest, _),) = Counter(parts).most_common(1)
+        return (
+            tuple(link for link in kept if parts[link.island] == largest),
+            {island for island, part in enumerate(parts) if part != largest},
+        )
+
     def _tree(
-        self, net: PlanningNet, claims: Claims, prices: Prices, expired
+        self,
+        net: PlanningNet,
+        claims: Claims,
+        prices: Prices,
+        expired,
+        given_up: set[int],
+        leave_out: bool,
     ) -> tuple[Connection, ...] | None:
         """Grow a net's tree by its cheapest next connection until all islands join.
 
@@ -402,24 +456,38 @@ class NegotiatedPlan:
             claims: surroundings of the other nets' copper.
             prices: what contested places cost now.
             expired: tells whether the time for planning is used up.
+            given_up: islands to leave open. Those without a path join them.
+            leave_out: whether islands may be left open.
         Outputs:
-            The connections in the order they were made, or None when an island cannot
-            be reached or the time is up.
+            The connections in the order they were made, or None when there are none, an
+            island may not be left open or the time is up.
         """
-        tree = set(net.islands[0])
         terminals = frozenset().union(*net.islands)
-        waiting = dict(enumerate(net.islands))
-        del waiting[0]
+        waiting = {
+            index: states
+            for index, states in enumerate(net.islands)
+            if index not in given_up
+        }
+        root = min(waiting)
+        tree = set(waiting.pop(root))
         connections = []
         while waiting:
             goals = {state: i for i, states in waiting.items() for state in states}
             states = self._path(net, tree, goals, terminals, claims, prices, expired)
-            if states is None:
+            if states is not None:
+                island = goals[states[-1]]
+                connections.append(Connection(island, states))
+                tree.update(states, waiting.pop(island))
+            elif not leave_out or expired():
                 return None
-            island = goals[states[-1]]
-            connections.append(Connection(island, states))
-            tree.update(states, waiting.pop(island))
-        return tuple(connections)
+            elif connections:
+                given_up.update(waiting)
+                break
+            else:
+                given_up.add(root)
+                root = min(waiting)
+                tree = set(waiting.pop(root))
+        return tuple(connections) or None
 
     def _backtrack(self, state: int, cost: list, parent: list) -> tuple[int, ...]:
         """Follow a finished search back from a goal, going straight on where costs tie.

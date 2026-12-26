@@ -222,9 +222,10 @@ class PlannedTreeSearch:
             for name, plan in self.planned.items()
             if name not in done and self.connections[name]
         )
-        tree = Tree(frozenset({0}), EMPTY_ROUTE)
+        connections = self.connections[net.name]
+        tree = Tree(frozenset({self._root(net.name, connections)}), EMPTY_ROUTE)
         try:
-            for connection in self.connections[net.name]:
+            for connection in connections:
                 if connection.island in tree.connected:
                     continue
                 route = self._connect(
@@ -260,6 +261,14 @@ class PlannedTreeSearch:
                 left_open=left_open,
             ),
         )
+
+    def _root(self, name: str, connections: tuple[Connection, ...]) -> int:
+        """The island of a net that its planned connections start from."""
+        if not connections:
+            return 0
+        (islands,) = (net.islands for net in self.grid.nets if net.name == name)
+        start = connections[0].states[0]
+        return next(i for i, states in enumerate(islands) if start in states)
 
     def _connect(self, net, prior, reserved, backend, budget, tree: Tree, connection):
         """Extend a tree by one planned connection.
@@ -407,7 +416,8 @@ class JointPlan:
     @staticmethod
     def _report(result: Negotiation, grid: PlanningGrid) -> dict:
         """Describe a negotiation for the result file, with places in mm."""
-        planned = "partial" if result.left_out else "converged"
+        partial = result.left_out or result.left_open
+        planned = "partial" if partial else "converged"
         report = {
             "status": planned if result.order else "not_converged",
             "rounds": len(result.shared_states),
@@ -416,6 +426,8 @@ class JointPlan:
             report["order"] = list(result.order)
         if result.left_out:
             report["left_out"] = list(result.left_out)
+        if result.left_open:
+            report["left_open"] = list(result.left_open)
         if result.out_of_time:
             report["reason"] = "the plan's share of the time was used up"
         if result.unreachable is not None:

@@ -418,14 +418,25 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(opening(count=2), [])
         self.assertEqual(opening(max_batch_nets=1), [])
 
-        def steps(cells, finest=0.1):
-            """Grid steps of the opening rounds when one net has a cell limit."""
-            plan = opening(
+        def rounds(cells, finest=0.1, larger=9999):
+            """The opening rounds when one net has a cell limit.
+
+            Inputs:
+                cells: cell limit of the net.
+                finest: grid step of the policy in mm.
+                larger: cell limit of larger searches.
+            """
+            return opening(
                 {
                     "route": {"layers": ["F.Cu"], "step_mm": finest},
                     "net_overrides": {"N1": {"max_cells": cells}},
+                    "recovery": {"max_cells": larger},
                 }
             )
+
+        def steps(*limits, **others):
+            """Grid steps of those rounds."""
+            plan = rounds(*limits, **others)
             for ((one, other),) in ((r["nets"] for r in group) for group in plan):
                 self.assertEqual(one["step_mm"], other["step_mm"])
             return [request["nets"][0]["step_mm"] for (request,) in plan]
@@ -436,6 +447,13 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(steps(120000), [0.200002, 0.133335])
         self.assertEqual(steps(20000), [0.400003])
         self.assertEqual(steps(9999), [])
+        # A board too large for that gets one round with the limit of larger searches.
+        self.assertEqual(steps(9999, larger=250000), [0.200002])
+        self.assertEqual(steps(9999, larger=20000), [0.400003])
+        ((request,),) = rounds(9999, larger=20000)
+        self.assertEqual([net["max_cells"] for net in request["nets"]], [20000] * 2)
+        ((request,),) = rounds(20000)
+        self.assertNotIn("max_cells", request["nets"][0])
 
     def test_every_request_carries_a_search_for_the_poured_nets(self):
         from pcb.net_routing.controller import make_work_plan

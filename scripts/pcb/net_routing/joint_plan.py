@@ -210,7 +210,8 @@ class PlannedTreeSearch:
 
         The planned copper of the nets still to come is kept clear, so that each of them
         finds its own path free when its turn comes. A connection that fails that way is
-        tried once more without it.
+        tried once more without it. In a partial search every connection has its own
+        share of the time, so that one that finds no path leaves the others theirs.
 
         Outputs:
             One plan, or none. A plan that leaves islands open names them and is
@@ -225,12 +226,18 @@ class PlannedTreeSearch:
         connections = self.connections[net.name]
         tree = Tree(frozenset({self._root(net.name, connections)}), EMPTY_ROUTE)
         try:
-            for connection in connections:
+            for index, connection in enumerate(connections):
                 if connection.island in tree.connected:
                     continue
-                route = self._connect(
-                    net, prior, reserved, backend, budget, tree, connection
-                )
+                share = len(connections) - index if self.partial else 1
+                route = None
+                try:
+                    with budget.tree_slice(share):
+                        route = self._connect(
+                            net, prior, reserved, backend, budget, tree, connection
+                        )
+                except BudgetExhausted:
+                    budget.check()
                 if route is None:
                     if self.partial:
                         continue

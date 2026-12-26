@@ -2187,9 +2187,11 @@ class AutoControllerTests(unittest.TestCase):
                         "disconnected_items": ["via-b", "pad-c"],
                     }
                 ],
+                "unjoined_nets": ["VDD"],
             },
         }
         diagnostic = summarize_attempts(result)[-1]
+        self.assertIn("leave parts of their net apart: VDD", diagnostic["reason"])
         self.assertIn("new schematic parity", diagnostic["reason"])
         self.assertIn("broken existing connections", diagnostic["reason"])
         self.assertTrue(

@@ -47,7 +47,7 @@ class MendTests(PouredBoardCase):
             copper = self.copper(
                 snapshot, self.search, SIGNAL=self.DIRECT, OTHER=self.LOOP
             )
-            evidence = copper.evidence(copper.names)
+            evidence = copper.evidence(copper.everything)
             self.assertEqual(evidence["status"], "rejected")
             whole = copper.whole(evidence)
         self.assertEqual(whole["status"], "no_new_drc_violations")
@@ -57,7 +57,7 @@ class MendTests(PouredBoardCase):
     def test_a_pad_that_a_cut_leaves_short_of_spokes_is_no_other_fault(self):
         with Snapshot(self.source) as snapshot:
             copper = self.copper(snapshot, self.search, OTHER=self.LOOP)
-            evidence = copper.evidence(copper.names)
+            evidence = copper.evidence(copper.everything)
             pads = {
                 pad.GetNetname(): pad.m_Uuid.AsString()
                 for pad in pcbnew.LoadBoard(str(self.source)).GetPads()
@@ -79,9 +79,9 @@ class MendTests(PouredBoardCase):
             copper = self.copper(
                 snapshot, self.search, OTHER=self.LOOP, SIGNAL=over_a_pad
             )
-            names, evidence = copper.salvage(copper.evidence(copper.names))
+            share, evidence = copper.salvage(copper.evidence(copper.everything))
         self.assertEqual(evidence["status"], "no_new_drc_violations")
-        self.assertEqual((names, copper.mended_nets), (("OTHER",), ("GND",)))
+        self.assertEqual((share.names, copper.mended_nets), (("OTHER",), ("GND",)))
 
     def test_a_pour_that_no_track_can_join_costs_the_net_that_cuts_it(self):
         self.search["shared"]["layers"] = ["F.Cu"]
@@ -90,14 +90,14 @@ class MendTests(PouredBoardCase):
                 copper = self.copper(
                     snapshot, search, SIGNAL=self.DIRECT, OTHER=self.LOOP
                 )
-                evidence = copper.evidence(copper.names)
+                evidence = copper.evidence(copper.everything)
                 with patch(
                     "pcb.net_routing.batch.mend_pours", wraps=mend_pours
                 ) as searches:
                     self.assertIsNone(copper.whole(evidence))
-                    names, evidence = copper.salvage(evidence)
+                    share, evidence = copper.salvage(evidence)
                 self.assertEqual(searches.call_count, 1 if search else 0)
-                self.assertEqual((names, copper.mended_nets), (("SIGNAL",), ()))
+                self.assertEqual((share.names, copper.mended_nets), (("SIGNAL",), ()))
                 self.assertEqual(evidence["status"], "no_new_drc_violations")
 
     def edited(self, edit) -> None:
@@ -134,7 +134,7 @@ class MendTests(PouredBoardCase):
         self.edited(fence_in_a_pad)
         with Snapshot(self.source) as snapshot:
             copper = self.copper(snapshot, self.search, OTHER=self.LOOP)
-            whole = copper.whole(copper.evidence(copper.names))
+            whole = copper.whole(copper.evidence(copper.everything))
         self.assertEqual(whole["status"], "no_new_drc_violations")
         self.assertEqual(copper.mended_nets, ("GND",))
         self.assertNotIn("whole_net_copper_connectivity", whole)
@@ -146,7 +146,7 @@ class MendTests(PouredBoardCase):
             proposal["placement"] = {"J7": [12, 5, 0]}
             proposal["unvalidated_campaign_changes"].insert(0, move)
             copper = BatchCopper(snapshot, [proposal], MoveScope(), self.search)
-            whole = copper.whole(copper.evidence(copper.names))
+            whole = copper.whole(copper.evidence(copper.everything))
         self.assertEqual(whole["status"], "no_new_drc_violations")
         self.assertEqual(whole["footprint_moves"], ["J7"])
 
@@ -168,10 +168,10 @@ class MendTests(PouredBoardCase):
             copper = self.copper(
                 snapshot, self.search, SIGNAL=self.DIRECT, OTHER=self.LOOP
             )
-            evidence = copper.evidence(copper.names)
+            evidence = copper.evidence(copper.everything)
             self.assertIsNone(copper.whole(evidence))
-            names, evidence = copper.salvage(evidence)
-        self.assertEqual((names, copper.mended_nets), (("SIGNAL",), ()))
+            share, evidence = copper.salvage(evidence)
+        self.assertEqual((share.names, copper.mended_nets), (("SIGNAL",), ()))
         self.assertEqual(evidence["status"], "no_new_drc_violations")
 
     def test_changes_to_new_copper_become_part_of_the_first_changes(self):

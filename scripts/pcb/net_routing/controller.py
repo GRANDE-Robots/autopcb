@@ -15,6 +15,7 @@ import zlib
 from copy import deepcopy
 from statistics import mode
 
+from core.compat import strict_zip
 from pcb.net_routing.checkpoint import track_pitch
 from pcb.net_routing.scheduler import WorkItem, schedule
 
@@ -361,15 +362,19 @@ class NewStyleIssues:
         )
 
     @staticmethod
-    def nets(before, after) -> list[str]:
-        """The nets with new bends, joints or staircases against the style rules."""
-        return sorted(
-            {
-                item.net
-                for name in ("invalid_bends", "redundant_joints", "staircases")
-                for item in set(getattr(after, name)) - set(getattr(before, name))
-            }
-        )
+    def tracks(before, after, audit) -> list[list[str]]:
+        """The tracks of each new bend, joint or staircase against the style rules.
+
+        Inputs:
+            before, after: the reports on both boards with stable identities.
+            audit: the report that ``after`` was made from, with the tracks' UUIDs.
+        """
+        return [
+            list(found.item_ids)
+            for name in ("invalid_bends", "redundant_joints", "staircases")
+            for item, found in strict_zip(getattr(after, name), getattr(audit, name))
+            if item not in getattr(before, name)
+        ]
 
 
 new_style_issues = NewStyleIssues()

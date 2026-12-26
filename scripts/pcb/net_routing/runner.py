@@ -587,8 +587,7 @@ class AttemptSummary:
             One summary per attempt, limited to four trials and four orders each and
             three
             rejected candidates. A rejected native validation adds one summary that
-            lists
-            the new violations, parity findings and broken connections.
+            lists the new violations, parity findings and connections that are not there.
         """
         summaries = []
         for attempt in result.get("attempts", []):
@@ -676,6 +675,11 @@ class AttemptSummary:
                 reasons.append(
                     "new routing style issues: "
                     + ", ".join(validation["new_style_issues"])
+                )
+            if validation.get("unjoined_nets"):
+                reasons.append(
+                    "new tracks that leave parts of their net apart: "
+                    + ", ".join(validation["unjoined_nets"])
                 )
             for field, label in (
                 ("net_identity_changes", "changed net assignments"),

@@ -35,7 +35,15 @@ from pcb.route_optimizer import COPPER_LAYERS, Point
 
 
 class CandidateRejected(RuntimeError):
-    """A well-formed proposal failed a connectivity check, not the runtime."""
+    """A well-formed proposal failed a connectivity check, not the runtime.
+
+    ``evidence`` holds what the native checks found, or None when they did not run.
+    """
+
+    def __init__(self, reason: str, evidence: dict[str, Any] | None = None):
+        """Keep the reason and the evidence."""
+        super().__init__(reason)
+        self.evidence = evidence
 
 
 class FileSha256:
@@ -1032,7 +1040,7 @@ class RouteBatchValidation:
             partial_nets: nets that may keep the open connections of the saved board.
         Outputs:
             The evidence, with the status ``no_new_drc_violations`` or ``rejected``.
-            Raises CandidateRejected when a contract cannot hold.
+            Raises CandidateRejected when a contract does not hold.
         """
         import pcbnew
 
@@ -1212,7 +1220,7 @@ class RouteBatchValidation:
             original_nets = _net_identities(original)
             routed = pcbnew.LoadBoard(str(native_path(after, ".kicad_pcb")))
             routed.GetConnectivity().Build(routed)
-            anchors = []
+            unjoined, incomplete = set(), []
             for contract in contracts:
                 old_starts = self._anchors(
                     original, contract.start, contract.start_layer, contract.net
@@ -1238,14 +1246,8 @@ class RouteBatchValidation:
                     raise CandidateRejected(
                         f"A {contract.net} endpoint lost its replacement copper"
                     )
-                anchors.append((starts, targets))
-            if not all(
-                self._connected(routed, starts, targets, rebuild=False)
-                for starts, targets in anchors
-            ):
-                raise CandidateRejected(
-                    "The proposed trace and vias do not connect the requested endpoints"
-                )
+                if not self._connected(routed, starts, targets, rebuild=False):
+                    unjoined.add(contract.net)
             if require_full_nets:
                 from pcb.net_routing.inventory import inventory_board
 
@@ -1255,10 +1257,6 @@ class RouteBatchValidation:
                     for name in requested_nets - partial_nets
                     if name not in inventory or len(inventory[name].copper_islands) != 1
                 )
-                if incomplete:
-                    raise CandidateRejected(
-                        f"Requested net still has disconnected copper islands: {', '.join(incomplete)}"
-                    )
             routed_nets = _net_identities(routed)
             if (
                 routed_nets.keys() - original_nets.keys() != requested_ids.keys()
@@ -1295,9 +1293,10 @@ class RouteBatchValidation:
             new_segment_ids = _segment_identities(
                 (native_path(after, ".kicad_pcb")).read_bytes()
             )
+            style = audit_style(routed)
             styles = (
                 normalize_segment_identities(audit_style(original), old_segment_ids),
-                normalize_segment_identities(audit_style(routed), new_segment_ids),
+                normalize_segment_identities(style, new_segment_ids),
             )
             new_style = new_style_issues(*styles)
             from pcb.net_routing.via_guard import via_pad_overlaps
@@ -1427,10 +1426,12 @@ class RouteBatchValidation:
                 raise RuntimeError(f"Routing input changed during validation: {path}")
         if _tool_inputs() != tool_fingerprints:
             raise RuntimeError("Routing validation tools changed during verification")
-        return {
+        evidence = {
             "status": (
                 "rejected"
-                if added
+                if unjoined
+                or incomplete
+                or added
                 or added_parity
                 or changed_nets
                 or broken_islands
@@ -1447,7 +1448,8 @@ class RouteBatchValidation:
                 for path, value in fingerprints.items()
             },
             "tool_sha256": tool_fingerprints,
-            "endpoint_connectivity": "connected",
+            "endpoint_connectivity": "incomplete" if unjoined else "connected",
+            "unjoined_nets": sorted(unjoined.union(incomplete)),
             **(
                 {"whole_net_copper_connectivity": "all_requested_copper_connected"}
                 if require_full_nets and not partial_nets
@@ -1476,7 +1478,7 @@ class RouteBatchValidation:
             "net_identity_changes": changed_nets,
             "broken_existing_connections": broken_islands,
             "new_style_issues": list(new_style),
-            "new_style_nets": new_style_issues.nets(*styles),
+            "new_style_tracks": new_style_issues.tracks(*styles, style),
             "new_via_in_pad": [
                 f"{item.reference}.{item.pad_number}" for item in new_via_pad
             ],
@@ -1485,6 +1487,18 @@ class RouteBatchValidation:
             "_zone_refill_changes": zone_changes,
             "note": "Snapshot DRC and connectivity are not electrical, physical, or manufacturing approval.",
         }
+        if unjoined:
+            raise CandidateRejected(
+                "The proposed trace and vias do not connect the requested endpoints",
+                evidence,
+            )
+        if incomplete:
+            raise CandidateRejected(
+                "Requested net still has disconnected copper islands: "
+                + ", ".join(incomplete),
+                evidence,
+            )
+        return evidence
 
     @staticmethod
     def _anchors(board, point: Point, layer: str, net: str) -> set[str]:

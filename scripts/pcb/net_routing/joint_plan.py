@@ -9,21 +9,21 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+from dataclasses import replace
 from itertools import product
 import math
 import time
 
 from pcb.net_routing.backend import NativeBackend, Settings
-from pcb.net_routing.geometry import RouteGeometryError, touches
+from pcb.net_routing.congestion import GridShape
+from pcb.net_routing.geometry import RouteGeometryError, branch_sites
+from pcb.net_routing.lean_path import lean_path
 from pcb.net_routing.model import Budget, BudgetExhausted, Net, NetPlan, Site
-from pcb.net_routing.negotiation import (
-    Connection,
-    GridShape,
-    NegotiatedPlan,
-    Negotiation,
-    PlanningNet,
-)
-from pcb.net_routing.topology import EMPTY_ROUTE, Tree, TreeSearch
+from pcb.net_routing.negotiation import NegotiatedPlan, Negotiation
+from pcb.net_routing.net_parts import NetParts
+from pcb.net_routing.schedule import BoardPlan
+from pcb.net_routing.topology import EMPTY_ROUTE
+from pcb.net_routing.tree_growth import Connection, PlanningNet, TreeGrowth
 from pcb.route_optimizer import GridRouter, Point, Route, Segment, Via
 from pcb.topology_bound import grid_bounds
 
@@ -53,6 +53,7 @@ class PlanningGrid:
             ((width + via) / 2 + clearance) / first.step,
             (via + clearance) / first.step,
         )
+        self._growth = TreeGrowth(self.shape)
         self.nets = tuple(self._net(net, backend) for net in nets)
 
     @staticmethod
@@ -82,7 +83,7 @@ class PlanningGrid:
         if router.allow_new_vias:
             self._open(via_blocked, router, 0, router.via_size, router.via_blocked)
         weights = settings.weights
-        return PlanningNet(
+        planned = PlanningNet(
             net.name,
             blocked,
             via_blocked,
@@ -93,6 +94,51 @@ class PlanningGrid:
             ),
             weights.via / (self.step / 1e6),
         )
+        islands = list(planned.islands)
+        for inside in self._growth.pockets(planned):
+            others = [s for i, s in enumerate(planned.islands) if i not in inside]
+            for index in inside if others else ():
+                islands[index] = self._escaped(net, planned, index, others, router)
+        return replace(planned, islands=tuple(islands))
+
+    def _escaped(
+        self,
+        net: Net,
+        planned: PlanningNet,
+        index: int,
+        others: list[frozenset[int]],
+        router: GridRouter,
+    ) -> frozenset[int]:
+        """Add states that short tracks beside the grid lines lead to.
+
+        A pad of a fine-pitch chip may lie in a lane that no grid line runs through.
+
+        Inputs:
+            net, planned: the net and its view on this grid.
+            index: an island in a closed pocket.
+            others: states of the islands outside that pocket.
+            router: the detailed search of the net.
+        Outputs:
+            The states of the island and the nearest others from which there is a way
+            out; just those of the island when there are none.
+        """
+        margin = router.clearance + math.ceil(router.width / 2)
+        for site in net.islands[index].sites:
+            if site.layer not in self.layers or not router._inside_point(
+                site.point, margin
+            ):
+                continue
+            base = self.layers.index(site.layer) * self.shape.area
+            states = set(planned.islands[index])
+            for ring in router._endpoint_option_groups(
+                site.point, site.layer, reverse=False
+            ):
+                for x, y in (router._index(escape[-1]) for escape in ring):
+                    states.add(base + y * self.columns + x)
+                pocket = self._growth.pocket(planned, states)
+                if pocket is None or any(island & pocket for island in others):
+                    return frozenset(states)
+        return planned.islands[index]
 
     def _open(self, mask: bytearray, router, layer: int, size: int, blocked) -> None:
         """Clear the cells of one layer where copper of a given size may be centred."""
@@ -196,6 +242,14 @@ class PlannedTreeSearch:
             name: NetPlan(name, grid.copper(links))
             for name, links in connections.items()
         }
+        # The islands that a net's plan has joined before each of its connections.
+        self._before = {}
+        for name, links in connections.items():
+            islands, before = {self._root(name, links)}, {}
+            for link in links:
+                before[link.island] = frozenset(islands)
+                islands.add(link.island)
+            self._before[name] = before
 
     def __call__(
         self,
@@ -209,15 +263,16 @@ class PlannedTreeSearch:
         """Route the planned connections of a net.
 
         The planned copper of the nets still to come is kept clear, so that each of them
-        finds its own path free when its turn comes. A connection that fails that way is
-        tried once more without it. In a partial search every connection has its own
-        share of the time, so that one that finds no path leaves the others theirs. It
-        first spends it on the nearest pair of access sites. One more share and the time
-        that is left go to the other pairs of those that failed.
+        finds its own path free when its turn comes. Unless the search is partial, a
+        connection that fails that way is tried once more without it. In a partial
+        search every connection has its own share of the time, so that one that finds no
+        path leaves the others theirs. It first spends it on the nearest pair of access
+        sites. One more share and the time that is left go to the other pairs of those
+        that failed.
 
         Outputs:
-            One plan, or none. A plan that leaves islands open names them and is
-            returned only by a partial search.
+            One plan, or none. Only a partial search returns a plan with parts that stay
+            apart. A connection that fails does not keep those after it from their own.
         """
         done = {net.name, *(plan.net for plan in prior)}
         reserved = tuple(
@@ -225,60 +280,117 @@ class PlannedTreeSearch:
             for name, plan in self.planned.items()
             if name not in done and self.connections[name]
         )
-        waiting = list(self.connections[net.name])
-        tree = Tree(frozenset({self._root(net.name, waiting)}), EMPTY_ROUTE)
+        beside = (*prior, *reserved)
+        parts = NetParts.apart(net)
+        if self.partial:
+            for pairs, spare in ((slice(1), 1), (slice(1, None), 0)):
+                parts = self._grown(net, beside, backend, budget, parts, pairs, spare)
+        else:
+            surroundings = (beside, prior) if reserved else (prior,)
+            for connection in self.connections[net.name]:
+                if not self._waits(net, parts, connection):
+                    continue
+                parts = self._connect(
+                    net, surroundings, backend, budget, parts, connection
+                )
+                if parts is None:
+                    return ()
+        route = parts.route
+        if parts.islands and route is EMPTY_ROUTE:
+            return ()
+        if not backend.accept(net, route):
+            return ()
+        cost = rework_cost(route) if rework_cost else 0.0
+        return (NetPlan(net.name, route, cost, parts=parts.islands),)
+
+    def completed(
+        self,
+        nets: tuple[Net, ...],
+        board: BoardPlan,
+        backend: NativeBackend,
+        budget: Budget,
+    ) -> BoardPlan:
+        """Try the connections that a board leaves open beside the copper of all nets.
+
+        While nets are still to come, a connection that is squeezed out by their planned
+        copper would take a place that several of them need.
+
+        Inputs:
+            nets: the planned nets.
+            board: their plans, without those of nets that nothing was found for.
+        Outputs:
+            The board with the connections that find a route now.
+        """
+        plans = {plan.net: plan for plan in board.plans}
+        waiting = [n for n in nets if n.name not in plans or plans[n.name].left_open]
+        for index, net in enumerate(waiting):
+            plan = plans.get(net.name)
+            beside = tuple(other for other in plans.values() if other is not plan)
+            before = NetParts.planned(net, plan) if plan else NetParts.apart(net)
+            with budget.net_slice(len(waiting) - index):
+                parts = self._grown(net, beside, backend, budget, before)
+            if parts is not before and backend.accept(net, parts.route):
+                # Its newest copper is the last of the board now.
+                plans.pop(net.name, None)
+                plans[net.name] = NetPlan(net.name, parts.route, parts=parts.islands)
+        return BoardPlan(tuple(plans.values()))
+
+    def _grown(
+        self,
+        net: Net,
+        beside: tuple[NetPlan, ...],
+        backend: NativeBackend,
+        budget: Budget,
+        parts: NetParts,
+        pairs: slice = slice(None),
+        spare: int = 0,
+    ) -> NetParts:
+        """Join parts of a net by those of its planned connections that find a route.
+
+        Inputs:
+            beside: copper of other nets that is kept clear.
+            parts: the parts so far.
+            pairs: which pairs of access sites to try, counted from the nearest.
+            spare: shares of the time to leave.
+        Outputs:
+            The parts once every connection was tried or the time is up.
+        """
+        waiting = [
+            connection
+            for connection in self.connections[net.name]
+            if self._waits(net, parts, connection)
+        ]
         try:
-            for most in (1, None) if self.partial else (None,):
-                failed = []
-                for index, connection in enumerate(waiting):
-                    if connection.island in tree.connected:
-                        continue
-                    share = 1
-                    if self.partial:
-                        share = len(waiting) - index + (most is not None)
-                    route = None
-                    try:
-                        with budget.tree_slice(share):
-                            route = self._connect(
+            for index, connection in enumerate(waiting):
+                # One before it may have met the copper of its island.
+                if not self._waits(net, parts, connection):
+                    continue
+                try:
+                    with budget.tree_slice(len(waiting) - index + spare):
+                        parts = (
+                            self._connect(
                                 net,
-                                prior,
-                                reserved,
+                                (beside,),
                                 backend,
                                 budget,
-                                tree,
+                                parts,
                                 connection,
-                                most,
+                                pairs,
                             )
-                    except BudgetExhausted:
-                        budget.check()
-                    if route is None:
-                        if not self.partial:
-                            return ()
-                        failed.append(connection)
-                        continue
-                    joined = {connection.island}.union(
-                        index
-                        for index, island in enumerate(net.islands)
-                        if any(touches(site, route) for site in island.sites)
-                    )
-                    tree = Tree(tree.connected | joined, route)
-                waiting = failed
+                            or parts
+                        )
+                except BudgetExhausted:
+                    # Only this connection's share is used up unless the whole time is.
+                    budget.check()
         except BudgetExhausted:
-            if not self.partial:
-                raise
-        left_open = frozenset(range(len(net.islands))) - tree.connected
-        if left_open and tree.route is EMPTY_ROUTE:
-            return ()
-        if not backend.accept(net, tree.route):
-            return ()
-        return (
-            NetPlan(
-                net.name,
-                tree.route,
-                rework_cost(tree.route) if rework_cost else 0.0,
-                left_open=left_open,
-            ),
-        )
+            pass
+        return parts
+
+    def _waits(self, net: Net, parts: NetParts, connection: Connection) -> bool:
+        """Whether a planned connection leads to an island that is still apart from
+        those the plan joins before it."""
+        before = self._before[net.name][connection.island]
+        return not parts.of(connection.island).connected & before
 
     def _root(self, name: str, connections: list[Connection]) -> int:
         """The island of a net that its planned connections start from."""
@@ -290,47 +402,66 @@ class PlannedTreeSearch:
 
     def _connect(
         self,
-        net,
-        prior,
-        reserved,
-        backend,
-        budget,
-        tree: Tree,
-        connection,
-        most: int | None = None,
-    ):
-        """Extend a tree by one planned connection.
+        net: Net,
+        surroundings: tuple[tuple[NetPlan, ...], ...],
+        backend: NativeBackend,
+        budget: Budget,
+        parts: NetParts,
+        connection: Connection,
+        pairs: slice = slice(None),
+    ) -> NetParts | None:
+        """Join parts of a net by one planned connection.
+
+        It starts from any part with an island that the plan joins before it.
 
         Inputs:
-            most: how many pairs of access sites to try; None for all of them, in a
-                partial search those not tried yet first.
+            surroundings: copper of other nets to keep clear, by what is tried first.
+            pairs: which pairs of access sites to try, counted from the nearest.
         Outputs:
-            The enlarged tree's route, or None when no pair of access sites near the
-            planned ends gives a route that joins it.
+            The parts with it, or None when no pair of access sites near the planned ends
+            gives a route that joins them.
         """
-        starts = self._nearest(
-            TreeSearch.sites(net, tree, budget), connection.states[0], self.STARTS
-        )
+        before = self._before[net.name][connection.island]
+        planned = self.grid.site(connection.states[0])
+        origins = {
+            site: tree
+            for tree in parts.trees
+            if tree.connected & before
+            for site in (
+                *(
+                    site
+                    for index in tree.connected
+                    for site in net.islands[index].sites
+                ),
+                *branch_sites(
+                    tree.route.segments, (planned,), budget.limits.branch_sites
+                ),
+            )
+        }
+        starts = self._nearest(origins, connection.states[0], self.STARTS)
         ends = self._nearest(
             net.islands[connection.island].sites, connection.states[-1], self.ENDS
         )
-        obstacles = ((*prior, *reserved), prior) if reserved else (prior,)
-        trials = tuple(product(obstacles, starts, ends))[:most]
-        if self.partial and most is None:
-            trials = (*trials[1:], trials[0])
+        trials = tuple(product(surroundings, starts, ends))[pairs]
         for index, (others, start, end) in enumerate(trials):
             routes = ()
             try:
                 with budget.endpoint_slice(len(trials) - index):
-                    routes = backend.paths(net, others, tree.route, start, end)
+                    routes = backend.paths(net, others, parts.route, start, end)
             except BudgetExhausted:
                 # Only this trial's share is used up unless the whole time is.
                 budget.check()
             for route in routes:
-                try:
-                    return backend.combine(net, (tree.route, route))
-                except RouteGeometryError as error:
-                    budget.failure("combined_geometry", f"{net.name}: {error}")
+                # A track cut short may meet the net at an angle that its rules refuse.
+                for shorten in (lean_path, None):
+                    try:
+                        path = shorten(route, net, parts.trees) if shorten else route
+                        whole = backend.combine(net, (parts.route, path))
+                        return parts.joined(
+                            origins[start], connection.island, path, whole
+                        )
+                    except RouteGeometryError as error:
+                        budget.failure("combined_geometry", f"{net.name}: {error}")
         return None
 
     def _nearest(self, sites, state: int, count: int) -> list[Site]:

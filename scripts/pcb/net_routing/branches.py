@@ -83,7 +83,8 @@ class Branch:
         net: net name.
         items: UUIDs of its tracks and vias. A via that joins more than two runs is in
             each of them.
-        ends: the forks, loose ends and islands of saved copper at its two ends.
+        ends: the forks, loose ends, islands of saved copper and pieces of pours at its
+            two ends.
     """
 
     net: str
@@ -118,6 +119,7 @@ class NetBranches:
         tracks: Iterable[NewTrack],
         vias: Iterable[NewVia],
         island: Callable[[Place], Hashable | None],
+        piece: Callable[[Place], Hashable | None],
         poured: Callable[[Place], bool],
     ):
         """Divide the copper.
@@ -126,15 +128,22 @@ class NetBranches:
             net: net name.
             tracks, vias: its new copper; tracks that touch share an end or a via.
             island: the island of the net's saved copper at a place, or None.
-            poured: whether only a pour is at a place of an island.
+            piece: the piece of a pour at a place, or None. One that touches no saved
+                copper is no island, but it joins the new copper that ends on it.
+            poured: whether only a pour is at a place of an island or a piece.
         """
         self.name = net
         shared, self.islands, self._poured = SharedEnds(), set(), set()
+        met = set()
         self.tracks, self.vias = tuple(tracks), tuple(vias)
         places = {end for track in self.tracks for end in (track.start, track.end)}
         for place in sorted(places.union(*(via.places for via in self.vias))):
             if (found := island(place)) is not None:
                 self.islands.add(found)
+            else:
+                found = piece(place)
+            if found is not None:
+                met.add(found)
                 shared.join(place, found)
                 if poured(place):
                     self._poured.add(place)
@@ -146,9 +155,7 @@ class NetBranches:
         used = {end for _, *ends in edges for end in ends}
         for via in self.vias:
             ends = [shared[place] for place in sorted(via.places)]
-            edges.extend(
-                (via.uuid, via, end) for end in ends if end in used | self.islands
-            )
+            edges.extend((via.uuid, via, end) for end in ends if end in used | met)
         self.branches = tuple(self._runs(net, edges))
 
     def _runs(self, net: str, edges: list[tuple[str, Hashable, Hashable]]):

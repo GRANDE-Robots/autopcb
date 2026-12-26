@@ -37,6 +37,7 @@ from pcb.net_routing.backend import (
     route_payload,
 )
 from pcb.net_routing.joint_plan import JointPlan
+from pcb.net_routing.net_parts import NetParts
 from pcb.net_routing.model import Budget, BudgetExhausted, Limits
 from pcb.net_routing.native import (
     Snapshot,
@@ -160,11 +161,14 @@ class TerminalRefinement:
                     and refined.cost + rework_cost(refined) + 1e-9 < candidate.cost
                     and engine.accept(candidate_net, refined)
                 ):
-                    variants.append(
-                        replace(
-                            candidate, route=refined, rework_cost=rework_cost(refined)
-                        )
+                    straight = replace(
+                        candidate, route=refined, rework_cost=rework_cost(refined)
                     )
+                    if straight.left_open:
+                        # A straightened track may pass over more pads of the net.
+                        parts = NetParts.planned(candidate_net, straight)
+                        straight = replace(straight, parts=parts.islands)
+                    variants.append(straight)
                 variants.append(candidate)
 
         if joint is not None:
@@ -261,7 +265,7 @@ class TerminalRefinement:
             whole board only the cheapest of those that join the most islands.
         """
         if variants and joint is not None and joint.search.partial:
-            return (min(variants, key=lambda plan: (len(plan.left_open), plan.cost)),)
+            return (min(variants, key=lambda plan: (plan.left_open, plan.cost)),)
         return tuple(plan for plan in variants if not plan.left_open) or tuple(variants)
 
 
@@ -719,15 +723,30 @@ class NetPlanner:
                         )
                         joint_report = joint.report
                         if joint.order:
-                            with budget.order_slice(
-                                reserve_alternative=not data.get("joint")
-                            ):
+                            joint_nets = tuple(n for n in nets if n.name in joint.order)
+                            open_nets = {n.name for n in nets if len(n.islands) > 1}
+                            # An alone plan leaves the rest of the time to a last pass.
+                            with budget.order_slice(reserve_alternative=True):
                                 solved, order_trials = search_orders(
-                                    tuple(n for n in nets if n.name in joint.order),
+                                    joint_nets,
                                     budget,
                                     lambda net, prior: solve(net, prior, joint),
                                     [list(joint.order)],
-                                    skip_failed=data.get("joint", False),
+                                    skip_failed=joint.search.partial,
+                                )
+                            if joint.search.partial:
+                                boards = (
+                                    joint.search.completed(
+                                        joint_nets, board, joint.backend, budget
+                                    )
+                                    for board in solved
+                                )
+                                solved = tuple(
+                                    board
+                                    for board in boards
+                                    if any(
+                                        plan.net in open_nets for plan in board.plans
+                                    )
                                 )
                             joint_report["routed_all_nets"] = any(
                                 len(board.plans) == len(nets) and not board.left_open
@@ -782,7 +801,7 @@ class NetPlanner:
                                         for plan in result.plans
                                         for contract in (
                                             joined_contracts(
-                                                native[plan.net].net, plan.left_open
+                                                native[plan.net].net, plan.parts
                                             )
                                             if plan.left_open
                                             else checkpoint_contracts

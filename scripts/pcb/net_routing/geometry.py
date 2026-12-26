@@ -8,9 +8,9 @@ from __future__ import annotations
 import math
 from bisect import bisect_right
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import lru_cache
-from itertools import combinations
+from itertools import islice
 
 from pcb.route_optimizer import (
     COPPER_LAYERS,
@@ -232,17 +232,16 @@ class SegmentVertices:
             it.
         """
         cuts = [{s.start, s.end} for s in segments]
-        for i, j in combinations(range(len(segments)), 2):
+        for i, j in self._beside(segments):
             point = intersection(segments[i], segments[j])
             if point is not None:
                 cuts[i].add(point)
                 cuts[j].add(point)
-        for index, segment in enumerate(segments):
-            cuts[index].update(
-                a.point
-                for a in anchors
-                if a.layer == segment.layer and on_segment(a.point, segment)
-            )
+        points = defaultdict(set)
+        for anchor in anchors:
+            points[anchor.layer].add(anchor.point)
+        for segment, cut in strict_zip(segments, cuts):
+            cut.update(p for p in points[segment.layer] if on_segment(p, segment))
         result: dict[Site, set[int]] = defaultdict(set)
         for segment, points in strict_zip(segments, cuts):
             ordered = sorted(points, key=lambda p: (p.x, p.y))
@@ -251,6 +250,18 @@ class SegmentVertices:
                 result[Site(a, segment.layer)].add(direction)
                 result[Site(b, segment.layer)].add((direction + 4) % 8)
         return result
+
+    @staticmethod
+    def _beside(segments: tuple[Segment, ...]) -> Iterator[tuple[int, int]]:
+        """Yield the indices of every two segments whose spans in x overlap."""
+        spans = sorted(
+            (*sorted((s.start.x, s.end.x)), index) for index, s in enumerate(segments)
+        )
+        for place, (_, right, first) in enumerate(spans, 1):
+            for left, _, second in islice(spans, place, None):
+                if left > right:
+                    break
+                yield first, second
 
 
 vertices = SegmentVertices()
@@ -677,3 +688,32 @@ class RouteTouch:
 
 
 touches = RouteTouch()
+
+
+class RouteContact:
+    """Tests whether the copper of two routes of one net meets."""
+
+    def __call__(self, first: Route, second: Route) -> bool:
+        """Whether tracks cross, touch or overlap or a via of one is on the other.
+
+        Outputs:
+            The result. Raises RouteGeometryError when tracks cross between native
+            integer coordinates.
+        """
+        return any(
+            intersection(a, b) is not None
+            or a.layer == b.layer
+            and (
+                on_segment(a.start, b) or on_segment(a.end, b) or on_segment(b.start, a)
+            )
+            for a in first.segments
+            for b in second.segments
+        ) or any(
+            on_segment(via.at, segment)
+            for one, other in ((first, second), (second, first))
+            for via in (*one.vias, *one.reused_vias)
+            for segment in other.segments
+        )
+
+
+meet = RouteContact()

@@ -418,14 +418,25 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(opening(count=2), [])
         self.assertEqual(opening(max_batch_nets=1), [])
 
-        def steps(cells, finest=0.1):
-            """Grid steps of the opening rounds when one net has a cell limit."""
-            plan = opening(
+        def rounds(cells, finest=0.1, larger=9999):
+            """The opening rounds when one net has a cell limit.
+
+            Inputs:
+                cells: cell limit of the net.
+                finest: grid step of the policy in mm.
+                larger: cell limit of larger searches.
+            """
+            return opening(
                 {
                     "route": {"layers": ["F.Cu"], "step_mm": finest},
                     "net_overrides": {"N1": {"max_cells": cells}},
+                    "recovery": {"max_cells": larger},
                 }
             )
+
+        def steps(*limits, **others):
+            """Grid steps of those rounds."""
+            plan = rounds(*limits, **others)
             for ((one, other),) in ((r["nets"] for r in group) for group in plan):
                 self.assertEqual(one["step_mm"], other["step_mm"])
             return [request["nets"][0]["step_mm"] for (request,) in plan]
@@ -436,6 +447,19 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(steps(120000), [0.200002, 0.133335])
         self.assertEqual(steps(20000), [0.400003])
         self.assertEqual(steps(9999), [])
+        # A board too large for that gets one round with the limit of larger searches.
+        self.assertEqual(steps(9999, larger=250000), [0.200002])
+        self.assertEqual(steps(9999, larger=20000), [0.400003])
+        ((request,),) = rounds(9999, larger=20000)
+        self.assertEqual([net["max_cells"] for net in request["nets"]], [20000] * 2)
+        ((request,),) = rounds(20000)
+        self.assertNotIn("max_cells", request["nets"][0])
+
+        for microns in range(100, 310, 5):
+            with self.subTest(microns=microns):
+                rule = {"width_mm": microns / 1000, "clearance_mm": microns / 1000}
+                fitted = opening({"route": {"layers": ["F.Cu"], **rule}})
+                self.assertTrue(fitted, "one step to a track pitch fits every rule")
 
     def test_every_request_carries_a_search_for_the_poured_nets(self):
         from pcb.net_routing.controller import make_work_plan
@@ -1570,6 +1594,64 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(queue_after("A"), [("A", True), ("A", False)])
         self.assertEqual(queue_after("AC", joint=False), [("A", False), ("C", False)])
 
+    def test_reference_repairs_stay_queued_after_an_accepted_round(self):
+        from copy import deepcopy
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from pcb.net_routing import runner
+        from pcb.net_routing.recovery import RecoveryPolicy
+
+        def repair(name, uuid):
+            """A round that replaces copper of a connected net."""
+            removal = {name: [{"kind": "segment", "uuid": uuid}]}
+            return [{"nets": [{"name": name}], "rip_up": removal, "recovery_stage": 0}]
+
+        ordinary = [{"nets": [{"name": "A"}]}]
+        # A search for A that would replace copper of the board before.
+        marker = {"nets": [{"name": "A"}], "recovery_stage": 4, "checkpoint_offset": 0}
+        compiled = {**marker, "rip_up": {"B": [{"kind": "via", "uuid": "gone"}]}}
+        plan = {
+            "rounds": [ordinary],
+            "blocked_nets": {},
+            "island_counts": {"A": 2, "CLOCK": 2},
+        }
+        for kind, left in (
+            (runner.SearchRound, [ordinary, [marker]]),
+            (runner.TakeBackRound, [ordinary]),
+        ):
+            with self.subTest(kind=kind.__name__):
+                state = {
+                    "queue": [ordinary, repair("CLOCK", "old"), [compiled]],
+                    "reference": {},
+                    "best_preview_opens": 1,
+                }
+                run = SimpleNamespace(
+                    state=state,
+                    policy={},
+                    snapshot=SimpleNamespace(directory=None, board_path=None),
+                    recovery=RecoveryPolicy(),
+                    attempted=set(),
+                    target_attempts={},
+                    workers=1,
+                )
+                accepted = kind(run)
+                accepted.requests, accepted.unfinished_combined = [], []
+                accepted.parallel_ordinary = accepted.combined_ordinary = False
+                # The round divided the track of CLOCK.
+                repairs = {
+                    "rounds": [repair("CLOCK", "new")],
+                    "island_counts": {"CLOCK": 2},
+                    "blockers": [],
+                }
+                with (
+                    patch.object(runner, "_replan", return_value=deepcopy(plan)),
+                    patch.object(runner, "run_native", return_value=repairs),
+                    patch.object(runner, "sha", return_value=""),
+                ):
+                    accepted.requeue_accepted()
+                self.assertEqual(state["queue"], [*left, repair("CLOCK", "new")])
+                self.assertEqual(state["island_counts"], {"A": 2, "CLOCK": 2})
+
     def test_a_queue_of_repeated_searches_goes_on_to_the_next_sweep(self):
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -2046,7 +2128,12 @@ class AutoControllerTests(unittest.TestCase):
     def test_stalled_checkpoint_can_be_resumed_with_a_new_plan(self):
         from pcb.net_routing.runner import resume_stalled
 
-        state = {"status": "stalled", "best_preview_opens": 7, "failed_sweeps": 3}
+        state = {
+            "status": "stalled",
+            "best_preview_opens": 7,
+            "failed_sweeps": 3,
+            "take_back": {"failed": 3},
+        }
         plan = {
             "rounds": [[{"nets": [{"name": "N"}]}]],
             "blocked_nets": {},
@@ -2057,6 +2144,7 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(state["sweep_start_opens"], 7)
         self.assertEqual(state["resume_count"], 1)
         self.assertEqual(state["queue"], plan["rounds"])
+        self.assertEqual(state["take_back"]["failed"], 0)
 
     def test_reference_repair_is_progress_only_when_coverage_improves_without_new_opens(
         self,

@@ -111,7 +111,37 @@ class WorkingSaveTests(unittest.TestCase):
             ["OPEN"],
         )
         self.assertTrue(updated["keep_placement"])
+        self.assertIsNone(updated["take_back"])
         self.assertEqual(state["queue"][0][0]["nets"][0]["name"], "ALREADY_CLOSED")
+
+    def test_a_saved_preview_has_no_drafted_copper_that_was_tried(self):
+        from pcb.net_routing import working_save as api
+
+        state = {
+            "checkpoint": {},
+            "best_preview_opens": 0,
+            "take_back": {
+                "next": True,
+                "failed": 3,
+                "tries": {"x y": 2},
+                "seen": ["a"],
+            },
+        }
+        checked = {
+            "drc": {"open_connections": 0},
+            "work": {"items": []},
+            "unqualified_nets": [],
+            "reference_copper": {},
+        }
+        with patch.object(
+            api, "rebind_exact_saved_checkpoint", return_value={"candidate_sha256": "x"}
+        ):
+            updated = api.SavedPreview.saved_state(
+                state, b"pcb", {}, {}, "policy", checked, {}
+            )
+        self.assertEqual(
+            updated["take_back"], {"next": False, "failed": 0, "tries": {}, "seen": []}
+        )
 
     def setUp(self):
         """Create the saved copper and the check summaries before and after a cleanup.

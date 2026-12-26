@@ -38,8 +38,8 @@ class BoardPlan:
 
     @property
     def left_open(self) -> int:
-        """Number of islands that the plans of the nets do not join."""
-        return sum(len(p.left_open) for p in self.plans)
+        """Connections that the plans of the nets leave open."""
+        return sum(p.left_open for p in self.plans)
 
     @property
     def rank(self) -> tuple:
@@ -134,7 +134,7 @@ class OrderSearch:
             solve: Returns the candidate plans of a net beside the nets planned so far.
             preferred_first: Nets that generated orders start with.
             skip_failed: Go on without a net that has no candidate or that used up its
-                share of the time, and return the boards that join at least one net.
+                share of the time, and return the boards without those nets.
         Outputs:
             The best boards, with every net unless skip_failed is set, and a record of
             each order tried.
@@ -225,11 +225,7 @@ class OrderSearch:
                 except BudgetExhausted:
                     pass
             if skip_failed:
-                complete.update(
-                    (board.signature, board)
-                    for board in frontier
-                    if any(len(by_name[plan.net].islands) > 1 for plan in board.plans)
-                )
+                complete.update((board.signature, board) for board in frontier)
             trials.append(
                 {
                     "order": list(order),

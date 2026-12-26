@@ -15,6 +15,7 @@ from pcb.net_routing.branches import Branch, NetBranches, NewTrack, NewVia, Plac
 from pcb.net_routing.geometry import on_segment
 from pcb.net_routing.mend import added
 from pcb.net_routing.native import load_board
+from pcb.net_routing.pour_pieces import PourPieces
 from pcb.route_cli import campaign_changes
 from pcb.route_optimizer import Point, Route, Segment
 from pcb.route_validation import RouteContract, _broken_existing_connections
@@ -73,9 +74,6 @@ passing_nets = PassingNets()
 class SavedIslands:
     """The islands that the saved copper of a net forms, pours included."""
 
-    # Spokes end on the edge of their pad, up to the rounding of curves.
-    TOUCHING = 1000
-
     def __init__(self, board, net: str):
         """Read the islands.
 
@@ -86,11 +84,8 @@ class SavedIslands:
         import pcbnew
 
         self._point, self.board = pcbnew.VECTOR2I, board
-        self._items = {
-            item.m_Uuid.AsString(): item
-            for item in (*board.GetPads(), *board.GetTracks())
-            if item.GetNetname() == net
-        }
+        self._pours = PourPieces(board, net)
+        self._items = {item.m_Uuid.AsString(): item for item in self._pours.copper}
         self._islands = {}
         for uuid, item in self._items.items():
             if uuid not in self._islands:
@@ -99,26 +94,6 @@ class SavedIslands:
                 linked = {uuid, *(other.m_Uuid.AsString() for other in joined)}
                 linked.intersection_update(self._items)
                 self._islands.update(dict.fromkeys(linked, min(linked)))
-        self._pours = [
-            (layer, pcbnew.SHAPE_POLY_SET(fill.Outline(index)))
-            for zone in board.Zones()
-            if zone.GetNetname() == net and not zone.GetIsRuleArea()
-            for layer in zone.GetLayerSet().CuStack()
-            for fill in (zone.GetFilledPolysList(layer),)
-            for index in range(fill.OutlineCount())
-        ]
-
-    def _touches(self, item, layer: int, piece) -> bool:
-        """Whether a pad, track or via touches a piece of a filled zone."""
-        import pcbnew
-
-        if isinstance(item, pcbnew.PAD):
-            shape = item.GetEffectivePolygon(layer, pcbnew.ERROR_INSIDE)
-            return shape.Collide(piece, self.TOUCHING)
-        return piece.Collide(
-            pcbnew.SEG(item.GetStart(), item.GetEnd()),
-            copper_width(item, layer=layer) // 2,
-        )
 
     def _found(self, place: Place) -> str | None:
         """The UUID of a pad, track or via at a place, or None."""
@@ -141,15 +116,13 @@ class SavedIslands:
         if found := self._found(place):
             return self._islands[found]
         layer, at = self.board.GetLayerID(place[2]), self._point(*place[:2])
-        return next(
-            (
-                self._islands[uuid]
-                for on, piece in self._pours
-                if on == layer and piece.Contains(at)
-                for uuid, item in self._items.items()
-                if item.IsOnLayer(layer) and self._touches(item, layer, piece)
-            ),
-            None,
+        touching = next(self._pours.at(layer, at), None)
+        return touching and self._islands[touching.m_Uuid.AsString()]
+
+    def piece(self, place: Place) -> int | None:
+        """The number of the piece of a pour at a place; None beside the pours."""
+        return self._pours.piece(
+            self.board.GetLayerID(place[2]), self._point(*place[:2])
         )
 
     def holds(self, place: Place) -> bool:
@@ -184,13 +157,25 @@ class Culprits:
     place; the search needs that.
     """
 
-    def __init__(self, original: Path, candidate: Path, names: tuple[str, ...]):
+    def __init__(
+        self,
+        original: Path,
+        candidate: Path,
+        names: tuple[str, ...] | None = None,
+        *,
+        cut: bool = False,
+    ):
         """Load the boards.
 
         Inputs:
             original: the board the round started from, beside its project file.
             candidate: that board with the new copper of every net.
-            names: the nets with new copper, in routing order.
+            names: the nets with new copper, in routing order; None for all of them,
+                sorted.
+            cut: whether the pieces that the new copper leaves of a pour are islands of
+                their own. Tracks that join them lead somewhere then. Otherwise the
+                pours are those of the original board, and one that touches no copper
+                there joins none, since the new copper may cut it.
         """
         import pcbnew
 
@@ -224,8 +209,11 @@ class Culprits:
             )
             for uuid, track in gone.items()
         )
-        self.islands = {name: SavedIslands(self.original, name) for name in names}
-        self.nets = {name: self._divided(name) for name in names}
+        if names is None:
+            names = sorted({item.GetNetname() for item in self.copper.values()})
+        poured = self._cut_pours(original) if cut else self.original
+        self.islands = {name: SavedIslands(poured, name) for name in names}
+        self.nets = {name: self._divided(name, cut) for name in names}
         self.branches = tuple(b for net in self.nets.values() for b in net.branches)
         self._holding = defaultdict(set)
         for branch in self.branches:
@@ -263,8 +251,13 @@ class Culprits:
             copper_width(item),
         )
 
-    def _divided(self, name: str) -> NetBranches:
-        """The new copper of a net as branches."""
+    def _divided(self, name: str, cut: bool) -> NetBranches:
+        """The new copper of a net as branches.
+
+        Inputs:
+            name: net name.
+            cut: whether a piece of a pour that touches no saved copper joins them.
+        """
         import pcbnew
 
         tracks, vias = [], []
@@ -280,7 +273,8 @@ class Culprits:
             else:
                 tracks.append(self._track(item))
         islands = self.islands[name]
-        return NetBranches(name, tracks, vias, islands, islands.poured)
+        piece = islands.piece if cut else lambda _: None
+        return NetBranches(name, tracks, vias, islands, piece, islands.poured)
 
     def hold(
         self, candidate: Path, mended: frozenset[str], whole: frozenset[str]
@@ -297,7 +291,7 @@ class Culprits:
         self._whole = whole.intersection(self._pieces)
         for item in board.GetTracks():
             if item.m_Uuid.AsString() in mended:
-                self._mended.append(self._place(item))
+                self._mended.append(self._place(item, self.board))
                 self._ends.update(
                     (int(end.x), int(end.y), board.GetStandardLayerName(layer))
                     for end in (item.GetStart(), item.GetEnd())
@@ -306,12 +300,33 @@ class Culprits:
         # The tracks that these divide there are drawn anew and go for their parts.
         self._ends -= self._passed
 
-    def _place(self, item):
-        """Add a copy of a track or via to the board under test and return it."""
+    @staticmethod
+    def _place(item, board):
+        """Add a copy of a track or via to a board and return it."""
         copy = item.Duplicate()
-        copy.SetNet(self.board.FindNet(item.GetNetname()))
-        self.board.Add(copy)
+        copy.SetNet(board.FindNet(item.GetNetname()))
+        board.Add(copy)
         return copy
+
+    @staticmethod
+    def _pour(board) -> None:
+        """Fill the pours of a board around its copper and connect both."""
+        import pcbnew
+
+        board.GetConnectivity().Build(board)
+        if not pcbnew.ZONE_FILLER(board).Fill(board.Zones()):
+            raise RuntimeError("KiCad could not refill temporary copper zones")
+        board.GetConnectivity().Build(board)
+
+    def _cut_pours(self, original: Path):
+        """The original board with its pours as the new copper leaves them."""
+        board = load_board(original)
+        placed = [self._place(item, board) for item in self.copper.values()]
+        self._pour(board)
+        for item in placed:
+            board.Delete(item)
+        board.GetConnectivity().Build(board)
+        return board
 
     def __call__(self, kept: tuple[Branch, ...], evidence: dict) -> set[Branch]:
         """Find the branches whose copper breaks a rule.
@@ -320,9 +335,10 @@ class Culprits:
             kept: the branches that were checked, in routing order.
             evidence: what the native validation found.
         Outputs:
-            For each finding on new copper, those with the track or via routed last, and
-            for each pad short of thermal spokes, those with the nearest one on a poured
-            layer of the pad.
+            For each finding on new copper, those with the track or via routed last.
+            For each pad short of thermal spokes, those that reach it when it stands
+            alone on its pieces of the pours, else those with the nearest track or via
+            on a poured layer of the pad.
             Empty when the findings point at none.
         """
         order = {branch: index for index, branch in enumerate(kept)}
@@ -337,11 +353,46 @@ class Culprits:
             )
 
         found = set().union(*map(last, evidence["new_style_tracks"]))
+        starved = []
         for violation in evidence["new_violations"]:
             faulty = last(item.get("uuid") for item in violation["items"])
             if not faulty and violation["type"] == "starved_thermal":
-                faulty = self._nearest(violation["items"], kept)
+                starved.append(violation["items"])
             found |= faulty
+        if starved:
+            self._fill(kept)
+        for items in starved:
+            reaching = self._reaching_alone(items)
+            if reaching:
+                found.update(*(self._holding[uuid] for uuid in reaching))
+            else:
+                found |= self._nearest(items, kept)
+        return found.intersection(kept)
+
+    def _reaching_alone(self, items: list[dict]) -> list[str]:
+        """The new copper that reaches a pad which stands alone on its pour pieces.
+
+        KiCad counts spokes to such pieces only while no track leaves the pad to end
+        above or below the pour.
+
+        Outputs:
+            UUIDs of the tracks of branches that do.
+        """
+        listed = {item.get("uuid") for item in items}
+        found = []
+        for pad in self.board.GetPads():
+            if pad.m_Uuid.AsString() not in listed:
+                continue
+            pieces = PourPieces(self.board, pad.GetNetname())
+            alone = pieces.alone(pad)
+            for uuid, item in self.placed.items():
+                ends = item.GetStart(), item.GetEnd()
+                if item.GetNetname() == pad.GetNetname() and any(
+                    pad.HitTest(near) and pieces.piece(layer, far) is not None
+                    for near, far in (ends, ends[::-1])
+                    for layer in alone
+                ):
+                    found.append(uuid)
         return found
 
     def _nearest(self, items: list[dict], kept: tuple[Branch, ...]) -> set[Branch]:
@@ -403,19 +454,18 @@ class Culprits:
         )
         return set(suspects).difference(stay)
 
-    def _cut(self, kept: tuple[Branch, ...]) -> bool:
-        """Whether branches part copper that was joined or that they claim to join."""
-        import pcbnew
-
+    def _fill(self, kept: tuple[Branch, ...]) -> None:
+        """Put the copper of some branches on the board under test and fill its pours."""
         wanted = {uuid for branch in kept for uuid in branch.items}
         for uuid in self.placed.keys() - wanted:
             self.board.Delete(self.placed.pop(uuid))
         for uuid in sorted(wanted - self.placed.keys()):
-            self.placed[uuid] = self._place(self.copper[uuid])
-        self.board.GetConnectivity().Build(self.board)
-        if not pcbnew.ZONE_FILLER(self.board).Fill(self.board.Zones()):
-            raise RuntimeError("KiCad could not refill temporary copper zones")
-        self.board.GetConnectivity().Build(self.board)
+            self.placed[uuid] = self._place(self.copper[uuid], self.board)
+        self._pour(self.board)
+
+    def _cut(self, kept: tuple[Branch, ...]) -> bool:
+        """Whether branches part copper that was joined or that they claim to join."""
+        self._fill(kept)
         if _broken_existing_connections(self.original, self.board, set()):
             return True
         items = {

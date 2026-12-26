@@ -5,18 +5,16 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+from collections import defaultdict
+import heapq
 import itertools
 import math
 import random
 import unittest
 
-from pcb.net_routing.negotiation import (
-    Claims,
-    GridShape,
-    NegotiatedPlan,
-    PlanningNet,
-    Prices,
-)
+from pcb.net_routing.congestion import Claims, GridShape, Prices
+from pcb.net_routing.negotiation import NegotiatedPlan
+from pcb.net_routing.tree_growth import PlanningNet, TreeGrowth
 
 
 class PlanningCase:
@@ -117,43 +115,73 @@ class NegotiationTests(unittest.TestCase):
         bends = sum(first != last for first, last in zip(steps, steps[1:]))
         self.assertEqual((len(steps), bends), (9, 1))
 
-    def test_a_path_is_the_cheapest_beside_contested_places(self):
+    def test_each_connection_is_the_cheapest_beside_contested_places(self):
         generator = random.Random(5)
-        for _ in range(40):
+        for _ in range(60):
             case = PlanningCase(*(("." * 9,) * 7,) * 2)
             shape, states = case.shape, range(2 * case.shape.area)
-            start, goal = generator.sample(states, 2)
+            # Pads that lie close together share places.
+            ends = [
+                frozenset(generator.choices(states, k=2)),
+                *(
+                    frozenset((state, state + 1))
+                    for state in [generator.randrange(2 * shape.area - 2)] * 2
+                ),
+                frozenset(generator.choices(states, k=1)),
+            ]
+            ends[2] = frozenset(state + 1 for state in ends[2])
             net = PlanningNet(
                 "A",
                 bytearray(generator.random() < 0.3 for _ in states),
                 bytearray(generator.random() < 0.3 for _ in range(shape.area)),
-                (frozenset((start,)), frozenset((goal,))),
+                tuple(ends),
                 (1.0, 1.5),
                 4.0,
             )
             claims, prices = Claims(shape), Prices(shape, 2.0)
             claims.tracks = [int(generator.random() < 0.2) for _ in states]
             prices.tracks = [generator.choice((0.0, 0.0, 1.5)) for _ in states]
-            path = NegotiatedPlan(shape)._path(
-                net, {start}, {goal: 1}, {start, goal}, claims, prices, lambda: False
+            given_up = set()
+            tree = TreeGrowth(shape)(net, claims, prices, lambda: False, given_up, True)
+            links = tuple(
+                self.links(net, shape, frozenset().union(*ends), claims, prices)
             )
-            costs = {start: 0.0}
-            links = tuple(self.links(net, shape, {start, goal}, claims, prices))
-            before = None
-            while before != costs:
-                before = dict(costs)
-                for first, last, cost in links:
-                    if first in costs:
-                        costs[last] = min(
-                            costs.get(last, math.inf), costs[first] + cost
-                        )
-            if path is None:
-                self.assertNotIn(goal, costs)
-                continue
             lengths = {(first, last): cost for first, last, cost in links}
-            self.assertAlmostEqual(
-                sum(lengths[link] for link in zip(path, path[1:])), costs[goal]
-            )
+            waiting = {link.island for link in tree or ()}
+            joined = set().union(*(ends[i] for i in {0, 1, 2, 3} - waiting - given_up))
+            for link in tree or ():
+                costs = self.costs(joined, links)
+                self.assertAlmostEqual(
+                    sum(lengths[step] for step in zip(link.states, link.states[1:])),
+                    min(costs.get(s, math.inf) for i in waiting for s in ends[i]),
+                )
+                self.assertIn(link.states[0], joined)
+                joined |= ends[link.island].union(link.states)
+                waiting.remove(link.island)
+            if tree:
+                apart = frozenset().union(*(ends[index] for index in given_up))
+                self.assertFalse(apart & self.costs(joined, links).keys())
+
+    @staticmethod
+    def costs(starts, links) -> dict[int, float]:
+        """Cheapest cost of every state that can be reached.
+
+        Inputs:
+            starts: states that cost nothing.
+            links: allowed steps with their cost.
+        """
+        steps = defaultdict(list)
+        for first, last, cost in links:
+            steps[first].append((last, cost))
+        costs, queue = {}, [(0.0, state) for state in starts]
+        heapq.heapify(queue)
+        while queue:
+            value, state = heapq.heappop(queue)
+            if costs.setdefault(state, value) == value:
+                for last, cost in steps[state]:
+                    if last not in costs:
+                        heapq.heappush(queue, (value + cost, last))
+        return costs
 
     @staticmethod
     def links(net, shape, ends, claims, prices):
@@ -272,6 +300,20 @@ class NegotiationTests(unittest.TestCase):
                 (walled,) = (i for i in net.islands if joined.isdisjoint(i))
                 self.assertIn(rows[min(walled) // 5], ("B#...",))
 
+    def test_the_largest_group_of_a_walled_board_is_joined(self):
+        for row, joined in (
+            ("A.A#A.A", 1),
+            ("A.A#A#A#A", 1),
+            ("A.A#A.A.A#A.A", 2),
+            ("A#A.A", 1),
+        ):
+            with self.subTest(row=row):
+                case = PlanningCase((row,))
+                self.assertEqual(case().unreachable, "A")
+                result = case(leave_out=True)
+                self.assertEqual((result.order, result.left_out), (("A",), ()))
+                self.assertEqual(len(result.connections["A"]), joined)
+
     def test_only_the_contested_connection_of_a_net_is_left_open(self):
         # The gap holds two of the three tracks; net C also has a pad beside its own.
         case = PlanningCase(
@@ -313,12 +355,12 @@ class NegotiationTests(unittest.TestCase):
         # The gap holds one track. The nets also have a pad each on the near side.
         case = PlanningCase(
             (
-                "A..A...#....A",
-                ".......#.....",
-                "B..B........B",
-                ".............",
-                ".......#.....",
-                "C..C...#....C",
+                "A..A.....#....A",
+                ".........#.....",
+                "B..B..........B",
+                "...............",
+                ".........#.....",
+                "C..C.....#....C",
             )
         )
         result = case(leave_out=True)
@@ -327,7 +369,7 @@ class NegotiationTests(unittest.TestCase):
 
     def test_contested_nets_are_left_out_when_the_time_is_up(self):
         case = PlanningCase(self.GAP_FOR_TWO)
-        # The time is checked before each of the three searches of the first round.
+        # The time is checked at the start of the three searches of the first round.
         answers = iter([False] * 3)
         result = case(lambda: next(answers, True), leave_out=True)
         self.assertTrue(result.out_of_time)
@@ -353,8 +395,8 @@ class NegotiationTests(unittest.TestCase):
         wall = "." * 50 + "#" + "." * 9
         for drawing, checks in (
             # The way round the wall is found after many wrong turns.
-            (("A" + wall[1:], *(wall,) * 57, wall[:-1] + "A", "." * 60), 1),
-            # Two short searches: the time is checked before each one.
+            (("A" + wall[1:-1] + "A", *(wall,) * 58, "." * 60), 1),
+            # Two short searches: the time is checked at the start of each one.
             (("A...A", ".....", "B...B"), 1),
         ):
             for left in (0, checks):

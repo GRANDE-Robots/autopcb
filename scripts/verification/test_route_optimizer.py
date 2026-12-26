@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import contextlib
 import collections
+from copy import deepcopy
 import hashlib
 import io
 import itertools
 import json
 import math
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -103,6 +105,117 @@ router = GridRouterBuilder()
 
 class RouteOptimizerTests(unittest.TestCase):
     """Checks the grid router, route planning and validation without a live project."""
+
+    def test_a_router_given_its_own_copper_later_is_the_same_as_a_new_one(self):
+        def attributes(grid):
+            """What the masks and lookups of a router hold."""
+            return (
+                grid.blocked,
+                grid.via_blocked,
+                grid.existing_vias,
+                grid._net_copper_cells,
+                grid._obstacles,
+                grid.max_obstacle_track_clearance,
+            )
+
+        rng = random.Random(20271226)
+
+        def copper(net, count):
+            """Random tracks and vias of a net in 0.5 mm steps."""
+            for _ in range(count):
+                x, y = rng.randrange(20) / 2, rng.randrange(20) / 2
+                if rng.random() < 0.3:
+                    yield Obstacle(
+                        point(x - 0.3, y - 0.3),
+                        point(x + 0.3, y + 0.3),
+                        ("F.Cu", "B.Cu"),
+                        net,
+                        "via",
+                    )
+                    continue
+                yield Obstacle(
+                    point(x - 0.1, y - 0.1),
+                    point(x + rng.randrange(20) / 10, y + 0.1),
+                    (rng.choice(("F.Cu", "B.Cu")),),
+                    net,
+                    min_track_clearance=rng.choice((0, mm(0.3))),
+                )
+
+        for _ in range(30):
+            saved = (*copper("OTHER", 8), *copper("SIGNAL", 2))
+            own = tuple(copper("SIGNAL", 5))
+            centers = {
+                ((o.lower.x + o.upper.x) // 2, (o.lower.y + o.upper.y) // 2)
+                for o in own
+            }
+            for reused in (None, set(), {Point(*at) for at in sorted(centers)[:2]}):
+                before = router(
+                    step=mm(0.5), obstacles=saved, allowed_reused_vias=reused
+                )
+                unchanged = deepcopy(attributes(before))
+                islands = before.islands
+                grown = before.with_own_copper(own, reused)
+                self.assertEqual(attributes(before), unchanged)
+                self.assertIs(before.islands, islands)
+                fresh = router(
+                    step=mm(0.5), obstacles=(*saved, *own), allowed_reused_vias=reused
+                )
+                self.assertEqual(attributes(grown), attributes(fresh))
+                routes = []
+                for grid in (fresh, grown):
+                    try:
+                        routes.append(
+                            grid.route(point(0, 0), "F.Cu", point(10, 10), "B.Cu")
+                        )
+                    except NoGridRoute:
+                        routes.append(None)
+                self.assertEqual(*routes)
+
+    def test_pad_copper_finds_the_pad_under_a_point(self):
+        rng = random.Random(20271227)
+        shapes = []
+        for _ in range(40):
+            x, y = rng.randrange(-3000, 3000), rng.randrange(-3000, 3000)
+            wide, high = rng.randrange(100, 2500), rng.randrange(100, 2500)
+            shapes.append(
+                PadShape(
+                    rng.choice(("F.Cu", "B.Cu")),
+                    *(1000 * value for value in (x, y, x + wide, y + high)),
+                    1000 * rng.randrange(min(wide, high) // 2),
+                )
+            )
+        copper = PadCopper(tuple(shapes))
+        corners = [(s.x0, s.y0) for s in shapes] + [(s.x1, s.y1) for s in shapes]
+        points = [
+            (rng.randrange(-4_000_000, 6_000_000), rng.randrange(-4_000_000, 6_000_000))
+            for _ in range(2000)
+        ]
+        for x, y in corners + points:
+            for layer in ("F.Cu", "B.Cu", "In1.Cu"):
+                self.assertEqual(
+                    copper.holds(Point(x, y), layer),
+                    any(s.layer == layer and s.holds(x, y) for s in shapes),
+                )
+
+    def test_a_via_added_later_opens_a_way_that_was_closed(self):
+        grid = router(allow_new_vias=False)
+        ends = point(1, 5), "F.Cu", point(9, 5), "B.Cu"
+        with self.assertRaises(NoGridRoute):
+            grid.route(*ends)
+        via = Obstacle(
+            point(4.7, 4.7), point(5.3, 5.3), ("F.Cu", "B.Cu"), "SIGNAL", "via"
+        )
+        found = grid.with_own_copper((via,), None).route(*ends)
+        self.assertEqual([v.at for v in found.reused_vias], [point(5, 5)])
+
+    def test_only_copper_of_its_own_net_is_added_later(self):
+        area = point(1, 1), point(2, 2), ("F.Cu",)
+        for obstacle in (
+            Obstacle(*area, "OTHER"),
+            Obstacle(*area, "SIGNAL", "keepout"),
+        ):
+            with self.subTest(obstacle=obstacle), self.assertRaises(ValueError):
+                router().with_own_copper((obstacle,), None)
 
     def test_centered_plated_oval_and_rectangular_pads_do_not_double_count_hole_clearance(
         self,
@@ -1738,7 +1851,6 @@ class RouteOptimizerTests(unittest.TestCase):
 
     def test_pad_obstacles_follow_the_copper_of_every_shape(self):
         import pcbnew
-        import random
         from pcb.route_native import _pad_obstacle
 
         rng = random.Random(917)
@@ -2074,8 +2186,6 @@ class RouteOptimizerTests(unittest.TestCase):
         self.assertIn(model._index(point(1.35, 1.35)), model.via_blocked)
 
     def test_rectangular_grid_mask_agrees_with_point_clearance_checks(self):
-        import random
-
         rng = random.Random(37)
         model = router(layers=("F.Cu",), step=mm(0.25))
         for _ in range(8):

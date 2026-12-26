@@ -17,6 +17,7 @@ from statistics import mode
 
 from core.compat import strict_zip
 from pcb.net_routing.checkpoint import track_pitch
+from pcb.net_routing.recovery import RecoveryPolicy
 from pcb.net_routing.scheduler import WorkItem, schedule
 
 
@@ -228,9 +229,10 @@ class WorkPlan:
                 rounds.append(requests)
         opening = []
         bounds = preparation.get("board_bounds_mm")
+        most = RecoveryPolicy.from_config(policy.get("recovery")).max_cells
         if bounds and len(items) > 1 and max_batch_nets > 1:
             opening = self._opening(
-                self._request([item.name for item in items], bounds, policy)
+                self._request([item.name for item in items], bounds, policy), most
             )
         if bounds:
             refused = {
@@ -243,11 +245,10 @@ class WorkPlan:
                 for name in board_work.get("poured_nets", ())
                 if name not in refused
             ]
-            if poured and (
-                finest := self._opening(self._request(poured, bounds, policy))[-1:]
-            ):
+            mend = poured and self._opening(self._request(poured, bounds, policy), most)
+            if mend:
                 for request in (r for round_ in (*opening, *rounds) for r in round_):
-                    request["mend"] = finest[0][0]
+                    request["mend"] = mend[-1][0]
         return {
             "opening": opening,
             "rounds": rounds,
@@ -257,40 +258,49 @@ class WorkPlan:
         }
 
     @staticmethod
-    def _opening(request: dict) -> list[list[dict]]:
+    def _opening(request: dict, most: int) -> list[list[dict]]:
         """Plan all nets of a request together, on a coarse grid before a fine one.
 
         Planning them together needs one grid for all. It is fitted to the track pitch
         that most of the nets have. Two steps to a pitch are enough for most gaps and
         take a fraction of the time of the policy's step.
 
+        Inputs:
+            request: the nets and their settings.
+            most: cells that one grid may have when none fits the nets' own limits.
         Outputs:
             One round per grid. None when two tracks one pitch apart would need more
-            cells than a net allows.
+            cells than that.
         """
         nets = [{**request["shared"], **net} for net in request["nets"]]
         pitch = mode(track_pitch(net) for net in nets)
         finest = max(net["step_mm"] for net in nets)
-        steps = {
-            bounded_step(
-                tuple(request["shared"]["bounds_mm"]),
-                step,
-                max(len(net.get("layers", WorkPlan.LAYERS)) for net in nets),
-                min(net.get("max_cells", 250000) for net in nets),
-                pitch,
-            )
-            for step in (finest, max(finest, pitch / 2))
-        }
+        layers = max(len(net.get("layers", WorkPlan.LAYERS)) for net in nets)
+        window = tuple(request["shared"]["bounds_mm"])
+
+        def grids(cells: int) -> list[float]:
+            """Steps of the grids within a cell limit, the coarsest first."""
+            steps = {
+                bounded_step(window, step, layers, cells, pitch)
+                for step in (finest, max(finest, pitch / 2))
+            }
+            # A fitted step is rounded up to a whole nanometre.
+            widest = max(finest, pitch + StepBound.MASK_SLACK_MM + 1e-6)
+            return sorted((step for step in steps if step <= widest), reverse=True)
+
+        changes = [
+            {"step_mm": step}
+            for step in grids(min(net.get("max_cells", 250000) for net in nets))
+        ] or [{"step_mm": step, "max_cells": most} for step in grids(most)[:1]]
         return [
             [
                 {
                     **request,
-                    "nets": [{**net, "step_mm": step} for net in request["nets"]],
+                    "nets": [{**net, **change} for net in request["nets"]],
                     "joint": True,
                 }
             ]
-            for step in sorted(steps, reverse=True)
-            if step <= max(finest, pitch + StepBound.MASK_SLACK_MM)
+            for change in changes
         ]
 
     def _request(self, names: list[str], window, policy: dict) -> dict:

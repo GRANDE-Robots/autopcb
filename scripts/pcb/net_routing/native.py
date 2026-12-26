@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from core.project import native_path, share_libraries
 
+from collections.abc import Set
 import itertools
 import math
 import tempfile
@@ -30,6 +31,7 @@ from pcb.route_validation import (
 )
 from pcb.net_routing.geometry import branch_sites
 from pcb.net_routing.model import Budget, Island, Net, Site
+from pcb.net_routing.pour_pieces import PourPieces
 from core.compat import file_sha256, strict_zip
 
 
@@ -492,7 +494,9 @@ class NativeNetDiscovery:
             layers: copper layers routes may use.
             budget: search budget, checked between islands.
             include_zone_access: also sample access sites on filled zones.
-            zone_via_margin: clearance in nm kept around pads at sampled zone sites.
+            zone_via_margin: clearance in nm kept around pads at sampled zone sites. A
+                pad alone on a piece of a pour is reached only on the layer of the piece
+                when the piece has a place that far from other copper.
         Outputs:
             The NativeNet. Raises ValueError for an unknown or unconnected net, a
             margin that is not a nonnegative integer, layers not enabled on the board,
@@ -536,6 +540,7 @@ class NativeNetDiscovery:
             for site in sites
             if site.point == point(pads[uid])
         )
+        pours = PourPieces(board, name)
         connectivity = board.GetConnectivity()
         copper = dict(pads)
         copper.update(
@@ -556,12 +561,25 @@ class NativeNetDiscovery:
             linked[uid] = copper[uid]
             members = tuple(sorted(set(linked) & pads.keys()))
             pending.difference_update(set(linked) & copper.keys())
+            # KiCad counts no spokes to a piece of a pour that touches only this pad
+            # once a track with a bend above it leaves the pad. A track on its layer
+            # joins the piece.
+            alone = (
+                pours.alone(pads[members[0]], zone_via_margin)
+                if include_zone_access and len(members) == 1
+                else set()
+            )
+            joining = {layer for layer in layers if layer_ids[layer] in alone}
             sites: set[Site] = set()
             segments = []
             for identifier, item in linked.items():
                 active = [layer for layer in layers if item.IsOnLayer(layer_ids[layer])]
                 if identifier in places:
-                    sites.update(places[identifier])
+                    sites.update(
+                        site
+                        for site in places[identifier]
+                        if not joining or site.layer in joining
+                    )
                 elif isinstance(item, pcbnew.PCB_VIA):
                     sites.update(Site(point(item), layer) for layer in active)
                 elif isinstance(item, pcbnew.PCB_TRACK):
@@ -699,19 +717,23 @@ contracts = NetContracts()
 
 
 class JoinedContracts:
-    """Builds the contracts of a plan that leaves some islands of its net open."""
+    """Builds the contracts of a plan that leaves parts of its net apart."""
 
-    def __call__(self, net: Net, left_open: frozenset[int]) -> list[RouteContract]:
-        """Tie one saved access site of each joined island to that of the first."""
-        first, *others = (
-            dict(island.zone_anchors).get(island.sites[0], island.sites[0])
-            for index, island in enumerate(net.islands)
-            if index not in left_open
-        )
-        return [
-            RouteContract(net.name, first.point, first.layer, site.point, site.layer)
-            for site in others
-        ]
+    def __call__(self, net: Net, parts: tuple[Set[int], ...]) -> list[RouteContract]:
+        """Tie one saved access site of each island to that of the first in its part."""
+        result = []
+        for part in parts:
+            first, *others = (
+                dict(island.zone_anchors).get(island.sites[0], island.sites[0])
+                for island in (net.islands[index] for index in sorted(part))
+            )
+            result.extend(
+                RouteContract(
+                    net.name, first.point, first.layer, site.point, site.layer
+                )
+                for site in others
+            )
+        return result
 
 
 joined_contracts = JoinedContracts()

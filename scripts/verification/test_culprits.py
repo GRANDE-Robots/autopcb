@@ -86,6 +86,43 @@ class PouredBoardCase(unittest.TestCase):
         pcbnew.ZONE_FILLER(board).Fill(board.Zones())
         pcbnew.SaveBoard(str(self.source), board)
 
+    def fence(self, reach: float = 2, connection=None) -> None:
+        """Save the plated pad J9 of GND alone on a piece of the pour.
+
+        A track of THIRD around it cuts the piece off.
+
+        Inputs:
+            reach: distance in mm from the middle of the pad to the track.
+            connection: how the pour joins the pad, when not as usual.
+        """
+        self.pads(("J9", (26, 4), "GND"), connection=connection)
+        self.plate("J9")
+        corners = ((-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1))
+        self.saved_tracks(
+            "THIRD", [(26 + reach * x, 4 + reach * y) for x, y in corners]
+        )
+
+    def pour_on(self, layer: int) -> None:
+        """Save a copy of the pour on another copper layer."""
+        board = pcbnew.LoadBoard(str(self.source))
+        pour = pcbnew.ZONE(next(iter(board.Zones())))
+        pour.ResetUuid()
+        pour.SetLayer(layer)
+        board.Add(pour)
+        pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+        pcbnew.SaveBoard(str(self.source), board)
+
+    def plate(self, *parts: str) -> None:
+        """Save the pads of some parts as plated ones of 1 mm with a 0.5 mm hole."""
+        board = pcbnew.LoadBoard(str(self.source))
+        for part in parts:
+            for pad in board.FindFootprintByReference(part).Pads():
+                pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
+                pad.SetLayerSet(pcbnew.PAD.PTHMask())
+                pad.SetSize(pcbnew.VECTOR2I(mm(1), mm(1)))
+                pad.SetDrillSize(pcbnew.VECTOR2I(mm(0.5), mm(0.5)))
+        pcbnew.SaveBoard(str(self.source), board)
+
     @staticmethod
     def insertion(name: str, item: str) -> dict:
         """The change that adds a track or via.
@@ -226,6 +263,20 @@ class CulpritTests(PouredBoardCase):
             cutting = culprits.cutting(self.of(culprits, *names))
             self.assertEqual(self.nets(cutting), {names[-1]})
 
+    def test_a_cut_through_a_pour_that_joined_nothing_drops_no_branch(self):
+        board = pcbnew.LoadBoard(str(self.source))
+        next(iter(board.Zones())).SetLayer(pcbnew.B_Cu)
+        pcbnew.SaveBoard(str(self.source), board)
+        self.pads(("J9", (12, 1), "GND"), ("J10", (17, 1), "GND"))
+        changes = self.tracks("THIRD", ((14.5, 0.3), (14.5, 7.7)), "B.Cu")
+        for pad, via in ((12, 11), (17, 18)):
+            for y in (4, 1):
+                changes += self.tracks("GND", ((pad, y), (via, y)))
+                changes.append(self.via("GND", (via, y)))
+            changes += self.tracks("GND", ((via, 4), (via, 1)), "B.Cu")
+        culprits = self.search(changes, "GND", "THIRD")
+        self.assertEqual(culprits.cutting(culprits.branches), set())
+
     def test_a_finding_on_new_copper_names_the_net_routed_last(self):
         culprits = self.route(SIGNAL=self.DIRECT, OTHER=self.LOOP)
         items = [{"uuid": identifier} for identifier in culprits.copper]
@@ -252,6 +303,70 @@ class CulpritTests(PouredBoardCase):
                 )
                 self.assertEqual(self.nets(faulty), {nearest})
 
+    def test_a_pad_alone_on_its_piece_of_a_pour_gives_up_its_own_track(self):
+        self.fence()
+        # KiCad counts the first bend, which is above the piece, as the only spoke.
+        joined = [
+            *self.tracks("GND", ((26, 4), (27, 5), (27, 7), (22, 7)), "B.Cu"),
+            self.via("GND", (22, 7)),
+        ]
+        proposal = self.proposal({"GND": ((26, 4), (17, 4)), "SIGNAL": self.DIRECT})
+        proposal["scope"] = "checkpoint"
+        changes = [*joined, *self.tracks("SIGNAL", self.DIRECT)]
+        proposal["unvalidated_campaign_changes"] = changes
+        with Snapshot(self.source) as snapshot:
+            copper = batch.BatchCopper(snapshot, [proposal], MoveScope())
+            evidence = copper.evidence(copper.everything)
+        self.assertEqual(
+            [found["type"] for found in evidence["new_violations"]], ["starved_thermal"]
+        )
+        share, evidence, _ = self.salvaged(proposal)
+        self.assertEqual(evidence["status"], "no_new_drc_violations")
+        self.assertEqual(share.names, ("SIGNAL",))
+
+    def test_a_track_that_ends_beside_the_lone_piece_of_its_pad_is_not_at_fault(self):
+        self.fence()
+        self.pads(("J10", (22, 4), "GND"))
+        self.plate("J10")
+        self.pour_on(pcbnew.B_Cu)
+        # The front pour has no copper in the middle of the pad where this one ends.
+        beside = ((26.9, 1.2), (26.9, 4.4), (26.4, 4.9), (23, 4.9))
+        own = ((26, 4), (22, 4))
+        culprits = self.search(
+            [
+                *self.tracks("GND", own, "B.Cu"),
+                *self.tracks("OTHER", beside, "B.Cu"),
+            ],
+            "GND",
+            "OTHER",
+        )
+        (pad,) = culprits.original.FindFootprintByReference("J9").Pads()
+        starved = {
+            "type": "starved_thermal",
+            "items": [{"uuid": pad.m_Uuid.AsString()}],
+        }
+        faulty = culprits(
+            culprits.branches, {**self.NOTHING, "new_violations": [starved]}
+        )
+        self.assertEqual(self.nets(faulty), {"OTHER"})
+
+    def test_a_track_that_joins_a_pour_leaves_the_blame_to_the_nearest_other_net(self):
+        self.fence()
+        culprits = self.route(SIGNAL=self.DIRECT)
+        joint = self.folder / "mended.kicad_pcb"
+        plan = CampaignPlanner(self.folder).plan(
+            "pcb", mended := self.tracks("GND", ((26, 4), (27, 5)), "B.Cu")
+        )
+        joint.write_bytes(plan.after)
+        culprits.hold(joint, frozenset(added(mended)), frozenset())
+        (pad,) = culprits.original.FindFootprintByReference("J9").Pads()
+        items = [{"uuid": pad.m_Uuid.AsString()}]
+        starved = {"type": "starved_thermal", "items": items}
+        faulty = culprits(
+            culprits.branches, {**self.NOTHING, "new_violations": [starved]}
+        )
+        self.assertEqual(self.nets(faulty), {"SIGNAL"})
+
     def test_new_copper_one_nanometre_beside_a_divided_track_is_no_piece_of_it(self):
         (split,) = self.saved_tracks("SIGNAL", ((2, 2), (5, 5)))
         beside = 2.000001
@@ -265,13 +380,7 @@ class CulpritTests(PouredBoardCase):
         self.assertEqual(len(culprits.copper), 3)
 
     def test_a_track_on_another_layer_takes_no_spoke_of_a_pad(self):
-        board = pcbnew.LoadBoard(str(self.source))
-        pour = pcbnew.ZONE(next(iter(board.Zones())))
-        pour.ResetUuid()
-        pour.SetLayer(pcbnew.B_Cu)
-        board.Add(pour)
-        pcbnew.ZONE_FILLER(board).Fill(board.Zones())
-        pcbnew.SaveBoard(str(self.source), board)
+        self.pour_on(pcbnew.B_Cu)
         changes = [
             *self.tracks("SIGNAL", ((14, 4), (20, 4)), "B.Cu"),
             *self.tracks("OTHER", self.LOOP),

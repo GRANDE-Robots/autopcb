@@ -366,6 +366,10 @@ class WorkingSaveTests(unittest.TestCase):
             WorkingQualification.verify_working_net_copper(
                 board, [], [signal], ("SIGNAL_A",)
             )
+        supply = Trace("SUPPLY", "B.Cu", 200_000, (0, 0), (1_000_000, 0))
+        WorkingQualification.verify_working_net_copper(
+            board, [], [supply], (), pairs=frozenset({"SUPPLY"})
+        )
 
     def test_unqualified_footprint_geometry_cannot_change(self):
         board, part, pad = MagicMock(), MagicMock(), MagicMock()

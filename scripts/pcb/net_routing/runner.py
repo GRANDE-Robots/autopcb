@@ -41,6 +41,7 @@ from pcb.net_routing.controller import (
     make_work_plan,
     new_style_issues,
 )
+from pcb.net_routing.coupled_pairs import drawn_pairs
 from pcb.net_routing.inventory import inventory_board
 from pcb.net_routing.isolation import end_with_parent, run_native
 from pcb.net_routing.native import Snapshot, sha
@@ -84,11 +85,15 @@ class PreviewStatus:
         Inputs:
             state: Run state with the queue and best_preview_opens.
         Outputs:
-            paused when work remains queued or copper can be taken back,
-            preview_zero_opens when the best preview has no open connections, otherwise
-            stalled.
+            paused when work remains queued, a pair waits for its turn or copper can be
+            taken back, preview_zero_opens when the best preview has no open
+            connections, otherwise stalled.
         """
-        if state["queue"] or TakeBackTurns(state).due():
+        if (
+            state["queue"]
+            or any(pair["pending"] for pair in state.get("coupled_pairs", ()))
+            or TakeBackTurns(state).due()
+        ):
             return "paused"
         opens = state.get("best_preview_opens")
         return "preview_zero_opens" if type(opens) is int and opens == 0 else "stalled"
@@ -2591,9 +2596,13 @@ class RunSession:
             state["best_preview_opens"],
             progress=self.progress,
         )
-        self.policy = conflict_policy(
-            self.policy, verified["drc"], verified["coupled_pairs"]
-        )
+        # A drawn pair stays as it is, and the board lists it only while a pad is open.
+        drawn = drawn_pairs(state)
+        pairs = [
+            *(pair for pair in state.get("coupled_pairs", ()) if pair["legs"]),
+            *(p for p in verified["coupled_pairs"] if drawn.isdisjoint(p["nets"])),
+        ]
+        self.policy = conflict_policy(self.policy, verified["drc"], pairs)
         plan = _replan(
             snapshot,
             self.policy,
@@ -2637,7 +2646,7 @@ class RunSession:
             publication_enabled=False,
             queue=plan["opening"] + plan["rounds"],
             blocked_nets=plan["blocked_nets"],
-            coupled_pairs=verified["coupled_pairs"],
+            coupled_pairs=pairs,
             island_counts=plan["island_counts"],
             failed_sweeps=0,
             sweep_start_opens=state["best_preview_opens"],
@@ -2862,8 +2871,6 @@ class SearchRound:
             self.requeue_accepted()
         else:
             self.retry_failed()
-            if not any(request.get("joint") for request in self.requests):
-                TakeBackTurns(run.state).failed(self.TAKES_BACK)
         self.record()
 
     def select(self) -> bool:
@@ -3147,7 +3154,10 @@ class SearchRound:
         TakeBackTurns(state).helped(self.TAKES_BACK)
 
     def retry_failed(self) -> None:
-        """Split the failed requests back into the queue and count the attempt."""
+        """Split the failed requests back into the queue and count the attempt.
+
+        A plan of the whole board does not end the turn of the ordinary rounds.
+        """
         run = self.run
         state = run.state
         if self.parallel_ordinary and not self.combined_ordinary:
@@ -3170,6 +3180,8 @@ class SearchRound:
         run.attempted.update(self.request_keys)
         for name in self.targets:
             run.target_attempts[name] = run.target_attempts.get(name, 0) + 1
+        if not any(request.get("joint") for request in self.requests):
+            TakeBackTurns(state).failed(False)
 
     def _renewed_repairs(self) -> dict:
         """Take the reference-copper repairs out of the queue and compile them again.
@@ -3355,6 +3367,7 @@ class TakeBackRound(SearchRound):
             turns.tries,
             turns.seen,
             tuple(run.state["blocked_nets"]),
+            drawn_pairs(run.state),
         )
         if self.trimmed is None:
             turns.exhausted()
@@ -3509,7 +3522,8 @@ class TakeBackRound(SearchRound):
             self.reason = "reference copper degraded"
 
     def retry_failed(self) -> None:
-        """Do nothing: this round took no request from the queue."""
+        """End the turn. This round took no request from the queue."""
+        TakeBackTurns(self.run.state).failed(True)
 
     def requeue_accepted(self) -> None:
         """Start a sweep of the nets that are open now, some of them open again."""

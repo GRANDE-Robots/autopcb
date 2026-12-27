@@ -116,4 +116,21 @@ class CoupledPairs:
         }
 
 
-coupled_pairs = CoupledPairs()
+class DrawnPairs:
+    """Names the nets of the pairs that a run drew."""
+
+    def __call__(self, state: dict) -> frozenset[str]:
+        """Collect the nets of the pairs with legs.
+
+        Inputs:
+            state: state of a run; one from before pairs were listed has none.
+        """
+        return frozenset(
+            net
+            for pair in state.get("coupled_pairs", ())
+            if pair["legs"]
+            for net in pair["nets"]
+        )
+
+
+coupled_pairs, drawn_pairs = CoupledPairs(), DrawnPairs()

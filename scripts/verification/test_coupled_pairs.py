@@ -1,5 +1,5 @@
 """test_coupled_pairs.py: check which pairs of nets a run lists, with which dimensions,
-and why one is left alone.
+why one is left alone, and that Apply accepts only pairs that the run drew.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -8,18 +8,27 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pcbnew
 
+from core.kicad_campaign import CampaignPlanner
 from core.project import PROFILE_NAME
-from pcb.net_routing.controller import conflict_policy, make_work_plan
-from pcb.net_routing.coupled_pairs import CoupledPairs, coupled_pairs
+from pcb.net_routing import working_save
+from pcb.net_routing.controller import (
+    conflict_policy,
+    encode_checkpoint,
+    make_work_plan,
+)
+from pcb.net_routing.coupled_pairs import CoupledPairs, coupled_pairs, drawn_pairs
+from pcb.net_routing.external import retain_candidate
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.prepare import prepare_project
 from pcb.net_routing.runner import run_project
 from pcb.net_routing.working_save import save_working
 from verification import test_class_dimensions as class_fixtures
 from verification import test_net_routing as net_fixtures
+from verification.test_culprits import PouredBoardCase
 
 PAIR = "D+", "D-"
 
@@ -295,6 +304,114 @@ class ReportedPairTests(PairBoardCase):
         self.record.write_text(json.dumps(state), encoding="utf-8")
         resumed = run_project(project, resume=run_id, max_rounds=1)
         self.assertLess(resumed["best_preview_opens"], state["best_preview_opens"])
+
+    def drafted(
+        self, *nets: str, claimed=(PAIR,), classes=("USB", "USB_DATA")
+    ) -> tuple[Path, str, dict]:
+        """Save a run whose preview has a track between the pads of some nets.
+
+        The board has the pair D+ / D-, and the nets X1 and X2 that KiCad does not
+        pair, in two classes that the scope leaves out.
+
+        Inputs:
+            nets: names of the nets with a track.
+            claimed: pairs that the record of the run gives a leg.
+            classes: the net class of D+ and D-, and that of X1 and X2.
+        Outputs:
+            The project, the run's ID and its state.
+        """
+        source = self.project(
+            PAIR, ("X1", "X2"), assigned=tuple(zip(("D*", "X*"), classes))
+        )
+        project = source.parent
+        run_id = run_project(project, max_rounds=0)["run_id"]
+        state = self.state(project, run_id)
+        at = {"D+": (9, 6), "D-": (9, 7), "X1": (11, 6), "X2": (11, 7)}
+        tracks = [
+            track
+            for net in nets
+            for track in PouredBoardCase.tracks(
+                net, (at[net], (at[net][0] + 0.8, at[net][1]))
+            )
+        ]
+        old, (pair,) = state["checkpoint"], state["coupled_pairs"]
+        state.update(
+            checkpoint=encode_checkpoint(
+                CampaignPlanner(project).plan("pcb", tracks).after,
+                old["inputs"],
+                old["tools"],
+                old["policy"],
+            ),
+            best_preview_opens=state["best_preview_opens"] - len(nets),
+            accepted_preview_batches=1,
+            coupled_pairs=[
+                {**pair, "nets": [*names], "reason": None, "legs": [{}]}
+                for names in claimed
+            ],
+        )
+        self.record.write_text(json.dumps(state), encoding="utf-8")
+        return project, run_id, state
+
+    @staticmethod
+    def native(function, *arguments, **options):
+        """Run a function on a board whose pairs may be routed."""
+        result = run_native(function, *arguments, **options)
+        if function is prepare_project:
+            for pair in result["coupled_pairs"]:
+                if pair["reason"] == CoupledPairs.BY_HAND:
+                    pair["reason"] = None
+        return result
+
+    def test_apply_saves_the_tracks_of_a_pair_that_the_run_drew(self):
+        # The nets of USB_DATA are high-speed nets, which have checks of their own.
+        for classes in (("USB", "USB_DATA"), ("USB_DATA", "USB")):
+            with self.subTest(classes=classes):
+                project, run_id, _ = self.drafted(*PAIR, classes=classes)
+                with patch.object(working_save, "run_native", side_effect=self.native):
+                    save_working(project, run_id, apply=True, progress=lambda _: None)
+                (saved,) = project.glob("*.kicad_pcb")
+                board = pcbnew.LoadBoard(str(saved))
+                self.assertEqual({t.GetNetname() for t in board.GetTracks()}, {*PAIR})
+                state = self.state(project, run_id)
+                self.assertEqual(state["coupled_pairs"], [])
+                self.assertEqual({*state["blocked_nets"]}, {"X1", "X2"})
+
+    def test_apply_refuses_other_tracks_of_nets_outside_the_scope(self):
+        for nets, claimed in ((("X1",), [PAIR, ("X1", "X2")]), (PAIR, [])):
+            with self.subTest(nets=nets, claimed=claimed):
+                project, run_id, _ = self.drafted(*nets, claimed=claimed)
+                with (
+                    patch.object(working_save, "run_native", side_effect=self.native),
+                    self.assertRaisesRegex(
+                        RuntimeError,
+                        f"changed nets: {', '.join(nets)}".replace("+", r"\+"),
+                    ),
+                ):
+                    save_working(project, run_id, progress=lambda _: None)
+
+    def test_apply_refuses_the_tracks_of_a_pair_that_the_saved_board_leaves_to_you(
+        self,
+    ):
+        project, run_id, _ = self.drafted(*PAIR)
+        with self.assertRaisesRegex(RuntimeError, r"changed nets: D\+, D-"):
+            save_working(project, run_id, progress=lambda _: None)
+
+    def test_a_candidate_of_another_router_keeps_the_tracks_of_a_pair(self):
+        project, run_id, _ = self.drafted(*PAIR)
+        (saved,) = project.glob("*.kicad_pcb")
+        with self.assertRaisesRegex(RuntimeError, "changed a differential pair"):
+            retain_candidate(project, run_id, saved)
+
+    def test_a_renewed_run_keeps_the_pairs_that_it_drew(self):
+        project, run_id, state = self.drafted(*PAIR, claimed=[PAIR, ("X1", "X2")])
+        # The board no longer lists the pair, whose nets are connected.
+        state["coupled_pairs"][1].update(reason="no way", legs=[])
+        self.record.write_text(json.dumps(state), encoding="utf-8")
+        renewed = run_project(project, renew=run_id, max_rounds=0)
+        state = self.state(project, renewed["run_id"])
+        (pair,) = state["coupled_pairs"]
+        self.assertEqual((pair["nets"], pair["legs"]), ([*PAIR], [{}]))
+        self.assertEqual(drawn_pairs(state), {*PAIR})
 
     def test_an_applied_preview_still_names_its_pairs(self):
         project = self.project().parent

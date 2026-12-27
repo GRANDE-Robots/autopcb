@@ -33,6 +33,7 @@ from pcb.net_routing.controller import (
     decode_checkpoint,
     encode_checkpoint,
 )
+from pcb.net_routing.coupled_pairs import drawn_pairs
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.native import Snapshot, sha
 from pcb.net_routing.prepare import prepare_project, verify_parity_copper_unchanged
@@ -616,7 +617,7 @@ class CandidateRetention:
             A dictionary with status private_preview_retained, the run, saved and preview
             opens, errors, warnings and reference comparison. Raises ValueError for invalid
             arguments or provenance, and RuntimeError when any independent check fails,
-            the candidate touches protected items or USB/Ethernet pairs, or the source
+            the candidate touches protected items or differential pairs, or the source
             preview or candidate changes during verification.
         """
         started = time.monotonic()
@@ -747,16 +748,11 @@ class CandidateRetention:
             from pcb.net_routing.via_guard import verify_files as verify_via_pad_files
 
             run_native(verify_via_pad_files, prior, snapshot.board_path)
-            before_critical = Counter(
-                item for item in before_copper if item.net in critical
-            )
-            after_critical = Counter(
-                item for item in after_copper if item.net in critical
-            )
-            if before_critical != after_critical:
-                raise RuntimeError(
-                    "External routing changed an unverified USB/Ethernet pair"
-                )
+            paired = drawn_pairs(old).union(critical)
+            if Counter(item for item in before_copper if item.net in paired) != Counter(
+                item for item in after_copper if item.net in paired
+            ):
+                raise RuntimeError("External routing changed a differential pair")
             verified = run_native(prepare_project, snapshot.directory)
             opens = verified["drc"]["open_connections"]
             verify_resume_reports(

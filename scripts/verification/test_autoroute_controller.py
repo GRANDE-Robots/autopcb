@@ -2100,6 +2100,10 @@ class AutoControllerTests(unittest.TestCase):
             ),
             "paused",
         )
+        for pending, status in ((True, "paused"), (False, "stalled")):
+            pairs = [{"pending": False}, {"pending": pending}]
+            state = {"queue": [], "best_preview_opens": 2, "coupled_pairs": pairs}
+            self.assertEqual(PreviewStatus.stopped(state), status)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             record = root / "results" / "autoroute" / ("a" * 32 + ".json")

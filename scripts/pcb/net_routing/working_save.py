@@ -30,6 +30,7 @@ from pcb.net_routing.controller import (
     decode_checkpoint,
     rebind_exact_saved_checkpoint,
 )
+from pcb.net_routing.coupled_pairs import drawn_pairs
 from pcb.net_routing.external import PreviewQualification
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.native import Snapshot, sha
@@ -227,6 +228,7 @@ class WorkingQualification:
         *,
         allow_isolated_removals: bool = False,
         critical_nets: frozenset[str] = frozenset(),
+        pairs: frozenset[str] = frozenset(),
     ) -> None:
         """Reject unqualified changes except independently proven isolated debris.
 
@@ -237,6 +239,7 @@ class WorkingQualification:
             after_board: Optional board after the change, whose protected nets also count.
             allow_isolated_removals: Permit removing isolated debris from protected nets.
             critical_nets: High-speed net names required for that permission.
+            pairs: Nets of coupled pairs that may change though they are protected.
         Outputs:
             None. Raises ValueError for invalid permission arguments and RuntimeError when
             a protected net changed, unless the changes are proven isolated removals.
@@ -248,6 +251,7 @@ class WorkingQualification:
         protected = unqualified_working_nets(board, excluded)
         if after_board is not None:
             protected |= unqualified_working_nets(after_board, excluded)
+        protected -= pairs
         old, new = Counter(before), Counter(after)
         removed, added = old - new, new - old
         changed = {item.net for item in removed + added} & protected
@@ -419,6 +423,14 @@ class WorkingSave:
                 from pcb.net_routing.via_guard import verify_no_new_via_pad_overlaps
 
                 verify_no_new_via_pad_overlaps(original_board, candidate_board)
+                # The saved board says which pairs may be routed, so a changed run
+                # record opens no other net.
+                pairs = drawn_pairs(state).intersection(
+                    net
+                    for pair in baseline["coupled_pairs"]
+                    if pair["reason"] is None
+                    for net in pair["nets"]
+                )
                 provenance = state.get("external_provenance", {})
                 allow_isolated = isinstance(provenance, dict) and (
                     provenance.get("engine"),
@@ -434,6 +446,7 @@ class WorkingSave:
                     critical_nets=frozenset(
                         baseline["reference_copper"]["high_speed_nets"]
                     ),
+                    pairs=pairs,
                 )
                 misplaced = misplaced_parts(original_board, candidate_board)
                 if misplaced:
@@ -519,9 +532,10 @@ class WorkingSave:
                     _verify_resume_connectivity, snapshot.directory, snapshot.original
                 )
                 critical = tuple(baseline["reference_copper"]["high_speed_nets"])
+                deferred = set(critical) - pairs
                 if Counter(
-                    item for item in before_copper if item.net in critical
-                ) != Counter(item for item in after_copper if item.net in critical):
+                    item for item in before_copper if item.net in deferred
+                ) != Counter(item for item in after_copper if item.net in deferred):
                     raise RuntimeError(
                         "The preview changed a deferred USB or Ethernet net"
                     )

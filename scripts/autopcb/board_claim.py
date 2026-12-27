@@ -9,6 +9,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import hashlib
 import os
@@ -40,9 +41,11 @@ class BoardClaim:
             called: Brings the window to the front.
         """
         self.called = called
-        self.lock = self.call = None
+        self.lock = self.call = self.project = None
         folder = self._folder()
-        folder.mkdir(parents=True, exist_ok=True)
+        # Without the folder the window works, but no later start can call it.
+        with contextlib.suppress(OSError):
+            folder.mkdir(parents=True, exist_ok=True)
         self.watch = QFileSystemWatcher([str(folder)])
         self.watch.directoryChanged.connect(self._answer)
 
@@ -69,21 +72,27 @@ class BoardClaim:
     def __call__(self, project: Path) -> None:
         """Claim the board of a project instead of the one before.
 
-        A board that another window shows stays with that window.
+        A board that another window shows stays with that window until it closes.
 
         Inputs:
             project: KiCad file, or a folder when the window shows no board.
         """
         if self.lock:
             self.lock.unlock()
-        self.lock = self.call = None
+        self.lock = self.call = self.project = None
         if project.is_file():
+            self.project = project
             lock, call = self._files(project)
             if lock.tryLock(0):
                 self.lock, self.call = lock, call
 
     def _answer(self, _folder: str) -> None:
-        """Bring the window to the front when a later start called for its board."""
+        """Bring the window to the front when a later start called for its board.
+
+        Before that, claim the board if the window that had it has closed.
+        """
+        if self.project and not self.lock:
+            self(self.project)
         if self.call and self.call.exists():
             self.call.unlink(missing_ok=True)
             self.called()
@@ -102,7 +111,10 @@ class BoardClaim:
             return False
         if sys.platform == "win32":
             ctypes.windll.user32.AllowSetForegroundWindow(cls.ANY_PROGRAM)
-        call.touch()
+        try:
+            call.touch()
+        except OSError:
+            return False
         waited = QElapsedTimer()
         waited.start()
         while call.exists() and not waited.hasExpired(cls.ANSWER_MS):

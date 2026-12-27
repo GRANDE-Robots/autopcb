@@ -195,13 +195,18 @@ class Desktop(QMainWindow):
         """Come to the front and, unless a job runs or a preview waits, load the board.
 
         The button in KiCad calls the window that already shows the board, which may
-        have been saved anew since.
+        have been saved anew since. An open dialog keeps the window as it is.
         """
+        dialog = QApplication.activeModalWidget()
+        if sys.platform == "linux" and not dialog:
+            # GNOME brings a window to the front only when it appears.
+            self.hide()
+            self.show()
         self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.raise_()
         self.activateWindow()
         idle = self.process.state() == QProcess.ProcessState.NotRunning
-        if idle and not self.reviewed:
+        if idle and not self.reviewed and not dialog:
             self.start("inspect", self.show_saved)
 
     def show_in_kicad(self, wanted: bool) -> None:
@@ -504,6 +509,10 @@ class Desktop(QMainWindow):
                 self.problem = text or self.problem
                 record = {"message": text}
             if "preview_opens" in record:
+                # A record without a number ends its round; what follows may be another.
+                number = record.get("round")
+                self.round = f"Routing round {number}" if number else ""
+                self.activity = self.round or self.activity
                 self.routed(record)
             elif message := record.get("message"):
                 if record.get("event") == "step" and self.round:
@@ -512,14 +521,12 @@ class Desktop(QMainWindow):
         self.show_activity()
 
     def routed(self, record: dict) -> None:
-        """Note how far a running routing preview is, and draw its board when it got better.
+        """Draw the board of a running routing preview when it got better.
 
         Inputs:
             record: ``search`` or ``round`` record of the router.
         """
         opens = record["preview_opens"]
-        if "round" in record:
-            self.activity = self.round = f"Routing round {record['round']}"
         idle = self.viewer.state() == QProcess.ProcessState.NotRunning
         if opens != self.shown_opens and idle:
             self.shown_opens = opens

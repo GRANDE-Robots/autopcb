@@ -21,8 +21,8 @@ h2 { margin: 0 0 10px; font-size: 15px; color: var(--muted); font-weight: 600; t
 .project[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .board { width: 100%; min-height: 120px; border-radius: 8px; background: #101418; display: block; }
 img.board { cursor: zoom-in; }
-#viewer { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: #101418; touch-action: none; }
-#viewer img { width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; cursor: grab; user-select: none; -webkit-user-drag: none; }
+#viewer { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: #101418; touch-action: pinch-zoom; }
+#viewer img { width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; cursor: grab; user-select: none; }
 #viewer button { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 12px; padding: 0 18px; }
 .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
 button.act { min-height: 44px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; }
@@ -57,7 +57,7 @@ header h1 { margin: 0; font-size: 17px; }
   </section>
   <section aria-labelledby="jobs-title"><h2 id="jobs-title" data-text="jobs"></h2><div id="jobs" class="empty" role="status" aria-live="polite" data-text="no_jobs"></div></section>
 </main>
-<dialog id="viewer"><img alt=""><button class="act" data-text="close"></button></dialog>
+<dialog id="viewer"><img alt="" draggable="false"><button class="act" data-text="close"></button></dialog>
 <!-- Every text the page shows. es, hi and zh-Hans are machine translations that no native speaker has reviewed. -->
 <script id="texts" type="application/json">
 {
@@ -277,13 +277,18 @@ class BoardViewer {
   constructor(dialog) {
     this.dialog = dialog;
     this.picture = dialog.querySelector("img");
+    this.board = { width: 1, height: 1 };  // the size of its picture
     this.fingers = new Map();  // where each pointer that is down was last seen
     dialog.querySelector("button").onclick = () => dialog.close();
     dialog.onpointerdown = (event) => this.fingers.set(event.pointerId, event);
     dialog.onpointermove = (event) => this.follow(event);
     dialog.onpointerup = dialog.onpointercancel = (event) => this.fingers.delete(event.pointerId);
     // Else the browser takes a quick swipe for a scroll and drops a tap that soon follows it.
-    dialog.addEventListener("touchmove", (event) => event.preventDefault(), { passive: false });
+    // On a page that is zoomed itself, two fingers must first be able to make it small again.
+    dialog.addEventListener("touchmove", (event) => { if (visualViewport.scale <= 1) event.preventDefault(); }, { passive: false });
+    // A key that is still held after it opened the view must not press the close button.
+    dialog.onkeydown = (event) => { if (event.repeat) event.preventDefault(); };
+    globalThis.onresize = () => { if (dialog.open) this.show(this.place); };
     dialog.onwheel = (event) => {
       event.preventDefault();
       this.show(BoardViewer.zoomed(this.place, event, event, Math.exp(-event.deltaY / 400)));
@@ -296,13 +301,14 @@ class BoardViewer {
     picture.tabIndex = 0;
     picture.onclick = () => this.open(picture);
     picture.onkeydown = (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
+      if (event.repeat || (event.key !== "Enter" && event.key !== " ")) return;
       event.preventDefault();  // else the same key press also presses the close button
       this.open(picture);
     };
   }
   open(picture) {
-    if (!picture.getAttribute("src")) return;
+    if (!picture.naturalWidth) return;
+    this.board = { width: picture.naturalWidth, height: picture.naturalHeight };
     this.picture.src = picture.src;
     this.picture.alt = picture.alt;
     this.fingers.clear();
@@ -311,16 +317,26 @@ class BoardViewer {
   }
   /** Move and zoom the board with the fingers that are down. */
   follow(event) {
+    // The release of a mouse button outside the window or over a menu is not told.
+    if (!event.buttons) this.fingers.delete(event.pointerId);
     if (!this.fingers.has(event.pointerId)) return;
     const before = BoardViewer.grip([...this.fingers.values()]);
     this.fingers.set(event.pointerId, event);
     const after = BoardViewer.grip([...this.fingers.values()]);
     this.show(BoardViewer.zoomed(this.place, before, after, after.spread / before.spread || 1));
   }
-  /** Draw the board at a place, or the nearest one at which it fills the screen: its corner in pixels and its size against the screen's. */
+  /**
+   * Draw the board at a place: the corner of its picture in pixels and its size against the screen's.
+   * It goes to the nearest place at which it fills the screen, or to the middle where it is too small to.
+   */
   show({ x, y, scale }) {
-    const inside = (corner, size) => Math.min(0, Math.max(corner, size * (1 - scale)));
-    const place = this.place = { x: inside(x, this.dialog.clientWidth), y: inside(y, this.dialog.clientHeight), scale };
+    const { clientWidth, clientHeight } = this.dialog, { width, height } = this.board;
+    const fit = Math.min(clientWidth / width, clientHeight / height);
+    const inside = (corner, screen, board) => {
+      const most = (board * fit - screen) / 2 * scale, least = screen * (1 - scale) - most;
+      return least < most ? Math.min(most, Math.max(corner, least)) : (least + most) / 2;
+    };
+    const place = this.place = { x: inside(x, clientWidth, width), y: inside(y, clientHeight, height), scale };
     this.picture.style.transform = `translate(${place.x}px, ${place.y}px) scale(${place.scale})`;
   }
   /** The middle of up to two fingers and the distance between them in pixels. */

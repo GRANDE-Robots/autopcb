@@ -60,11 +60,11 @@ class StepNewsTests(unittest.TestCase):
         with patch.object(steps, "monotonic", lambda: now[0]):
             for done in range(1, 13):
                 news("draw", done=done, total=12)
-                now[0] += 1
+                now[0] += 0.25
             news("check")
             news("draw", done=1, total=2)
         self.assertEqual(
-            told, [("draw", 1), ("draw", 6), ("draw", 11), ("check", None), ("draw", 1)]
+            told, [("draw", 1), ("draw", 5), ("draw", 9), ("check", None), ("draw", 1)]
         )
 
     def test_nothing_happens_without_a_listener(self):

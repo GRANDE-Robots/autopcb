@@ -237,9 +237,10 @@ class DesktopWorkflowTests(unittest.TestCase):
                     code = f"print({json.dumps(next(boards))!r})"
                     process.start(sys.executable, ["-I", "-c", code])
 
-            def report(record):
-                """Report one record as the job does and wait for the board it brings."""
-                output = self.qt.QByteArray(json.dumps(record).encode() + b"\n")
+            def report(*records):
+                """Report records as the job does and wait for the board they bring."""
+                lines = "".join(json.dumps(record) + "\n" for record in records)
+                output = self.qt.QByteArray(lines.encode())
                 with patch.object(
                     window.process, "readAllStandardError", return_value=output
                 ):
@@ -266,9 +267,14 @@ class DesktopWorkflowTests(unittest.TestCase):
                 window.shown_opens = None
                 report(progress[1])
                 before.assert_called_once_with(saved)
-                report(progress[2])
+                report(progress[2], {"event": "step", "message": "Running 2 searches"})
                 after.assert_called_with(routed)
-            self.assertIn("Routing round 2", window.status.text())
+                self.assertIn(
+                    "Routing round 2 · Running 2 searches", window.status.text()
+                )
+                report({"run_id": "run", "preview_opens": 1, "saved_opens": 2})
+                report({"event": "step", "message": "Drawing tracks: net 1 of 5"})
+            self.assertTrue(window.status.text().startswith("Drawing tracks: net 1"))
             self.assertEqual(
                 window.after_title.text(), "Preview · 1 open connection of 2 so far"
             )
@@ -547,7 +553,8 @@ class DesktopWorkflowTests(unittest.TestCase):
             ):
                 self.assertEqual(self._ended(window, code).status.text(), text)
 
-    def test_a_called_window_loads_the_board_unless_a_preview_waits(self):
+    def test_a_called_window_loads_the_board_unless_a_preview_or_dialog_waits(self):
+        from autopcb import desktop
         from autopcb.desktop import Desktop
 
         with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
@@ -559,6 +566,11 @@ class DesktopWorkflowTests(unittest.TestCase):
                 start.assert_called_once_with("inspect", window.show_saved)
                 window.reviewed = ("run", 3, 0)
                 window.called()
+                window.reviewed = None
+                with patch.object(
+                    desktop.QApplication, "activeModalWidget", return_value=window
+                ):
+                    window.called()
                 start.assert_called_once()
             self.assertFalse(window.isMinimized())
 

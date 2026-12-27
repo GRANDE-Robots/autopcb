@@ -1,11 +1,12 @@
 /*
- * BackTest.kt: Back closes an enlarged board before it leaves the app.
+ * BackTest.kt: an enlarged board stays when the phone turns, and Back closes it before the app.
  *
  * Copyright: GRANDE Robots and Aaron John Sabu
  */
 
 package com.grande.autopcb
 
+import android.content.pm.ActivityInfo
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.pressBackUnconditionally
@@ -16,7 +17,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Before
 import org.junit.Test
 
-/** Presses Back on the main screen with and without an open dialog in the page. */
+/** Turns the main screen and presses Back on it, with and without an open dialog in the page. */
 class BackTest {
 
     private val token = "test-token"
@@ -37,19 +38,34 @@ class BackTest {
     }
 
     @Test
+    fun theEnlargedBoardStaysWhenThePhoneTurns() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            openDialog()
+            scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            screen.eventually { assertEquals("true", screen.evaluateOnMainScreen("innerWidth > innerHeight")) }
+            assertEquals("1", openDialogs())
+        }
+    }
+
+    @Test
     fun backClosesTheEnlargedBoardAndThenLeavesTheApp() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            screen.eventually {
-                assertEquals("\"AutoPCB\"", screen.evaluateOnMainScreen("document.body.textContent"))
-            }
-            screen.evaluateOnMainScreen("document.body.appendChild(document.createElement('dialog')).showModal()")
-            assertEquals("1", openDialogs())
+            openDialog()
             pressBackUnconditionally()
             screen.eventually { assertEquals("0", openDialogs()) }
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
             pressBackUnconditionally()
             screen.eventually { assertNotEquals(Lifecycle.State.RESUMED, scenario.state) }
         }
+    }
+
+    /** Opens a dialog in the page, as an enlarged board is one. */
+    private fun openDialog() {
+        screen.eventually {
+            assertEquals("\"AutoPCB\"", screen.evaluateOnMainScreen("document.body.textContent"))
+        }
+        screen.evaluateOnMainScreen("document.body.appendChild(document.createElement('dialog')).showModal()")
+        assertEquals("1", openDialogs())
     }
 
     private fun openDialogs() = screen.evaluateOnMainScreen("document.querySelectorAll('dialog[open]').length")

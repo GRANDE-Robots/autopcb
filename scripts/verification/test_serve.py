@@ -677,10 +677,58 @@ console.log(BoardViewer.zoomed(place, before, before, 1000).scale, BoardViewer.z
 const picture = box(), done = [];
 viewer.open = () => done.push("open");
 viewer.attach(picture);
-for (const key of ["Enter", " ", "Tab"]) picture.onkeydown({ key, preventDefault: () => done.push("kept") });
+const press = (target, key, repeat) => target.onkeydown({ key, repeat, preventDefault: () => done.push("kept") });
+for (const key of ["Enter", " ", "Tab"]) press(picture, key, false);
+press(picture, "Enter", true);
+done.push("held");
+press(viewer.dialog, "Enter", true);
+press(viewer.dialog, "Enter", false);
 console.log(done.join(" "));
 """
-        self.assertEqual(self.page_output(tail), "kept open kept open")
+        self.assertEqual(self.page_output(tail), "kept open kept open held kept")
+
+    VIEW = """
+viewer.dialog.clientWidth = 400;
+viewer.dialog.clientHeight = 800;
+viewer.picture = { style: {} };
+viewer.board = { width: 200, height: 100 };
+const place = () => console.log(viewer.place.x, viewer.place.y);
+"""
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_an_enlarged_board_cannot_leave_the_screen(self):
+        tail = """
+viewer.show({ x: 900, y: 900, scale: 2 });
+place();
+viewer.show({ x: 9000, y: 9000, scale: 8 });
+place();
+viewer.show({ x: -9000, y: -9000, scale: 8 });
+place();
+viewer.dialog.open = true;
+[viewer.dialog.clientWidth, viewer.dialog.clientHeight] = [800, 400];
+onresize();
+place();
+"""
+        self.assertEqual(
+            self.page_output(self.VIEW + tail).splitlines(),
+            # At twice the size it is 400 pixels high, less than the screen.
+            ["0 -400", "0 -2400", "-2800 -3200", "-2800 -2800"],
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_an_enlarged_board_follows_the_mouse_only_while_a_button_is_down(self):
+        tail = """
+const at = (clientX, buttons) => ({ pointerId: 1, clientX, clientY: 0, buttons });
+viewer.show({ x: -400, y: -2800, scale: 8 });
+viewer.dialog.onpointerdown(at(100, 1));
+viewer.dialog.onpointermove(at(150, 1));
+place();
+viewer.dialog.onpointermove(at(300, 0));
+place();
+"""
+        self.assertEqual(
+            self.page_output(self.VIEW + tail).splitlines(), ["-350 -2800"] * 2
+        )
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_tells_the_step_of_a_running_preview(self):

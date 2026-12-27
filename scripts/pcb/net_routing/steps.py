@@ -15,7 +15,7 @@ class StepNews:
     A step that goes on is told again only now and then, a new one at once.
     """
 
-    PAUSE_S = 5.0
+    PAUSE_S = 1.0
     TEXTS = {
         "plan": "Planning the nets together, pass {turn}: net {done} of {total}",
         "draw": "Drawing tracks: net {done} of {total}",

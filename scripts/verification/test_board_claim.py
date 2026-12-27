@@ -60,6 +60,27 @@ class BoardClaimTests(unittest.TestCase):
         self.assertTrue(self.claims.show_other(self.second))
         self.assertEqual(len(calls), 1)
 
+    def test_a_second_window_takes_the_board_over_when_the_first_closes(self):
+        claim, calls = self.window(self.first)
+        _other, others = self.window(self.first)
+        self.assertTrue(self.claims.show_other(self.first))
+        claim(self.locks)
+        self.app.processEvents()
+        self.assertTrue(self.claims.show_other(self.first))
+        self.assertEqual((len(calls), len(others)), (1, 1))
+
+    def test_a_cache_folder_that_cannot_be_written_only_ends_the_calls(self):
+        self.locks.parent.joinpath("file").touch()
+        with patch.object(
+            self.claims, "_folder", return_value=self.locks.parent / "file" / "locks"
+        ):
+            self.window(self.first)
+            self.assertFalse(self.claims.show_other(self.first))
+        _claim, calls = self.window(self.first)
+        with patch.object(Path, "touch", side_effect=PermissionError):
+            self.assertFalse(self.claims.show_other(self.first))
+        self.assertEqual(calls, [])
+
     def test_a_window_that_does_not_answer_is_not_waited_for(self):
         claim, calls = self.window(self.first)
         claim.watch.removePaths(claim.watch.directories())

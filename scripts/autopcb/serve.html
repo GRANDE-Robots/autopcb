@@ -69,6 +69,10 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "{open} open, checks pass",
   "native_blocked": "{open} open, checks blocked",
   "preview_open": "preview {open} open",
+  "step_plan": "Planning the nets together, pass {turn}: net {done} of {total}",
+  "step_draw": "Drawing tracks: net {done} of {total}",
+  "step_again": "Trying open connections again: net {done} of {total}",
+  "step_check": "Checking the new tracks with KiCad",
   "pairs_as_tracks": "pairs drawn as ordinary tracks ({count}): {nets}",
   "board_alt": "Board preview of {name}",
   "see_preview": "See the preview",
@@ -104,6 +108,10 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "Conexiones sin enrutar: {open}; comprobaciones superadas",
   "native_blocked": "Conexiones sin enrutar: {open}; comprobaciones bloqueadas",
   "preview_open": "Vista previa: {open} sin enrutar",
+  "step_plan": "Planificando las redes juntas, pasada {turn}: red {done} de {total}",
+  "step_draw": "Trazando pistas: red {done} de {total}",
+  "step_again": "Reintentando las conexiones sin enrutar: red {done} de {total}",
+  "step_check": "Comprobando las pistas nuevas con KiCad",
   "pairs_as_tracks": "pares trazados como pistas normales ({count}): {nets}",
   "board_alt": "Vista previa de la placa de {name}",
   "see_preview": "Ver la vista previa",
@@ -139,6 +147,10 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "अनरूटेड कनेक्शन: {open}; जाँचें सफल",
   "native_blocked": "अनरूटेड कनेक्शन: {open}; जाँचें अवरुद्ध",
   "preview_open": "पूर्वावलोकन: {open} अनरूटेड",
+  "step_plan": "सभी नेट की एक साथ योजना, चरण {turn}: नेट {done} / {total}",
+  "step_draw": "ट्रैक बनाए जा रहे हैं: नेट {done} / {total}",
+  "step_again": "अनरूटेड कनेक्शन फिर से आज़माए जा रहे हैं: नेट {done} / {total}",
+  "step_check": "नए ट्रैक की KiCad से जाँच हो रही है",
   "pairs_as_tracks": "साधारण ट्रैक के रूप में बनी जोड़ियाँ ({count}): {nets}",
   "board_alt": "{name} के बोर्ड का पूर्वावलोकन",
   "see_preview": "पूर्वावलोकन देखें",
@@ -174,6 +186,10 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "未布线连接：{open}；检查通过",
   "native_blocked": "未布线连接：{open}；检查未通过",
   "preview_open": "预览：{open} 未布线",
+  "step_plan": "正在统一规划网络，第 {turn} 轮：第 {done} 个，共 {total} 个",
+  "step_draw": "正在绘制走线：第 {done} 个网络，共 {total} 个",
+  "step_again": "正在重试未布线的连接：第 {done} 个，共 {total} 个",
+  "step_check": "正在用 KiCad 检查新走线",
   "pairs_as_tracks": "按普通走线布线的差分对（{count}）：{nets}",
   "board_alt": "{name} 的电路板预览",
   "see_preview": "查看预览",
@@ -305,6 +321,7 @@ function summary(job) {
   const parts = [];
   if (r.native) parts.push(local.text(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
   if (r.best_preview_opens !== undefined) parts.push(local.text("preview_open", { open: r.best_preview_opens }));
+  if (r.step) parts.push(local.text("step_" + r.step.step, r.step));
   parts.push(...new Set(Object.values(r.blocked_nets || {})));
   const pairs = (r.pairs_as_tracks || []).map((pair) => pair.join(" / "));
   const nets = pairs.slice(0, 3).join(", ") + (pairs.length > 3 ? ", …" : "");

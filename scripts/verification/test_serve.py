@@ -312,7 +312,7 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(job.status, "paused")
         self.assertEqual(job.report, {"status": "paused", "best_preview_opens": 2})
 
-    def test_a_running_preview_tells_how_many_connections_are_open_so_far(self):
+    def test_a_running_preview_tells_how_far_it_is(self):
         seen = []
 
         class WatchedJob(Job):
@@ -328,10 +328,15 @@ class ServeTests(unittest.TestCase):
             "import sys\n"
             """print('{"event": "stage", "message": "Planning"}', file=sys.stderr)\n"""
             """print('{"event": "round", "preview_opens": 7}', file=sys.stderr)\n"""
+            """print('{"event": "step", "step": "check"}', file=sys.stderr)\n"""
             """print('No board')\n""",
             WatchedJob,
         )
-        self.assertEqual(seen[0], {"best_preview_opens": 7})
+        step = {"event": "step", "step": "check"}
+        self.assertEqual(
+            seen[:2],
+            [{"best_preview_opens": 7}, {"best_preview_opens": 7, "step": step}],
+        )
         self.assertEqual(job.status, "failed")
 
     def test_a_command_without_a_report_leaves_its_last_words(self):
@@ -650,6 +655,15 @@ Promise.all(drawn).then(() => console.log(picture.src));
         report = {"best_preview_opens": 2, "blocked_nets": {"A": "why", "B": "why"}}
         tail = f"console.log(summary({{ report: {json.dumps(report)} }}));"
         self.assertEqual(self.page_output(tail).split(" · ")[1:], ["why"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_tells_the_step_of_a_running_preview(self):
+        step = {"event": "step", "step": "draw", "message": "", "done": 3, "total": 8}
+        report = {"best_preview_opens": 2, "step": step}
+        tail = f"console.log(summary({{ report: {json.dumps(report)} }}));"
+        self.assertEqual(
+            self.page_output(tail), "preview 2 open · Drawing tracks: net 3 of 8"
+        )
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_counts_the_pairs_drawn_as_ordinary_tracks(self):

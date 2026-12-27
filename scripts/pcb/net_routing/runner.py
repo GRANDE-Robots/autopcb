@@ -2111,6 +2111,7 @@ class NeutralLookahead:
                     [request],
                     1,
                     critical,
+                    progress=progress,
                 )
                 validation = result.get("validation", {})
                 comparison = validation.get("reference_comparison", {})
@@ -3004,6 +3005,7 @@ class SearchRound:
                 run.workers,
                 run.critical_nets(),
                 state["best_preview_opens"],
+                progress=run.progress,
             )
             self.result = decision["result"]
             self.combined_ordinary = decision["combined"]
@@ -3016,6 +3018,7 @@ class SearchRound:
                 requests,
                 run.workers,
                 run.critical_nets(),
+                progress=run.progress,
             )
             selected = PreviewJudge.select_alternative(
                 self.alternatives, state["best_preview_opens"]
@@ -3038,6 +3041,7 @@ class SearchRound:
                 requests,
                 run.workers,
                 run.critical_nets(),
+                progress=run.progress,
             )
 
     def judge(self) -> None:
@@ -3445,6 +3449,7 @@ class TakeBackRound(SearchRound):
                 requests,
                 run.workers,
                 run.critical_nets(),
+                progress=run.progress,
             )
             self.attempts.extend(result.get("attempts", []))
             if result["status"] != "validated_preview" or result["new_style_issues"]:

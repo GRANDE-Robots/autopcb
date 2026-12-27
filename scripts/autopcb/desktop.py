@@ -123,7 +123,7 @@ class Desktop(QMainWindow):
         self.viewer = QProcess(self)
         self.viewer.finished.connect(self.preview_loaded)
         self.shown_opens = self.latest = None
-        self.activity = ""
+        self.activity = self.round = ""
         self.running_time, self.noticed = QElapsedTimer(), QElapsedTimer()
         self.clock = QTimer(self, interval=1000)
         self.clock.timeout.connect(self.show_activity)
@@ -399,7 +399,7 @@ class Desktop(QMainWindow):
         self.cancelled, self.latest = False, None
         self.callbacks[action] = callback
         self.partial, self.problem = b"", ""
-        self.activity = "Running " + action.replace("-", " ") + "…"
+        self.activity, self.round = "Running " + action.replace("-", " ") + "…", ""
         self.running_time.start()
         self.clock.start()
         self.show_activity()
@@ -489,6 +489,8 @@ class Desktop(QMainWindow):
             if "preview_opens" in record:
                 self.routed(record)
             elif message := record.get("message"):
+                if record.get("event") == "step" and self.round:
+                    message = f"{self.round} · {message}"
                 self.activity = message[:280]
         self.show_activity()
 
@@ -500,7 +502,7 @@ class Desktop(QMainWindow):
         """
         opens = record["preview_opens"]
         if "round" in record:
-            self.activity = f"Routing round {record['round']}"
+            self.activity = self.round = f"Routing round {record['round']}"
         idle = self.viewer.state() == QProcess.ProcessState.NotRunning
         if opens != self.shown_opens and idle:
             self.shown_opens = opens

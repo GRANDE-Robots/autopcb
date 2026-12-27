@@ -43,7 +43,7 @@ results/
 
 `serve` and `desktop` run these same commands, so their output lands in the same places. The desktop's Save requirements button also writes `data/requirements.txt`. `campaign` writes edit campaigns to `config/campaigns/<key>/`, outside `results/`.
 
-Every command prints one JSON report to standard output. While `route` runs, it also prints its progress to standard error, one JSON record per line: a `stage` with a message, and a `search` or `round` with the open connections of the saved board and of the best preview so far. It exits with 0 for a finished action, 2 for a blocked, stalled, interrupted, failed or incomplete one, and 130 for a cancelled one ([`cli.py`](../scripts/autopcb/cli.py)). When a `route` that had started a run record is cancelled or fails, its report names the record in `resume_run_id`.
+Every command prints one JSON report to standard output. While `route` runs, it also prints its progress to standard error, one JSON record per line: a `stage` with a message, a `search` or `round` with the open connections of the saved board and of the best preview so far, and every few seconds a `step` that says what the round does now: `plan`, `draw`, `again` (open connections once more) or `check`, with the number of nets `done` out of the `total`. It exits with 0 for a finished action, 2 for a blocked, stalled, interrupted, failed or incomplete one, and 130 for a cancelled one ([`cli.py`](../scripts/autopcb/cli.py)). When a `route` that had started a run record is cancelled or fails, its report names the record in `resume_run_id`.
 
 ## results/proposals/
 

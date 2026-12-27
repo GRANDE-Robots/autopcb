@@ -256,6 +256,10 @@ class DesktopWorkflowTests(unittest.TestCase):
                 report(progress[0])
                 self.assertIn("Reading the board", window.status.text())
                 report(progress[1])
+                report({"event": "step", "message": "Drawing tracks: net 2 of 9"})
+                self.assertIn(
+                    "Routing round 1 · Drawing tracks: net 2 of 9", window.status.text()
+                )
                 # This was the board of an earlier run.
                 after.assert_not_called()
                 self.assertEqual(window.after_title.text(), "Preview")

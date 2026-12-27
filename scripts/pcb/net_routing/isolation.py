@@ -24,6 +24,7 @@ from core.native_command import (
     NativeCommandError,
     NativeResourceError,
 )
+from pcb.net_routing.steps import tell_step
 
 
 _SPAWN_LOCK = threading.RLock()
@@ -109,8 +110,9 @@ class NativeRun:
             # parent. recv() drains the framed operation before unpickling it.
             channel.send(("ready", None))
             function, args, kwargs = channel.recv()
+            tell_step.listener = lambda value: channel.send(("progress", value))
             if forward_progress:
-                kwargs["progress"] = lambda value: channel.send(("progress", value))
+                kwargs["progress"] = tell_step.listener
             with quiet_duplicate_image_handlers():
                 result = function(*args, **kwargs)
             channel.send(("result", result))
@@ -160,7 +162,8 @@ class NativeRun:
         Inputs:
             function: Picklable callable run in the worker.
             args, kwargs: Arguments passed to the callable.
-            progress: Parent-side callback for progress values the worker forwards.
+            progress: Parent-side callback for progress values the worker forwards and
+                for the steps it tells. Without one, a worker passes them to its parent.
             forward_progress: Pass a progress callback into the worker call.
             heartbeat: Optional parent-side callable run when the worker is silent.
             heartbeat_interval: Seconds of silence before the heartbeat runs.
@@ -207,8 +210,8 @@ class NativeRun:
                         sent = True
                         last_update = time.monotonic()
                     elif kind == "progress":
-                        if progress:
-                            progress(value)
+                        if listener := progress or tell_step.listener:
+                            listener(value)
                         last_update = time.monotonic()
                     elif kind == "result":
                         received_result, result = True, value

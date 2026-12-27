@@ -928,6 +928,7 @@ class GridRouter:
         first_feasible: bool = False,
         pad_copper: PadCopper = PadCopper(),
         coverage: Coverage | None = None,
+        straight_vias: bool = False,
     ) -> None:
         """Build the grid and mark the cells the obstacles block.
 
@@ -968,6 +969,7 @@ class GridRouter:
                 and without cost refinement off the grid, over the cheapest one.
             pad_copper: Same-net pad copper boxes.
             coverage: Cells found by earlier routers with the same bounds and step.
+            straight_vias: Go on in the same heading behind a new via.
         Outputs:
             Raises ValueError for an invalid dimension, option, layer or bounds, or a
             grid larger than max_cells.
@@ -1021,6 +1023,7 @@ class GridRouter:
         if not isinstance(gentle_turns, bool):
             raise ValueError("gentle_turns must be true or false")
         self.gentle_turns = gentle_turns
+        self.straight_vias = straight_vias
         for allowed in (initial_directions, final_directions):
             if allowed is not None and (
                 not allowed
@@ -1127,6 +1130,31 @@ class GridRouter:
         }
         router._add(copper, reused_vias)
         return router
+
+    def aim_at(self, goals: Iterable[tuple[Point, str]]) -> None:
+        """Estimate the cost from every cell to the nearest of several goals.
+
+        The complete map then guides the searches that end at one of them, from any
+        start. It is kept for the next time. ``goals`` are grid points with their
+        layers.
+        """
+        from pcb.topology_bound import relaxed_costs
+
+        cells = sorted(
+            (*self._index(place), self.layers.index(layer)) for place, layer in goals
+        )
+        self._goal_seeds = frozenset(cells)
+        if self._goal_seeds not in self._topology_cache:
+            self._topology_cache[self._goal_seeds] = relaxed_costs(
+                self, cells[0], more_goals=tuple(cells[1:])
+            )
+
+    def least_cost(self, start: Point, layer: str) -> float:
+        """A lower bound of the cost from a grid point to the goals last aimed at."""
+        x, y = self._index(start)
+        area = self.nx * self.ny
+        cell = self.layers.index(layer) * area + y * self.nx + x
+        return self._topology_cache[self._goal_seeds][cell]
 
     def _add(
         self, obstacles: tuple[Obstacle, ...], reused_vias: Set[Point] | None
@@ -3133,7 +3161,7 @@ class GridRouter:
             Outputs:
                 True for no run, otherwise whether its length reaches min_segment_length.
             """
-            if not steps or direction == -1:
+            if direction == -1 or not (steps or self.straight_vias):
                 return True
             distance = steps * self.step * (math.sqrt(2) if direction % 2 else 1)
             return distance + 1e-6 >= self.min_segment_length
@@ -3343,7 +3371,8 @@ class GridRouter:
                             or (x, y) in {(sx, sy), (ex, ey)}
                         ):
                             continue
-                        nxt = (x, y, other, -1, -1, 0)
+                        heading = old_direction if self.straight_vias else -1
+                        nxt = (x, y, other, heading, -1, 0)
                         self._offer(
                             queue,
                             distances,

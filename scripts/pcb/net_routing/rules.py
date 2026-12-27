@@ -559,6 +559,7 @@ class RoutingRules:
         *,
         width_floor: int = 0,
         clearance_floor: int = 0,
+        mate: tuple[str, int] | None = None,
     ):
         """Build the dimension profile of one net.
 
@@ -568,6 +569,9 @@ class RoutingRules:
             clearance: default clearance in nm.
             width_floor: hard minimum track width in nm.
             clearance_floor: hard minimum clearance in nm.
+            mate: the other net of a coupled pair and the clearance in nm that KiCad
+                allows between them. The tracks of a pair are as wide as asked, also
+                when the net class has wider ones.
         Outputs:
             The RoutingProfile. Raises ValueError when the net's effective net class
             is not available.
@@ -578,7 +582,7 @@ class RoutingRules:
                 f"{net}: native effective net class {name!r} is not available"
             )
         return RoutingProfile(
-            self, net, name, width, clearance, width_floor, clearance_floor
+            self, net, name, width, clearance, width_floor, clearance_floor, mate
         )
 
 
@@ -586,8 +590,20 @@ class RoutingProfile:
     """The track widths and clearances one net must use, from board defaults and saved
     rules."""
 
+    # The drawn tracks of a pair are exactly their clearance apart. A search takes copper
+    # for up to 3 nm larger, adds 1 nm to a clearance and counts equality as too near.
+    MATE_SLACK = 5
+
     def __init__(
-        self, source, net, net_class, width, clearance, width_floor, clearance_floor
+        self,
+        source,
+        net,
+        net_class,
+        width,
+        clearance,
+        width_floor,
+        clearance_floor,
+        mate=None,
     ):
         """Resolve the widths and clearances of one net.
 
@@ -599,15 +615,23 @@ class RoutingProfile:
             clearance: default clearance in nm.
             width_floor: hard minimum track width in nm.
             clearance_floor: hard minimum clearance in nm.
+            mate: as for ``RoutingRules.profile``.
         """
         self.source, self.net, self.net_class = source, net, net_class
         self.width, self.clearance = width, clearance
+        self.mate = mate
         # KiCad uses Board Setup dimensions as defaults; a matching custom
         # rule can override them. Explicit caller floors (for example, a
         # qualified electrical limit) remain hard constraints everywhere.
         # width_at/clearance_at retain board defaults outside proven overrides.
         self.width_floor = max(1, width_floor)
         self.clearance_floor = max(0, clearance_floor)
+        self._default_width = max(
+            width,
+            0 if mate else source.classes[net_class][0],
+            self.width_floor,
+            source.minimum_width,
+        )
         self._courtyard_selectors = {
             c: selectors
             for c in source.courtyards
@@ -712,12 +736,7 @@ class RoutingProfile:
             high = RuleItem(
                 "Track", segment.layer, self.net, self.net_class, possible_refs
             )
-            default = max(
-                self.width,
-                self.source.classes[self.net_class][0],
-                self.width_floor,
-                self.source.minimum_width,
-            )
+            default = self._default_width
             possible, determined = [], False
             for rule in self.source.rules:
                 if rule.kind != "track_width" or segment.layer not in rule.layers:
@@ -775,12 +794,7 @@ class RoutingProfile:
 
     def _maximum_width_bound(self) -> int:
         """Bound this net's width across all layers and possible courtyards."""
-        default = max(
-            self.width,
-            self.width_floor,
-            self.source.minimum_width,
-            self.source.classes[self.net_class][0],
-        )
+        default = self._default_width
         maximum = self.width_floor
         for layer in COPPER_LAYERS:
             low = RuleItem("Track", layer, self.net, self.net_class)
@@ -815,12 +829,7 @@ class RoutingProfile:
     def minimum_width_for(self, layer: str) -> int:
         """Lower-bound any permitted width for this net and copper layer."""
         if layer not in self._minimum_widths:
-            default = max(
-                self.width,
-                self.source.classes[self.net_class][0],
-                self.width_floor,
-                self.source.minimum_width,
-            )
+            default = self._default_width
             low = RuleItem("Track", layer, self.net, self.net_class)
             high = RuleItem(
                 "Track", layer, self.net, self.net_class, self.source.rule_courtyards
@@ -848,18 +857,26 @@ class RoutingProfile:
             self._minimum_widths[layer] = min(possible)
         return self._minimum_widths[layer]
 
+    def _default_clearance(self, other: str) -> int:
+        """Clearance, in nm, to another net that no custom rule names."""
+        if self.mate and other == self.mate[0]:
+            return max(self.mate[1] - self.MATE_SLACK, self.clearance_floor)
+        return max(
+            self.clearance,
+            self.source.classes[self.net_class][1],
+            self.source.classes.get(
+                self.source.assignments.get(other, "Default"), (0, 0)
+            )[1],
+            self.clearance_floor,
+            self.source.minimum_clearance,
+        )
+
     def minimum_clearance_for(self, layer: str, obstacle: Obstacle) -> int:
         """Lower-bound clearance over every possible courtyard assignment."""
         other_class = self.source.assignments.get(obstacle.net, "Default")
         key = layer, obstacle.net, obstacle.kind
         if key not in self._minimum_clearances:
-            default = max(
-                self.clearance,
-                self.source.classes[self.net_class][1],
-                self.source.classes.get(other_class, (0, 0))[1],
-                self.clearance_floor,
-                self.source.minimum_clearance,
-            )
+            default = self._default_clearance(obstacle.net)
             track_low = RuleItem("Track", layer, self.net, self.net_class)
             track_high = RuleItem(
                 "Track", layer, self.net, self.net_class, self.source.rule_courtyards
@@ -976,13 +993,7 @@ class RoutingProfile:
             )
             other_empty = RuleItem(*fields)
             other_all = RuleItem(*fields, self.source.rule_courtyards)
-            default = max(
-                self.clearance,
-                self.source.classes[self.net_class][1],
-                self.source.classes.get(other_class, (0, 0))[1],
-                self.clearance_floor,
-                self.source.minimum_clearance,
-            )
+            default = self._default_clearance(obstacle.net)
             possible = []
             determined = False
             for rule in self.source.rules:

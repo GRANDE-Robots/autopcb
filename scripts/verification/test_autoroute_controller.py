@@ -1581,7 +1581,7 @@ class AutoControllerTests(unittest.TestCase):
             accepted.requests = [{"nets": nets, "joint": joint}]
             accepted.parallel_ordinary = accepted.combined_ordinary = False
             accepted.unfinished_combined = []
-            plan = {"island_counts": dict.fromkeys(open_nets, 2)}
+            plan = {"island_counts": dict.fromkeys(open_nets, 2), "blocked_nets": {}}
             with (
                 patch.object(runner, "_replan", return_value=plan),
                 patch.object(runner, "sha", return_value=""),
@@ -2100,6 +2100,13 @@ class AutoControllerTests(unittest.TestCase):
             ),
             "paused",
         )
+        for pending, status in ((True, "paused"), (False, "stalled")):
+            pairs = [
+                {"pending": False, "legs": [], "unreached": {}},
+                {"pending": pending, "legs": [], "unreached": {}},
+            ]
+            state = {"queue": [], "best_preview_opens": 2, "coupled_pairs": pairs}
+            self.assertEqual(PreviewStatus.stopped(state), status)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             record = root / "results" / "autoroute" / ("a" * 32 + ".json")

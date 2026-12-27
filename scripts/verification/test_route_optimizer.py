@@ -503,6 +503,39 @@ class RouteOptimizerTests(unittest.TestCase):
                 self.assertEqual(guess.called, not guided)
                 self.assertEqual(len(result.vias), 2)
 
+    def test_a_track_goes_straight_on_through_a_via_when_it_has_to(self):
+        for straight in (False, True):
+            with self.subTest(straight=straight):
+                model = router(
+                    straight_vias=straight,
+                    initial_directions=frozenset({0}),
+                    final_directions=frozenset({2}),
+                )
+                found = model.route(point(0, 0), "F.Cu", point(5, 5), "B.Cu")
+                place = found.vias[0].at
+                before = next(part for part in found.segments if part.end == place)
+                after = next(part for part in found.segments if part.start == place)
+                self.assertEqual(
+                    GridRouter._direction(before.start, before.end)
+                    == GridRouter._direction(after.start, after.end),
+                    straight,
+                )
+
+    def test_one_aim_serves_every_goal_and_start(self):
+        wall = Obstacle(point(4, -2), point(5, 9), ("F.Cu", "B.Cu"), "OTHER", "copper")
+        goals = [(point(8, 0), "F.Cu"), (point(8, 2), "B.Cu")]
+        aimed = router(obstacles=(wall,), topology_heuristic=True)
+        aimed.aim_at(goals)
+        for start in (point(0, 0), point(2, 4)):
+            for goal in goals:
+                with self.subTest(start=start, goal=goal):
+                    plain = router(obstacles=(wall,), topology_heuristic=True)
+                    expected = plain.route(start, "F.Cu", *goal).cost
+                    with mock.patch("pcb.topology_bound.relaxed_costs") as again:
+                        found = aimed.route(start, "F.Cu", *goal)
+                    again.assert_not_called()
+                    self.assertAlmostEqual(found.cost, expected)
+
     def test_two_via_warm_route_obeys_reference_obstacles_and_context(self):
         wall = Obstacle(point(4, -1), point(6, 6), ("B.Cu",), "OTHER", "copper")
         reference = Obstacle(point(4, -1), point(6, 6), ("In1.Cu",), "", "keepout")

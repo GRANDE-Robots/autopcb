@@ -721,6 +721,7 @@ class PreviewComparison:
         from pcb.checkpoints import read_config
         from pcb.move_scope import moved_parts
         from pcb.net_routing.controller import decode_checkpoint
+        from pcb.net_routing.coupled_pairs import drawn_pairs
         from pcb.net_routing.native import Snapshot
         from pcb.net_routing.runner import _source_hashes
         from pcb.pair_tracks import pair_tracks
@@ -749,7 +750,8 @@ class PreviewComparison:
                 "open": preview.open_connections(state.get("open_items", [])),
             }
             boards = baseline.original, candidate
-            moved, pairs = moved_parts(*boards), pair_tracks(*boards)
+            moved = moved_parts(*boards)
+            pairs = pair_tracks(*boards, drawn_pairs(state))
         return {
             "before": before,
             "after": after,

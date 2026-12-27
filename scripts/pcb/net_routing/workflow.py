@@ -39,7 +39,7 @@ from pcb.net_routing.backend import (
 )
 from pcb.net_routing.joint_plan import JointPlan
 from pcb.net_routing.net_parts import NetParts
-from pcb.net_routing.model import Budget, BudgetExhausted, Limits
+from pcb.net_routing.model import Budget, BudgetExhausted, Limits, Net
 from pcb.net_routing.native import (
     Snapshot,
     contracts,
@@ -313,6 +313,7 @@ class Configurations:
                 "recovery_stage",
                 "recovery_bounds_mm",
                 "joint",
+                "leave_open",
                 "mend",
             },
             "net planner",
@@ -329,7 +330,7 @@ class Configurations:
         for request in raw:
             request = _fields(
                 request,
-                SHARED_FIELDS | {"name", "obstacles", "current_model"},
+                SHARED_FIELDS | {"name", "obstacles", "current_model", "mate"},
                 "net request",
             )
             name = request.get("name")
@@ -426,6 +427,28 @@ class NetPlanner:
             if GridModel(
                 board, policy={"route": requests[name]}, saved_copper=True
             ).apart(name, islands[name])
+        )
+
+    @staticmethod
+    def _left_open(board, net: Net, parts: list[str]) -> Net:
+        """A net without access to the islands that only have pads of some parts.
+
+        Inputs:
+            parts: references of the parts.
+        """
+        pads = {
+            pad.m_Uuid.AsString()
+            for pad in board.GetPads()
+            if pad.GetParentFootprint().GetReference() in parts
+        }
+        return replace(
+            net,
+            islands=tuple(
+                replace(island, sites=())
+                if island.pad_ids and pads.issuperset(island.pad_ids)
+                else island
+                for island in net.islands
+            ),
         )
 
     def __call__(
@@ -573,6 +596,13 @@ class NetPlanner:
                             )
                             if len(pieces.net.islands) > len(native[name].net.islands):
                                 native[name] = pieces
+                        if data.get("leave_open"):
+                            native[name] = replace(
+                                native[name],
+                                net=self._left_open(
+                                    board, native[name].net, data["leave_open"]
+                                ),
+                            )
                         islands[name] = native[name].net.islands
                         if name in removed_copper:
                             native[name] = replace(

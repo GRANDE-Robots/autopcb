@@ -1,0 +1,149 @@
+"""coupled_pairs.py: find the pairs of nets that need two tracks side by side.
+
+Copyright: GRANDE Robots and Aaron John Sabu
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+from pcb.net_routing.class_dimensions import ClassDimensions
+from pcb.net_routing.protection import WorkingScope, working_connectivity_classes
+from pcb.pair_tracks import PairTracks
+from pcb.route_native import native_zones
+
+
+class CoupledPairs:
+    """Lists the open pairs of a board with their dimensions, and why one is left alone.
+
+    A pair is declared in the project's profile, or KiCad knows it by its names and the
+    policy's working scope leaves out both nets.
+    """
+
+    DRAWN = "it already has tracks or a pour; finish it in KiCad or remove them"
+    SUPPLY = (
+        "it looks like a supply; declare it in autopcb.project.json if it is a pair"
+    )
+
+    def __call__(
+        self,
+        board,
+        declared: tuple[tuple[str, str], ...],
+        opened: set[str],
+        left_out: set[str],
+    ) -> list[dict]:
+        """List the pairs.
+
+        Inputs:
+            board: loaded board beside its project file and policy.
+            declared: pairs of net names that the profile declares.
+            opened: nets with an open connection.
+            left_out: nets that the run may not route, and those of unplaced parts.
+        Outputs:
+            A record for each pair with an open net, as the state of a run keeps it:
+            its ``nets``, the positive one first when KiCad knows them; the ``width_nm``
+            of its tracks and the ``gap_nm`` that is drawn between them; the clearance
+            ``between_nm`` its nets and the ``clearance_nm`` to other nets; the
+            dimensions ``vias_nm`` of ``PairVias``; the ``reason`` why it is left alone,
+            or None; whether it is ``pending``; the ``legs`` that were drawn; and the
+            reason for each part ``unreached`` by them.
+        """
+        drawn = {item.GetNetname() for item in board.GetTracks()}
+        drawn |= {z.GetNetname() for z in native_zones(board) if not z.GetIsRuleArea()}
+        known = {net for pair in declared for net in pair}
+        records = []
+        for pair in (*declared, *filter(known.isdisjoint, self._outside_scope(board))):
+            if opened.isdisjoint(pair) or not left_out.isdisjoint(pair):
+                continue
+            track, dimensions = self._dimensions(board, pair)
+            reason = None
+            if not drawn.isdisjoint(pair):
+                reason = self.DRAWN
+            elif known.isdisjoint(pair) and track > 2 * dimensions["width_nm"]:
+                reason = self.SUPPLY
+            records.append(
+                {
+                    "nets": list(pair),
+                    **dimensions,
+                    "reason": reason,
+                    "pending": reason is None,
+                    "legs": [],
+                    "unreached": {},
+                }
+            )
+        return records
+
+    @staticmethod
+    def _outside_scope(board) -> Iterator[tuple[str, str]]:
+        """The pairs that KiCad knows by their names and that the scope leaves out."""
+        classes = working_connectivity_classes(board)
+        if classes is None:
+            return
+        outside = WorkingScope.exclusions(board, classes)
+        for name in sorted(outside):
+            mate = board.DpCoupledNet(board.FindNet(name))
+            if (
+                mate
+                and mate.GetNetname() in outside
+                and PairTracks.NAME.fullmatch(name)
+            ):
+                yield name, mate.GetNetname()
+
+    @staticmethod
+    def _dimensions(board, pair: tuple[str, str]) -> tuple[int, dict]:
+        """The dimensions that the net classes of a pair give it, in nm.
+
+        Outputs:
+            The width of an ordinary track of its nets, and the dimensions as a record
+            has them, raised to the board's minima.
+        """
+        limits = board.GetDesignSettings()
+        classes = [board.FindNet(name).GetNetClassSlow() for name in pair]
+        track = max(one.GetTrackWidth() for one in classes)
+        clearance = max(limits.m_MinClearance, *(c.GetClearance() for c in classes))
+        # A class without a value has that of Default, and -1 when that has none either.
+        width = max(one.GetDiffPairWidth() for one in classes)
+        gap = max(one.GetDiffPairGap() for one in classes)
+        gap = max(limits.m_MinClearance, gap if gap > 0 else clearance)
+        # KiCad allows a gap below the clearance only between nets that it pairs itself.
+        mate = board.DpCoupledNet(board.FindNet(pair[0]))
+        if mate is None or mate.GetNetname() != pair[1]:
+            gap = max(gap, clearance)
+        between = min(gap, clearance)
+        size, drill = map(max, zip(*(ClassDimensions.via(limits, c) for c in classes)))
+        # A class without a gap between vias gives -1.
+        apart = max(clearance, *(c.GetDiffPairViaGap() for c in classes))
+        return track, {
+            "width_nm": max(limits.m_TrackMinWidth, width if width > 0 else track),
+            "gap_nm": gap,
+            "between_nm": between,
+            "clearance_nm": clearance,
+            "vias_nm": {
+                "size": size,
+                "drill": drill,
+                "pitch": max(size + apart, drill + limits.m_HoleToHoleMin),
+                "apart": max(
+                    (size + 1) // 2 + between, (drill + 1) // 2 + limits.m_HoleClearance
+                ),
+            },
+        }
+
+
+class DrawnPairs:
+    """Names the nets of the pairs that a run drew."""
+
+    def __call__(self, state: dict) -> frozenset[str]:
+        """Collect the nets of the pairs with legs.
+
+        Inputs:
+            state: state of a run; one from before pairs were listed has none.
+        """
+        return frozenset(
+            net
+            for pair in state.get("coupled_pairs", ())
+            if pair["legs"]
+            for net in pair["nets"]
+        )
+
+
+coupled_pairs, drawn_pairs = CoupledPairs(), DrawnPairs()

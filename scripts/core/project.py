@@ -142,12 +142,6 @@ class ProjectProfile:
             resolved.append((names[0], names[1]))
         return tuple(resolved)
 
-    @classmethod
-    def declared_high_speed(cls, root: Path, native_nets: set[str]) -> set[str] | None:
-        """Every net in a declared pair, or None when no review is declared."""
-        pairs = cls.declared_pairs(root, native_nets)
-        return None if pairs is None else {name for pair in pairs for name in pair}
-
 
 @dataclass(frozen=True)
 class ProjectPaths:

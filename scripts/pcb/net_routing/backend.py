@@ -208,7 +208,9 @@ class Settings:
             electrical limits without whole_net_upper_bound.
         """
         _fields(
-            self.raw, SHARED_FIELDS | {"obstacles", "current_model"}, "net settings"
+            self.raw,
+            SHARED_FIELDS | {"obstacles", "current_model", "mate"},
+            "net settings",
         )
         self.lower, self.upper = _bounds(self.raw.get("bounds_mm"))
         self.step = mm(self.raw.get("step_mm", 0.25))
@@ -261,6 +263,7 @@ class Settings:
         self.forbid_staircase = self.raw.get("forbid_staircase", True)
         self.minimum_segment = mm(self.raw.get("min_segment_length_mm", 0))
         self.extra = tuple(_obstacle(x) for x in self.raw.get("obstacles", []))
+        mate = self.raw.get("mate")
         self.profile = (
             self.saved_rules.profile(
                 self.native.net.name,
@@ -268,6 +271,7 @@ class Settings:
                 self.clearance,
                 width_floor=self.width if self.constraints else 0,
                 clearance_floor=self.clearance if self.constraints else 0,
+                mate=mate and (mate["net"], mm(mate["clearance_mm"])),
             )
             if self.saved_rules
             else None

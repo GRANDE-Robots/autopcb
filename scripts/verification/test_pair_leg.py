@@ -8,17 +8,25 @@ import unittest
 from dataclasses import replace
 
 from pcb.net_routing.pair_geometry import segments_near
-from pcb.net_routing.pair_leg import Couple, LegRoom, PairBlocked, PairLeg, PairRules
+from pcb.net_routing.pair_leg import (
+    Couple,
+    LegRoom,
+    PairBlocked,
+    PairLeg,
+    PairRules,
+    PairVias,
+)
 from pcb.route_optimizer import Obstacle, Point, mm
 
-LAYER = "F.Cu"
+FRONT, BACK = "F.Cu", "B.Cu"
 P, N = "D+", "D-"
 
 
 class PairLegTests(unittest.TestCase):
     """Legs between parts with the pads of real packages; positions in mm."""
 
-    RULES = PairRules((P, N), mm(0.2), mm(0.15), mm(0.15), mm(0.2))
+    VIAS = PairVias(mm(0.6), mm(0.3), mm(0.8), mm(0.5))
+    RULES = PairRules((P, N), mm(0.2), mm(0.15), mm(0.15), mm(0.2), VIAS)
     WINDOW = Point(mm(0), mm(8)), Point(mm(35), mm(24))
     CHIP = 18.0
 
@@ -28,11 +36,11 @@ class PairLegTests(unittest.TestCase):
         return Point(mm(round(x, 6)), mm(round(y, 6)))
 
     @classmethod
-    def box(cls, x, y, width, height, net="K", kind="pad", **more) -> Obstacle:
+    def box(cls, x, y, width, height, net="K", layers=(FRONT,), **more) -> Obstacle:
         """A rectangle of copper around a centre."""
         lower = cls.point(x - width / 2, y - height / 2)
         upper = cls.point(x + width / 2, y + height / 2)
-        return Obstacle(lower, upper, (LAYER,), net, kind, **more)
+        return Obstacle(lower, upper, layers, net, "pad", **more)
 
     @classmethod
     def protector(cls, x, y):
@@ -40,39 +48,47 @@ class PairLegTests(unittest.TestCase):
         nets = {-0.95: P, 0: "GND", 0.95: N}
         pads = [cls.box(x, y + at, 1.325, 0.6, net) for at, net in nets.items()]
         ends = cls.point(x, y - 0.95), cls.point(x, y + 0.95)
-        return pads, Couple("U1", ends, mm(0.3))
+        return pads, Couple("U1", (FRONT,), ends, mm(0.3))
 
     @classmethod
-    def chip(cls, swapped=False):
+    def chip(cls, swapped=False, layer=FRONT):
         """One side of a chip with pads 0.5 mm apart, seen from the left."""
         nets = {8: N, 9: P} if swapped else {8: P, 9: N}
         pads = [
-            cls.box(30, 14 + 0.5 * pin, 1.5, 0.3, nets.get(pin, f"IO{pin}"))
+            cls.box(30, 14 + 0.5 * pin, 1.5, 0.3, nets.get(pin, f"IO{pin}"), (layer,))
             for pin in range(12)
         ]
         places = cls.point(30, 18), cls.point(30, 18.5)
         ends = places[::-1] if swapped else places
-        return pads, Couple("U2", ends, mm(0.15))
+        return pads, Couple("U2", (layer,), ends, mm(0.15))
 
-    def route(self, obstacles, first, last, rules=RULES):
-        """The leg between two couples of pads."""
-        room = LegRoom(rules, obstacles, LAYER, self.WINDOW, mm(0.1))
-        return PairLeg(room)([first], [last])
+    def room(self, obstacles, layers=(FRONT,), rules=RULES):
+        """The room for a leg among obstacles."""
+        return LegRoom(rules, obstacles, layers, self.WINDOW, mm(0.1))
 
-    def across(self, *walls, swapped=False, rules=RULES):
+    def across(self, *walls, swapped=False, side=FRONT, **options):
         """The leg from the ESD part to the chip past some walls."""
         pads, first = self.protector(13.1375, 16)
-        pins, last = self.chip(swapped)
-        return self.route([*pads, *pins, *walls], first, last, rules)
+        pins, last = self.chip(swapped, side)
+        room = self.room([*pads, *pins, *walls], **options)
+        return PairLeg(room)([first], [last])
 
-    def lengths(self, tracks) -> list[float]:
+    def lengths(self, copper) -> list[float]:
         """The length of each track in mm, once both are joined and side by side."""
-        for track in tracks:
+        for track, vias in zip(copper.tracks, copper.vias):
+            changes = []
             for part, following in zip(track, track[1:]):
                 self.assertEqual(part.end, following.start)
-        spacing = self.RULES.pitch - 2
+                if part.layer != following.layer:
+                    changes.append(part.end)
+            self.assertEqual(changes, list(vias))
+        first, second = copper.tracks
         self.assertFalse(
-            any(segments_near(a, b, spacing) for a in tracks[0] for b in tracks[1])
+            any(
+                a.layer == b.layer and segments_near(a, b, self.RULES.pitch - 2)
+                for a in first
+                for b in second
+            )
         )
         return [
             sum(
@@ -80,28 +96,28 @@ class PairLegTests(unittest.TestCase):
                 for part in track
             )
             / 1e6
-            for track in tracks
+            for track in copper.tracks
         ]
 
     def test_a_connector_and_the_part_behind_it_get_a_short_leg(self):
         nets = {-1.25: "SBU", -0.75: N, -0.25: P, 0.25: N, 0.75: P, 1.25: "SBU2"}
         connector = [self.box(5, 15 + y, 1.15, 0.3, net) for y, net in nets.items()]
         ends = self.point(5, 14.75), self.point(5, 15.25)
-        inner = Couple("J1", ends, mm(0.15), inner=True)
+        inner = Couple("J1", (FRONT,), ends, mm(0.15), inner=True)
         for shift, longest in ((0, 4.33), (0.4, 4.5)):
             with self.subTest(shift=shift):
                 pads, last = self.protector(9, 15 + shift)
-                tracks = self.route([*connector, *pads], inner, last)
-                self.assertLess(max(self.lengths(tracks)), longest)
+                copper = PairLeg(self.room([*connector, *pads]))([inner], [last])
+                self.assertLess(max(self.lengths(copper)), longest)
 
     def test_a_leg_goes_around_a_part_also_when_the_pins_are_swapped(self):
         wall = self.box(20, 12, 3, 9)
         for swapped, longest in ((False, 19), (True, 26)):
             with self.subTest(swapped=swapped):
-                tracks = self.across(wall, swapped=swapped)
-                self.assertLess(max(self.lengths(tracks)), longest)
+                copper = self.across(wall, swapped=swapped)
+                self.assertLess(max(self.lengths(copper)), longest)
                 ends = self.chip(swapped)[1].ends
-                self.assertEqual(tuple(track[-1].end for track in tracks), ends)
+                self.assertEqual(tuple(track[-1].end for track in copper.tracks), ends)
 
     def test_a_leg_needs_a_gap_that_is_wide_enough_for_both_tracks(self):
         def walls(gap):
@@ -115,7 +131,7 @@ class PairLegTests(unittest.TestCase):
             self.across(*walls(0.7))
 
     def test_tracks_too_wide_for_the_pads_are_refused_with_the_part(self):
-        wide = PairRules((P, N), mm(0.8), mm(0.5), mm(0.2), mm(0.2))
+        wide = PairRules((P, N), mm(0.8), mm(0.5), mm(0.2), mm(0.2), self.VIAS)
         with self.assertRaisesRegex(PairBlocked, "0.8 mm .* 0.5 mm do not fit .* U"):
             self.across(rules=wide)
 
@@ -123,7 +139,7 @@ class PairLegTests(unittest.TestCase):
         pads, first = self.protector(13.1375, 16)
         pins, last = self.chip()
         wall = self.box(20, 12, 3, 9)
-        room = LegRoom(self.RULES, [*pads, *pins, wall], LAYER, self.WINDOW, mm(0.1))
+        room = self.room([*pads, *pins, wall])
         room.body.max_expansions = 10
         leg = PairLeg(room)
         leg.FIRST_EXPANSIONS = 5
@@ -133,14 +149,14 @@ class PairLegTests(unittest.TestCase):
     def test_a_drilled_pad_of_the_other_net_keeps_its_hole_clearance(self):
         pads, first = self.protector(13.1375, 16)
         pins, last = self.chip()
-        room = LegRoom(self.RULES, [*pads, *pins], LAYER, self.WINDOW, mm(0.1))
+        room = self.room([*pads, *pins])
         tracks = PairLeg(room)([first], [last])
         self.assertTrue(room(tracks))
         drilled = [
             replace(pad, min_track_clearance=mm(1)) if pad.net == N else pad
             for pad in pads
         ]
-        room = LegRoom(self.RULES, [*drilled, *pins], LAYER, self.WINDOW, mm(0.1))
+        room = self.room([*drilled, *pins])
         self.assertFalse(room(tracks))
 
     def test_another_net_keeps_the_clearance_of_its_own_class(self):
@@ -148,9 +164,42 @@ class PairLegTests(unittest.TestCase):
         tracks = self.across(near)
         apart = replace(near, min_track_clearance=mm(1.5))
         pads = [*self.protector(13.1375, 16)[0], *self.chip()[0]]
-        room = LegRoom(self.RULES, [*pads, apart], LAYER, self.WINDOW, mm(0.1))
+        room = self.room([*pads, apart])
         self.assertFalse(room(tracks))
         self.assertTrue(room(self.across(apart)))
+
+    def test_a_leg_changes_layers_to_a_part_on_the_other_side(self):
+        wall = self.box(20, 12, 3, 9, layers=(FRONT, BACK))
+        copper = self.across(wall, side=BACK, layers=(FRONT, BACK))
+        self.assertLess(max(self.lengths(copper)), 19)
+        self.assertEqual([len(vias) for vias in copper.vias], [1, 1])
+        first, second = (vias[0] for vias in copper.vias)
+        apart = math.dist((first.x, first.y), (second.x, second.y))
+        self.assertAlmostEqual(apart, self.VIAS.pitch, delta=3)
+        self.assertEqual(
+            tuple(track[-1].end for track in copper.tracks), self.chip()[1].ends
+        )
+
+    def test_a_leg_dives_under_a_wall_and_comes_back(self):
+        wall = self.box(20, 16, 1, 16)
+        with self.assertRaisesRegex(PairBlocked, "side by side on F.Cu$"):
+            self.across(wall)
+        copper = self.across(wall, layers=(FRONT, BACK))
+        self.assertEqual([len(vias) for vias in copper.vias], [2, 2])
+        self.assertLess(max(self.lengths(copper)), 19)
+
+    def test_vias_keep_their_distance_to_the_other_track_and_to_other_nets(self):
+        obstacles = [*self.protector(13.1375, 16)[0], *self.chip(layer=BACK)[0]]
+        copper = self.across(side=BACK, layers=(FRONT, BACK))
+        self.assertTrue(self.room(obstacles, (FRONT, BACK))(copper))
+        far = replace(self.RULES, vias=replace(self.VIAS, apart=mm(0.75)))
+        self.assertFalse(self.room(obstacles, (FRONT, BACK), far)(copper))
+        # Copper on a layer that the leg does not use still blocks a through via.
+        plane = self.box(20, 16, 10, 14, layers=("In1.Cu",))
+        moved = self.across(plane, side=BACK, layers=(FRONT, BACK))
+        reach = self.VIAS.size / 2 + self.RULES.clearance
+        for via in (via for vias in moved.vias for via in vias):
+            self.assertGreaterEqual(abs(via.x - mm(20)), mm(5) + reach)
 
 
 if __name__ == "__main__":

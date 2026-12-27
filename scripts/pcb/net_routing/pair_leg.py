@@ -1,4 +1,4 @@
-"""pair_leg.py: find one leg of a coupled pair between two couples of pads on a layer.
+"""pair_leg.py: find one leg of a coupled pair between two couples of pads.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
+from itertools import groupby, product
 import math
 
 from pcb.net_routing.pair_geometry import Lane, Launch, coupled_tracks, segments_near
@@ -18,7 +19,9 @@ from pcb.route_optimizer import (
     Point,
     Route,
     SearchLimitReached,
+    Segment,
     Weights,
+    _point_near_segment,
     mm,
     staircase_history,
 )
@@ -26,6 +29,22 @@ from pcb.route_optimizer import (
 
 class PairBlocked(RuntimeError):
     """Why a pair could not be routed, as the report says it."""
+
+
+@dataclass(frozen=True)
+class PairVias:
+    """Dimensions in nm of two vias side by side, with which a pair changes layers.
+
+    Inputs:
+        size, drill: diameters of a via and of its hole.
+        pitch: distance between the centres of the two vias.
+        apart: least distance from a via's centre to the edge of the other net's track.
+    """
+
+    size: int
+    drill: int
+    pitch: int
+    apart: int
 
 
 @dataclass(frozen=True)
@@ -37,6 +56,7 @@ class PairRules:
         width, gap: track width and the gap that is drawn between the tracks.
         between: least gap between copper of the two nets.
         clearance: least gap to copper of other nets.
+        vias: how the pair changes layers.
     """
 
     nets: tuple[str, str]
@@ -44,6 +64,7 @@ class PairRules:
     gap: int
     between: int
     clearance: int
+    vias: PairVias
 
     @property
     def pitch(self) -> int:
@@ -62,17 +83,32 @@ class PairRules:
 
 
 @dataclass(frozen=True)
+class PairCopper:
+    """Tracks and vias of a pair, each in the order of its nets.
+
+    Inputs:
+        tracks: the segments of each net, from one end to the other.
+        vias: the via centres of each net.
+    """
+
+    tracks: tuple[tuple[Segment, ...], tuple[Segment, ...]]
+    vias: tuple[tuple[Point, ...], tuple[Point, ...]] = ((), ())
+
+
+@dataclass(frozen=True)
 class Couple:
     """Two pads of a part, one on each net, that a leg can start from.
 
     Inputs:
         part: reference of the part.
+        layers: copper layers that both pads are on.
         ends: pad centres in the order of the nets.
         room: distance in nm from its centre within which a track may end on a pad.
         inner: whether other pads of the pair lie on both sides of these two.
     """
 
     part: str
+    layers: tuple[str, ...]
     ends: tuple[Point, Point]
     room: int
     inner: bool = False
@@ -99,13 +135,13 @@ class Couple:
 
 
 class LegRoom:
-    """Checks the copper of a leg on one layer exactly, apart from KiCad."""
+    """Checks the copper of a leg exactly, apart from KiCad."""
 
     def __init__(
         self,
         rules: PairRules,
         obstacles: list[Obstacle],
-        layer: str,
+        layers: tuple[str, ...],
         window: tuple[Point, Point],
         step: int,
         check_budget: Callable[[], None] | None = None,
@@ -114,11 +150,12 @@ class LegRoom:
 
         Inputs:
             obstacles: the board's copper, with each other net's own clearance in it.
+            layers: copper layers that the leg may use.
             window: corners of the search area.
             step: grid step in nm.
             check_budget: as for ``GridRouter``.
         """
-        self.rules, self.layer = rules, layer
+        self.rules, self.layers = rules, layers
         self.body = self._router(
             rules.body,
             obstacles,
@@ -129,6 +166,7 @@ class LegRoom:
             max_expansions=100_000,
             forbid_staircase=True,
             gentle_turns=True,
+            straight_vias=True,
             min_segment_length=rules.pitch,
             enforce_endpoint_spacing=True,
             topology_heuristic=True,
@@ -137,7 +175,7 @@ class LegRoom:
         others = [item for item in obstacles if item.net not in rules.nets]
         self._track = self._router(rules.width, others, window, step, check_budget)
         self._mates = [
-            [item for item in obstacles if item.net == net and layer in item.layers]
+            [item for item in obstacles if item.net == net]
             for net in reversed(rules.nets)
         ]
 
@@ -146,88 +184,103 @@ class LegRoom:
         return GridRouter(
             *window,
             step,
-            (self.layer,),
+            self.layers,
             "\0pair",
             width,
             self.rules.clearance,
-            mm(0.6),
-            mm(0.3),
+            # One via that covers both of the pair in any direction.
+            self.rules.vias.pitch + self.rules.vias.size,
+            self.rules.vias.drill,
             obstacles,
             max_cells=10**7,
-            allow_new_vias=False,
             allowed_reused_vias=frozenset(),
             check_budget=check_budget,
             **options,
         )
 
-    def __call__(self, tracks) -> bool:
-        """Whether two tracks keep every gap and the routing style."""
-        rules = self.rules
+    def __call__(self, copper: PairCopper) -> bool:
+        """Whether the copper keeps every gap and the routing style.
+
+        The vias keep their distance to other nets already, because the centre line
+        changes layers only where one via that covers both has room.
+        """
+        rules, tracks = self.rules, copper.tracks
+        half = (rules.width + 1) // 2
         return (
             all(
-                self._track.edge_clear(part.start, part.end, self.layer)
+                self._track.edge_clear(part.start, part.end, part.layer)
                 for track in tracks
                 for part in track
             )
             and not any(
-                GridRouter._intersects_box(
+                part.layer in mate.layers
+                and GridRouter._intersects_box(
                     part.start,
                     part.end,
                     mate,
-                    (rules.width + 1) // 2
-                    + max(rules.between, mate.min_track_clearance),
+                    half + max(rules.between, mate.min_track_clearance),
                 )
                 for track, mates in zip(tracks, self._mates)
                 for part in track
                 for mate in mates
             )
             and not any(
-                segments_near(first, second, rules.width + rules.between - 1)
+                first.layer == second.layer
+                and segments_near(first, second, rules.width + rules.between - 1)
                 for first in tracks[0]
                 for second in tracks[1]
+            )
+            and not any(
+                _point_near_segment(
+                    via, part.start, part.end, half + rules.vias.apart - 1
+                )
+                for track, vias in zip(tracks, reversed(copper.vias))
+                for part in track
+                for via in vias
             )
             and not any(GridRouter.staircase_count(list(track)) for track in tracks)
         )
 
 
 class PairLeg:
-    """Finds the two tracks of a leg: a straight one, else one along a searched line."""
+    """Finds the copper of a leg: straight, else along a centre line that it searches."""
 
     REACH = mm(3)
     FIRST_EXPANSIONS = 8_000
     INNER_COST = mm(4)
 
     def __init__(self, room: LegRoom):
-        """Search in the prepared window of one layer."""
+        """Search in a prepared window."""
         self.room = room
 
-    def __call__(self, firsts: list[Couple], lasts: list[Couple]):
+    def __call__(self, firsts: list[Couple], lasts: list[Couple]) -> PairCopper:
         """Route between any couple of one part and any couple of another.
 
-        Outputs:
-            The segments of each net. Raises PairBlocked with the reason.
+        Raises PairBlocked with the reason when there is no leg.
         """
         for first in firsts:
             for last in lasts:
-                if tracks := self._straight(first, last):
-                    return tracks
+                for layer in self.room.layers:
+                    if layer in first.layers and layer in last.layers:
+                        if copper := self._straight(first, last, layer):
+                            return copper
         return self._searched(firsts, lasts)
 
     @staticmethod
-    def _length(tracks) -> float:
+    def _length(copper: PairCopper) -> float:
         """The length of both tracks in nm."""
         return sum(
             math.dist((part.start.x, part.start.y), (part.end.x, part.end.y))
-            for track in tracks
+            for track in copper.tracks
             for part in track
         )
 
-    def _straight(self, first: Couple, last: Couple):
-        """The shortest leg with one straight centre line, or None."""
+    def _straight(self, first: Couple, last: Couple, layer: str) -> PairCopper | None:
+        """The shortest leg on a layer with one straight centre line, or None."""
         found = []
         for ahead in first.headings:
-            start = Launch(first.ends, first.room, ahead)
-            end = Launch(last.ends, last.room, (ahead + 4) % 8)
+            start = Launch(first.ends, layer, first.room, ahead)
+            end = Launch(last.ends, layer, last.room, (ahead + 4) % 8)
             if start.side != -end.side:
                 continue
             near = Lane.through(first.middle, ahead).constant
@@ -237,11 +290,9 @@ class PairLeg:
                 ends = self._reached(start, lane), self._reached(end, lane.reverse())
                 if None in ends:
                     continue
-                tracks = coupled_tracks(
-                    ends[0], [lane], ends[1], self.room.rules.half, self.room.layer
-                )
-                if tracks and self.room(tracks):
-                    found.append(tracks)
+                tracks = coupled_tracks(ends[0], [lane], ends[1], self.room.rules.half)
+                if tracks and self.room(copper := PairCopper(tracks)):
+                    found.append(copper)
         return min(found, key=self._length, default=None)
 
     def _reached(self, launch: Launch, lane: Lane) -> Launch | None:
@@ -249,50 +300,53 @@ class PairLeg:
         pads."""
         if not launch.between(lane):
             return None
-        half, layer = self.room.rules.half, self.room.layer
+        half = self.room.rules.half
         for reach in range(0, self.REACH, self.room.body.step):
             longer = replace(launch, reach=reach)
             until = lane.ahead(launch.ends[0], 2 * self.REACH)
-            tracks = coupled_tracks.start(longer, lane, half, layer, until)
+            tracks = coupled_tracks.start(longer, lane, half, until)
             # Only the launch counts here: the run along the lane is checked later.
-            if tracks and self.room([track[:-1] for track in tracks]):
+            if tracks and self.room(PairCopper(tuple(track[:-1] for track in tracks))):
                 return longer
         return None
 
     def _poses(self, couple: Couple) -> Iterator[tuple[Launch, Point, int]]:
         """The launches that are clear, each with the start and heading of its body."""
         room, body, half = self.room, self.room.body, self.room.rules.half
-        for heading in couple.headings:
-            launch = Launch(couple.ends, couple.room, heading)
+        for layer, heading, turn in product(
+            [layer for layer in room.layers if layer in couple.layers],
+            couple.headings,
+            (0, 1, 7),
+        ):
+            launch = Launch(couple.ends, layer, couple.room, heading)
             sides = launch.side, -launch.side
             axis = Lane.through(couple.middle, heading)
-            for turn in (0, 1, 7):
-                ahead = (heading + turn) % 8
-                for reach in range(body.step, self.REACH, body.step):
-                    start = self._on_grid(axis.ahead(couple.middle, reach))
-                    lane = Lane.through(start, ahead)
-                    own = [lane.beside(side * half) for side in sides]
-                    leads = [launch.lines(net, line)[1] for net, line in enumerate(own)]
-                    if turn:
-                        meets = [
-                            lane.along(start, lead[0].meet(line))
-                            for lead, line in zip(leads, own)
-                        ]
-                        dx, dy = DIRECTIONS[ahead]
-                        stride = (dx * dx + dy * dy) * body.step
-                        steps = (max(0, *meets) // stride + 1) * body.step
-                        start = Point(start.x + dx * steps, start.y + dy * steps)
-                    elif any(leads):
-                        break
-                    tracks = coupled_tracks.start(launch, lane, half, room.layer, start)
-                    beyond = lane.ahead(start, room.rules.pitch)
-                    if (
-                        tracks
-                        and room(tracks)
-                        and body.edge_clear(start, beyond, room.layer)
-                    ):
-                        yield launch, start, ahead
-                        break
+            ahead = (heading + turn) % 8
+            for reach in range(body.step, self.REACH, body.step):
+                start = self._on_grid(axis.ahead(couple.middle, reach))
+                lane = Lane.through(start, ahead)
+                own = [lane.beside(side * half) for side in sides]
+                leads = [launch.lines(net, line)[1] for net, line in enumerate(own)]
+                if turn:
+                    meets = [
+                        lane.along(start, lead[0].meet(line))
+                        for lead, line in zip(leads, own)
+                    ]
+                    dx, dy = DIRECTIONS[ahead]
+                    stride = (dx * dx + dy * dy) * body.step
+                    steps = (max(0, *meets) // stride + 1) * body.step
+                    start = Point(start.x + dx * steps, start.y + dy * steps)
+                elif any(leads):
+                    break
+                tracks = coupled_tracks.start(launch, lane, half, start)
+                beyond = lane.ahead(start, room.rules.pitch)
+                if (
+                    tracks
+                    and room(PairCopper(tracks))
+                    and body.edge_clear(start, beyond, layer)
+                ):
+                    yield launch, start, ahead
+                    break
 
     def _on_grid(self, place: Point) -> Point:
         """The grid point nearest to a place."""
@@ -302,9 +356,9 @@ class PairLeg:
             body.lower.y + round((place.y - body.lower.y) / body.step) * body.step,
         )
 
-    def _searched(self, firsts: list[Couple], lasts: list[Couple]):
+    def _searched(self, firsts: list[Couple], lasts: list[Couple]) -> PairCopper:
         """A leg along a centre line that the router finds, or PairBlocked."""
-        rules, layer = self.room.rules, self.room.layer
+        rules, body = self.room.rules, self.room.body
         ends = [
             [(pose, couple.inner) for couple in couples for pose in self._poses(couple)]
             for couples in (firsts, lasts)
@@ -318,14 +372,20 @@ class PairLeg:
                 )
         options = sorted(
             (
-                (first, last, self.INNER_COST * (inner + other))
+                (
+                    first,
+                    last,
+                    self.INNER_COST * (inner + other)
+                    + mm(body.weights.via) * (first[0].layer != last[0].layer),
+                )
                 for first, inner in ends[0]
                 for last, other in ends[1]
                 if first[0].side == -last[0].side and first[1] != last[1]
             ),
             key=lambda option: option[2] + self._apart(option[0][1], option[1][1]),
         )
-        for expansions in (self.FIRST_EXPANSIONS, self.room.body.max_expansions):
+        body.aim_at((end, landing.layer) for (landing, end, _), _ in ends[1])
+        for expansions in (self.FIRST_EXPANSIONS, body.max_expansions):
             unknown = []
             for option in options:
                 try:
@@ -338,7 +398,8 @@ class PairLeg:
         raise PairBlocked(
             "no way was found within the search limits"
             if options
-            else f"no way was found for both tracks side by side on {layer}"
+            else "no way was found for both tracks side by side on "
+            + " and ".join(self.room.layers)
         )
 
     @staticmethod
@@ -347,14 +408,14 @@ class PairLeg:
         x, y = abs(first.x - last.x), abs(first.y - last.y)
         return max(x, y) + (math.sqrt(2) - 1) * min(x, y)
 
-    def _between(self, first, last, expansions: int):
-        """The tracks along the centre line that joins two poses.
+    def _between(self, first, last, expansions: int) -> PairCopper:
+        """The copper along the centre line that joins two poses.
 
         Raises NoGridRoute when the grid has none and SearchLimitReached when the
         search gave up.
         """
         (launch, start, heading), (landing, end, away) = first, last
-        body, layer = self.room.body, self.room.layer
+        body = self.room.body
         body.initial_directions = frozenset({heading})
         body.final_directions = frozenset({(away + 4) % 8})
         lead = (launch.heading,) if launch.heading != heading else ()
@@ -362,18 +423,61 @@ class PairLeg:
         found = []
 
         def fits(route: Route) -> bool:
-            """Keep the tracks of a centre line that both fit."""
-            lanes = [
-                Lane.through(part.start, GridRouter._direction(part.start, part.end))
-                for part in route.segments
-            ]
-            tracks = coupled_tracks(launch, lanes, landing, self.room.rules.half, layer)
-            if tracks is None or not self.room(tracks):
+            """Keep the copper of a centre line when it fits."""
+            copper = self._drawn(launch, route, landing)
+            if copper is None or not self.room(copper):
                 return False
-            found.append(tracks)
+            found.append(copper)
             return True
 
         body.route(
-            start, layer, end, layer, _expansion_budget=expansions, candidate_check=fits
+            start,
+            launch.layer,
+            end,
+            landing.layer,
+            _expansion_budget=expansions,
+            candidate_check=fits,
         )
         return found[-1]
+
+    def _drawn(
+        self, launch: Launch, route: Route, landing: Launch
+    ) -> PairCopper | None:
+        """The copper along a centre line, or None when one of its runs is too short.
+
+        The bend next to a pair of vias also brings the tracks together; the straight
+        run between them has no lanes of its own. Without a bend the tracks taper.
+        """
+        rules, side = self.room.rules, launch.side
+        sections = [
+            [
+                Lane.through(part.start, GridRouter._direction(part.start, part.end))
+                for part in parts
+            ]
+            for _, parts in groupby(route.segments, key=lambda part: part.layer)
+        ]
+        tracks, vias = ([], []), ([], [])
+        for index, runs in enumerate(sections):
+            stop, onward = landing, None
+            # A diagonal run between two pairs of vias tapers without a staircase.
+            body = runs[bool(index) : len(runs) - (index < len(route.vias))] or [
+                max(runs, key=lambda lane: lane.heading % 2)
+            ]
+            if index < len(route.vias):
+                via = route.vias[index]
+                lane = runs[-1]
+                ends = tuple(
+                    lane.beside(way * (rules.vias.pitch + 1) // 2).foot(via.at)
+                    for way in (side, -side)
+                )
+                stop = Launch(ends, via.from_layer, 0, (lane.heading + 4) % 8)
+                onward = Launch(ends, via.to_layer, 0, lane.heading)
+                for net, end in enumerate(ends):
+                    vias[net].append(end)
+            drawn = coupled_tracks(launch, body, stop, rules.half)
+            if drawn is None:
+                return None
+            for net, track in enumerate(drawn):
+                tracks[net].extend(track)
+            launch = onward
+        return PairCopper(tuple(map(tuple, tracks)), tuple(map(tuple, vias)))

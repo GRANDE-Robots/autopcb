@@ -82,12 +82,14 @@ class Launch:
 
     Inputs:
         ends: centres of the two pads, in the order of the pair's nets.
+        layer: copper layer of the tracks.
         room: distance in nm from its centre within which a track may end on a pad.
         heading: direction in which both tracks leave.
         reach: straight run in nm before a track tapers towards its lane.
     """
 
     ends: tuple[Point, Point]
+    layer: str
     room: int
     heading: int
     reach: int = 0
@@ -127,15 +129,15 @@ class CoupledTracks:
     """Draws both tracks of a pair along one centre line."""
 
     def __call__(
-        self, first: Launch, body: list[Lane], last: Launch, half: int, layer: str
+        self, first: Launch, body: list[Lane], last: Launch, half: int
     ) -> tuple[tuple[Segment, ...], tuple[Segment, ...]] | None:
         """Join two launches.
 
         Inputs:
-            first, last: launches of opposite sides, each headed away from its pads.
+            first, last: launches of opposite sides on one layer, each headed away
+                from its pads.
             body: lanes of the centre line, from the first launch to the last.
             half: half the distance between the track centres in nm.
-            layer: copper layer.
         Outputs:
             The segments of each net. None when a run would have to go backwards.
         """
@@ -145,18 +147,18 @@ class CoupledTracks:
             start, lead = first.lines(net, lanes[0])
             end, tail = last.lines(net, lanes[-1].reverse())
             back = [lane.reverse() for lane in reversed(tail)]
-            tracks.append(self._track(start, [*lead, *lanes, *back], end, layer))
+            tracks.append(self._track(start, [*lead, *lanes, *back], end, first.layer))
         return None if None in tracks else tuple(tracks)
 
     def start(
-        self, launch: Launch, lane: Lane, half: int, layer: str, until: Point
+        self, launch: Launch, lane: Lane, half: int, until: Point
     ) -> tuple[tuple[Segment, ...], tuple[Segment, ...]] | None:
         """The two tracks from a launch up to a point of the centre line."""
         tracks = []
         for net, side in enumerate((launch.side, -launch.side)):
             own = lane.beside(side * half)
             pad, lead = launch.lines(net, own)
-            tracks.append(self._track(pad, [*lead, own], own.foot(until), layer))
+            tracks.append(self._track(pad, [*lead, own], own.foot(until), launch.layer))
         return None if None in tracks else tuple(tracks)
 
     @staticmethod

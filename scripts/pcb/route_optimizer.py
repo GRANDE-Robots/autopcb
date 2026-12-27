@@ -918,6 +918,7 @@ class GridRouter:
         forbid_staircase: bool = False,
         min_segment_length: int = 0,
         gentle_turns: bool = False,
+        straight_vias: bool = False,
         initial_directions: frozenset[int] | None = None,
         final_directions: frozenset[int] | None = None,
         enforce_endpoint_spacing: bool = False,
@@ -953,6 +954,7 @@ class GridRouter:
             min_segment_length: Shortest segment between bends in nanometres.
             gentle_turns: Also refuse 135-degree turns outside pad copper; 90-degree
                 turns and reversals are always refused there.
+            straight_vias: Go on in the same heading behind a new via.
             initial_directions, final_directions: Headings (indices into DIRECTIONS)
                 allowed for the first and last segment, or None for any.
             enforce_endpoint_spacing: Apply min_segment_length to the first and last
@@ -1021,6 +1023,7 @@ class GridRouter:
         if not isinstance(gentle_turns, bool):
             raise ValueError("gentle_turns must be true or false")
         self.gentle_turns = gentle_turns
+        self.straight_vias = straight_vias
         for allowed in (initial_directions, final_directions):
             if allowed is not None and (
                 not allowed
@@ -1127,6 +1130,22 @@ class GridRouter:
         }
         router._add(copper, reused_vias)
         return router
+
+    def aim_at(self, goals: Iterable[tuple[Point, str]]) -> None:
+        """Estimate the cost from every cell to the nearest of several goals.
+
+        The complete map then guides each search that ends at one of them, from any
+        start. ``goals`` are grid points with their layers.
+        """
+        from pcb.topology_bound import relaxed_costs
+
+        cells = sorted(
+            (*self._index(place), self.layers.index(layer)) for place, layer in goals
+        )
+        self._goal_seeds = frozenset(cells)
+        self._topology_cache[self._goal_seeds] = relaxed_costs(
+            self, cells[0], more_goals=tuple(cells[1:])
+        )
 
     def _add(
         self, obstacles: tuple[Obstacle, ...], reused_vias: Set[Point] | None
@@ -3133,7 +3152,7 @@ class GridRouter:
             Outputs:
                 True for no run, otherwise whether its length reaches min_segment_length.
             """
-            if not steps or direction == -1:
+            if direction == -1 or not (steps or self.straight_vias):
                 return True
             distance = steps * self.step * (math.sqrt(2) if direction % 2 else 1)
             return distance + 1e-6 >= self.min_segment_length
@@ -3343,7 +3362,8 @@ class GridRouter:
                             or (x, y) in {(sx, sy), (ex, ey)}
                         ):
                             continue
-                        nxt = (x, y, other, -1, -1, 0)
+                        heading = old_direction if self.straight_vias else -1
+                        nxt = (x, y, other, heading, -1, 0)
                         self._offer(
                             queue,
                             distances,

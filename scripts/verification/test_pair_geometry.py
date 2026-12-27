@@ -53,12 +53,12 @@ class CoupledTracksTests(unittest.TestCase):
     def launch(spacing, heading=0, reach=0, room=0):
         """A launch from two pads above each other at x = 0; ``spacing`` in mm."""
         ends = Point(0, mm(spacing / 2)), Point(0, -mm(spacing / 2))
-        return Launch(ends, room, heading, reach)
+        return Launch(ends, "F.Cu", room, heading, reach)
 
     def far(self, spacing=0.5):
         """A launch at x = 20 mm that looks back at the other one."""
         ends = Point(mm(20), mm(spacing / 2)), Point(mm(20), -mm(spacing / 2))
-        return Launch(ends, 0, 4)
+        return Launch(ends, "F.Cu", 0, 4)
 
     def assert_side_by_side(self, tracks, gap=2 * HALF):
         """Both tracks are joined, at 45-degree angles and ``gap`` nm apart."""
@@ -76,7 +76,7 @@ class CoupledTracksTests(unittest.TestCase):
             with self.subTest(spacing=spacing):
                 start = Lane.through(Point(mm(2), 0), 1)
                 tracks = coupled_tracks.start(
-                    self.launch(spacing), start, self.HALF, "F.Cu", Point(mm(5), mm(3))
+                    self.launch(spacing), start, self.HALF, Point(mm(5), mm(3))
                 )
                 self.assert_side_by_side(tracks)
                 for track in tracks:
@@ -87,8 +87,8 @@ class CoupledTracksTests(unittest.TestCase):
         for reach, runs in ((0, 3), (mm(0.5), 5)):
             with self.subTest(reach=reach):
                 first = self.launch(1.9, reach=reach)
-                last = Launch(self.far(1.9).ends, 0, 4, reach)
-                tracks = coupled_tracks(first, [lane], last, self.HALF, "F.Cu")
+                last = Launch(self.far(1.9).ends, "F.Cu", 0, 4, reach)
+                tracks = coupled_tracks(first, [lane], last, self.HALF)
                 self.assertEqual([len(track) for track in tracks], [runs, runs])
                 self.assert_side_by_side(tracks)
                 self.assertEqual(tracks[0][0].start, first.ends[0])
@@ -96,17 +96,20 @@ class CoupledTracksTests(unittest.TestCase):
 
     def test_a_track_starts_beside_the_centre_of_a_pad_that_has_the_room(self):
         lane = Lane.through(Point(0, 0), 0)
-        ends = self.launch(0.5, room=mm(0.1)), Launch(self.far().ends, mm(0.1), 4)
-        tracks = coupled_tracks(ends[0], [lane], ends[1], self.HALF, "F.Cu")
+        ends = (
+            self.launch(0.5, room=mm(0.1)),
+            Launch(self.far().ends, "F.Cu", mm(0.1), 4),
+        )
+        tracks = coupled_tracks(ends[0], [lane], ends[1], self.HALF)
         self.assertEqual([len(track) for track in tracks], [1, 1])
         self.assertEqual(tracks[0][0].start, Point(0, self.HALF))
 
     def test_a_run_that_would_go_backwards_is_refused(self):
         lane = Lane.through(Point(0, 0), 0)
-        close = Launch(tuple(Point(mm(0.5), p.y) for p in self.far(1.9).ends), 0, 4)
-        self.assertIsNone(
-            coupled_tracks(self.launch(1.9), [lane], close, self.HALF, "F.Cu")
+        close = Launch(
+            tuple(Point(mm(0.5), p.y) for p in self.far(1.9).ends), "F.Cu", 0, 4
         )
+        self.assertIsNone(coupled_tracks(self.launch(1.9), [lane], close, self.HALF))
 
     def test_any_centre_line_keeps_the_gap_and_the_angles(self):
         chance, drawn = random.Random(7), 0
@@ -122,9 +125,8 @@ class CoupledTracksTests(unittest.TestCase):
             tracks = coupled_tracks(
                 self.launch(1.9),
                 body,
-                Launch(tuple(pads), 0, back.heading),
+                Launch(tuple(pads), "F.Cu", 0, back.heading),
                 half,
-                "F.Cu",
             )
             if tracks:
                 drawn += 1

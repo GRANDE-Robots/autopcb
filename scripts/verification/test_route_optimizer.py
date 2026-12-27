@@ -115,7 +115,7 @@ class RouteOptimizerTests(unittest.TestCase):
                 grid.existing_vias,
                 grid._net_copper_cells,
                 grid._obstacles,
-                grid.max_obstacle_track_clearance,
+                grid._spatial,
             )
 
         rng = random.Random(20271226)
@@ -535,6 +535,21 @@ class RouteOptimizerTests(unittest.TestCase):
                         found = aimed.route(start, "F.Cu", *goal)
                     again.assert_not_called()
                     self.assertAlmostEqual(found.cost, expected)
+
+    def test_only_other_nets_keep_the_clearance_that_a_pad_asks_for(self):
+        pad = {"kind": "pad", "min_track_clearance": mm(2)}
+        layers = ("F.Cu", "B.Cu")
+        grid = router(
+            obstacles=[
+                Obstacle(point(1.5, 4.5), point(2.5, 5.5), layers, "SIGNAL", **pad),
+                Obstacle(point(7.5, 4.5), point(8.5, 5.5), layers, "K", **pad),
+            ]
+        )
+        self.assertNotIn(grid._index(point(4, 5)), grid.via_blocked)
+        self.assertIn(grid._index(point(6, 5)), grid.via_blocked)
+        # A track of 0.2 mm keeps 2 mm, though the router's own clearance is 0.2 mm.
+        for x, clear in ((5.3, True), (5.5, False)):
+            self.assertEqual(grid.edge_clear(point(x, 3), point(x, 7), "F.Cu"), clear)
 
     def test_the_maps_of_many_aims_share_a_limit(self):
         aimed = router()

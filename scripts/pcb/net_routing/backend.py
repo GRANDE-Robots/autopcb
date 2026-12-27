@@ -945,7 +945,7 @@ class NativeBackend:
                         and any(old.point == via.at for old in removed.vias)
                     ):
                         continue
-                    via_clearance = obstacle.gap(clearance, via=True)
+                    via_clearance = obstacle.gap(clearance, via=True, own=same_net)
                     if not nearby(
                         via.at,
                         via.at,
@@ -1480,7 +1480,7 @@ class NativeBackend:
             ):
                 continue
             margin = math.ceil(setting.size / 2) + obstacle.gap(
-                setting.clearance, via=True
+                setting.clearance, via=True, own=same_net
             )
             # Avoid the more expensive exact check when even the expanded
             # bounding box cannot contain the candidate via.

@@ -413,12 +413,17 @@ class Obstacle:
         """Whether the obstacle keeps out the tracks, or the vias, of other nets."""
         return self.open_to != ("via" if via else "track")
 
-    def gap(self, clearance: int, *, via: bool = False) -> int:
-        """Rule areas and board edges already define where the copper must stop."""
+    def gap(self, clearance: int, *, via: bool = False, own: bool = False) -> int:
+        """Rule areas and board edges already define where the copper must stop.
+
+        Copper of its ``own`` net need not keep the clearance that a pad asks for.
+        """
         if self.boundary_only:
             return 0
         return max(
-            clearance, self.min_track_clearance, self.min_via_clearance if via else 0
+            clearance,
+            0 if own else self.min_track_clearance,
+            self.min_via_clearance if via else 0,
         )
 
 
@@ -1103,7 +1108,6 @@ class GridRouter:
         self._spatial = {layer: {} for layer in layers}
         self._spatial_step = mm(2)
         self._obstacles: tuple[Obstacle, ...] = ()
-        self.max_obstacle_track_clearance = 0
         self._coverage = Coverage() if coverage is None else coverage
         self._add(tuple(obstacles), allowed_reused_vias)
 
@@ -1178,10 +1182,7 @@ class GridRouter:
         """
         layers, coverage, profile = self.layers, self._coverage, self.profile
         self._obstacles += obstacles
-        self.max_obstacle_track_clearance = max(
-            self.max_obstacle_track_clearance,
-            max((item.min_track_clearance for item in obstacles), default=0),
-        )
+        reach = profile.maximum_clearance if profile else self.clearance
         for index, obstacle in enumerate(obstacles):
             if index % 32 == 0:
                 self.check_budget()
@@ -1213,7 +1214,11 @@ class GridRouter:
             if affected and not same_net and obstacle.stops():
                 for layer in affected:
                     self.foreign_obstacles[layer].append(obstacle)
-                    for cell in self._spatial_cells(obstacle.lower, obstacle.upper):
+                    # A query reaches only as far as the router's own clearance.
+                    beyond = max(0, obstacle.min_track_clearance - reach)
+                    for cell in self._spatial_cells(
+                        obstacle.lower, obstacle.upper, beyond
+                    ):
                         self._spatial[layer].setdefault(cell, []).append(obstacle)
                 track_width = profile.minimum_width if profile else self.width
                 track_clearance = (
@@ -1231,7 +1236,7 @@ class GridRouter:
                 via=True
             ):
                 via_margin = math.ceil(self.via_size / 2) + obstacle.gap(
-                    self.clearance, via=True
+                    self.clearance, via=True, own=same_net
                 )
                 self.via_blocked.update(coverage(obstacle, via_margin, self._covered))
 
@@ -1277,10 +1282,7 @@ class GridRouter:
         pieces = profile.pieces(segment) if profile else ((segment, self.width),)
         clear = True
         for piece, width in pieces:
-            allowance = max(
-                profile.maximum_clearance if profile else self.clearance,
-                self.max_obstacle_track_clearance,
-            )
+            allowance = profile.maximum_clearance if profile else self.clearance
             nearby = {
                 id(obstacle): obstacle
                 for cell in self._spatial_cells(
@@ -2168,7 +2170,7 @@ class GridRouter:
         maximum_clearance = (
             self.profile.maximum_clearance if self.profile else self.clearance
         )
-        reach = radius + max(maximum_clearance, self.max_obstacle_track_clearance)
+        reach = radius + maximum_clearance
         seen = set()
         for cell in self._spatial_cells(first, last, reach):
             for obstacle in self._spatial[layer].get(cell, ()):

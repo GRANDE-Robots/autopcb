@@ -47,8 +47,10 @@ class CoupledPairs:
             of its tracks and the ``gap_nm`` that is drawn between them; the clearance
             ``between_nm`` its nets and the ``clearance_nm`` to other nets; the
             dimensions ``vias_nm`` of ``PairVias``; the ``reason`` why it is left alone,
-            or None; whether it is ``pending``; the ``legs`` that were drawn; and the
-            reason for each part ``unreached`` by them.
+            or None; whether it is ``pending``; the time limit ``retry_above_s`` in s
+            above which a resumed run tries it again, or None when that is of no use;
+            the ``legs`` that were drawn; and the reason for each part ``unreached`` by
+            them.
         """
         drawn = {item.GetNetname() for item in board.GetTracks()}
         drawn |= {z.GetNetname() for z in native_zones(board) if not z.GetIsRuleArea()}
@@ -69,6 +71,7 @@ class CoupledPairs:
                     **dimensions,
                     "reason": reason,
                     "pending": reason is None,
+                    "retry_above_s": None,
                     "legs": [],
                     "unreached": {},
                 }

@@ -134,8 +134,12 @@ class ConflictPolicy:
     def _state(pair: dict) -> str:
         """Why an open net of a pair is not routed now."""
         if pair["unreached"]:
-            parts, reasons = zip(*pair["unreached"].items())
-            return f"its tracks do not reach {', '.join(parts)}: {reasons[0]}"
+            missed = {}
+            for part, reason in pair["unreached"].items():
+                missed.setdefault(reason, []).append(part)
+            return "its tracks do not reach " + "; ".join(
+                f"{', '.join(parts)}: {reason}" for reason, parts in missed.items()
+            )
         if pair["legs"]:
             return "its tracks are drawn; a pad is still open"
         return pair["reason"] or "waits for its turn as a coupled pair"

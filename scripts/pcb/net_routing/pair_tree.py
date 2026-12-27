@@ -215,7 +215,9 @@ class PairTree:
                 continue
             except SearchBudgetExceeded as error:
                 if not legs:
-                    raise PairOutOfTime(self.LATE) from error
+                    raise PairOutOfTime(
+                        f"{self.LATE}; resume the run with a longer one to try it again"
+                    ) from error
                 break
             legs.append(PairLegCopper(couples[0][0].part, couples[1][0].part, copper))
             obstacles = [*obstacles, *self._obstacles(rules, copper, layers)]

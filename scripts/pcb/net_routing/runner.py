@@ -44,9 +44,10 @@ from pcb.net_routing.controller import (
 from pcb.net_routing.coupled_pairs import drawn_pairs
 from pcb.net_routing.inventory import inventory_board
 from pcb.net_routing.isolation import end_with_parent, run_native
+from pcb.net_routing.model import Limits
 from pcb.net_routing.native import Snapshot, sha
 from pcb.net_routing.pair_leg import PairBlocked
-from pcb.net_routing.pair_tree import pair_search
+from pcb.net_routing.pair_tree import PairOutOfTime, pair_search
 from pcb.net_routing.prepare import prepare_project
 from pcb.move_scope import MoveScope, moved_parts
 from pcb.open_editor import OpenEditor
@@ -981,19 +982,24 @@ class NativePreview:
         try:
             drawn = pair_search(native_path(directory, ".kicad_pcb"), pair, request)
         except PairBlocked as error:
-            return NativePreview.no_pair("pair_blocked", str(error))
+            limits = ["seconds"] if isinstance(error, PairOutOfTime) else []
+            return NativePreview.no_pair("pair_blocked", str(error), limits)
         result = NativePreview.preview_round(
             directory, [request], workers, critical_nets, precomputed=[drawn]
         )
         return {**result, **{key: drawn[key] for key in ("legs", "unreached")}}
 
     @staticmethod
-    def no_pair(status: str, reason: str) -> dict:
-        """The result of a round that could not draw a pair."""
+    def no_pair(status: str, reason: str, limits_hit: list[str]) -> dict:
+        """The result of a round that could not draw a pair.
+
+        Inputs:
+            status, reason, limits_hit: as in the attempts of other rounds.
+        """
+        search = {"limits_hit": limits_hit}
         return {
             "status": "no_candidate_found",
-            "reason": reason,
-            "attempts": [{"status": status, "reason": reason}],
+            "attempts": [{"status": status, "reason": reason, "search": search}],
         }
 
     @staticmethod
@@ -2496,6 +2502,12 @@ class RunSession:
         """Return the high-speed nets of the retained preview's reference copper."""
         return tuple(self.state["reference"].get("high_speed_nets", []))
 
+    @property
+    def search_seconds(self) -> float:
+        """The time limit of a search in s."""
+        search = self.policy.get("search", {})
+        return self.seconds_per_batch or Limits.from_config(search).seconds
+
     def execute(self) -> dict:
         """Run the search under the results lock and return the saved status."""
         with _exclusive(self.output / "active.lock"):
@@ -2594,6 +2606,10 @@ class RunSession:
         if self.renew or mode_changed:
             verified = self.rebuild_queue(previous_id, mode_changed, candidate)
         else:
+            for pair in state.get("coupled_pairs", ()):
+                limit = pair["retry_above_s"]
+                if limit is not None and self.search_seconds > limit:
+                    pair.update(pending=True, reason=None, retry_above_s=None)
             with RunState.record_failures(self.state_path, state):
                 verified = verify_resume_board(
                     snapshot,
@@ -2654,8 +2670,13 @@ class RunSession:
         )
         # A drawn pair stays as it is, and the board lists it only while a pad is open.
         drawn = drawn_pairs(state)
+        listed = {net for pair in verified["coupled_pairs"] for net in pair["nets"]}
         pairs = [
-            *(pair for pair in state.get("coupled_pairs", ()) if pair["legs"]),
+            *(
+                {**pair, "pending": not listed.isdisjoint(pair["nets"])}
+                for pair in state.get("coupled_pairs", ())
+                if pair["legs"]
+            ),
             *(p for p in verified["coupled_pairs"] if drawn.isdisjoint(p["nets"])),
         ]
         self.policy = conflict_policy(self.policy, verified["drc"], pairs)
@@ -3670,21 +3691,46 @@ class PairRound(SearchRound):
         except MemoryError:
             raise
         except (RuntimeError, ValueError) as error:
-            self.result = NativePreview.no_pair("pair_failed", str(error))
+            self.result = NativePreview.no_pair(
+                "pair_failed",
+                "its search stopped with an error, so a resumed run tries it again: "
+                f"{error}",
+                [],
+            )
 
     def retry_failed(self) -> None:
-        """Keep the reason why there are no legs. The pair is not tried again."""
+        """Keep the reason why there are no legs. This run does not try the pair again.
+
+        A resumed run does after an error, and with more time when the time was up.
+        """
+        attempts = summarize_attempts(self.result)
         self.pair["pending"] = False
+        if any("seconds" in one.get("limits_hit", ()) for one in attempts):
+            self.pair["retry_above_s"] = self.run.search_seconds
+        elif attempts[-1]["status"] == "pair_failed":
+            self.pair["retry_above_s"] = 0
         if not self.pair["legs"]:
-            checked = summarize_attempts(self.result)[-1]["reason"]
-            reason = self.result.get("reason") or checked or self.reason
             if self.result["status"] == "rejected":
-                reason = reason.removeprefix("Native validation: ")
-                reason = f"its tracks do not pass KiCad's checks: {reason}"
+                reason = f"KiCad's checks refuse its tracks: {self._refusal()}"
+            elif self.result["status"] == "validated_preview":
+                reason = f"its tracks were not kept: {self.reason}"
+            else:
+                reason = attempts[-1]["reason"]
             self.pair["reason"] = reason
         self._explain()
         blocked, texts = self.run.state["blocked_nets"], self.run.policy["open_pairs"]
         blocked.update((name, texts[name]) for name in self.names if name in blocked)
+
+    def _refusal(self) -> str:
+        """What KiCad's checks found, with one finding of each kind."""
+        validation, found = self.result["validation"], {}
+        for item in validation.get("new_violations", ()):
+            found.setdefault(item["type"], item["description"])
+        for item in validation.get("broken_existing_connections", ()):
+            found[item["net"]] = f"the net {item['net']} would come apart"
+        return "; ".join(found.values()) or summarize_attempts(self.result)[-1][
+            "reason"
+        ].removeprefix("Native validation: ")
 
     def requeue_accepted(self) -> None:
         """Keep the legs and plan the other nets around them."""
@@ -3694,12 +3740,8 @@ class PairRound(SearchRound):
         self._explain()
         super().requeue_accepted()
         self.pair["pending"] = any(name in state["blocked_nets"] for name in self.names)
-        state["sweep_start_opens"] = state["best_preview_opens"]
 
     def _explain(self) -> None:
         """Renew what the work plan says about the nets of the pairs."""
         run = self.run
         run.policy = conflict_policy(run.policy, {}, run.state["coupled_pairs"])
-
-    def next_sweep(self) -> None:
-        """Do nothing: the queue is as it was, and an empty one leaves no other net."""

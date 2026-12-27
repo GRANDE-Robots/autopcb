@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 
 import pcbnew
 
+from autopcb.native_worker import PreviewComparison
 from autopcb.policy import RoutingPolicy
 from core.compat import strict_zip
 from pcb.net_routing import runner
@@ -64,6 +65,7 @@ class UsbBoard:
         protected=True,
         walled=False,
         blind_pad=False,
+        wide_class=False,
         excluded=(),
     ) -> Path:
         """Save the project.
@@ -72,21 +74,23 @@ class UsbBoard:
             folder: folder that receives it.
             chip_below: whether the chip is on the back of the board.
             protected: whether the board has the ESD part.
-            walled: whether rule areas on both layers shut the chip in.
+            walled: whether rule areas on both layers shut the chip in. Two slits are
+                wide enough for one track each.
             blind_pad: whether rule areas keep every track off the outer D+ pad of the
                 connector.
+            wide_class: whether a pad beside the way to the chip is of a net whose class
+                has a clearance of 1 mm.
             excluded: nets that the policy leaves out.
         Outputs:
             The path of the board.
         """
         source = class_fixtures.ClassDimensionTests().project(
-            tempfile.mkdtemp(dir=folder), assigned=(("D*", "USB"),)
+            tempfile.mkdtemp(dir=folder), assigned=(("D*", "USB"), ("HV", "WIDE"))
         )
         settings = source.with_suffix(".kicad_pro")
         project = json.loads(settings.read_text("utf-8"))
         for one in project["net_settings"]["classes"]:
-            if one["name"] == "USB":
-                one.update(self.USB)
+            one.update({"USB": self.USB, "WIDE": {"clearance": 1}}.get(one["name"], {}))
         settings.write_text(json.dumps(project), encoding="utf-8")
         policy = RoutingPolicy.compile(
             ("F.Cu", "B.Cu"), classes=["Default"], excluded=excluded
@@ -96,7 +100,7 @@ class UsbBoard:
             json.dumps(policy), encoding="utf-8"
         )
         board = pcbnew.LoadBoard(str(source))
-        for name in (*PAIR, "GND"):
+        for name in (*PAIR, "GND", "HV"):
             board.Add(pcbnew.NETINFO_ITEM(board, name))
         # The board of the fixture is 30 mm by 8 mm.
         for edge in board.GetDrawings():
@@ -124,9 +128,13 @@ class UsbBoard:
         pads = [(x, y - 2 + 0.5 * row, nets.get(row, "")) for row in range(10)]
         self.part(board, "U2", pads, (1.5, 0.3), below=chip_below)
         self.part(board, "J6", [(14, 14.5, "GND")], (0.5, 0.5))
+        if wide_class:
+            self.part(board, "J7", [(14.5, 12.4, "HV")], (0.5, 0.5))
         if walled:
             for box in (
-                (-4, -4.5, -3.5, 4.5),
+                (-4, -4.5, -3.5, -1.15),
+                (-4, -0.85, -3.5, 0.85),
+                (-4, 1.15, -3.5, 4.5),
                 (3.5, -4.5, 4, 4.5),
                 (-4, -4.5, 4, -4),
                 (-4, 4, 4, 4.5),
@@ -547,6 +555,9 @@ class PairRunTests(unittest.TestCase):
         self.assertTrue(last["take_back"]["tries"])
         self.assertEqual(self.copper(self.preview(source, last)), self.copper(path))
         self.assertEqual(last["pairs_as_tracks"], [])
+        project = source.with_suffix(".kicad_pro")
+        compared = PreviewComparison(project, last["run_id"]).run()
+        self.assertEqual(compared["pairs_as_tracks"], [])
 
         save_working(source.parent, last["run_id"], apply=True, progress=lambda _: None)
         self.assertEqual(self.copper(source), self.copper(path))
@@ -578,6 +589,12 @@ class PairRunTests(unittest.TestCase):
         )
         self.assertEqual(self.copper(source), self.copper(path))
 
+    def test_a_pair_keeps_the_clearance_of_the_class_of_another_net(self):
+        source = usb_board(self.folder, wide_class=True)
+        state = self.routed(source, max_rounds=1)
+        self.assertEqual(len(state["coupled_pairs"][0]["legs"]), 2)
+        self.measured(source, state)
+
     def test_a_pad_without_a_way_leaves_the_tracks_of_the_pair_in_place(self):
         source = usb_board(self.folder, blind_pad=True)
         drawn = self.routed(source, max_rounds=1)
@@ -597,6 +614,35 @@ class PairRunTests(unittest.TestCase):
         self.assertLessEqual({"J5.2", "J5.4"}, self.reached(path, N, "U2"))
         self.assertNotIn("J5.5", self.reached(path, P, "U2"))
         self.assert_kept(self.copper(self.preview(source, drawn)), self.copper(path))
+        renewed = self.routed(source, renew=state["run_id"], max_rounds=0)
+        self.assertEqual(renewed["coupled_pairs"], drawn["coupled_pairs"])
+
+    def test_the_open_pads_of_a_pair_are_joined_after_its_tracks_were_applied(self):
+        source = usb_board(self.folder)
+        run_id = self.routed(source, max_rounds=1)["run_id"]
+        save_working(source.parent, run_id, apply=True, progress=lambda _: None)
+        legs = self.copper(source)
+        state = self.routed(source, resume=run_id, max_rounds=1)
+        self.assertTrue(state["blocked_nets"].keys().isdisjoint(PAIR))
+        save_working(source.parent, run_id, apply=True, progress=lambda _: None)
+        self.assertLessEqual({"J5.3", "J5.5"}, self.reached(source, P, "U2"))
+        self.assertLessEqual({"J5.2", "J5.4"}, self.reached(source, N, "U2"))
+        self.assert_kept(legs, self.copper(source))
+
+    def test_a_pair_that_ran_out_of_time_is_tried_again_with_a_longer_limit(self):
+        source = usb_board(self.folder)
+        state = self.routed(source, max_rounds=1, seconds_per_batch=0.01)
+        (pair,) = state["coupled_pairs"]
+        self.assertRegex(pair["reason"], "within the time limit; .* longer one")
+        for seconds, legs in ((0.01, 0), (30, 2)):
+            with self.subTest(seconds=seconds):
+                state = self.routed(
+                    source,
+                    resume=state["run_id"],
+                    max_rounds=1,
+                    seconds_per_batch=seconds,
+                )
+                self.assertEqual(len(state["coupled_pairs"][0]["legs"]), legs)
 
     def test_a_part_that_the_tracks_do_not_reach_gets_no_single_tracks(self):
         source = usb_board(self.folder, walled=True)
@@ -655,39 +701,80 @@ class PairRunTests(unittest.TestCase):
         state = self.routed(source, resume=state["run_id"], max_rounds=1)
         self.assertEqual(len(state["coupled_pairs"][0]["legs"]), 2)
 
-    def test_what_goes_wrong_with_a_pair_leaves_the_other_nets_their_turn(self):
+    def routed_with(self, source: Path, outcome) -> dict:
+        """The state after two rounds in which drawing the pair gives an outcome.
+
+        Inputs:
+            outcome: a preview round, or an exception to raise.
+        """
+
+        def native(function, *arguments, **options):
+            """Run a function of the router, or give the outcome."""
+            if function is not NativePreview.preview_pair:
+                return run_native(function, *arguments, **options)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        with patch.object(runner, "run_native", side_effect=native):
+            state = self.routed(source, max_rounds=2)
+        self.assertEqual(state["coupled_pairs"][0]["legs"], [])
+        # The second round is that of the other nets.
+        self.assertLessEqual({"SIGNAL", "OTHER"}, {*state["last_result"]["nets"]})
+        return state
+
+    def test_an_error_ends_the_turn_of_a_pair_until_the_run_is_resumed(self):
+        source = usb_board(self.folder)
+        state = self.routed_with(source, RuntimeError("Worker stopped"))
+        self.assertEqual(
+            state["coupled_pairs"][0]["reason"],
+            "its search stopped with an error, so a resumed run tries it again: "
+            "Worker stopped",
+        )
+        state = self.routed(source, resume=state["run_id"], max_rounds=1)
+        self.assertEqual(len(state["coupled_pairs"][0]["legs"]), 2)
+
+    def test_a_pair_that_kicad_refuses_stays_open_with_the_words_of_its_checks(self):
+        clearance = "Clearance violation (netclass 'USB' clearance 0.2 mm; actual 0.1)"
         refused = {
             "status": "rejected",
             "validation": {
-                "new_violations": [{"severity": "error", "type": "clearance"}]
+                "new_violations": [
+                    {"severity": "error", "type": "clearance", "description": text}
+                    for text in (clearance, "Clearance violation (another one)")
+                ],
+                "broken_existing_connections": [{"net": "GND"}],
             },
-            "legs": [{}],
         }
-        for outcome, reason in (
-            (ValueError("Invalid routing bounds"), "Invalid routing bounds"),
-            (
-                refused,
-                "its tracks do not pass KiCad's checks: 1 new error clearance",
-            ),
+        state = self.routed_with(usb_board(self.folder), refused)
+        self.assertEqual(
+            state["coupled_pairs"][0]["reason"],
+            f"KiCad's checks refuse its tracks: {clearance}; "
+            "the net GND would come apart",
+        )
+
+    def test_a_round_of_a_pair_that_helps_nothing_is_not_built_on(self):
+        round_ = PairRound(Mock(state={"best_preview_opens": 5}))
+        round_.requests, round_.combined_ordinary = [], False
+        round_.parallel_repair = round_.parallel_ordinary = False
+        round_.run.protected.differences.return_value = ()
+        round_.result = {
+            "status": "validated_preview",
+            "new_style_issues": (),
+            "validation": {
+                "status": "no_new_drc_violations",
+                "schematic_parity_checked": True,
+                "candidate_unconnected": 5,
+                "reference_comparison": {"status": "unchanged_sampled"},
+            },
+        }
+        with (
+            patch.object(runner, "_validated_board"),
+            patch.object(runner, "_neutral_lookahead") as lookahead,
         ):
-
-            def native(function, *arguments, outcome=outcome, **options):
-                """Run a function of the router, or give what drawing a pair does."""
-                if function is not NativePreview.preview_pair:
-                    return run_native(function, *arguments, **options)
-                if isinstance(outcome, Exception):
-                    raise outcome
-                return outcome
-
-            with self.subTest(reason=reason):
-                source = usb_board(self.folder)
-                with patch.object(runner, "run_native", side_effect=native):
-                    state = self.routed(source, max_rounds=2)
-                (pair,) = state["coupled_pairs"]
-                self.assertEqual((pair["reason"], pair["legs"]), (reason, []))
-                self.assertLessEqual(
-                    {"SIGNAL", "OTHER"}, {*state["last_result"]["nets"]}
-                )
+            round_.judge()
+        self.assertFalse(round_.accepted)
+        lookahead.assert_not_called()
 
 
 if __name__ == "__main__":

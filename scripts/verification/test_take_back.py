@@ -706,6 +706,7 @@ class TakeBackRoundTests(unittest.TestCase):
                 "nets": ["OTHER", "ANOTHER"],
                 "reason": None,
                 "pending": False,
+                "retry_above_s": None,
                 "legs": [{}],
                 "unreached": {},
             }

@@ -127,6 +127,7 @@ class CoupledPairsTests(PairBoardCase):
                     },
                     "reason": None,
                     "pending": True,
+                    "retry_above_s": None,
                     "legs": [],
                     "unreached": {},
                 }
@@ -312,14 +313,27 @@ class ReportedPairTests(PairBoardCase):
                 "differential pair D+ / D-: its tracks are drawn; a pad is still open",
             ),
             (
-                {"legs": [{}], "unreached": {"U2": "no way", "J3": "no room"}},
-                "differential pair D+ / D-: its tracks do not reach U2, J3: no way",
+                {
+                    "legs": [{}],
+                    "unreached": {"U2": "no way", "J3": "no room", "U4": "no way"},
+                },
+                "differential pair D+ / D-: its tracks do not reach U2, U4: no way; "
+                "J3: no room",
             ),
         ):
             with self.subTest(change=change):
                 policy = conflict_policy({}, prepared["drc"], [{**pair, **change}])
                 blocked = make_work_plan(prepared, policy)["blocked_nets"]
                 self.assertEqual(blocked, dict.fromkeys(PAIR, text))
+
+    def test_single_tracks_leave_two_parts_alone_that_the_legs_miss_together(self):
+        source = self.project()
+        prepared = run_native(prepare_project, source.parent)
+        (pair,) = prepared["coupled_pairs"]
+        pair.update(legs=[{}], unreached={"R1 and R2": "no way", "J3": "no way"})
+        policy = conflict_policy({}, prepared["drc"], [pair])
+        request = make_work_plan.pair(prepared, policy, pair)
+        self.assertEqual(request["leave_open"], ["R1", "R2", "J3"])
 
     def state(self, project: Path, run_id: str) -> dict:
         """The saved state of a run; its file is ``record``."""

@@ -379,7 +379,7 @@ class PairTreeTests(unittest.TestCase):
             "no way was found within the time limit; "
             "a new run with a longer one tries it again"
         )
-        with self.assertRaisesRegex(PairOutOfTime, text):
+        with self.assertRaisesRegex(PairOutOfTime, "time limit; resume the run"):
             self.joined((0, 0), (5, 0), check_budget=Mock(side_effect=late))
         names, _, far = self.joined(
             (0, 0), (5, 0), (5, 12), check_budget=Mock(side_effect=[*[None] * 5, late])

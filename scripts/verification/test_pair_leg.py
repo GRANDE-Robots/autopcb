@@ -16,7 +16,7 @@ from pcb.net_routing.pair_leg import (
     PairRules,
     PairVias,
 )
-from pcb.route_optimizer import Obstacle, Point, mm
+from pcb.route_optimizer import GridRouter, Obstacle, Point, mm
 
 FRONT, BACK = "F.Cu", "B.Cu"
 P, N = "D+", "D-"
@@ -153,16 +153,16 @@ class PairLegTests(unittest.TestCase):
         tracks = PairLeg(room)([first], [last])
         self.assertTrue(room(tracks))
         drilled = [
-            replace(pad, min_track_clearance=mm(1)) if pad.net == N else pad
+            replace(pad, min_track_clearance=mm(2)) if pad.net == N else pad
             for pad in pads
         ]
         room = self.room([*drilled, *pins])
         self.assertFalse(room(tracks))
 
     def test_another_net_keeps_the_clearance_of_its_own_class(self):
-        near = self.box(20, 17.5, 1, 0.5)
+        near = self.box(20, 17.1, 1, 0.5)
         tracks = self.across(near)
-        apart = replace(near, min_track_clearance=mm(1.5))
+        apart = replace(near, min_track_clearance=mm(3))
         pads = [*self.protector(13.1375, 16)[0], *self.chip()[0]]
         room = self.room([*pads, apart])
         self.assertFalse(room(tracks))
@@ -175,7 +175,7 @@ class PairLegTests(unittest.TestCase):
         self.assertEqual([len(vias) for vias in copper.vias], [1, 1])
         first, second = (vias[0] for vias in copper.vias)
         apart = math.dist((first.x, first.y), (second.x, second.y))
-        self.assertAlmostEqual(apart, self.VIAS.pitch, delta=3)
+        self.assertAlmostEqual(apart, self.RULES.via_pitch, delta=3)
         self.assertEqual(
             tuple(track[-1].end for track in copper.tracks), self.chip()[1].ends
         )
@@ -186,7 +186,49 @@ class PairLegTests(unittest.TestCase):
             self.across(wall)
         copper = self.across(wall, layers=(FRONT, BACK))
         self.assertEqual([len(vias) for vias in copper.vias], [2, 2])
-        self.assertLess(max(self.lengths(copper)), 19)
+        self.assertLess(max(self.lengths(copper)), 20)
+
+    def test_a_pair_folds_back_below_a_part_that_has_the_nets_the_other_way(self):
+        # Ground behind the pads leaves only one way out of the ESD part.
+        pads = [
+            self.box(13, 15.5, 0.6, 0.5, P),
+            self.box(13, 16.5, 0.6, 0.5, N),
+            self.box(14.3, 16, 0.6, 0.5, "GND"),
+            *self.chip(layer=BACK)[0],
+        ]
+        ends = self.point(13, 15.5), self.point(13, 16.5)
+        first = Couple("D1", (FRONT,), ends, mm(0.25))
+        room = self.room(pads, (FRONT, BACK))
+        copper = PairLeg(room)([first], [self.chip(layer=BACK)[1]])
+        self.assertLess(max(self.lengths(copper)), 21)
+        way_out, way_back = (
+            GridRouter._direction(part.start, part.end)
+            for part in (
+                next(p for p in reversed(copper.tracks[0]) if p.layer == FRONT),
+                next(p for p in copper.tracks[0] if p.layer == BACK),
+            )
+        )
+        self.assertIn((way_back - way_out) % 8, {3, 4, 5})
+
+    def test_the_tracks_stay_side_by_side_up_to_the_vias(self):
+        plane = self.box(20, 16, 10, 14, layers=("In1.Cu",))
+        copper = self.across(plane, side=BACK, layers=(FRONT, BACK))
+        steps, loose = 50, 0
+        for part in copper.tracks[0]:
+            length = math.dist((part.start.x, part.start.y), (part.end.x, part.end.y))
+            for step in range(steps):
+                spot = Point(
+                    part.start.x + (part.end.x - part.start.x) * step // steps,
+                    part.start.y + (part.end.y - part.start.y) * step // steps,
+                )
+                # Between the exits of the two parts.
+                if mm(17) < spot.x < mm(28) and not any(
+                    segments_near(replace(part, start=spot, end=spot), mate, mm(0.36))
+                    for mate in copper.tracks[1]
+                    if mate.layer == part.layer
+                ):
+                    loose += length / steps
+        self.assertLess(loose, 2 * PairLeg.APART)
 
     def test_vias_keep_their_distance_to_the_other_track_and_to_other_nets(self):
         obstacles = [*self.protector(13.1375, 16)[0], *self.chip(layer=BACK)[0]]

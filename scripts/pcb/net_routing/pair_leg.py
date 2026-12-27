@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
+from heapq import heapify, heappop, heappush
 from itertools import groupby, product
 import math
 
@@ -37,7 +38,7 @@ class PairVias:
 
     Inputs:
         size, drill: diameters of a via and of its hole.
-        pitch: distance between the centres of the two vias.
+        pitch: least distance between the centres of the two vias.
         apart: least distance from a via's centre to the edge of the other net's track.
     """
 
@@ -81,6 +82,13 @@ class PairRules:
         """Width of a centre track that covers both tracks, also in a 45-degree bend."""
         return self.width + math.ceil(self.pitch / math.cos(math.pi / 8))
 
+    @property
+    def via_pitch(self) -> int:
+        """Distance between the vias, also with room for one track to pass the other
+        net's via at 45 degrees."""
+        past = math.sqrt(2) * (self.vias.apart + self.width / 2)
+        return max(self.pitch, self.vias.pitch, math.ceil(past) + 2)
+
 
 @dataclass(frozen=True)
 class PairCopper:
@@ -91,8 +99,25 @@ class PairCopper:
         vias: the via centres of each net.
     """
 
-    tracks: tuple[tuple[Segment, ...], tuple[Segment, ...]]
+    tracks: tuple[tuple[Segment, ...], tuple[Segment, ...]] = ((), ())
     vias: tuple[tuple[Point, ...], tuple[Point, ...]] = ((), ())
+
+    def __add__(self, following: PairCopper) -> PairCopper:
+        """This copper and the copper that goes on from its end."""
+        return PairCopper(
+            tuple(map(tuple.__add__, self.tracks, following.tracks)),
+            tuple(map(tuple.__add__, self.vias, following.vias)),
+        )
+
+    def reverse(self) -> PairCopper:
+        """The same copper from its other end."""
+        return PairCopper(
+            tuple(
+                tuple(Segment(part.end, part.start, part.layer) for part in track[::-1])
+                for track in self.tracks
+            ),
+            tuple(vias[::-1] for vias in self.vias),
+        )
 
 
 @dataclass(frozen=True)
@@ -132,6 +157,24 @@ class Couple:
 
         heading = min(range(4), key=slope)
         return heading, heading + 4
+
+
+@dataclass(frozen=True)
+class Exit:
+    """One way out of a couple of pads, up to a grid point of the centre line.
+
+    Inputs:
+        launch: how the tracks leave the pads, or the vias at the end of ``lead``.
+        start, heading: where and in which direction the centre line goes on.
+        cost: what this way out adds to the cost of a leg.
+        lead: copper from the pads to a pair of vias, when the tracks go back below it.
+    """
+
+    launch: Launch
+    start: Point
+    heading: int
+    cost: float
+    lead: PairCopper = PairCopper()
 
 
 class LegRoom:
@@ -174,6 +217,14 @@ class LegRoom:
         )
         others = [item for item in obstacles if item.net not in rules.nets]
         self._track = self._router(rules.width, others, window, step, check_budget)
+        self._around_vias: dict[tuple[int, int], list[tuple[Obstacle, int]]] = {}
+        for item in obstacles:
+            if item.stops(via=True):
+                margin = (rules.vias.size + 1) // 2 + item.gap(
+                    rules.clearance, via=True
+                )
+                for cell in self._track._spatial_cells(item.lower, item.upper, margin):
+                    self._around_vias.setdefault(cell, []).append((item, margin))
         self._mates = [
             [item for item in obstacles if item.net == net]
             for net in reversed(rules.nets)
@@ -189,7 +240,7 @@ class LegRoom:
             width,
             self.rules.clearance,
             # One via that covers both of the pair in any direction.
-            self.rules.vias.pitch + self.rules.vias.size,
+            self.rules.via_pitch + self.rules.vias.size,
             self.rules.vias.drill,
             obstacles,
             max_cells=10**7,
@@ -199,11 +250,7 @@ class LegRoom:
         )
 
     def __call__(self, copper: PairCopper) -> bool:
-        """Whether the copper keeps every gap and the routing style.
-
-        The vias keep their distance to other nets already, because the centre line
-        changes layers only where one via that covers both has room.
-        """
+        """Whether the copper keeps every gap and the routing style."""
         rules, tracks = self.rules, copper.tracks
         half = (rules.width + 1) // 2
         return (
@@ -238,7 +285,16 @@ class LegRoom:
                 for part in track
                 for via in vias
             )
+            and all(self._via_clear(via) for vias in copper.vias for via in vias)
             and not any(GridRouter.staircase_count(list(track)) for track in tracks)
+        )
+
+    def _via_clear(self, via: Point) -> bool:
+        """Whether a via has room on every layer, also from the pads of the pair."""
+        (cell,) = self._track._spatial_cells(via, via)
+        return not any(
+            GridRouter._intersects_box(via, via, item, margin)
+            for item, margin in self._around_vias.get(cell, ())
         )
 
 
@@ -246,8 +302,9 @@ class PairLeg:
     """Finds the copper of a leg: straight, else along a centre line that it searches."""
 
     REACH = mm(3)
+    APART = mm(1.5)
     FIRST_EXPANSIONS = 8_000
-    INNER_COST = mm(4)
+    INNER_COST = 4
 
     def __init__(self, room: LegRoom):
         """Search in a prepared window."""
@@ -310,43 +367,84 @@ class PairLeg:
                 return longer
         return None
 
-    def _poses(self, couple: Couple) -> Iterator[tuple[Launch, Point, int]]:
-        """The launches that are clear, each with the start and heading of its body."""
+    def _exits(self, couple: Couple) -> Iterator[Exit]:
+        """The ways out of a couple of pads that are clear."""
         room, body, half = self.room, self.room.body, self.room.rules.half
-        for layer, heading, turn in product(
-            [layer for layer in room.layers if layer in couple.layers],
-            couple.headings,
-            (0, 1, 7),
+        cost = self.INNER_COST * couple.inner
+        for layer, heading in product(
+            [layer for layer in room.layers if layer in couple.layers], couple.headings
         ):
             launch = Launch(couple.ends, layer, couple.room, heading)
             sides = launch.side, -launch.side
             axis = Lane.through(couple.middle, heading)
-            ahead = (heading + turn) % 8
-            for reach in range(body.step, self.REACH, body.step):
-                start = self._on_grid(axis.ahead(couple.middle, reach))
-                lane = Lane.through(start, ahead)
-                own = [lane.beside(side * half) for side in sides]
-                leads = [launch.lines(net, line)[1] for net, line in enumerate(own)]
-                if turn:
-                    meets = [
-                        lane.along(start, lead[0].meet(line))
-                        for lead, line in zip(leads, own)
-                    ]
-                    dx, dy = DIRECTIONS[ahead]
-                    stride = (dx * dx + dy * dy) * body.step
-                    steps = (max(0, *meets) // stride + 1) * body.step
-                    start = Point(start.x + dx * steps, start.y + dy * steps)
-                elif any(leads):
-                    break
-                tracks = coupled_tracks.start(launch, lane, half, start)
-                beyond = lane.ahead(start, room.rules.pitch)
-                if (
-                    tracks
-                    and room(PairCopper(tracks))
-                    and body.edge_clear(start, beyond, layer)
-                ):
-                    yield launch, start, ahead
-                    break
+            yield from self._folded(launch, couple.middle, cost)
+            for turn in (0, 1, 7):
+                ahead = (heading + turn) % 8
+                for reach in range(body.step, self.REACH, body.step):
+                    start = self._on_grid(axis.ahead(couple.middle, reach))
+                    lane = Lane.through(start, ahead)
+                    own = [lane.beside(side * half) for side in sides]
+                    leads = [launch.lines(net, line)[1] for net, line in enumerate(own)]
+                    if turn:
+                        meets = [
+                            lane.along(start, lead[0].meet(line))
+                            for lead, line in zip(leads, own)
+                        ]
+                        dx, dy = DIRECTIONS[ahead]
+                        stride = (dx * dx + dy * dy) * body.step
+                        steps = (max(0, *meets) // stride + 1) * body.step
+                        start = Point(start.x + dx * steps, start.y + dy * steps)
+                    elif any(leads):
+                        break
+                    tracks = coupled_tracks.start(launch, lane, half, start)
+                    beyond = lane.ahead(start, room.rules.pitch)
+                    if (
+                        tracks
+                        and room(PairCopper(tracks))
+                        and body.edge_clear(start, beyond, layer)
+                    ):
+                        yield Exit(launch, start, ahead, cost)
+                        break
+
+    def _folded(self, launch: Launch, middle: Point, cost: float) -> Iterator[Exit]:
+        """The exits through the nearest vias and back below the pads.
+
+        They swap the sides of the two nets, for a part that has them the other way
+        round.
+        """
+        body, half = self.room.body, self.room.rules.half
+        back = (launch.heading + 4) % 8
+        lane = Lane.through(middle, launch.heading)
+        launch = self._reached(launch, lane)
+        for reach in range(body.step, self.REACH, body.step) if launch else ():
+            place = self._on_grid(lane.ahead(middle, reach))
+            if body._index(place) in body.via_blocked:
+                continue
+            for vias in self._vias(place, Lane.through(place, back), -launch.side):
+                stop = Launch(vias, launch.layer, 0, back)
+                tracks = coupled_tracks(launch, [lane], stop, half)
+                if tracks is None:
+                    continue
+                lead = PairCopper(tracks, tuple((via,) for via in vias))
+                if self.room(lead):
+                    for layer in self.room.layers:
+                        if layer != launch.layer:
+                            below = Launch(vias, layer, 0, back)
+                            yield Exit(
+                                below, place, back, cost + body.weights.via, lead
+                            )
+                    return
+
+    def _vias(self, place: Point, lane: Lane, side: int):
+        """The two ways to set the pair of vias at a place of the centre line.
+
+        One track runs straight into its via and the other makes a jog, so the tracks
+        stay together up to the vias. ``side`` is that of the first net on the lane.
+        """
+        half, pitch = self.room.rules.half, self.room.rules.via_pitch
+        for way in (1, -1):
+            offsets = {way: way * (pitch - half), -way: -way * half}
+            yield tuple(lane.beside(offsets[net]).foot(place) for net in (side, -side))
 
     def _on_grid(self, place: Point) -> Point:
         """The grid point nearest to a place."""
@@ -357,43 +455,54 @@ class PairLeg:
         )
 
     def _searched(self, firsts: list[Couple], lasts: list[Couple]) -> PairCopper:
-        """A leg along a centre line that the router finds, or PairBlocked."""
+        """The cheapest leg along a centre line that the router finds, or
+        PairBlocked."""
         rules, body = self.room.rules, self.room.body
         ends = [
-            [(pose, couple.inner) for couple in couples for pose in self._poses(couple)]
+            [way for couple in couples for way in self._exits(couple)]
             for couples in (firsts, lasts)
         ]
-        for poses, couples in zip(ends, (firsts, lasts)):
-            if not poses:
+        for ways, couples in zip(ends, (firsts, lasts)):
+            if not ways:
                 raise PairBlocked(
                     f"two tracks of {rules.width / 1e6:g} mm with a gap of "
                     f"{rules.gap / 1e6:g} mm do not fit between the pads of "
                     f"{couples[0].part}"
                 )
-        options = sorted(
-            (
-                (
-                    first,
-                    last,
-                    self.INNER_COST * (inner + other)
-                    + mm(body.weights.via) * (first[0].layer != last[0].layer),
-                )
-                for first, inner in ends[0]
-                for last, other in ends[1]
-                if first[0].side == -last[0].side and first[1] != last[1]
-            ),
-            key=lambda option: option[2] + self._apart(option[0][1], option[1][1]),
-        )
-        body.aim_at((end, landing.layer) for (landing, end, _), _ in ends[1])
+        goals = {
+            launch: [(way.start, way.launch.layer) for way in ways]
+            for launch, ways in groupby(ends[1], key=lambda way: way.launch)
+        }
+        options = [
+            (self._apart(first, last), number, False, first, last)
+            for number, (first, last) in enumerate(product(*ends))
+            if first.launch.side == -last.launch.side and first.start != last.start
+        ]
         for expansions in (self.FIRST_EXPANSIONS, body.max_expansions):
-            unknown = []
-            for option in options:
+            heapify(options)
+            unknown, best = [], (math.inf, None)
+            while options:
+                least, number, aimed, first, last = option = heappop(options)
+                if least >= best[0]:
+                    break
+                body.aim_at(goals[last.launch])
+                if not aimed:
+                    # The aim knows the walls and the layers that the distance ignores.
+                    least = body.least_cost(first.start, first.launch.layer)
+                    least += first.cost + last.cost
+                    if least < math.inf:
+                        heappush(options, (least, number, True, first, last))
+                    continue
                 try:
-                    return self._between(option[0], option[1], expansions)
+                    found = self._between(first, last, expansions)
                 except NoGridRoute:
                     continue
                 except SearchLimitReached:
                     unknown.append(option)
+                    continue
+                best = min(best, found, key=lambda leg: leg[0])
+            if best[1]:
+                return best[1]
             options = unknown
         raise PairBlocked(
             "no way was found within the search limits"
@@ -403,81 +512,101 @@ class PairLeg:
         )
 
     @staticmethod
-    def _apart(first: Point, last: Point) -> float:
-        """The length of the shortest 45-degree track between two points in nm."""
-        x, y = abs(first.x - last.x), abs(first.y - last.y)
-        return max(x, y) + (math.sqrt(2) - 1) * min(x, y)
+    def _apart(first: Exit, last: Exit) -> float:
+        """The cost of the shortest 45-degree track between two exits."""
+        x, y = abs(first.start.x - last.start.x), abs(first.start.y - last.start.y)
+        length = max(x, y) + (math.sqrt(2) - 1) * min(x, y)
+        return length / 1e6 + first.cost + last.cost
 
-    def _between(self, first, last, expansions: int) -> PairCopper:
-        """The copper along the centre line that joins two poses.
+    def _between(self, first: Exit, last: Exit, expansions: int):
+        """The cost and the copper of the leg that joins two exits.
 
         Raises NoGridRoute when the grid has none and SearchLimitReached when the
         search gave up.
         """
-        (launch, start, heading), (landing, end, away) = first, last
-        body = self.room.body
-        body.initial_directions = frozenset({heading})
-        body.final_directions = frozenset({(away + 4) % 8})
-        lead = (launch.heading,) if launch.heading != heading else ()
-        body.initial_chain = staircase_history.follow(lead, True)
+        body, launch = self.room.body, first.launch
+        body.initial_directions = frozenset({first.heading})
+        body.final_directions = frozenset({(last.heading + 4) % 8})
+        turned = launch.heading != first.heading
+        body.initial_chain = staircase_history.follow(
+            (launch.heading,) if turned else (), True
+        )
         found = []
 
         def fits(route: Route) -> bool:
             """Keep the copper of a centre line when it fits."""
-            copper = self._drawn(launch, route, landing)
-            if copper is None or not self.room(copper):
+            copper = self._drawn(first, route, last)
+            if not copper or not self.room(copper):
                 return False
             found.append(copper)
             return True
 
-        body.route(
-            start,
+        route = body.route(
+            first.start,
             launch.layer,
-            end,
-            landing.layer,
+            last.start,
+            last.launch.layer,
             _expansion_budget=expansions,
             candidate_check=fits,
         )
-        return found[-1]
+        return route.cost + first.cost + last.cost, found[-1]
 
-    def _drawn(
-        self, launch: Launch, route: Route, landing: Launch
-    ) -> PairCopper | None:
-        """The copper along a centre line, or None when one of its runs is too short.
-
-        The bend next to a pair of vias also brings the tracks together; the straight
-        run between them has no lanes of its own. Without a bend the tracks taper.
-        """
-        rules, side = self.room.rules, launch.side
+    def _drawn(self, first: Exit, route: Route, last: Exit) -> PairCopper | None:
+        """The copper along a centre line, or None when one of its runs is too short."""
         sections = [
-            [
-                Lane.through(part.start, GridRouter._direction(part.start, part.end))
-                for part in parts
-            ]
+            list(parts)
             for _, parts in groupby(route.segments, key=lambda part: part.layer)
         ]
-        tracks, vias = ([], []), ([], [])
-        for index, runs in enumerate(sections):
-            stop, onward = landing, None
-            # A diagonal run between two pairs of vias tapers without a staircase.
-            body = runs[bool(index) : len(runs) - (index < len(route.vias))] or [
-                max(runs, key=lambda lane: lane.heading % 2)
-            ]
-            if index < len(route.vias):
-                via = route.vias[index]
-                lane = runs[-1]
-                ends = tuple(
-                    lane.beside(way * (rules.vias.pitch + 1) // 2).foot(via.at)
-                    for way in (side, -side)
-                )
-                stop = Launch(ends, via.from_layer, 0, (lane.heading + 4) % 8)
-                onward = Launch(ends, via.to_layer, 0, lane.heading)
-                for net, end in enumerate(ends):
-                    vias[net].append(end)
-            drawn = coupled_tracks(launch, body, stop, rules.half)
-            if drawn is None:
-                return None
-            for net, track in enumerate(drawn):
-                tracks[net].extend(track)
-            launch = onward
-        return PairCopper(tuple(map(tuple, tracks)), tuple(map(tuple, vias)))
+        return self._onward(sections, route.vias, first.launch, last, first.lead)
+
+    def _onward(self, sections, changes, launch: Launch, last: Exit, copper):
+        """The copper up to here and the rest of a leg, or None when it does not fit.
+
+        Inputs:
+            sections: the segments of the centre line, by layer.
+            changes: the vias between the sections.
+            launch: how the first section starts.
+            copper: what is drawn already.
+        """
+        change = changes[0] if changes else None
+        runs = [
+            Lane.through(part.start, GridRouter._direction(part.start, part.end))
+            for part in sections[0]
+        ]
+        # A short run next to vias can go: the bend behind it brings the tracks together.
+        first, end = (
+            range(1 + (vias and self._short(part)))
+            for vias, part in (
+                (any(copper.vias), sections[0][0]),
+                (bool(change or any(last.lead.vias)), sections[0][-1]),
+            )
+        )
+        side = launch.side
+        for skipped, cut in product(first, end):
+            body = runs[skipped : len(runs) - cut]
+            if not body:
+                continue
+            for vias in self._vias(change.at, runs[-1], side) if change else ((),):
+                stop = last.launch
+                if change:
+                    ahead = runs[-1].heading
+                    stop = Launch(vias, change.from_layer, 0, (ahead + 4) % 8)
+                tracks = coupled_tracks(launch, body, stop, self.room.rules.half)
+                if tracks is None:
+                    continue
+                here = PairCopper(tracks, tuple((via,) for via in vias) or ((), ()))
+                if not self.room(here):
+                    continue
+                if not change:
+                    return copper + here + last.lead.reverse()
+                onward = Launch(vias, change.to_layer, 0, ahead)
+                if rest := self._onward(
+                    sections[1:], changes[1:], onward, last, copper + here
+                ):
+                    return rest
+        return None
+
+    def _short(self, part: Segment) -> bool:
+        """Whether two tracks may run along a segment without being side by side."""
+        length = math.dist((part.start.x, part.start.y), (part.end.x, part.end.y))
+        return length <= self.APART

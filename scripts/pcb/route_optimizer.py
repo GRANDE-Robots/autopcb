@@ -1134,8 +1134,9 @@ class GridRouter:
     def aim_at(self, goals: Iterable[tuple[Point, str]]) -> None:
         """Estimate the cost from every cell to the nearest of several goals.
 
-        The complete map then guides each search that ends at one of them, from any
-        start. ``goals`` are grid points with their layers.
+        The complete map then guides the searches that end at one of them, from any
+        start. It is kept for the next time. ``goals`` are grid points with their
+        layers.
         """
         from pcb.topology_bound import relaxed_costs
 
@@ -1143,9 +1144,17 @@ class GridRouter:
             (*self._index(place), self.layers.index(layer)) for place, layer in goals
         )
         self._goal_seeds = frozenset(cells)
-        self._topology_cache[self._goal_seeds] = relaxed_costs(
-            self, cells[0], more_goals=tuple(cells[1:])
-        )
+        if self._goal_seeds not in self._topology_cache:
+            self._topology_cache[self._goal_seeds] = relaxed_costs(
+                self, cells[0], more_goals=tuple(cells[1:])
+            )
+
+    def least_cost(self, start: Point, layer: str) -> float:
+        """A lower bound of the cost from a grid point to the goals last aimed at."""
+        x, y = self._index(start)
+        area = self.nx * self.ny
+        cell = self.layers.index(layer) * area + y * self.nx + x
+        return self._topology_cache[self._goal_seeds][cell]
 
     def _add(
         self, obstacles: tuple[Obstacle, ...], reused_vias: Set[Point] | None

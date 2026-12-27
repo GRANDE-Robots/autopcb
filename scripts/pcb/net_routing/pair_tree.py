@@ -261,7 +261,7 @@ class PairTree:
         """
         own = (error for ends, error in blocked if number in ends)
         first = min(own, key=lambda error: error.part not in (None, part), default=None)
-        return str(first or self.LATE)
+        return str(first or f"{self.LATE}; a new run with a longer one tries it again")
 
     @classmethod
     def _near(cls, pads, drawn: list[Obstacle]) -> bool:
@@ -367,6 +367,11 @@ class PairSearch:
         import pcbnew
 
         _, nets, limits = configurations(request)
+        if any("electrical" in net for net in nets.values()):
+            raise PairBlocked(
+                "the routing policy sets electrical limits for it, which are not "
+                "checked on a pair; route it by hand in KiCad"
+            )
         layers = tuple(
             layer
             for layer in self.OUTER

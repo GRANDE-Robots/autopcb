@@ -536,6 +536,15 @@ class RouteOptimizerTests(unittest.TestCase):
                     again.assert_not_called()
                     self.assertAlmostEqual(found.cost, expected)
 
+    def test_the_maps_of_many_aims_share_a_limit(self):
+        aimed = router()
+        cells = aimed.nx * aimed.ny * len(aimed.layers)
+        with mock.patch.object(GridRouter, "AIMED_CELLS", 3 * cells):
+            for x in (0, 1, 2, 0, 3):
+                aimed.aim_at([(point(x, 0), "F.Cu")])
+        kept = [{(*aimed._index(point(x, 0)), 0)} for x in (2, 0, 3)]
+        self.assertEqual([*aimed._topology_cache], kept)
+
     def test_two_via_warm_route_obeys_reference_obstacles_and_context(self):
         wall = Obstacle(point(4, -1), point(6, 6), ("B.Cu",), "OTHER", "copper")
         reference = Obstacle(point(4, -1), point(6, 6), ("In1.Cu",), "", "keepout")

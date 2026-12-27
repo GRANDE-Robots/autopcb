@@ -37,6 +37,7 @@ from pcb.net_routing.working_save import save_working
 from pcb.route_optimizer import Obstacle, Point, SearchBudgetExceeded, mm
 from verification import test_class_dimensions as class_fixtures
 from verification import test_net_routing as net_fixtures
+from verification import test_route_optimizer as route_fixtures
 
 P, N = PAIR = "D+", "D-"
 
@@ -374,7 +375,10 @@ class PairTreeTests(unittest.TestCase):
 
     def test_the_end_of_the_time_keeps_the_legs_that_are_there(self):
         late = SearchBudgetExceeded("late")
-        text = "no way was found within the time limit"
+        text = (
+            "no way was found within the time limit; "
+            "a new run with a longer one tries it again"
+        )
         with self.assertRaisesRegex(PairOutOfTime, text):
             self.joined((0, 0), (5, 0), check_budget=Mock(side_effect=late))
         names, _, far = self.joined(
@@ -711,6 +715,20 @@ class PairRunTests(unittest.TestCase):
             self.assertNotEqual(state["last_result"]["nets"], [*PAIR])
         self.assertLess(state["best_preview_opens"], state["saved_board_opens"])
         self.assertEqual(self.copper(self.preview(source, state)), Counter())
+
+    def test_a_pair_with_electrical_limits_is_left_to_the_user(self):
+        source = usb_board(self.folder, excluded=("SIGNAL", "OTHER", "GND"))
+        path = source.parent / "config" / "autopcb.json"
+        policy = json.loads(path.read_text("utf-8"))
+        policy["net_overrides"] = {
+            P: {
+                "electrical": route_fixtures.RouteOptimizerTests.electrical(),
+                "current_model": "whole_net_upper_bound",
+            }
+        }
+        path.write_text(json.dumps(policy), encoding="utf-8")
+        (pair,) = self.routed(source)["coupled_pairs"]
+        self.assertRegex(pair["reason"], "electrical limits .* route it by hand")
 
     def test_a_waiting_pair_is_drawn_when_a_paused_run_goes_on(self):
         source = usb_board(self.folder, excluded=("SIGNAL", "OTHER", "GND"))

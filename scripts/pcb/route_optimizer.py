@@ -896,6 +896,9 @@ class GridAccesses:
 class GridRouter:
     """Search one net over a bounded grid; every layer transition is a through via."""
 
+    # Eight bytes each, 320 MB together.
+    AIMED_CELLS: ClassVar = 4 * 10**7
+
     def __init__(
         self,
         lower: Point,
@@ -1135,8 +1138,8 @@ class GridRouter:
         """Estimate the cost from every cell to the nearest of several goals.
 
         The complete map then guides the searches that end at one of them, from any
-        start. It is kept for the next time. ``goals`` are grid points with their
-        layers.
+        start. It is kept for the next time, with others of up to ``AIMED_CELLS``
+        together. ``goals`` are grid points with their layers.
         """
         from pcb.topology_bound import relaxed_costs
 
@@ -1148,6 +1151,10 @@ class GridRouter:
             self._topology_cache[self._goal_seeds] = relaxed_costs(
                 self, cells[0], more_goals=tuple(cells[1:])
             )
+            size = self.nx * self.ny * len(self.layers)
+            while len(self._topology_cache) > max(1, self.AIMED_CELLS // size):
+                self._topology_cache.popitem(last=False)
+        self._topology_cache.move_to_end(self._goal_seeds)
 
     def least_cost(self, start: Point, layer: str) -> float:
         """A lower bound of the cost from a grid point to the goals last aimed at."""

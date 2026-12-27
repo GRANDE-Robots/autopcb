@@ -712,8 +712,10 @@ class PreviewComparison:
         Outputs:
             The geometry of the saved board (before) and of the preview (after) with its
             connections that are still ``open``, the parts that the preview moves, the
-            pairs of nets that it draws as ordinary tracks, and what the run ``measured``: the number of its ``open_connections`` and the search
-            time so far in ``seconds``. Raises ValueError when the run record is invalid.
+            pairs of nets that it draws side by side and those that it draws as ordinary
+            tracks, and what the run ``measured``: the number of its
+            ``open_connections`` and the search time so far in ``seconds``. Raises
+            ValueError when the run record is invalid.
         """
         from autopcb.layout import Layout
         from core.paths import asset_root, config_path, stored_result
@@ -721,6 +723,7 @@ class PreviewComparison:
         from pcb.checkpoints import read_config
         from pcb.move_scope import moved_parts
         from pcb.net_routing.controller import decode_checkpoint
+        from pcb.net_routing.coupled_pairs import drawn_pairs
         from pcb.net_routing.native import Snapshot
         from pcb.net_routing.runner import _source_hashes
         from pcb.pair_tracks import pair_tracks
@@ -749,11 +752,15 @@ class PreviewComparison:
                 "open": preview.open_connections(state.get("open_items", [])),
             }
             boards = baseline.original, candidate
-            moved, pairs = moved_parts(*boards), pair_tracks(*boards)
+            moved = moved_parts(*boards)
+            pairs = pair_tracks(*boards, drawn_pairs(state))
         return {
             "before": before,
             "after": after,
             "moved_parts": moved,
+            "pairs_side_by_side": [
+                pair["nets"] for pair in state.get("coupled_pairs", ()) if pair["legs"]
+            ],
             "pairs_as_tracks": pairs,
             "measured": {
                 "open_connections": state["best_preview_opens"],

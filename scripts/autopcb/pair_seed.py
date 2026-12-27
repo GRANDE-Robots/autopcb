@@ -19,6 +19,7 @@ import pcbnew as pcb
 from autopcb.native import Native
 from core.project import ProjectPaths, ProjectProfile
 from pcb.freeroute_delta import native_item_nets, unconnected_by_net
+from pcb.net_routing.pair_geometry import segments_near
 from pcb.net_routing.protection import ProtectedState
 from pcb.net_routing.reference import adjacent_reference_layers, sample_reference
 from pcb.net_routing.style import audit_style
@@ -27,8 +28,6 @@ from pcb.route_optimizer import (
     GridRouter,
     Point,
     Segment,
-    _point_near_segment,
-    _segments_intersect,
     mm,
 )
 from core.compat import strict_zip
@@ -162,18 +161,6 @@ class PairSeed:
         )
         return () if GridRouter.staircase_count(list(result)) else result
 
-    @staticmethod
-    def _interfere(first: Segment, last: Segment, spacing: int) -> bool:
-        """Say whether two segments cross or come closer than ``spacing`` nm."""
-        a, b, c, d = first.start, first.end, last.start, last.end
-        return (
-            _segments_intersect(a, b, c, d)
-            or _point_near_segment(a, c, d, spacing)
-            or _point_near_segment(b, c, d, spacing)
-            or _point_near_segment(c, a, b, spacing)
-            or _point_near_segment(d, a, b, spacing)
-        )
-
     @classmethod
     def _candidates(cls, rows, limits: Limits, routers) -> list:
         """List the corridors that fit, best first.
@@ -219,7 +206,7 @@ class PairSeed:
                 for row, lane in strict_zip(rows, lanes)
             )
             if not all(paths) or any(
-                cls._interfere(a, b, pitch - 1) for a in paths[0] for b in paths[1]
+                segments_near(a, b, pitch - 1) for a in paths[0] for b in paths[1]
             ):
                 continue
             lengths = tuple(

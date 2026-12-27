@@ -740,12 +740,34 @@ place();
         )
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
-    def test_page_counts_the_pairs_drawn_as_ordinary_tracks(self):
-        report = {"pairs_as_tracks": [[f"D{n}+", f"D{n}-"] for n in range(5)]}
+    def test_page_counts_the_pairs_that_a_preview_draws(self):
+        pairs = [[f"D{n}+", f"D{n}-"] for n in range(5)]
+        legs = [[], [{}], [], [], [{}, {}]]
+        coupled = [{"nets": n, "legs": found} for n, found in zip(pairs, legs)]
+        report = {"pairs_as_tracks": pairs, "coupled_pairs": coupled}
         tail = f"console.log(summary({{ report: {json.dumps(report)} }}));"
         self.assertEqual(
             self.page_output(tail),
+            "pairs drawn side by side (2): D1+ / D1-, D4+ / D4- · "
             "pairs drawn as ordinary tracks (5): D0+ / D0-, D1+ / D1-, D2+ / D2-, …",
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_gives_three_reasons_and_counts_the_others(self):
+        report = {"blocked_nets": {net: f"why {net}" for net in "ABCDE"}}
+        tail = f"console.log(summary({{ report: {json.dumps(report)} }}));"
+        self.assertEqual(
+            self.page_output(tail), "why A · why B · why C · more reasons: 2"
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_gives_the_reasons_of_other_nets_before_those_of_pairs(self):
+        pairs = {f"D{n}": f"differential pair {n}: no way" for n in range(4)}
+        report = {"blocked_nets": {**pairs, "A": "update the board"}}
+        tail = f"console.log(summary({{ report: {json.dumps(report)} }}));"
+        self.assertEqual(
+            self.page_output(tail).split(" · ")[:2],
+            ["update the board", "differential pair 0: no way"],
         )
 
     @unittest.skipUnless(

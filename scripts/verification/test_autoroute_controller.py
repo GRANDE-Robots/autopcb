@@ -366,7 +366,9 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(
             plan["blocked_nets"],
             {
-                "USB_DP": "needs a coupled route; the ordinary router preserves differential copper",
+                "USB_DP": "belongs to a differential pair; declare the pair in "
+                "autopcb.project.json, with high_speed_reviewed set to true, and let "
+                "route use both nets",
             },
         )
         for round_ in plan["rounds"]:
@@ -1581,7 +1583,7 @@ class AutoControllerTests(unittest.TestCase):
             accepted.requests = [{"nets": nets, "joint": joint}]
             accepted.parallel_ordinary = accepted.combined_ordinary = False
             accepted.unfinished_combined = []
-            plan = {"island_counts": dict.fromkeys(open_nets, 2)}
+            plan = {"island_counts": dict.fromkeys(open_nets, 2), "blocked_nets": {}}
             with (
                 patch.object(runner, "_replan", return_value=plan),
                 patch.object(runner, "sha", return_value=""),
@@ -2100,6 +2102,13 @@ class AutoControllerTests(unittest.TestCase):
             ),
             "paused",
         )
+        for pending, status in ((True, "paused"), (False, "stalled")):
+            pairs = [
+                {"pending": False, "legs": [], "unreached": {}},
+                {"pending": pending, "legs": [], "unreached": {}},
+            ]
+            state = {"queue": [], "best_preview_opens": 2, "coupled_pairs": pairs}
+            self.assertEqual(PreviewStatus.stopped(state), status)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             record = root / "results" / "autoroute" / ("a" * 32 + ".json")
@@ -2481,6 +2490,27 @@ class AutoControllerTests(unittest.TestCase):
                 self.assertIn("Open: Pad 1 of R0 to Pad 2 of C0", text)
                 self.assertEqual(text.count("Pad 1 of R"), named)
                 self.assertEqual("Open: 2 more" in text, not verbose)
+
+    def test_the_summary_tells_where_the_tracks_of_a_pair_run(self):
+        from io import StringIO
+        from core.console import Console
+        from pcb.net_routing.presentation import show_run
+
+        ends = {"from": "J1", "to": "U2", "lengths_mm": [14.0721, 14.575]}
+        report = {
+            "status": "paused",
+            "coupled_pairs": [
+                {"nets": ["D+", "D-"], "legs": [{**ends, "vias": 0}]},
+                {"nets": ["TX+", "TX-"], "legs": [{**ends, "vias": 1}]},
+                {"nets": ["RX+", "RX-"], "legs": []},
+            ],
+        }
+        output = StringIO()
+        show_run(Console(stream=output), report)
+        text = " ".join(output.getvalue().split())
+        self.assertIn("Side by side: D+ / D- from J1 to U2, 14.07 and 14.57 mm", text)
+        self.assertIn("TX- from J1 to U2, 14.07 and 14.57 mm, 1 via(s) in each", text)
+        self.assertNotIn("RX", text)
 
     def test_heartbeat_reports_during_a_long_search_and_stops(self):
         from queue import Queue

@@ -23,7 +23,7 @@ import time
 import uuid
 from collections.abc import Callable
 from copy import deepcopy
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,9 +43,13 @@ from pcb.net_routing.controller import (
     make_work_plan,
     new_style_issues,
 )
+from pcb.net_routing.coupled_pairs import drawn_pairs
 from pcb.net_routing.inventory import inventory_board
 from pcb.net_routing.isolation import end_with_parent, run_native
+from pcb.net_routing.model import Limits
 from pcb.net_routing.native import Snapshot, sha
+from pcb.net_routing.pair_leg import PairBlocked
+from pcb.net_routing.pair_tree import PairOutOfTime, pair_search
 from pcb.net_routing.prepare import prepare_project
 from pcb.move_scope import MoveScope, moved_parts
 from pcb.open_editor import OpenEditor
@@ -88,11 +92,11 @@ class PreviewStatus:
         Inputs:
             state: Run state with the queue and best_preview_opens.
         Outputs:
-            paused when work remains queued or copper can be taken back,
-            preview_zero_opens when the best preview has no open connections, otherwise
-            stalled.
+            paused when work remains queued, a pair waits for its turn or copper can be
+            taken back, preview_zero_opens when the best preview has no open
+            connections, otherwise stalled.
         """
-        if state["queue"] or TakeBackTurns(state).due():
+        if state["queue"] or PairRound.due(state) or TakeBackTurns(state).due():
             return "paused"
         opens = state.get("best_preview_opens")
         return "preview_zero_opens" if type(opens) is int and opens == 0 else "stalled"
@@ -904,6 +908,20 @@ class NativePreview:
         Outputs:
             The work plan.
         """
+        return make_work_plan(
+            NativePreview._preparation(directory, policy, reference),
+            policy,
+            workers=workers,
+            max_batch_nets=1 if single else 3,
+            checkpoint_offset=offset,
+        )
+
+    @staticmethod
+    def _preparation(directory: Path, policy: dict, reference: dict) -> dict:
+        """What the work plan needs to know about the board in a snapshot folder.
+
+        Inputs: as for ``replan``.
+        """
         board = NativePreview.board(native_path(directory, ".kicad_pcb"))
         schematic = (native_path(directory, ".kicad_sch")).read_text(
             encoding="utf-8-sig"
@@ -922,22 +940,71 @@ class NativePreview:
             box.GetRight() / 1e6,
             box.GetBottom() / 1e6,
         ]
-        return make_work_plan(
-            {
-                "work": asdict(work),
-                "reference_copper": reference,
-                "unqualified_nets": sorted(
-                    unqualified_working_nets(
-                        board, tuple(policy.get("exclude_nets", ()))
-                    )
-                ),
-                "board_bounds_mm": bounds,
-            },
-            policy,
-            workers=workers,
-            max_batch_nets=1 if single else 3,
-            checkpoint_offset=offset,
+        return {
+            "work": asdict(work),
+            "reference_copper": reference,
+            "unqualified_nets": sorted(
+                unqualified_working_nets(board, tuple(policy.get("exclude_nets", ())))
+            ),
+            "board_bounds_mm": bounds,
+        }
+
+    @staticmethod
+    def preview_pair(
+        directory: Path,
+        policy: dict,
+        reference: dict,
+        pair: dict,
+        *,
+        workers: int,
+        critical_nets: tuple[str, ...],
+        limits: dict,
+        seconds: float | None,
+    ) -> dict:
+        """Draw a coupled pair, or join the pads that its legs leave open, and check it.
+
+        Inputs:
+            directory: Snapshot folder.
+            policy: Routing policy.
+            reference: Reference-copper report of the board.
+            pair: Record of the pair.
+            workers: One or two parallel searches.
+            critical_nets: High-speed nets.
+            limits, seconds: As for ``SearchBudget``.
+        Outputs:
+            A preview round, with the ``legs`` of the pair when it draws them and the
+            parts ``unreached`` by them.
+        """
+        request = make_work_plan.pair(
+            NativePreview._preparation(directory, policy, reference), policy, pair
         )
+        apply_search_budget([request], limits, seconds)
+        if pair["legs"]:
+            return NativePreview.preview_round(
+                directory, [request], workers, critical_nets
+            )
+        try:
+            drawn = pair_search(native_path(directory, ".kicad_pcb"), pair, request)
+        except PairBlocked as error:
+            limits = ["seconds"] if isinstance(error, PairOutOfTime) else []
+            return NativePreview.no_pair("pair_blocked", str(error), limits)
+        result = NativePreview.preview_round(
+            directory, [request], workers, critical_nets, precomputed=[drawn]
+        )
+        return {**result, **{key: drawn[key] for key in ("legs", "unreached")}}
+
+    @staticmethod
+    def no_pair(status: str, reason: str, limits_hit: list[str]) -> dict:
+        """The result of a round that could not draw a pair.
+
+        Inputs:
+            status, reason, limits_hit: as in the attempts of other rounds.
+        """
+        search = {"limits_hit": limits_hit}
+        return {
+            "status": "no_candidate_found",
+            "attempts": [{"status": status, "reason": reason, "search": search}],
+        }
 
     @staticmethod
     def reroutes(
@@ -2442,6 +2509,12 @@ class RunSession:
         """Return the high-speed nets of the retained preview's reference copper."""
         return tuple(self.state["reference"].get("high_speed_nets", []))
 
+    @property
+    def search_seconds(self) -> float:
+        """The time limit of a search in s."""
+        search = self.policy.get("search", {})
+        return self.seconds_per_batch or Limits.from_config(search).seconds
+
     def execute(self) -> dict:
         """Run the search under the results lock and return the saved status."""
         with _exclusive(self.output / "active.lock"):
@@ -2540,6 +2613,10 @@ class RunSession:
         if self.renew or mode_changed:
             verified = self.rebuild_queue(previous_id, mode_changed, candidate)
         else:
+            for pair in state.get("coupled_pairs", ()):
+                limit = pair["retry_above_s"]
+                if limit is not None and self.search_seconds > limit:
+                    pair.update(pending=True, reason=None, retry_above_s=None)
             with RunState.record_failures(self.state_path, state):
                 verified = verify_resume_board(
                     snapshot,
@@ -2547,7 +2624,9 @@ class RunSession:
                     state["best_preview_opens"],
                     progress=self.progress,
                 )
-            self.policy = conflict_policy(self.policy, verified["drc"])
+            self.policy = conflict_policy(
+                self.policy, verified["drc"], state.get("coupled_pairs", ())
+            )
         self.check_sources()
         state.pop("failure", None)
         state["reference"] = verified["reference_copper"]
@@ -2596,7 +2675,22 @@ class RunSession:
             state["best_preview_opens"],
             progress=self.progress,
         )
-        self.policy = conflict_policy(self.policy, verified["drc"])
+        # A drawn pair stays as it is, and the board lists it only while a pad is open.
+        drawn = drawn_pairs(state)
+        listed = {net for pair in verified["coupled_pairs"] for net in pair["nets"]}
+        pairs = [
+            *(
+                {
+                    **pair,
+                    "pending": not listed.isdisjoint(pair["nets"]),
+                    "retry_above_s": None,
+                }
+                for pair in state.get("coupled_pairs", ())
+                if pair["legs"]
+            ),
+            *(p for p in verified["coupled_pairs"] if drawn.isdisjoint(p["nets"])),
+        ]
+        self.policy = conflict_policy(self.policy, verified["drc"], pairs)
         plan = _replan(
             snapshot,
             self.policy,
@@ -2640,6 +2734,7 @@ class RunSession:
             publication_enabled=False,
             queue=plan["opening"] + plan["rounds"],
             blocked_nets=plan["blocked_nets"],
+            coupled_pairs=pairs,
             island_counts=plan["island_counts"],
             failed_sweeps=0,
             sweep_start_opens=state["best_preview_opens"],
@@ -2683,7 +2778,9 @@ class RunSession:
         if preparation["tool_sha256"] != snapshot.tool_hashes:
             raise RuntimeError("Routing tools changed during preparation")
         self.stage("Planning checkpoint order and reference-copper repairs")
-        self.policy = conflict_policy(self.policy, preparation["drc"])
+        self.policy = conflict_policy(
+            self.policy, preparation["drc"], preparation["coupled_pairs"]
+        )
         plan = make_work_plan(
             preparation,
             self.policy,
@@ -2715,6 +2812,7 @@ class RunSession:
             "sweep_start_opens": preparation["drc"]["open_connections"],
             "reference": preparation["reference_copper"],
             "blocked_nets": plan["blocked_nets"],
+            "coupled_pairs": preparation["coupled_pairs"],
             "island_counts": plan["island_counts"],
             "baseline_blockers": preparation["completion_issues"],
             "queue": plan["opening"] + plan["rounds"],
@@ -2792,15 +2890,17 @@ class RunSession:
         self.rounds = 0
 
     def search(self) -> None:
-        """Run search rounds until no copper can be taken back and the queue is empty, or
-        the round limit is reached.
+        """Run search rounds until no pair waits, no copper can be taken back and the
+        queue is empty, or the round limit is reached.
 
         A failure keeps the last committed state and records the failure on it.
         """
         state, turns = self.state, TakeBackTurns(self.state)
         with RunState.record_failures(self.state_path, state):
             while self.max_rounds is None or self.rounds < self.max_rounds:
-                if turns.due():
+                if PairRound.due(state):
+                    PairRound(self).execute()
+                elif turns.due():
                     TakeBackRound(self).execute()
                 elif state["queue"]:
                     SearchRound(self).execute()
@@ -2813,7 +2913,7 @@ class RunSession:
         state["status"] = PreviewStatus.stopped(state)
         boards = self.snapshot.original, self.snapshot.board_path.read_bytes()
         state["moved_parts"] = moved_parts(*boards)
-        state["pairs_as_tracks"] = pair_tracks(*boards)
+        state["pairs_as_tracks"] = pair_tracks(*boards, drawn_pairs(state))
         state["blockers"] = [
             "Checked manufacturing export requires independent design checks and a source-bound electrical review."
         ]
@@ -2831,6 +2931,8 @@ class SearchRound:
     """
 
     TAKES_BACK = False
+    LOOKS_AHEAD = True
+    COUNTS = True
 
     def __init__(self, run: RunSession):
         """Start a round on a session.
@@ -2861,8 +2963,6 @@ class SearchRound:
             self.requeue_accepted()
         else:
             self.retry_failed()
-            if not any(request.get("joint") for request in self.requests):
-                TakeBackTurns(run.state).failed(self.TAKES_BACK)
         self.record()
 
     def select(self) -> bool:
@@ -3092,7 +3192,9 @@ class SearchRound:
             self.result["validation"].get("reference_comparison", {}),
         ):
             self.reason = "no improvement in connectivity or sampled reference coverage"
-            if PreviewJudge.neutral_eligible(self.result, state["best_preview_opens"]):
+            if self.LOOKS_AHEAD and PreviewJudge.neutral_eligible(
+                self.result, state["best_preview_opens"]
+            ):
                 followup = _neutral_lookahead(
                     run.snapshot,
                     candidate_bytes,
@@ -3149,7 +3251,10 @@ class SearchRound:
         TakeBackTurns(state).helped(self.TAKES_BACK)
 
     def retry_failed(self) -> None:
-        """Split the failed requests back into the queue and count the attempt."""
+        """Split the failed requests back into the queue and count the attempt.
+
+        A plan of the whole board does not end the turn of the ordinary rounds.
+        """
         run = self.run
         state = run.state
         if self.parallel_ordinary and not self.combined_ordinary:
@@ -3172,6 +3277,8 @@ class SearchRound:
         run.attempted.update(self.request_keys)
         for name in self.targets:
             run.target_attempts[name] = run.target_attempts.get(name, 0) + 1
+        if not any(request.get("joint") for request in self.requests):
+            TakeBackTurns(state).failed(False)
 
     def _renewed_repairs(self) -> dict:
         """Take the reference-copper repairs out of the queue and compile them again.
@@ -3250,6 +3357,7 @@ class SearchRound:
         RoundQueue.drop_connected(state["queue"], plan["island_counts"])
         plan["rounds"] = state["queue"]
         insert_reference_repairs(plan, repairs, run.policy)
+        state["blocked_nets"] = plan["blocked_nets"]
         state["island_counts"] = plan["island_counts"]
         state["attempted_board_sha256"] = sha(run.snapshot.board_path)
 
@@ -3290,8 +3398,8 @@ class SearchRound:
         run = self.run
         state = run.state
         state["attempted_searches"] = sorted(run.attempted)
-        state["attempted_rounds"] += 1
-        run.rounds += 1
+        state["attempted_rounds"] += self.COUNTS
+        run.rounds += self.COUNTS
         state["last_result"] = {
             "nets": self.result.get("nets", self.names)
             if self.accepted
@@ -3511,7 +3619,9 @@ class SideBySide:
             except BaseException:
                 while wait(futures, timeout=0.5).not_done:
                     for worker in multiprocessing.active_children():
-                        worker.terminate()
+                        # The thread of its step may have collected it already.
+                        with suppress(ValueError):
+                            run_native.stop(worker)
                 raise
 
 
@@ -3566,6 +3676,7 @@ class TakeBackRound(SearchRound):
                 turns.tries,
                 turns.seen,
                 tuple(run.state["blocked_nets"]),
+                drawn_pairs(run.state),
                 count,
             )
             for trimmed in taken:
@@ -3632,7 +3743,8 @@ class TakeBackRound(SearchRound):
             self.reason = "reference copper degraded"
 
     def retry_failed(self) -> None:
-        """Do nothing: this round took no request from the queue."""
+        """End the turn. This round took no request from the queue."""
+        TakeBackTurns(self.run.state).failed(True)
 
     def requeue_accepted(self) -> None:
         """Start a sweep of the nets that are open now, some of them open again."""
@@ -3656,3 +3768,131 @@ class TakeBackRound(SearchRound):
             sweep_start_opens=state["best_preview_opens"],
             failed_sweeps=0,
         )
+
+
+class PairRound(SearchRound):
+    """A round that joins the parts of one coupled pair with two tracks side by side, or
+    the pads that these tracks leave open.
+
+    The pairs come before all other rounds, while their tracks still have room. They do
+    not count toward the round limit, which would leave the other nets of a board with
+    many pairs without a round.
+    """
+
+    LOOKS_AHEAD = False
+    COUNTS = False
+
+    @staticmethod
+    def due(state: dict) -> dict | None:
+        """The record of the next pair that waits for a round, or None.
+
+        The tracks of every pair come before the pads that they leave open.
+
+        Inputs:
+            state: State of a run; one from before pairs were listed has none.
+        """
+        pending = [pair for pair in state.get("coupled_pairs", ()) if pair["pending"]]
+        return min(pending, key=lambda pair: bool(pair["legs"]), default=None)
+
+    def select(self) -> bool:
+        """Take the next pair. No request in the queue is for its nets."""
+        self.pair = self.due(self.run.state)
+        self.names = self.pair["nets"]
+        self.requests = []
+        self.parallel_repair = self.parallel_ordinary = self.combined_ordinary = False
+        return True
+
+    def recover(self) -> None:
+        """Do nothing: this round has no queued request to compile."""
+
+    def announce(self) -> None:
+        """Report the pair. Its round has no number."""
+        run = self.run
+        if run.progress:
+            run.progress(
+                {
+                    "event": "search",
+                    "run_id": run.run_id,
+                    "nets": self.names,
+                    "preview_opens": run.state["best_preview_opens"],
+                    "saved_opens": run.state["saved_board_opens"],
+                }
+            )
+            step = "pads" if self.pair["legs"] else "pair"
+            run.progress(StepNews.record(step, nets=" / ".join(self.names)))
+
+    def preview(self) -> None:
+        """Draw the pair and check it. An error ends the turn of this pair only."""
+        run = self.run
+        try:
+            self.result = run_native(
+                NativePreview.preview_pair,
+                run.snapshot.directory,
+                run.policy,
+                run.state["reference"],
+                self.pair,
+                workers=run.workers,
+                critical_nets=run.critical_nets(),
+                limits=run.search_limits,
+                seconds=run.seconds_per_batch,
+                progress=run.progress,
+            )
+        except MemoryError:
+            raise
+        except (RuntimeError, ValueError) as error:
+            self.result = NativePreview.no_pair(
+                "pair_failed",
+                "its search stopped with an error, so a resumed run tries it again: "
+                f"{error}",
+                [],
+            )
+
+    def retry_failed(self) -> None:
+        """Keep the reason why there are no legs. This run does not try the pair again.
+
+        A resumed run does after an error, and with more time when the time was up.
+        """
+        attempts = summarize_attempts(self.result)
+        self.pair["pending"] = False
+        if any("seconds" in one.get("limits_hit", ()) for one in attempts):
+            self.pair["retry_above_s"] = self.run.search_seconds
+        elif attempts[-1]["status"] == "pair_failed":
+            self.pair["retry_above_s"] = 0
+        if not self.pair["legs"]:
+            if self.result["status"] == "rejected":
+                reason = f"KiCad's checks refuse its tracks: {self._refusal()}"
+            elif self.result["status"] == "validated_preview":
+                reason = f"its tracks were not kept: {self.reason}"
+            else:
+                reason = attempts[-1]["reason"]
+            self.pair["reason"] = reason
+        self._explain()
+        blocked, texts = self.run.state["blocked_nets"], self.run.policy["open_pairs"]
+        blocked.update((name, texts[name]) for name in self.names if name in blocked)
+
+    def _refusal(self) -> str:
+        """What KiCad's checks found, with one finding of each kind."""
+        if "reason" in self.result:
+            return self.result["reason"]
+        validation, found = self.result["validation"], {}
+        for item in validation.get("new_violations", ()):
+            found.setdefault(item["type"], item["description"])
+        for item in validation.get("broken_existing_connections", ()):
+            found[item["net"]] = f"the net {item['net']} would come apart"
+        return "; ".join(found.values()) or summarize_attempts(self.result)[-1][
+            "reason"
+        ].removeprefix("Native validation: ")
+
+    def requeue_accepted(self) -> None:
+        """Keep the legs and plan the other nets around them."""
+        state = self.run.state
+        for key in ("legs", "unreached"):
+            self.pair[key] = self.result.get(key, self.pair[key])
+        self._explain()
+        super().requeue_accepted()
+        self.pair["pending"] = any(name in state["blocked_nets"] for name in self.names)
+
+    def _explain(self) -> None:
+        """Renew what the work plan says about the nets of the pairs."""
+        run = self.run
+        run.policy = conflict_policy(run.policy, {}, run.state["coupled_pairs"])

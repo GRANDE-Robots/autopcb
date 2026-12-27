@@ -80,6 +80,10 @@ header h1 { margin: 0; font-size: 17px; }
   "step_search": "Running {total} searches at the same time",
   "step_again": "Trying open connections again: net {done} of {total}",
   "step_check": "Checking the new tracks with KiCad",
+  "step_pair": "Routing {nets} side by side",
+  "step_pads": "Joining the open pads of {nets}",
+  "more_reasons": "more reasons: {count}",
+  "pairs_side_by_side": "pairs drawn side by side ({count}): {nets}",
   "pairs_as_tracks": "pairs drawn as ordinary tracks ({count}): {nets}",
   "board_alt": "Board preview of {name}",
   "enlarge": "Tap the board to enlarge it.",
@@ -122,6 +126,10 @@ header h1 { margin: 0; font-size: 17px; }
   "step_search": "Haciendo {total} búsquedas a la vez",
   "step_again": "Reintentando las conexiones sin enrutar: red {done} de {total}",
   "step_check": "Comprobando las pistas nuevas con KiCad",
+  "step_pair": "Trazando {nets} lado a lado",
+  "step_pads": "Uniendo los pads abiertos de {nets}",
+  "more_reasons": "más motivos: {count}",
+  "pairs_side_by_side": "pares trazados lado a lado ({count}): {nets}",
   "pairs_as_tracks": "pares trazados como pistas normales ({count}): {nets}",
   "board_alt": "Vista previa de la placa de {name}",
   "enlarge": "Toca la placa para ampliarla.",
@@ -164,6 +172,10 @@ header h1 { margin: 0; font-size: 17px; }
   "step_search": "{total} खोजें एक साथ चल रही हैं",
   "step_again": "अनरूटेड कनेक्शन फिर से आज़माए जा रहे हैं: नेट {done} / {total}",
   "step_check": "नए ट्रैक की KiCad से जाँच हो रही है",
+  "step_pair": "{nets} को साथ-साथ रूट किया जा रहा है",
+  "step_pads": "{nets} के खुले पैड जोड़े जा रहे हैं",
+  "more_reasons": "और कारण: {count}",
+  "pairs_side_by_side": "साथ-साथ बनी जोड़ियाँ ({count}): {nets}",
   "pairs_as_tracks": "साधारण ट्रैक के रूप में बनी जोड़ियाँ ({count}): {nets}",
   "board_alt": "{name} के बोर्ड का पूर्वावलोकन",
   "enlarge": "बोर्ड को बड़ा करने के लिए उस पर टैप करें।",
@@ -206,6 +218,10 @@ header h1 { margin: 0; font-size: 17px; }
   "step_search": "正在同时进行 {total} 个搜索",
   "step_again": "正在重试未布线的连接：第 {done} 个，共 {total} 个",
   "step_check": "正在用 KiCad 检查新走线",
+  "step_pair": "正在并排布线 {nets}",
+  "step_pads": "正在连接 {nets} 未连接的焊盘",
+  "more_reasons": "其他原因：{count}",
+  "pairs_side_by_side": "并排布线的差分对（{count}）：{nets}",
   "pairs_as_tracks": "按普通走线布线的差分对（{count}）：{nets}",
   "board_alt": "{name} 的电路板预览",
   "enlarge": "点按电路板可放大。",
@@ -424,6 +440,12 @@ function text(tag, value, className) {
   return node;
 }
 
+/** The number of some pairs of nets and the names of the first three. */
+function named(pairs) {
+  const nets = pairs.slice(0, 3).map((pair) => pair.join(" / ")).join(", ");
+  return { count: pairs.length, nets: nets + (pairs.length > 3 ? ", …" : "") };
+}
+
 function summary(job) {
   const r = job.report || {};
   if (r.error) return r.error;
@@ -431,10 +453,16 @@ function summary(job) {
   if (r.native) parts.push(local.text(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
   if (r.best_preview_opens !== undefined) parts.push(local.text("preview_open", { open: r.best_preview_opens }));
   if (r.step) parts.push(local.text("step_" + r.step.step, r.step));
-  parts.push(...new Set(Object.values(r.blocked_nets || {})));
-  const pairs = (r.pairs_as_tracks || []).map((pair) => pair.join(" / "));
-  const nets = pairs.slice(0, 3).join(", ") + (pairs.length > 3 ? ", …" : "");
-  if (nets) parts.push(local.text("pairs_as_tracks", { count: pairs.length, nets }));
+  // Each open pair has a reason of its own, which would hide those of other nets.
+  const ofPair = (reason) => reason.startsWith("differential pair ");
+  const reasons = [...new Set(Object.values(r.blocked_nets || {}))]
+    .sort((a, b) => ofPair(a) - ofPair(b));
+  parts.push(...reasons.slice(0, 3));
+  if (reasons.length > 3) parts.push(local.text("more_reasons", { count: reasons.length - 3 }));
+  const drawn = (r.coupled_pairs || []).filter((pair) => pair.legs.length).map((pair) => pair.nets);
+  if (drawn.length) parts.push(local.text("pairs_side_by_side", named(drawn)));
+  const single = r.pairs_as_tracks || [];
+  if (single.length) parts.push(local.text("pairs_as_tracks", named(single)));
   if (r.shown_in_kicad === false) parts.push(local.text("revert_in_kicad"));
   if (r.package) parts.push(r.package);
   return parts.join(" · ");

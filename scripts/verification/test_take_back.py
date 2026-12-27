@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import multiprocessing
+import os
 import shutil
 import tempfile
 import time
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -20,7 +22,7 @@ import pcbnew
 
 from core.kicad_campaign import CampaignPlanner
 from core.native_command import NativeResourceError
-from pcb.net_routing import runner
+from pcb.net_routing import isolation, runner
 from pcb.net_routing.controller import encode_checkpoint
 from pcb.net_routing.mend import added
 from pcb.net_routing.open_ends import OpenEnds
@@ -47,10 +49,16 @@ class DraftedCopperTests(PouredBoardCase):
         board.write_bytes(CampaignPlanner(folder).plan("pcb", list(changes)).after)
         return board
 
-    def left(self, draft: Path, *places, reach: float = 1) -> set[str] | None:
-        """The UUIDs of the tracks and vias left without the branches near places."""
+    def left(self, draft: Path, *places, reach: float = 1, fixed=()) -> set[str] | None:
+        """The UUIDs of the tracks and vias left without the branches near places.
+
+        Inputs:
+            places: points in mm.
+            reach: distance around them in mm.
+            fixed: nets whose drafted copper stays.
+        """
         ends = [pcbnew.VECTOR2I_MM(*place) for place in places]
-        copper = DraftedCopper(self.source, draft)
+        copper = DraftedCopper(self.source, draft, fixed)
         if not copper.known():
             return None
         board, self.nets = copper.only(copper.outside(copper.around(ends, reach)))
@@ -79,6 +87,17 @@ class DraftedCopperTests(PouredBoardCase):
     def test_a_reach_beyond_the_board_takes_all_drafted_copper_back(self):
         draft = self.draft(*self.tracks("SIGNAL", self.DIRECT))
         self.assertEqual(self.left(draft, (3, 7), reach=2.0**40), set())
+
+    def test_the_drafted_copper_of_a_fixed_net_stays(self):
+        beside = self.tracks("OTHER", self.LOOP)
+        draft = self.draft(*self.tracks("SIGNAL", self.DIRECT), *beside)
+        left = self.left(draft, (3, 7), reach=2.0**40, fixed={"OTHER"})
+        self.assertEqual(left, set(added(beside)))
+        self.assertEqual(self.nets, ("SIGNAL",))
+
+    def test_a_draft_with_copper_of_fixed_nets_only_has_nothing_to_take_back(self):
+        draft = self.draft(*self.tracks("SIGNAL", self.DIRECT))
+        self.assertIsNone(self.left(draft, (2, 3), fixed={"SIGNAL"}))
 
     def test_the_box_spans_both_ends_of_an_open_connection(self):
         draft = self.draft(
@@ -240,16 +259,18 @@ class TakeBackTests(PouredBoardCase):
         items = [[{"uuid": uuids[end]} for end in ends] for ends in connections]
         tries, found = {}, []
         while trims := take_back(
-            self.source, draft, items, tries, [one.digest for one in found], (), 1
+            self.source, draft, items, tries, [one.digest for one in found], (), (), 1
         ):
             tries[trims[0].connection] = trims[0].tries
             found += trims
-        together = take_back(self.source, draft, items, {}, (), (), len(found) + 1)
+        together = take_back(self.source, draft, items, {}, (), (), (), len(found) + 1)
         self.assertEqual(
             [one.digest for one in together], [one.digest for one in found]
         )
         blocked = {net for trimmed in found for net in trimmed.beside}
-        self.assertEqual(take_back(self.source, draft, items, {}, (), blocked, 1), ())
+        self.assertEqual(
+            take_back(self.source, draft, items, {}, (), blocked, (), 1), ()
+        )
         return found
 
     def test_the_same_copper_is_taken_back_only_once(self):
@@ -646,11 +667,28 @@ class TakeBackRoundTests(unittest.TestCase):
                 time.sleep(0.1)
             raise MemoryError("no memory")
 
-        started = time.monotonic()
-        with self.assertRaisesRegex(MemoryError, "no memory"):
-            runner.side_by_side([sleep, fail])
-        self.assertLess(time.monotonic() - started, 60)
-        self.assertEqual(multiprocessing.active_children(), [])
+        def end(command: list[str], **_options) -> None:
+            """Note a call of Windows' taskkill, which does nothing here."""
+            ended.append(command)
+
+        windows = (
+            patch.object(isolation, "os", SimpleNamespace(name="nt", _exit=os._exit)),
+            patch.object(
+                isolation, "subprocess", SimpleNamespace(run=end, CREATE_NO_WINDOW=0)
+            ),
+        )
+        for system, patches in (("this one", ()), ("Windows", windows)):
+            started, ended = time.monotonic(), []
+            with self.subTest(system=system), ExitStack() as stack:
+                for one in patches:
+                    stack.enter_context(one)
+                with self.assertRaisesRegex(MemoryError, "no memory"):
+                    runner.side_by_side([sleep, fail])
+                self.assertLess(time.monotonic() - started, 60)
+                self.assertEqual(multiprocessing.active_children(), [])
+                if patches:
+                    # The checks that KiCad runs for the worker end with it.
+                    self.assertIn("/T", ended[0])
 
     def test_a_branch_that_loses_reference_copper_leaves_the_draft(self):
         measured = runner._branch_measurements
@@ -776,6 +814,42 @@ class TakeBackRoundTests(unittest.TestCase):
         self.assertEqual(result["attempted_rounds"], 1)
         self.assertEqual(self.state()["take_back"]["failed"], 3)
         self.assertEqual(self.state()["take_back"]["tries"], {})
+
+    def test_the_tracks_of_a_coupled_pair_are_not_taken_back(self):
+        state = self.state()
+        state["coupled_pairs"] = [
+            {
+                "nets": ["OTHER", "ANOTHER"],
+                "reason": None,
+                "pending": False,
+                "retry_above_s": None,
+                "legs": [{}],
+                "unreached": {},
+            }
+        ]
+        self.path.write_text(json.dumps(state), encoding="utf-8")
+        result = self.resumed()
+        # The turn goes to an ordinary round, which finds no way past OTHER.
+        self.assertEqual(result["best_preview_opens"], 1)
+        self.assertEqual(self.state()["take_back"]["failed"], 3)
+        self.assertEqual(self.state()["take_back"]["tries"], {})
+
+    def test_a_failed_search_gives_the_turn_away_and_a_plan_of_the_board_does_not(self):
+        for joint in (False, True):
+            with self.subTest(joint=joint):
+                state = self.state()
+                state["take_back"]["next"] = False
+                run = SimpleNamespace(
+                    state=state, recovery=None, attempted=set(), target_attempts={}
+                )
+                failed = runner.SearchRound(run)
+                failed.requests = [{"nets": [{"name": "A"}], "joint": joint}]
+                failed.parallel_ordinary, failed.result = False, {}
+                failed.request_keys, failed.targets = [], []
+                with patch.object(runner.RoundQueue, "split_failed"):
+                    failed.retry_failed()
+                self.assertEqual(state["take_back"]["next"], not joint)
+                self.assertEqual(state["take_back"]["failed"], 0)
 
     def test_nets_that_are_open_again_are_queued(self):
         rounds = [[{"nets": [{"name": name}]}] for name in "AB"]

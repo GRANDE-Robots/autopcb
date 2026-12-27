@@ -298,7 +298,7 @@ class CommandParser:
             "--rounds",
             type=int,
             default=rounds,
-            help="most routing rounds to run (default: %(default)s)",
+            help="most routing rounds to run, besides those of differential pairs (default: %(default)s)",
         )
         command.add_argument(
             "--seconds",

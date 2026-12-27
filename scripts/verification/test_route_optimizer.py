@@ -115,7 +115,7 @@ class RouteOptimizerTests(unittest.TestCase):
                 grid.existing_vias,
                 grid._net_copper_cells,
                 grid._obstacles,
-                grid.max_obstacle_track_clearance,
+                grid._spatial,
             )
 
         rng = random.Random(20271226)
@@ -502,6 +502,63 @@ class RouteOptimizerTests(unittest.TestCase):
                 result = model.route(point(1, 2), "B.Cu", point(9, 2), "B.Cu")
                 self.assertEqual(guess.called, not guided)
                 self.assertEqual(len(result.vias), 2)
+
+    def test_a_track_goes_straight_on_through_a_via_when_it_has_to(self):
+        for straight in (False, True):
+            with self.subTest(straight=straight):
+                model = router(
+                    straight_vias=straight,
+                    initial_directions=frozenset({0}),
+                    final_directions=frozenset({2}),
+                )
+                found = model.route(point(0, 0), "F.Cu", point(5, 5), "B.Cu")
+                place = found.vias[0].at
+                before = next(part for part in found.segments if part.end == place)
+                after = next(part for part in found.segments if part.start == place)
+                self.assertEqual(
+                    GridRouter._direction(before.start, before.end)
+                    == GridRouter._direction(after.start, after.end),
+                    straight,
+                )
+
+    def test_one_aim_serves_every_goal_and_start(self):
+        wall = Obstacle(point(4, -2), point(5, 9), ("F.Cu", "B.Cu"), "OTHER", "copper")
+        goals = [(point(8, 0), "F.Cu"), (point(8, 2), "B.Cu")]
+        aimed = router(obstacles=(wall,), topology_heuristic=True)
+        aimed.aim_at(goals)
+        for start in (point(0, 0), point(2, 4)):
+            for goal in goals:
+                with self.subTest(start=start, goal=goal):
+                    plain = router(obstacles=(wall,), topology_heuristic=True)
+                    expected = plain.route(start, "F.Cu", *goal).cost
+                    with mock.patch("pcb.topology_bound.relaxed_costs") as again:
+                        found = aimed.route(start, "F.Cu", *goal)
+                    again.assert_not_called()
+                    self.assertAlmostEqual(found.cost, expected)
+
+    def test_only_other_nets_keep_the_clearance_that_a_pad_asks_for(self):
+        pad = {"kind": "pad", "min_track_clearance": mm(2)}
+        layers = ("F.Cu", "B.Cu")
+        grid = router(
+            obstacles=[
+                Obstacle(point(1.5, 4.5), point(2.5, 5.5), layers, "SIGNAL", **pad),
+                Obstacle(point(7.5, 4.5), point(8.5, 5.5), layers, "K", **pad),
+            ]
+        )
+        self.assertNotIn(grid._index(point(4, 5)), grid.via_blocked)
+        self.assertIn(grid._index(point(6, 5)), grid.via_blocked)
+        # A track of 0.2 mm keeps 2 mm, though the router's own clearance is 0.2 mm.
+        for x, clear in ((5.3, True), (5.5, False)):
+            self.assertEqual(grid.edge_clear(point(x, 3), point(x, 7), "F.Cu"), clear)
+
+    def test_the_maps_of_many_aims_share_a_limit(self):
+        aimed = router()
+        cells = aimed.nx * aimed.ny * len(aimed.layers)
+        with mock.patch.object(GridRouter, "AIMED_CELLS", 3 * cells):
+            for x in (0, 1, 2, 0, 3):
+                aimed.aim_at([(point(x, 0), "F.Cu")])
+        kept = [{(*aimed._index(point(x, 0)), 0)} for x in (2, 0, 3)]
+        self.assertEqual([*aimed._topology_cache], kept)
 
     def test_two_via_warm_route_obeys_reference_obstacles_and_context(self):
         wall = Obstacle(point(4, -1), point(6, 6), ("B.Cu",), "OTHER", "copper")
@@ -1848,6 +1905,17 @@ class RouteOptimizerTests(unittest.TestCase):
         footprint.Add(pad)
         board.Add(footprint)
         return board, pad
+
+    def test_a_pad_keeps_the_clearance_of_its_own_or_of_its_part(self):
+        import pcbnew
+        from pcb.route_native import _pad_obstacle
+
+        board, pad = self.surface_pad(pcbnew.PAD_SHAPE_RECT, 0)
+        self.assertEqual(_pad_obstacle(board, pad, ("F.Cu",)).gap(mm(0.2)), mm(0.2))
+        pad.GetParentFootprint().SetLocalClearance(mm(0.4))
+        self.assertEqual(_pad_obstacle(board, pad, ("F.Cu",)).gap(mm(0.2)), mm(0.4))
+        pad.SetLocalClearance(mm(0.6))
+        self.assertEqual(_pad_obstacle(board, pad, ("F.Cu",)).gap(mm(0.2)), mm(0.6))
 
     def test_pad_obstacles_follow_the_copper_of_every_shape(self):
         import pcbnew

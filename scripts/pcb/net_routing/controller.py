@@ -91,26 +91,58 @@ bounded_step = StepBound()
 
 
 class ConflictPolicy:
-    """Keeps a run off the nets on which the board contradicts its schematic."""
+    """Keeps the ordinary searches of a run off the nets that they must not route.
 
-    def __call__(self, policy: dict, checks: dict) -> dict:
-        """Exclude the nets of known conflicts from a run.
+    These are the nets on which the board contradicts its schematic and those of pairs
+    that need two tracks side by side.
+    """
+
+    def __call__(
+        self, policy: dict, checks: dict, pairs: Collection[dict] = ()
+    ) -> dict:
+        """Exclude the nets of known conflicts from a run and say why pairs stay open.
 
         Inputs:
             policy: routing policy.
             checks: native checks of the board, with ``parity_blocked_nets``.
+            pairs: records of ``CoupledPairs``.
         Outputs:
             The policy with the nets in ``exclude_nets``, and in ``conflict_nets`` for
-            the reason that the work plan gives.
+            the reason that the work plan gives. ``open_pairs`` has that reason for each
+            net of a pair.
         """
         nets = checks.get("parity_blocked_nets")
-        if not nets:
-            return policy
-        return {
-            **policy,
-            "exclude_nets": sorted({*policy.get("exclude_nets", ()), *nets}),
-            "conflict_nets": nets,
-        }
+        if nets:
+            policy = {
+                **policy,
+                "exclude_nets": sorted({*policy.get("exclude_nets", ()), *nets}),
+                "conflict_nets": nets,
+            }
+        if pairs:
+            policy = {
+                **policy,
+                "open_pairs": {
+                    net: f"differential pair {' / '.join(pair['nets'])}: "
+                    + self._state(pair)
+                    for pair in pairs
+                    for net in pair["nets"]
+                },
+            }
+        return policy
+
+    @staticmethod
+    def _state(pair: dict) -> str:
+        """Why an open net of a pair is not routed now."""
+        if pair["unreached"]:
+            missed = {}
+            for part, reason in pair["unreached"].items():
+                missed.setdefault(reason, []).append(part)
+            return "its tracks do not reach " + "; ".join(
+                f"{', '.join(parts)}: {reason}" for reason, parts in missed.items()
+            )
+        if pair["legs"]:
+            return "its tracks are drawn; a pad is still open"
+        return pair["reason"] or "waits for its turn as a coupled pair"
 
 
 conflict_policy = ConflictPolicy()
@@ -120,6 +152,8 @@ class WorkPlan:
     """Builds search requests from a board preparation and a routing policy."""
 
     LAYERS = ("F.Cu", "In1.Cu", "In2.Cu", "B.Cu")
+    # The grid on which the open pads of a coupled pair are joined, where it fits.
+    PAIR_STEP_MM = 0.1
 
     def __call__(
         self,
@@ -153,18 +187,6 @@ class WorkPlan:
             raise ValueError("Checkpoint offset must be a nonnegative integer")
         board_work = preparation.get("work", {})
         work = board_work.get("items", [])
-        critical = set(
-            preparation.get("reference_copper", {}).get("high_speed_nets", [])
-        )
-        unqualified = preparation.get("unqualified_nets")
-        if not isinstance(unqualified, list) or any(
-            not isinstance(name, str) or not name for name in unqualified
-        ):
-            raise ValueError(
-                "Net qualification classification is required before scheduling"
-            )
-        unqualified = set(unqualified)
-        excluded = set(policy.get("exclude_nets", []))
         maximum = policy.get("max_pins", 3)
         if (
             isinstance(maximum, bool)
@@ -174,23 +196,7 @@ class WorkPlan:
             raise ValueError(
                 "Routing checkpoints require a maximum of at least two islands"
             )
-        reasons = {
-            **dict.fromkeys(
-                unqualified,
-                "protected: its net class is not in the policy's working_scope",
-            ),
-            **dict.fromkeys(excluded, "excluded by routing policy"),
-            **dict.fromkeys(
-                policy.get("conflict_nets", ()),
-                "the schematic gives one of its pads another net; "
-                "update the board from the schematic first",
-            ),
-            **dict.fromkeys(
-                critical,
-                "needs a coupled route; the ordinary router preserves differential "
-                "copper",
-            ),
-        }
+        reasons = self._reasons(preparation, policy)
         items = []
         blocked = {}
         for raw in work:
@@ -239,20 +245,9 @@ class WorkPlan:
         if bounds and max_batch_nets > 1 and len(names) >= (1 if together else 2):
             opening = self._opening(self._request(names, bounds, policy), most)
         if bounds:
-            refused = {
-                *reasons,
-                *board_work.get("unplaced", ()),
-                *board_work.get("blocked_nets", ()),
-            }
-            poured = [
-                name
-                for name in board_work.get("poured_nets", ())
-                if name not in refused
-            ]
-            mend = poured and self._opening(self._request(poured, bounds, policy), most)
-            if mend:
-                for request in (r for round_ in (*opening, *rounds) for r in round_):
-                    request["mend"] = mend[-1][0]
+            mend = self._mend(preparation, policy, reasons)
+            for request in (r for round_ in (*opening, *rounds) for r in round_):
+                request.update(mend)
         return {
             "opening": opening,
             "rounds": rounds,
@@ -260,6 +255,93 @@ class WorkPlan:
             "island_counts": {item.name: item.island_count for item in items},
             "legacy_include_list_ignored": bool(policy.get("include_nets")),
         }
+
+    def pair(self, preparation: dict, policy: dict, pair: dict) -> dict:
+        """Build the request that draws a coupled pair, or that joins the pads which its
+        legs leave open.
+
+        Inputs:
+            preparation, policy: as for the other requests.
+            pair: record of ``CoupledPairs``.
+        Outputs:
+            A request for both nets over the whole board. With legs it plans the nets
+            that are still open together, as wide as the pair and around their pads. It
+            leaves the parts open that the legs miss by far.
+        """
+        mend = self._mend(preparation, policy, self._reasons(preparation, policy))
+        if not pair["legs"]:
+            request = self._request(
+                pair["nets"], preparation["board_bounds_mm"], policy
+            )
+            return {**request, **mend}
+        left = [i for i in preparation["work"]["items"] if i["name"] in pair["nets"]]
+        lefts, tops, rights, bottoms = zip(*(item["window"] for item in left))
+        window = min(lefts), min(tops), max(rights), max(bottoms)
+        request = self._request([item["name"] for item in left], window, policy)
+        layers = request["shared"].get("layers", self.LAYERS)
+        most = RecoveryPolicy.from_config(policy.get("recovery")).max_cells
+        width = pair["width_nm"] / 1e6
+        pitch = width + pair["clearance_nm"] / 1e6
+        step = bounded_step(window, self.PAIR_STEP_MM, len(layers), most, pitch)
+        mates = dict(zip(pair["nets"], reversed(pair["nets"])))
+        for net in request["nets"]:
+            mate = {
+                "net": mates[net["name"]],
+                "clearance_mm": pair["between_nm"] / 1e6,
+            }
+            net.update(mate=mate, width_mm=width, step_mm=step, max_cells=most)
+        missed = [name for part in pair["unreached"] for name in part.split(" and ")]
+        return {**request, "joint": True, "leave_open": missed, **mend}
+
+    @staticmethod
+    def _reasons(preparation: dict, policy: dict) -> dict[str, str]:
+        """The nets that the ordinary searches leave out, with the reason."""
+        unqualified = preparation.get("unqualified_nets")
+        if not isinstance(unqualified, list) or any(
+            not isinstance(name, str) or not name for name in unqualified
+        ):
+            raise ValueError(
+                "Net qualification classification is required before scheduling"
+            )
+        return {
+            **dict.fromkeys(
+                unqualified,
+                "protected: its net class is not in the policy's working_scope",
+            ),
+            **dict.fromkeys(
+                preparation.get("reference_copper", {}).get("high_speed_nets", ()),
+                "belongs to a differential pair; declare the pair in "
+                "autopcb.project.json, with high_speed_reviewed set to true, and let "
+                "route use both nets",
+            ),
+            **dict.fromkeys(
+                policy.get("exclude_nets", ()), "excluded by routing policy"
+            ),
+            **dict.fromkeys(
+                policy.get("conflict_nets", ()),
+                "the schematic gives one of its pads another net; "
+                "update the board from the schematic first",
+            ),
+            **policy.get("open_pairs", {}),
+        }
+
+    def _mend(self, preparation: dict, policy: dict, reasons: Collection[str]) -> dict:
+        """The search for the nets whose pours new tracks may cut apart.
+
+        Inputs:
+            reasons: nets that no search may route.
+        Outputs:
+            The field ``mend`` of a request; empty when there is no such net.
+        """
+        work = preparation["work"]
+        refused = {*reasons, *work.get("unplaced", ()), *work.get("blocked_nets", ())}
+        poured = [name for name in work.get("poured_nets", ()) if name not in refused]
+        if not poured:
+            return {}
+        most = RecoveryPolicy.from_config(policy.get("recovery")).max_cells
+        request = self._request(poured, preparation["board_bounds_mm"], policy)
+        rounds = self._opening(request, most)
+        return {"mend": rounds[-1][0]} if rounds else {}
 
     @staticmethod
     def _opening(request: dict, most: int) -> list[list[dict]]:

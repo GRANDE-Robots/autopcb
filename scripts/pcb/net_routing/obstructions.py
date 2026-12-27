@@ -213,9 +213,7 @@ class ObstructionScan:
                     via.at,
                     shape,
                     (via_size + 1) // 2
-                    + max(
-                        clearance, shape.min_track_clearance, shape.min_via_clearance
-                    ),
+                    + shape.gap(clearance, via=True, own=shape.net == target),
                 )
                 for via in route.vias
                 for shape in shapes

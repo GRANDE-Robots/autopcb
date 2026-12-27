@@ -724,9 +724,12 @@ class JoinedContracts:
     """Builds the contracts of a plan that leaves parts of its net apart."""
 
     def __call__(self, net: Net, parts: tuple[Set[int], ...]) -> list[RouteContract]:
-        """Tie one saved access site of each island to that of the first in its part."""
+        """Tie one saved access site of each island to that of the first in its part.
+
+        An island on its own needs no contract and may have no access site.
+        """
         result = []
-        for part in parts:
+        for part in (part for part in parts if len(part) > 1):
             first, *others = (
                 dict(island.zone_anchors).get(island.sites[0], island.sites[0])
                 for island in (net.islands[index] for index in sorted(part))

@@ -19,6 +19,7 @@ import pcbnew
 
 from core.paths import config_path, data_path
 from pcb.net_routing.completion import VerificationEvidence, completion_issues
+from pcb.net_routing.coupled_pairs import coupled_pairs
 from pcb.net_routing.inventory import inventory_board
 from pcb.net_routing.native import Snapshot, sha
 from pcb.move_scope import MoveScope
@@ -373,11 +374,12 @@ class ProjectPreparation:
                 "status": "missing_project_rules",
                 "electrically_verified": False,
             }
+            declared = None
             if rules.is_file():
                 names = {net.name for net in inventory.nets}
-                declared = ProjectProfile.declared_high_speed(project, names)
-                critical = high_speed_nets(rules.read_bytes(), names) | (
-                    declared or set()
+                declared = ProjectProfile.declared_pairs(project, names)
+                critical = high_speed_nets(rules.read_bytes(), names).union(
+                    *(declared or ())
                 )
                 reference = reference_report(board, critical)
                 reference["classification_complete"] = declared is not None
@@ -399,6 +401,16 @@ class ProjectPreparation:
             stage("5/6 | Scheduling unfinished nets and checking review freshness")
             work = work_from_board(board, inventory, priorities, margin_mm=margin)
             rounds = schedule(work.items)
+            pairs = coupled_pairs(
+                board,
+                declared or (),
+                opened={item.name for item in work.items},
+                left_out={
+                    *routing_policy.get("exclude_nets", ()),
+                    *(drc["parity_blocked_nets"] or ()),
+                    *work.unplaced,
+                },
+            )
             source_hashes = {
                 path.name: snapshot.fingerprints[path.resolve()]
                 for path in (source, schematic)
@@ -461,6 +473,7 @@ class ProjectPreparation:
                     )
                 ),
                 "work": asdict(work),
+                "coupled_pairs": pairs,
                 "scheduled_rounds": [asdict(round_) for round_ in rounds],
                 "unassigned_pad_ids": list(inventory.unassigned_pad_ids),
                 "unverified_no_connect_pad_ids": list(

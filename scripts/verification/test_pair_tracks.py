@@ -43,6 +43,11 @@ class PairTracksTests(unittest.TestCase):
         self.assertEqual(pair_tracks(self.board("D+", "D-"), routed), [])
         self.assertEqual(pair_tracks(self.board("D+"), routed), [["D+", "D-"]])
 
+    def test_a_pair_drawn_side_by_side_is_not_reported(self):
+        routed = self.board("D+", "D-", "A+", "A-")
+        found = pair_tracks(self.board(), routed, {"D+", "D-"})
+        self.assertEqual(found, [["A+", "A-"]])
+
     def test_arcs_count_as_tracks(self):
         routed = self.board("D+", "D-", kind="arc")
         self.assertEqual(pair_tracks(self.board(), routed), [["D+", "D-"]])

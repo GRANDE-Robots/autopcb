@@ -294,6 +294,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                     "before": {},
                     "after": {},
                     "moved_parts": [],
+                    "pairs_side_by_side": [],
                     "pairs_as_tracks": [],
                 }
                 code = f"print({json.dumps(report)!r})"
@@ -618,6 +619,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                         "before": {},
                         "after": {},
                         "moved_parts": moved,
+                        "pairs_side_by_side": [["TX+", "TX-"]],
                         "pairs_as_tracks": [[f"D{n}+", f"D{n}-"] for n in range(5)],
                     }
                 )
@@ -626,6 +628,9 @@ class DesktopWorkflowTests(unittest.TestCase):
                     "Open connections: 13 before, 1 after", window.status.text()
                 )
                 self.assertIn(reason, window.status.text())
+                self.assertIn(
+                    "Pairs drawn side by side: TX+ / TX-.", window.status.text()
+                )
 
                 window.apply_preview()
                 for text in (window.status.text(), question.call_args.args[2]):
@@ -643,6 +648,29 @@ class DesktopWorkflowTests(unittest.TestCase):
                 )
                 window.preview_saved({**report, "shown_in_kicad": False})
                 self.assertIn("Choose File > Revert in KiCad", window.status.text())
+
+    def test_the_reasons_of_other_nets_come_before_those_of_pairs(self):
+        from autopcb.desktop import Desktop
+
+        folder = tempfile.TemporaryDirectory(prefix="autopcb-window-")
+        self.addCleanup(folder.cleanup)
+        window = Desktop(Path(folder.name), None, None)
+        self.addCleanup(window.close)
+        pairs = {f"D{n}": f"differential pair {n}: no way" for n in range(4)}
+        window.route_ready(
+            {
+                "run_id": "run",
+                "status": "stalled",
+                "saved_board_opens": 5,
+                "best_preview_opens": 5,
+                "blocked_nets": {**pairs, "SIGNAL": "update the board"},
+            }
+        )
+        self.assertIn(
+            "update the board; differential pair 0: no way; "
+            "differential pair 1: no way and 2 more",
+            window.status.text(),
+        )
 
     def test_requirements_to_verified_draft_package(self):
         from autopcb.desktop import Desktop

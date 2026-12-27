@@ -413,12 +413,17 @@ class Obstacle:
         """Whether the obstacle keeps out the tracks, or the vias, of other nets."""
         return self.open_to != ("via" if via else "track")
 
-    def gap(self, clearance: int, *, via: bool = False) -> int:
-        """Rule areas and board edges already define where the copper must stop."""
+    def gap(self, clearance: int, *, via: bool = False, own: bool = False) -> int:
+        """Rule areas and board edges already define where the copper must stop.
+
+        Copper of its ``own`` net need not keep the clearance that a pad asks for.
+        """
         if self.boundary_only:
             return 0
         return max(
-            clearance, self.min_track_clearance, self.min_via_clearance if via else 0
+            clearance,
+            0 if own else self.min_track_clearance,
+            self.min_via_clearance if via else 0,
         )
 
 
@@ -896,6 +901,9 @@ class GridAccesses:
 class GridRouter:
     """Search one net over a bounded grid; every layer transition is a through via."""
 
+    # Eight bytes each, 320 MB together.
+    AIMED_CELLS: ClassVar = 4 * 10**7
+
     def __init__(
         self,
         lower: Point,
@@ -928,6 +936,7 @@ class GridRouter:
         first_feasible: bool = False,
         pad_copper: PadCopper = PadCopper(),
         coverage: Coverage | None = None,
+        straight_vias: bool = False,
     ) -> None:
         """Build the grid and mark the cells the obstacles block.
 
@@ -968,6 +977,7 @@ class GridRouter:
                 and without cost refinement off the grid, over the cheapest one.
             pad_copper: Same-net pad copper boxes.
             coverage: Cells found by earlier routers with the same bounds and step.
+            straight_vias: Go on in the same heading behind a new via.
         Outputs:
             Raises ValueError for an invalid dimension, option, layer or bounds, or a
             grid larger than max_cells.
@@ -1021,6 +1031,7 @@ class GridRouter:
         if not isinstance(gentle_turns, bool):
             raise ValueError("gentle_turns must be true or false")
         self.gentle_turns = gentle_turns
+        self.straight_vias = straight_vias
         for allowed in (initial_directions, final_directions):
             if allowed is not None and (
                 not allowed
@@ -1097,7 +1108,6 @@ class GridRouter:
         self._spatial = {layer: {} for layer in layers}
         self._spatial_step = mm(2)
         self._obstacles: tuple[Obstacle, ...] = ()
-        self.max_obstacle_track_clearance = 0
         self._coverage = Coverage() if coverage is None else coverage
         self._add(tuple(obstacles), allowed_reused_vias)
 
@@ -1128,6 +1138,35 @@ class GridRouter:
         router._add(copper, reused_vias)
         return router
 
+    def aim_at(self, goals: Iterable[tuple[Point, str]]) -> None:
+        """Estimate the cost from every cell to the nearest of several goals.
+
+        The complete map then guides the searches that end at one of them, from any
+        start. It is kept for the next time, with others of up to ``AIMED_CELLS``
+        together. ``goals`` are grid points with their layers.
+        """
+        from pcb.topology_bound import relaxed_costs
+
+        cells = sorted(
+            (*self._index(place), self.layers.index(layer)) for place, layer in goals
+        )
+        self._goal_seeds = frozenset(cells)
+        if self._goal_seeds not in self._topology_cache:
+            self._topology_cache[self._goal_seeds] = relaxed_costs(
+                self, cells[0], more_goals=tuple(cells[1:])
+            )
+            size = self.nx * self.ny * len(self.layers)
+            while len(self._topology_cache) > max(1, self.AIMED_CELLS // size):
+                self._topology_cache.popitem(last=False)
+        self._topology_cache.move_to_end(self._goal_seeds)
+
+    def least_cost(self, start: Point, layer: str) -> float:
+        """A lower bound of the cost from a grid point to the goals last aimed at."""
+        x, y = self._index(start)
+        area = self.nx * self.ny
+        cell = self.layers.index(layer) * area + y * self.nx + x
+        return self._topology_cache[self._goal_seeds][cell]
+
     def _add(
         self, obstacles: tuple[Obstacle, ...], reused_vias: Set[Point] | None
     ) -> None:
@@ -1143,10 +1182,7 @@ class GridRouter:
         """
         layers, coverage, profile = self.layers, self._coverage, self.profile
         self._obstacles += obstacles
-        self.max_obstacle_track_clearance = max(
-            self.max_obstacle_track_clearance,
-            max((item.min_track_clearance for item in obstacles), default=0),
-        )
+        reach = profile.maximum_clearance if profile else self.clearance
         for index, obstacle in enumerate(obstacles):
             if index % 32 == 0:
                 self.check_budget()
@@ -1178,7 +1214,11 @@ class GridRouter:
             if affected and not same_net and obstacle.stops():
                 for layer in affected:
                     self.foreign_obstacles[layer].append(obstacle)
-                    for cell in self._spatial_cells(obstacle.lower, obstacle.upper):
+                    # A query reaches only as far as the router's own clearance.
+                    beyond = max(0, obstacle.min_track_clearance - reach)
+                    for cell in self._spatial_cells(
+                        obstacle.lower, obstacle.upper, beyond
+                    ):
                         self._spatial[layer].setdefault(cell, []).append(obstacle)
                 track_width = profile.minimum_width if profile else self.width
                 track_clearance = (
@@ -1196,7 +1236,7 @@ class GridRouter:
                 via=True
             ):
                 via_margin = math.ceil(self.via_size / 2) + obstacle.gap(
-                    self.clearance, via=True
+                    self.clearance, via=True, own=same_net
                 )
                 self.via_blocked.update(coverage(obstacle, via_margin, self._covered))
 
@@ -1242,10 +1282,7 @@ class GridRouter:
         pieces = profile.pieces(segment) if profile else ((segment, self.width),)
         clear = True
         for piece, width in pieces:
-            allowance = max(
-                profile.maximum_clearance if profile else self.clearance,
-                self.max_obstacle_track_clearance,
-            )
+            allowance = profile.maximum_clearance if profile else self.clearance
             nearby = {
                 id(obstacle): obstacle
                 for cell in self._spatial_cells(
@@ -2133,7 +2170,7 @@ class GridRouter:
         maximum_clearance = (
             self.profile.maximum_clearance if self.profile else self.clearance
         )
-        reach = radius + max(maximum_clearance, self.max_obstacle_track_clearance)
+        reach = radius + maximum_clearance
         seen = set()
         for cell in self._spatial_cells(first, last, reach):
             for obstacle in self._spatial[layer].get(cell, ()):
@@ -3133,7 +3170,7 @@ class GridRouter:
             Outputs:
                 True for no run, otherwise whether its length reaches min_segment_length.
             """
-            if not steps or direction == -1:
+            if direction == -1 or not (steps or self.straight_vias):
                 return True
             distance = steps * self.step * (math.sqrt(2) if direction % 2 else 1)
             return distance + 1e-6 >= self.min_segment_length
@@ -3343,7 +3380,8 @@ class GridRouter:
                             or (x, y) in {(sx, sy), (ex, ey)}
                         ):
                             continue
-                        nxt = (x, y, other, -1, -1, 0)
+                        heading = old_direction if self.straight_vias else -1
+                        nxt = (x, y, other, heading, -1, 0)
                         self._offer(
                             queue,
                             distances,

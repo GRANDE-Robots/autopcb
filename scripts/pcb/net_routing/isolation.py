@@ -122,7 +122,7 @@ class NativeRun:
             channel.close()
 
     @staticmethod
-    def _stop(process) -> None:
+    def stop(process) -> None:
         """Reap only the worker we created and its headless child checks.
 
         Inputs:
@@ -266,7 +266,7 @@ class NativeRun:
             incoming.close()
             outgoing.close()
             if started:
-                NativeRun._stop(process)
+                NativeRun.stop(process)
                 process.close()
 
 

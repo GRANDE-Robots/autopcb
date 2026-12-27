@@ -23,7 +23,7 @@ import time
 import uuid
 from collections.abc import Callable
 from copy import deepcopy
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -3511,7 +3511,9 @@ class SideBySide:
             except BaseException:
                 while wait(futures, timeout=0.5).not_done:
                     for worker in multiprocessing.active_children():
-                        worker.terminate()
+                        # The thread of its step may have collected it already.
+                        with suppress(ValueError):
+                            run_native.stop(worker)
                 raise
 
 

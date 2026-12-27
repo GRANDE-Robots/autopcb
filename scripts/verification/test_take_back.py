@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import multiprocessing
+import os
 import shutil
 import tempfile
 import time
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -20,7 +22,7 @@ import pcbnew
 
 from core.kicad_campaign import CampaignPlanner
 from core.native_command import NativeResourceError
-from pcb.net_routing import runner
+from pcb.net_routing import isolation, runner
 from pcb.net_routing.controller import encode_checkpoint
 from pcb.net_routing.mend import added
 from pcb.net_routing.open_ends import OpenEnds
@@ -646,11 +648,28 @@ class TakeBackRoundTests(unittest.TestCase):
                 time.sleep(0.1)
             raise MemoryError("no memory")
 
-        started = time.monotonic()
-        with self.assertRaisesRegex(MemoryError, "no memory"):
-            runner.side_by_side([sleep, fail])
-        self.assertLess(time.monotonic() - started, 60)
-        self.assertEqual(multiprocessing.active_children(), [])
+        def end(command: list[str], **_options) -> None:
+            """Note a call of Windows' taskkill, which does nothing here."""
+            ended.append(command)
+
+        windows = (
+            patch.object(isolation, "os", SimpleNamespace(name="nt", _exit=os._exit)),
+            patch.object(
+                isolation, "subprocess", SimpleNamespace(run=end, CREATE_NO_WINDOW=0)
+            ),
+        )
+        for system, patches in (("this one", ()), ("Windows", windows)):
+            started, ended = time.monotonic(), []
+            with self.subTest(system=system), ExitStack() as stack:
+                for one in patches:
+                    stack.enter_context(one)
+                with self.assertRaisesRegex(MemoryError, "no memory"):
+                    runner.side_by_side([sleep, fail])
+                self.assertLess(time.monotonic() - started, 60)
+                self.assertEqual(multiprocessing.active_children(), [])
+                if patches:
+                    # The checks that KiCad runs for the worker end with it.
+                    self.assertIn("/T", ended[0])
 
     def test_a_branch_that_loses_reference_copper_leaves_the_draft(self):
         measured = runner._branch_measurements

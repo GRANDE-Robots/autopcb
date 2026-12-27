@@ -563,7 +563,14 @@ class NetPlanner:
                         if parted:
                             # The new plan may cut the pieces elsewhere, so they are
                             # reached at their pads and tracks only.
-                            pieces = discover(parted, name, tuple(layers), budget)
+                            pieces = discover(
+                                parted,
+                                name,
+                                tuple(layers),
+                                budget,
+                                zone_via_margin=zone_via_margin,
+                                lone_pads=refill_zones,
+                            )
                             if len(pieces.net.islands) > len(native[name].net.islands):
                                 native[name] = pieces
                         islands[name] = native[name].net.islands

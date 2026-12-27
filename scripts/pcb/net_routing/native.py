@@ -485,6 +485,7 @@ class NativeNetDiscovery:
         *,
         include_zone_access: bool = False,
         zone_via_margin: int = 0,
+        lone_pads: bool | None = None,
     ) -> NativeNet:
         """Find a net's islands and copper.
 
@@ -494,9 +495,10 @@ class NativeNetDiscovery:
             layers: copper layers routes may use.
             budget: search budget, checked between islands.
             include_zone_access: also sample access sites on filled zones.
-            zone_via_margin: clearance in nm kept around pads at sampled zone sites. A
-                pad alone on a piece of a pour is reached only on the layer of the piece
-                when the piece has a place that far from other copper.
+            zone_via_margin: clearance in nm kept around pads at sampled zone sites.
+            lone_pads: reach a pad that is alone on a piece of a pour only on the layer
+                of the piece, when the piece has a place as far as the margin from other
+                copper; None does so together with ``include_zone_access``.
         Outputs:
             The NativeNet. Raises ValueError for an unknown or unconnected net, a
             margin that is not a nonnegative integer, layers not enabled on the board,
@@ -541,6 +543,8 @@ class NativeNetDiscovery:
             if site.point == point(pads[uid])
         )
         pours = PourPieces(board, name)
+        if lone_pads is None:
+            lone_pads = include_zone_access
         connectivity = board.GetConnectivity()
         copper = dict(pads)
         copper.update(
@@ -566,7 +570,7 @@ class NativeNetDiscovery:
             # joins the piece.
             alone = (
                 pours.alone(pads[members[0]], zone_via_margin)
-                if include_zone_access and len(members) == 1
+                if lone_pads and len(members) == 1
                 else set()
             )
             joining = {layer for layer in layers if layer_ids[layer] in alone}

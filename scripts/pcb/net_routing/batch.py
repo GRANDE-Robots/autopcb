@@ -8,6 +8,7 @@ from __future__ import annotations
 from core.project import native_path
 
 import concurrent.futures
+import math
 import multiprocessing
 import tempfile
 from dataclasses import dataclass, replace
@@ -461,13 +462,14 @@ class BatchCopper:
 class CheckedPlan:
     """All the copper that searches propose and what the native checks say about it.
 
-    ``evidence`` is that of a plan that passes, with the tracks that join the pours it
-    cuts; ``rejection`` tells what is wrong with one that fails.
+    ``share`` is the copper that passes and ``evidence`` that of its check, with the
+    tracks that join the pours it cuts; ``rejection`` tells what is wrong with a plan
+    that fails. ``leave_out_faults`` finds a share of such a plan.
     """
 
     def __init__(self, copper: BatchCopper):
         """Check the copper of a round."""
-        self.copper = copper
+        self.copper, self.share = copper, copper.everything
         self.evidence, self.rejection = None, None
         try:
             found = copper.evidence(copper.everything)
@@ -485,15 +487,17 @@ class CheckedPlan:
         """The evidence for a plan that fails, unless the checks gave only a reason."""
         return (self.rejection or {}).get("validation")
 
-    def beats(self, other: CheckedPlan) -> bool:
-        """Whether this plan leaves fewer connections open, or as many and passes."""
-        mine, others = (
-            (plan.evidence or plan.findings or {}).get("candidate_unconnected")
-            for plan in (self, other)
-        )
-        return mine is not None and (
-            mine < others or (mine == others and not self.rejection)
-        )
+    @property
+    def opens(self) -> float:
+        """The connections that the share leaves open, infinite when nothing passes."""
+        return self.evidence["candidate_unconnected"] if self.evidence else math.inf
+
+    def leave_out_faults(self) -> CheckedPlan:
+        """Leave out copper of a plan that fails until the rest passes."""
+        if self.rejection:
+            self.share, self.evidence = self.copper.salvage(self.findings)
+            self.copper.snapshot.check()
+        return self
 
     def again(self, request: dict) -> tuple[CheckedPlan, dict] | None:
         """Plan the round once more when its tracks cut pours apart.
@@ -504,7 +508,8 @@ class CheckedPlan:
         Inputs:
             request: the joint search that found this plan.
         Outputs:
-            A plan that beats this one and the planner's result for it, or None.
+            The second plan and the planner's result for it, or None when the tracks cut
+            no pour or no second plan can be made.
         """
         copper = self.copper
         nets = copper.parted_pours(self.findings) if self.findings else []
@@ -517,16 +522,20 @@ class CheckedPlan:
         with tempfile.TemporaryDirectory(prefix="autopcb-round-") as directory:
             candidate = Path(directory) / copper.snapshot.board_path.name
             copper.write(candidate, copper.everything)
-            result = plan_nets(
-                {**request, "nets": [*request["nets"], *pours]},
-                copper.snapshot.directory,
-                include_changes=True,
-                cut_by=candidate,
-            )
+            try:
+                result = plan_nets(
+                    {**request, "nets": [*request["nets"], *pours]},
+                    copper.snapshot.directory,
+                    include_changes=True,
+                    cut_by=candidate,
+                )
+            except (RuntimeError, ValueError):
+                # The pours may need layers or a grid that the round does not have.
+                copper.snapshot.check()
+                return None
         if result["status"] != "geometric_candidate_only":
             return None
-        plan = CheckedPlan(copper.of_pieces(result))
-        return (plan, result) if plan.beats(self) else None
+        return CheckedPlan(copper.of_pieces(result)), result
 
 
 class PreviewRound:
@@ -660,14 +669,15 @@ class PreviewRound:
             plan = CheckedPlan(
                 BatchCopper(snapshot, successful, move_scope, requests[0].get("mend"))
             )
-            if joint and (second := plan.again(requests[0])):
-                plan, results = second[0], [second[1]]
+            if joint:
+                second = plan.again(requests[0])
+                plan.leave_out_faults()
+                if second and second[0].leave_out_faults().opens < plan.opens:
+                    plan, results = second[0], [second[1]]
             snapshot.check()
             copper, evidence, rejection = plan.copper, plan.evidence, plan.rejection
-            share = copper.everything
+            share = plan.share
             if rejection and joint:
-                share, evidence = copper.salvage(rejection.get("validation"))
-                snapshot.check()
                 if share.names:
                     left_out = {
                         name: f"part of {name}" if name in share.cut else name

@@ -130,6 +130,77 @@ class MendTests(PouredBoardCase):
         self.assertEqual(result["nets"], ["OTHER", "GND"])
         self.assertEqual(result["validation"]["candidate_unconnected"], 1)
 
+    def replanned(self, first: dict, second, **mend) -> dict:
+        """The result of a round whose two searches find the given plans.
+
+        Inputs:
+            first: tracks of the first plan, by net, as corners.
+            second: tracks of the second plan, or the error that ends its search.
+            mend: more values of the search that joins the pours.
+        """
+        request = {
+            **self.search,
+            "nets": [{"name": name} for name in first],
+            "mend": {**self.search, **mend},
+        }
+        found = {"status": "geometric_candidate_only", "search": {}, "trials": []}
+        plan = (
+            {"side_effect": second}
+            if isinstance(second, Exception)
+            else {"return_value": {**self.proposal(second), **found}}
+        )
+        with (
+            patch(
+                "pcb.net_routing.batch._search",
+                return_value={**self.proposal(first), **found},
+            ),
+            patch("pcb.net_routing.batch.plan_nets", **plan) as planned,
+        ):
+            result = preview_round(self.folder, [request], workers=1)
+        self.assertEqual(planned.call_count, 1)
+        return result
+
+    def test_the_plan_wins_that_keeps_more_once_the_faulty_tracks_are_gone(self):
+        ends = ((10, 1.5), (10, 6.5))
+        self.pads(
+            *((part, at, "FOURTH") for part, at in zip(("J9", "J10"), ends)),
+            ("J11", (6, 3.5), "THIRD"),
+            ("J12", (9, 4), "THIRD"),
+        )
+        self.search["shared"].update(assume_zone_refill=True, layers=["F.Cu"])
+        clear = {"OTHER": self.LOOP, "FOURTH": ends}
+        around = {
+            "OTHER": ((20, 2), (23, 2), (26, 5)),
+            "FOURTH": ((10, 1.5), (9.5, 2), (9.5, 6), (10, 6.5)),
+        }
+        # The first plan has more open connections before its faulty track is left out.
+        cases = (
+            (
+                {"SIGNAL": ((2, 2), (2, 3), (4, 5), (8, 5)), **clear},
+                {"SIGNAL": ((2, 2), (4, 4), (7.5, 4), (8, 4.5), (8, 5)), **around},
+            ),
+            ({**clear, "SIGNAL": ((2, 2), (4, 4), (8, 4), (8, 5))}, around),
+        )
+        for first, second in cases:
+            alone = self.replanned(first, RuntimeError("No time left"))
+            both = self.replanned(first, second)
+            with self.subTest(first=first):
+                self.assertLessEqual(
+                    both["validation"]["candidate_unconnected"],
+                    alone["validation"]["candidate_unconnected"],
+                )
+
+    def test_a_round_whose_second_plan_cannot_be_made_keeps_the_first(self):
+        over_a_pad = ((2, 2), (4, 4), (12, 4), (11, 5), (8, 5))
+        first = {"OTHER": self.LOOP, "SIGNAL": over_a_pad}
+        for error in (
+            ValueError("Grid exceeds max_cells"),
+            RuntimeError("No access to an existing GND island"),
+        ):
+            result = self.replanned(first, error)
+            self.assertEqual(result["status"], "validated_preview", result)
+            self.assertEqual(result["nets"], ["OTHER", "GND"])
+
     def test_a_faulty_net_goes_and_the_pour_is_joined_around_the_others(self):
         over_a_pad = ((2, 2), (4, 4), (12, 4), (11, 5), (8, 5))
         with Snapshot(self.source) as snapshot:

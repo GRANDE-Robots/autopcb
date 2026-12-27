@@ -18,8 +18,10 @@ import math
 import multiprocessing
 import os
 import tempfile
+import threading
 import time
 import uuid
+from collections.abc import Callable
 from copy import deepcopy
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
@@ -59,10 +61,11 @@ from pcb.net_routing.recovery import (
     search_key,
 )
 from pcb.net_routing.reroute import compile_reroutes
+from pcb.net_routing.resources import MIN_NATIVE_BYTES
 from pcb.net_routing.scheduler import SearchWindow, work_from_board
-from pcb.net_routing.steps import tell_step
+from pcb.net_routing.steps import StepNews, tell_step
 from pcb.net_routing.style import audit_style, normalize_segment_identities
-from pcb.net_routing.take_back import TakeBackTurns, take_back
+from pcb.net_routing.take_back import TakeBackTurns, TrimmedDraft, take_back
 from pcb.pair_tracks import pair_tracks
 from pcb.route_validation import (
     _broken_existing_connections,
@@ -3325,67 +3328,58 @@ class SearchRound:
             )
 
 
-class TakeBackRound(SearchRound):
-    """A round that takes back drafted copper around an open connection and plans it
-    again, together with the nets that are open there.
+class TakeBackTry:
+    """Plans the nets around one open connection again without the drafted copper there.
 
-    The plan is made on a branch of the saved board. The retained preview stays unless
-    the branch ends with fewer open connections and passes the checks of a resumed run
-    against the saved board.
+    The plan is made on a branch of the saved board, which passes the checks of a
+    resumed run against that board when it ends with fewer open connections than the
+    retained preview.
     """
 
-    TAKES_BACK = True
     TRIMS = 5
     PLANS = 2
 
-    def select(self) -> bool:
-        """Choose an open connection and take back the drafted copper around it.
+    def __init__(
+        self,
+        run: RunSession,
+        trimmed: TrimmedDraft,
+        take: Callable[[int], tuple[TrimmedDraft, ...]],
+    ):
+        """Name the copper that goes.
 
-        Outputs:
-            False when there is none that can be taken back; True otherwise.
+        Inputs:
+            run: the session with the retained preview, which stays as it is.
+            trimmed: the preview without that copper.
+            take: makes some more such trims.
         """
-        run = self.run
-        turns = TakeBackTurns(run.state)
-        self.trimmed = run_native(
-            take_back,
-            run.snapshot.source,
-            run.snapshot.board_path,
-            run.state["open_items"],
-            turns.tries,
-            turns.seen,
-            tuple(run.state["blocked_nets"]),
-        )
-        if self.trimmed is None:
-            turns.exhausted()
-            return False
-        turns.tried(self.trimmed.connection, self.trimmed.tries, self.trimmed.digest)
-        self.names = list(self.trimmed.nets)
-        self.requests, self.attempts = [], []
-        return True
-
-    def recover(self) -> None:
-        """Do nothing: this round has no queued request to compile."""
+        self.run, self.trimmed, self.take = run, trimmed, take
+        self.attempts = []
+        # Told where this is the only try: the steps of several would mix.
+        self.progress = None
 
     def announce(self) -> None:
         """Report the nets that lose copper."""
         self.run.stage(
             "Taking new copper back around an open connection to plan it again: "
-            + ", ".join(self.names)
+            + ", ".join(self.trimmed.nets)
         )
 
-    def preview(self) -> None:
-        """Plan the branch and check it. One that a plan or a check refuses is given
-        up."""
+    def __call__(self) -> dict:
+        """Plan the branch and check it.
+
+        Outputs:
+            A preview result, with the branch's ``board`` when that is better. One that
+            a plan or a check refuses is given up.
+        """
         try:
             with Snapshot(self.run.snapshot.source) as branch:
                 opens = self._planned(branch, self._prepared(branch))
-                self.result = self._checked(branch, opens)
+                return self._checked(branch, opens)
         except MemoryError:
             raise
         except (RuntimeError, ValueError) as error:
             self.attempts.append({"status": "take_back_failed", "reason": str(error)})
-            self.result = {"status": "take_back_failed"}
-        self.result["attempts"] = self.attempts
+            return {"status": "take_back_failed"}
 
     def _prepared(self, branch: Snapshot) -> dict:
         """Put the trimmed draft on a branch and check it.
@@ -3403,9 +3397,12 @@ class TakeBackRound(SearchRound):
         errors = max(samples[at]["other_errors"] for at in (0, -1))
         for trim in range(self.TRIMS):
             if trim:
-                if not self.select():
+                taken = self.take(1)
+                if not taken:
                     break
-                self.announce()
+                (self.trimmed,) = taken
+                if self.progress:
+                    self.announce()
             branch.board_path.write_bytes(self.trimmed.board)
             prepared = run_native(prepare_project, branch.directory)
             if prepared["drc"]["errors"] <= errors:
@@ -3452,7 +3449,7 @@ class TakeBackRound(SearchRound):
                 requests,
                 run.workers,
                 run.critical_nets(),
-                progress=run.progress,
+                progress=self.progress,
             )
             self.attempts.extend(result.get("attempts", []))
             if result["status"] != "validated_preview" or result["new_style_issues"]:
@@ -3485,13 +3482,139 @@ class TakeBackRound(SearchRound):
             run.critical_nets(),
         )
         verified = verify_resume_board(
-            branch, run.project, opens, progress=run.progress
+            branch, run.project, opens, progress=self.progress
         )
         return {
             **_branch_measurements(verified, comparison),
             "status": "validated_preview",
             "board": branch.board_path.read_bytes(),
         }
+
+
+class SideBySide:
+    """Makes some steps at the same time, each with native workers of its own."""
+
+    def __call__(self, steps: list[Callable[[], dict]]) -> list[dict]:
+        """The results of the steps, in their order.
+
+        An error of one step, or an interruption, ends the workers of all.
+        """
+        wait = concurrent.futures.wait
+        with concurrent.futures.ThreadPoolExecutor(len(steps)) as pool:
+            futures = [pool.submit(step) for step in steps]
+            try:
+                # The memory watch cannot interrupt a wait without a limit.
+                while (state := wait(futures, timeout=0.5)).not_done:
+                    for future in state.done:
+                        future.result()
+                return [future.result() for future in futures]
+            except BaseException:
+                while wait(futures, timeout=0.5).not_done:
+                    for worker in multiprocessing.active_children():
+                        worker.terminate()
+                raise
+
+
+side_by_side = SideBySide()
+
+
+class TakeBackRound(SearchRound):
+    """A round that takes back drafted copper around open connections and plans it
+    again.
+
+    Each worker tries another connection, as far as the memory budget holds the native
+    work of each. The retained preview stays unless a try ends with fewer open
+    connections.
+    """
+
+    TAKES_BACK = True
+
+    def select(self) -> bool:
+        """Choose open connections and take back the drafted copper around them.
+
+        Outputs:
+            False when there is none that can be taken back; True otherwise.
+        """
+        run = self.run
+        self._taking = threading.Lock()
+        self.requests = []
+        count = run.workers
+        if run.resource_limits:
+            budget = run.resource_limits["job_commit_limit_bytes"]
+            count = max(1, min(count, budget // MIN_NATIVE_BYTES))
+        self.tries = [
+            TakeBackTry(run, trimmed, self._take) for trimmed in self._take(count)
+        ]
+        return bool(self.tries)
+
+    def _take(self, count: int) -> tuple[TrimmedDraft, ...]:
+        """Take copper back that no round took back from the retained preview before.
+
+        Inputs:
+            count: number of trims of the preview.
+        Outputs:
+            Fewer trims when no more copper can be taken back.
+        """
+        run = self.run
+        turns = TakeBackTurns(run.state)
+        with self._taking:
+            taken = run_native(
+                take_back,
+                run.snapshot.source,
+                run.snapshot.board_path,
+                run.state["open_items"],
+                turns.tries,
+                turns.seen,
+                tuple(run.state["blocked_nets"]),
+                count,
+            )
+            for trimmed in taken:
+                turns.tried(trimmed.connection, trimmed.tries, trimmed.digest)
+            if not taken:
+                turns.exhausted()
+        return taken
+
+    def recover(self) -> None:
+        """Do nothing: this round has no queued request to compile."""
+
+    def announce(self) -> None:
+        """Report the nets of each try."""
+        for one in self.tries:
+            one.announce()
+
+    def preview(self) -> None:
+        """Make the tries and choose the best result."""
+        progress, count = self.run.progress, len(self.tries)
+        if count == 1:
+            self.tries[0].progress = progress
+        elif progress:
+            progress(StepNews.record("search", total=count))
+        results = side_by_side(self.tries)
+        ranks = [self._rank(result) for result in results]
+        best = ranks.index(min(ranks))
+        for index, (worse, _opens) in enumerate(ranks):
+            # Another try that helped comes first after the one that is kept.
+            if index != best and not worse:
+                connection = self.tries[index].trimmed.connection
+                TakeBackTurns(self.run.state).tries[connection] -= 1
+        nets = [one.trimmed.nets for one in self.tries]
+        self.names = sorted(set().union(*nets))
+        self.result = {
+            **results[best],
+            "nets": list(nets[best]),
+            "attempts": [attempt for one in self.tries for attempt in one.attempts],
+        }
+
+    def _rank(self, result: dict) -> tuple[bool, float]:
+        """Orders the results of tries, the best first."""
+        validation = result.get("validation", {})
+        opens = validation.get("candidate_unconnected", math.inf)
+        better = PreviewJudge.is_improvement(
+            self.run.state["best_preview_opens"],
+            opens,
+            validation.get("reference_comparison", {}),
+        )
+        return not better, opens
 
     def validated(self) -> None:
         """Accept the branch unless it lost reference copper of the retained preview."""

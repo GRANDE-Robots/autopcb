@@ -231,10 +231,13 @@ class NativeRun:
                     heartbeat()
                     last_update = time.monotonic()
             process.join(timeout=10)
-            if process.is_alive() or process.exitcode != 0:
+            # A thread that starts another worker may be collecting this one.
+            with _SPAWN_LOCK:
+                alive = process.is_alive()
+            if alive or process.exitcode != 0:
                 detail = (
                     "did not exit"
-                    if process.is_alive()
+                    if alive
                     else NativeCommand.exit_description(process.exitcode)
                 )
                 raise RuntimeError(

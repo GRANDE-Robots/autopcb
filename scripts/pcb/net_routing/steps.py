@@ -29,26 +29,25 @@ class StepNews:
         self.listener: Callable[[dict], None] | None = None
         self._step, self._time = "", 0.0
 
-    def __call__(self, step: str, **numbers: int) -> None:
-        """Tell a step as a progress record.
+    @classmethod
+    def record(cls, step: str, **numbers: int) -> dict:
+        """The progress record of a step.
 
         Inputs:
             step: key of ``TEXTS``.
             numbers: the values that its text needs.
         """
+        message = cls.TEXTS[step].format(**numbers)
+        return {"event": "step", "step": step, "message": message, **numbers}
+
+    def __call__(self, step: str, **numbers: int) -> None:
+        """Tell a step, with the inputs of ``record``."""
         now = monotonic()
         goes_on = step == self._step and now - self._time < self.PAUSE_S
         if self.listener is None or goes_on:
             return
         self._step, self._time = step, now
-        self.listener(
-            {
-                "event": "step",
-                "step": step,
-                "message": self.TEXTS[step].format(**numbers),
-                **numbers,
-            }
-        )
+        self.listener(self.record(step, **numbers))
 
 
 tell_step = StepNews()

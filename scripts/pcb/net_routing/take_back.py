@@ -301,7 +301,7 @@ class DraftedCopper:
 
 
 class TakeBack:
-    """Takes the drafted copper around an open connection back, in a worker process."""
+    """Takes the drafted copper around open connections back, in a worker process."""
 
     def __call__(
         self,
@@ -311,7 +311,8 @@ class TakeBack:
         tries: dict[str, int],
         seen: Collection[str],
         blocked: Collection[str],
-    ) -> TrimmedDraft | None:
+        most: int,
+    ) -> tuple[TrimmedDraft, ...]:
         """Take back what no round took back from this draft before.
 
         Inputs:
@@ -319,12 +320,13 @@ class TakeBack:
             open_items, tries, blocked: as for NextConnection.
             seen: digests of the trims of this draft that rounds have tried. The same
                 copper may go again for a connection whose net was not planned then.
+            most: number of trims to make, each of the whole draft.
         Outputs:
-            None when there is nothing new to take back.
+            Fewer trims when there is no more to take back.
         """
         copper = DraftedCopper(saved, draft)
         if not copper.known():
-            return None
+            return ()
         board = copper.copper.source
         locate = OpenEnds(board)
         places = list(map(locate, open_items))
@@ -336,6 +338,7 @@ class TakeBack:
             if not place and (net := zones.get(items[0]["uuid"]))
         }
         choices = NextConnection(locate, blocked)
+        trims = {}
         for connection, ends, reach, count in choices(open_items, tries):
             box = copper.around(ends, reach)
             kept = copper.outside(box)
@@ -347,11 +350,13 @@ class TakeBack:
             )
             beside = tuple(sorted(beside))
             digest = sha256(" ".join((*left, *beside)).encode()).hexdigest()
-            if digest not in seen:
-                return TrimmedDraft(
+            if digest not in seen and digest not in trims:
+                trims[digest] = TrimmedDraft(
                     *copper.only(kept), beside, connection, count, digest
                 )
-        return None
+            if len(trims) == most:
+                break
+        return tuple(trims.values())
 
 
 take_back = TakeBack()

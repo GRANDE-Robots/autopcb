@@ -7,12 +7,14 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import json
+import multiprocessing
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pcbnew
 
@@ -237,13 +239,17 @@ class TakeBackTests(PouredBoardCase):
         uuids.update(ZONE=next(iter(board.Zones())).m_Uuid.AsString())
         items = [[{"uuid": uuids[end]} for end in ends] for ends in connections]
         tries, found = {}, []
-        while trimmed := take_back(
-            self.source, draft, items, tries, [one.digest for one in found], ()
+        while trims := take_back(
+            self.source, draft, items, tries, [one.digest for one in found], (), 1
         ):
-            tries[trimmed.connection] = trimmed.tries
-            found.append(trimmed)
+            tries[trims[0].connection] = trims[0].tries
+            found += trims
+        together = take_back(self.source, draft, items, {}, (), (), len(found) + 1)
+        self.assertEqual(
+            [one.digest for one in together], [one.digest for one in found]
+        )
         blocked = {net for trimmed in found for net in trimmed.beside}
-        self.assertIsNone(take_back(self.source, draft, items, {}, (), blocked))
+        self.assertEqual(take_back(self.source, draft, items, {}, (), blocked, 1), ())
         return found
 
     def test_the_same_copper_is_taken_back_only_once(self):
@@ -429,7 +435,7 @@ class TakeBackRoundTests(unittest.TestCase):
         def trim(function, *arguments, **options):
             """Return that draft, and run all else."""
             if function is take_back:
-                return trimmed
+                return (trimmed,)
             return native(function, *arguments, **options)
 
         with (
@@ -508,19 +514,21 @@ class TakeBackRoundTests(unittest.TestCase):
                 state=state,
                 snapshot=SimpleNamespace(source=None, board_path=None),
                 stage=lambda message: None,
+                workers=1,
+                resource_limits=None,
             )
         )
 
         def native(function, *_arguments):
             """Give the next trim, or the errors of the branch."""
             if function is runner.take_back:
-                return trims.pop(0) if trims else None
+                return (trims.pop(0),) if trims else ()
             return {"drc": {"errors": errors[board.read_bytes()[0]]}}
 
         with patch.object(runner, "run_native", side_effect=native):
             round_.select()
             try:
-                round_._prepared(
+                round_.tries[0]._prepared(
                     SimpleNamespace(board_path=board, directory=self.folder)
                 )
             except RuntimeError as error:
@@ -545,17 +553,104 @@ class TakeBackRoundTests(unittest.TestCase):
     def test_a_round_gives_up_after_some_trims_with_errors(self):
         _, state = self.prepared([1] * 50)
         self.assertIn("without an error", state["reason"])
-        self.assertEqual(len(state["take_back"]["seen"]), runner.TakeBackRound.TRIMS)
+        self.assertEqual(len(state["take_back"]["seen"]), runner.TakeBackTry.TRIMS)
 
     def test_a_branch_needs_a_round_that_helped(self):
-        round_ = runner.TakeBackRound(
-            SimpleNamespace(policy={}, workers=1, state={"reference": {}})
-        )
-        round_.trimmed = TrimmedDraft(b"", ("A",), ("A",), "x y", 1, "digest")
+        trimmed = TrimmedDraft(b"", ("A",), ("A",), "x y", 1, "digest")
+        run = SimpleNamespace(policy={}, workers=1, state={"reference": {}})
+        one = runner.TakeBackTry(run, trimmed, None)
         prepared = {"drc": {"open_connections": 0}}
         with patch.object(runner, "make_work_plan", return_value={"opening": []}):
-            opens = round_._planned(SimpleNamespace(directory=None), prepared)
+            opens = one._planned(SimpleNamespace(directory=None), prepared)
         self.assertGreater(opens, 1000)
+
+    def test_a_small_memory_budget_gets_one_try(self):
+        for gib, count in ((2, 1), (3.9, 1), (4, 2), (6, 2)):
+            limits = {"job_commit_limit_bytes": int(gib * 1024**3)}
+            round_ = runner.TakeBackRound(
+                SimpleNamespace(workers=2, resource_limits=limits)
+            )
+            with (
+                self.subTest(gib=gib),
+                patch.object(round_, "_take", return_value=()) as take,
+            ):
+                round_.select()
+                take.assert_called_once_with(count)
+
+    def test_the_best_of_the_tries_is_kept(self):
+        def result(opens: int, reference: str = "unchanged") -> dict:
+            """The result of a try that joined its copper."""
+            validation = {
+                "candidate_unconnected": opens,
+                "reference_comparison": {"status": reference},
+            }
+            return {"status": "validated_preview", "validation": validation}
+
+        results = {
+            "A": {"status": "take_back_failed"},
+            "B": result(3),
+            "C": result(1, "degraded"),
+            "D": result(2),
+        }
+        tries = {name: 2 for name in results}
+        state = {"best_preview_opens": 4, "take_back": {"tries": tries}}
+        told = []
+        round_ = runner.TakeBackRound(
+            SimpleNamespace(state=state, progress=told.append)
+        )
+        round_.tries = [
+            SimpleNamespace(
+                trimmed=TrimmedDraft(b"", (name,), (), name, 2, name),
+                attempts=[{"status": name}],
+            )
+            for name in results
+        ]
+        with patch.object(runner, "side_by_side", return_value=list(results.values())):
+            round_.preview()
+        self.assertEqual(round_.result["validation"], results["D"]["validation"])
+        self.assertEqual(round_.result["nets"], ["D"])
+        self.assertEqual(round_.names, list("ABCD"))
+        self.assertEqual(len(round_.result["attempts"]), 4)
+        # B would have helped too, so it is tried again as it was.
+        self.assertEqual(tries, {"A": 2, "B": 1, "C": 2, "D": 2})
+        self.assertEqual([(one["step"], one["total"]) for one in told], [("search", 4)])
+
+    def test_only_a_try_on_its_own_tells_its_steps(self):
+        run = SimpleNamespace(state={"best_preview_opens": 4})
+        for count in (1, 2):
+            with self.subTest(tries=count):
+                run.progress, run.stage = progress, stage = Mock(), Mock()
+                round_ = runner.TakeBackRound(run)
+                trimmed = TrimmedDraft(b"", ("A",), (), "x y", 1, "digest")
+                round_.tries = [
+                    runner.TakeBackTry(run, trimmed, None) for _ in range(count)
+                ]
+                results = [{"status": "take_back_failed"}] * count
+                with patch.object(runner, "side_by_side", return_value=results):
+                    round_.announce()
+                    self.assertEqual(stage.call_count, count)
+                    self.assertFalse(progress.called)
+                    round_.preview()
+                self.assertEqual(progress.called, count > 1)
+                told = {one.progress for one in round_.tries}
+                self.assertEqual(told, {progress if count == 1 else None})
+
+    def test_an_error_of_one_try_ends_the_others(self):
+        def sleep() -> dict:
+            """Keep a worker busy for longer than the test may last."""
+            return runner.run_native(time.sleep, 600)
+
+        def fail() -> dict:
+            """Run out of memory once that worker is there."""
+            while not multiprocessing.active_children():
+                time.sleep(0.1)
+            raise MemoryError("no memory")
+
+        started = time.monotonic()
+        with self.assertRaisesRegex(MemoryError, "no memory"):
+            runner.side_by_side([sleep, fail])
+        self.assertLess(time.monotonic() - started, 60)
+        self.assertEqual(multiprocessing.active_children(), [])
 
     def test_a_branch_that_loses_reference_copper_leaves_the_draft(self):
         measured = runner._branch_measurements

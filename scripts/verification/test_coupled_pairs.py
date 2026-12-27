@@ -121,8 +121,9 @@ class CoupledPairsTests(PairBoardCase):
                     "vias_nm": {
                         "size": 600000,
                         "drill": 300000,
+                        "clearance": 200000,
                         "pitch": 800000,
-                        "apart": 450000,
+                        "to_mate": 450000,
                     },
                     "reason": None,
                     "pending": True,
@@ -157,16 +158,16 @@ class CoupledPairsTests(PairBoardCase):
     def test_the_vias_of_a_pair_keep_the_class_gap_and_the_board_s_minima(self):
         size = {"via_diameter": 0.5, "via_drill": 0.3}
         for values, minima, expected in (
-            ({"diff_pair_via_gap": 0.3}, {}, (500000, 300000, 800000, 400000)),
+            ({"diff_pair_via_gap": 0.3}, {}, (500000, 300000, 200000, 800000, 400000)),
             (
                 {"diff_pair_via_gap": 0.1},
                 {"min_hole_to_hole": 0.6, "min_hole_clearance": 0.4},
-                (500000, 300000, 900000, 550000),
+                (500000, 300000, 300000, 900000, 550000),
             ),
             (
                 {},
                 {"min_through_hole_diameter": 0.4, "min_via_annular_width": 0.15},
-                (700000, 400000, 900000, 500000),
+                (700000, 400000, 200000, 900000, 500000),
             ),
         ):
             with self.subTest(values=values, minima=minima):
@@ -184,6 +185,25 @@ class CoupledPairsTests(PairBoardCase):
         )
         self.assertEqual((pair["width_nm"], pair["gap_nm"]), (300000, 180000))
         self.assertEqual(pair["clearance_nm"], 400000)
+
+    def test_a_class_without_pair_dimensions_keeps_its_own_track_width(self):
+        (pair,) = self.found(
+            ("BAT+", "BAT-"),
+            assigned=(("BAT*", "POWER"),),
+            classes={"POWER": {"track_width": 0.4}},
+        )
+        self.assertEqual((pair["width_nm"], pair["gap_nm"]), (400000, 250000))
+        self.assertIsNone(pair["reason"])
+
+    def test_the_track_width_of_default_does_not_make_a_pair_a_supply(self):
+        (pair,) = self.found(
+            classes={
+                "Default": {"track_width": 0.25},
+                "USB": {"diff_pair_width": 0.11, "diff_pair_gap": 0.13},
+            },
+            minima={"min_track_width": 0.1},
+        )
+        self.assertEqual((pair["width_nm"], pair["reason"]), (110000, None))
 
     def test_a_pair_that_kicad_does_not_know_keeps_the_class_clearance(self):
         names = "USB_DP", "USB_DM"

@@ -52,6 +52,10 @@ class PairLegCopper:
     copper: PairCopper
 
 
+class PairOutOfTime(PairBlocked):
+    """The time limit ended the search before it found a leg."""
+
+
 class PairParts:
     """Finds the parts that a pair has to join, with the pads where a leg can start."""
 
@@ -60,8 +64,8 @@ class PairParts:
 
     def __call__(
         self, board, nets: tuple[str, str], layers: tuple[str, ...]
-    ) -> list[list[Couple]]:
-        """List the couples of pads of each part, in the order of their references.
+    ) -> tuple[list[list[Couple]], dict[str, list[tuple[str, Point]]]]:
+        """List the parts of a pair.
 
         Two parts with one of the nets each count as one when they stand together, such
         as the series resistors or the coupling capacitors of a pair.
@@ -70,21 +74,24 @@ class PairParts:
             board: loaded board.
             nets: names of the two nets.
             layers: copper layers that the pair may use.
+        Outputs:
+            The couples of pads of each part, in the order of their references, and the
+            net and the position of each pad of the parts without one, by reference.
         """
         parts, single = [], ([], [])
         for footprint in sorted(
             board.GetFootprints(), key=lambda footprint: footprint.GetReference()
         ):
             pads = [self._pads(board, footprint, net, layers) for net in nets]
-            if all(pads):
-                parts.append(self._couples(footprint.GetReference(), *pads))
+            if couples := self._couples(footprint.GetReference(), *pads):
+                parts.append(couples)
                 continue
             for own, side in zip(pads, single):
                 if own:
                     side.append((footprint.GetReference(), own))
         beside = sorted(
             (
-                (self._apart(couples[0]), first, last, couples)
+                (couples[0].distance, first, last, couples)
                 for (first, (a, pads)), (last, (b, others)) in product(
                     *map(enumerate, single)
                 )
@@ -93,37 +100,35 @@ class PairParts:
             key=lambda choice: choice[:3],
         )
         used = set(), set()
-        for apart, first, last, couples in beside:
-            if apart <= self.TOGETHER and not (first in used[0] or last in used[1]):
+        for distance, first, last, couples in beside:
+            if distance <= self.TOGETHER and not (first in used[0] or last in used[1]):
                 used[0].add(first)
                 used[1].add(last)
                 parts.append(couples)
-        return [couples for couples in parts if couples]
-
-    @staticmethod
-    def _apart(couple: Couple) -> float:
-        """The distance between the pads of a couple in nm."""
-        first, second = couple.ends
-        return math.dist((first.x, first.y), (second.x, second.y))
+        alone = {}
+        for net, side, taken in zip(nets, single, used):
+            for number, (part, pads) in enumerate(side):
+                if number not in taken:
+                    alone.setdefault(part, []).extend((net, at) for at, *_ in pads)
+        return parts, alone
 
     @classmethod
     def _couples(
-        cls, part: str, firsts: list, seconds: list, apart: bool = False
+        cls, part: str, firsts: list, seconds: list, two_parts: bool = False
     ) -> list[Couple]:
         """The couples of pads that are about as close as the closest, nearest first."""
-        inner = len(firsts) + len(seconds) > 2
         couples = [
-            Couple(part, shared, (first, second), min(room, other), inner, apart)
+            Couple(part, shared, (first, second), min(room, other), two_parts)
             for (first, layers, room), (second, others, other) in product(
                 firsts, seconds
             )
             if (shared := tuple(layer for layer in layers if layer in others))
         ]
-        couples.sort(key=cls._apart)
+        couples.sort(key=lambda couple: couple.distance)
         return [
             couple
             for couple in couples
-            if cls._apart(couple) <= cls.SPREAD * cls._apart(couples[0])
+            if couple.distance <= cls.SPREAD * couples[0].distance
         ]
 
     @staticmethod
@@ -167,12 +172,14 @@ class PairTree:
     NEAR = mm(3)
     MARGIN = mm(5)
     STEP = mm(0.1)
-    CELLS = 10**7
+    LATE = "no way was found within the time limit"
+    SINGLE = "no pad of the other net is within 3 mm on the same layer"
 
     def __call__(
         self,
         rules: PairRules,
         parts: list[list[Couple]],
+        single: dict[str, list[tuple[str, Point]]],
         obstacles: list[Obstacle],
         layers: tuple[str, ...],
         check_budget: Callable[[], None],
@@ -180,7 +187,7 @@ class PairTree:
         """Find the legs.
 
         Inputs:
-            parts: the couples of pads of each part.
+            parts, single: what ``PairParts`` lists.
             obstacles: the board's copper, with each other net's own clearance in it.
             layers: copper layers that the legs may use.
             check_budget: raises SearchBudgetExceeded when the time is up. The legs that
@@ -188,10 +195,10 @@ class PairTree:
         Outputs:
             At least one leg, and the reason why none reaches a part, by the name of
             each part that is not near the largest group of joined parts. Raises
-            PairBlocked with the first reason when there is no leg.
+            PairBlocked with the first reason when there is no leg, and PairOutOfTime
+            when the time was up before the first one.
         """
-        late = "no way was found within the time limit"
-        legs, reasons = [], {}
+        legs, blocked = [], []
         joined = [{number} for number in range(len(parts))]
         ends = combinations(range(len(parts)), 2)
         for first, last in sorted(ends, key=lambda two: self._order(parts, two)):
@@ -204,11 +211,11 @@ class PairTree:
                     LegRoom(rules, obstacles, layers, window, step, check_budget)
                 )(*couples)
             except PairBlocked as error:
-                for number in (first, last):
-                    reasons.setdefault(number, str(error))
+                blocked.append(({first, last}, error))
                 continue
-            except SearchBudgetExceeded:
-                reasons.setdefault(first, late)
+            except SearchBudgetExceeded as error:
+                if not legs:
+                    raise PairOutOfTime(self.LATE) from error
                 break
             legs.append(PairLegCopper(couples[0][0].part, couples[1][0].part, copper))
             obstacles = [*obstacles, *self._obstacles(rules, copper, layers)]
@@ -216,10 +223,10 @@ class PairTree:
             for number in joined[first]:
                 joined[number] = joined[first]
         if not legs:
-            raise PairBlocked(
-                next(iter(reasons.values()))
-                if reasons
-                else "no two parts have pads of both nets on one layer"
+            raise (
+                blocked[0][1]
+                if blocked
+                else PairBlocked("no two parts have pads of both nets on one layer")
             )
         group = max(joined, key=len)
         names = {parts[number][0].part for number in group}
@@ -229,32 +236,52 @@ class PairTree:
             if leg.first in names
             for obstacle in self._obstacles(rules, leg.copper, layers)
         ]
-        return legs, {
-            couples[0].part: reasons.get(number, late)
+        unreached = {
+            couples[0].part: self._reason(number, couples[0].part, blocked)
             for number, couples in enumerate(parts)
-            if number not in group and not self._near(rules.nets, couples, drawn)
+            if number not in group
+            and not any(
+                self._near(zip(rules.nets, couple.ends), drawn) for couple in couples
+            )
         }
+        unreached.update(
+            (part, self.SINGLE)
+            for part, pads in single.items()
+            if not any(self._near([pad], drawn) for pad in pads)
+        )
+        return legs, unreached
+
+    def _reason(self, number: int, part: str, blocked: list) -> str:
+        """Why no leg reaches a part: the first reason that is not about another part.
+
+        Inputs:
+            blocked: the numbers of two parts and the error, for each leg not found.
+        """
+        own = (error for ends, error in blocked if number in ends)
+        first = min(own, key=lambda error: error.part not in (None, part), default=None)
+        return str(first or self.LATE)
 
     @classmethod
-    def _near(cls, nets, couples: list[Couple], drawn: list[Obstacle]) -> bool:
-        """Whether drawn copper of both nets is near two pads of a part."""
-        return any(
-            all(
-                any(
-                    obstacle.net == net
-                    and GridRouter._intersects_box(end, end, obstacle, cls.NEAR)
-                    for obstacle in drawn
-                )
-                for net, end in zip(nets, couple.ends)
+    def _near(cls, pads, drawn: list[Obstacle]) -> bool:
+        """Whether drawn copper of its own net is near each pad.
+
+        Inputs:
+            pads: net and position of each pad.
+        """
+        return all(
+            any(
+                obstacle.net == net
+                and GridRouter._intersects_box(at, at, obstacle, cls.NEAR)
+                for obstacle in drawn
             )
-            for couple in couples
+            for net, at in pads
         )
 
     @staticmethod
     def _order(parts: list[list[Couple]], ends: tuple[int, int]) -> tuple[bool, float]:
         """Whether a leg only branches off, and the distance in nm that it bridges."""
         both = [parts[number] for number in ends]
-        return any(couples[0].apart for couples in both), min(
+        return any(couples[0].two_parts for couples in both), min(
             math.dist((a.middle.x, a.middle.y), (b.middle.x, b.middle.y))
             for a, b in product(*both)
         )
@@ -274,7 +301,7 @@ class PairTree:
             lower = Point(*((min(v) - cls.MARGIN) // step for v in (columns, rows)))
             upper = Point(*((max(v) + cls.MARGIN) // step + 1 for v in (columns, rows)))
             cells = (upper.x - lower.x + 1) * (upper.y - lower.y + 1) * layers
-            if cells <= cls.CELLS:
+            if cells <= LegRoom.CELLS:
                 corners = lower, upper
                 return tuple(Point(p.x * step, p.y * step) for p in corners), step
             step += cls.STEP
@@ -295,7 +322,7 @@ class PairTree:
 
         vias = rules.vias
         gaps = {
-            "min_track_clearance": vias.apart - vias.size // 2,
+            "min_track_clearance": vias.to_mate - vias.size // 2,
             "min_via_clearance": vias.pitch - vias.size,
         }
         return [
@@ -331,8 +358,8 @@ class PairSearch:
         Outputs:
             A result like that of the net planner, with the ``legs`` as the state of a
             run keeps them: the parts that each joins, its number of vias per net and
-            the length of both tracks. ``unreached`` has the reason for each part that
-            the legs miss by far. Raises PairBlocked when there is no leg.
+            the length of both tracks in mm. ``unreached`` has the reason for each part
+            that the legs miss by far. Raises PairBlocked when there is no leg.
         """
         import pcbnew
 
@@ -352,7 +379,7 @@ class PairSearch:
         native = read_native_obstacles(source, rules.nets[0], assume_refill=True)
         legs, unreached = pair_tree(
             rules,
-            pair_parts(board, rules.nets, layers),
+            *pair_parts(board, rules.nets, layers),
             self._with_class_clearances(board, native.obstacles, rules.nets),
             layers,
             budget.check,
@@ -402,21 +429,12 @@ class PairSearch:
                     "from": leg.first,
                     "to": leg.last,
                     "vias": len(leg.copper.vias[0]),
-                    "lengths_mm": list(map(self._length, leg.copper.tracks)),
+                    "lengths_mm": [round(nm / 1e6, 3) for nm in leg.copper.lengths],
                 }
                 for leg in legs
             ],
             "unreached": unreached,
         }
-
-    @staticmethod
-    def _length(track) -> float:
-        """The length of a track in mm, to the micrometre."""
-        return round(
-            sum(math.dist((s.start.x, s.start.y), (s.end.x, s.end.y)) for s in track)
-            / 1e6,
-            3,
-        )
 
     @staticmethod
     def _with_class_clearances(board, obstacles, nets) -> list[Obstacle]:

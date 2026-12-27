@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from heapq import heapify, heappop, heappush
-from itertools import groupby, product
+from itertools import chain, combinations, groupby, product
 import math
 
 from pcb.net_routing.pair_geometry import Lane, Launch, coupled_tracks, segments_near
@@ -29,7 +29,16 @@ from pcb.route_optimizer import (
 
 
 class PairBlocked(RuntimeError):
-    """Why a pair could not be routed, as the report says it."""
+    """Why a pair could not be routed, as the report says it.
+
+    Inputs:
+        part: reference of the part whose pads the tracks cannot leave, if that is why.
+    """
+
+    def __init__(self, reason: str, part: str | None = None):
+        """Keep the reason and the part."""
+        super().__init__(reason)
+        self.part = part
 
 
 @dataclass(frozen=True)
@@ -38,14 +47,17 @@ class PairVias:
 
     Inputs:
         size, drill: diameters of a via and of its hole.
-        pitch: least distance between the centres of the two vias.
-        apart: least distance from a via's centre to the edge of the other net's track.
+        clearance: least gap from a via to copper of other nets.
+        pitch: least distance between the centres of any two vias.
+        to_mate: least distance from a via's centre to the edge of the other net's
+            track.
     """
 
     size: int
     drill: int
+    clearance: int
     pitch: int
-    apart: int
+    to_mate: int
 
 
 @dataclass(frozen=True)
@@ -86,7 +98,7 @@ class PairRules:
     def via_pitch(self) -> int:
         """Distance between the vias, also with room for one track to pass the other
         net's via at 45 degrees."""
-        past = math.sqrt(2) * (self.vias.apart + self.width / 2)
+        past = math.sqrt(2) * (self.vias.to_mate + self.width / 2)
         return max(self.pitch, self.vias.pitch, math.ceil(past) + 2)
 
 
@@ -119,6 +131,17 @@ class PairCopper:
             tuple(vias[::-1] for vias in self.vias),
         )
 
+    @property
+    def lengths(self) -> tuple[float, float]:
+        """The length of each track in nm."""
+        return tuple(
+            sum(
+                math.dist((part.start.x, part.start.y), (part.end.x, part.end.y))
+                for part in track
+            )
+            for track in self.tracks
+        )
+
 
 @dataclass(frozen=True)
 class Couple:
@@ -129,22 +152,26 @@ class Couple:
         layers: copper layers that both pads are on.
         ends: pad centres in the order of the nets.
         room: distance in nm from its centre within which a track may end on a pad.
-        inner: whether other pads of the pair lie on both sides of these two.
-        apart: whether the pads are on two parts that each have one of the nets.
+        two_parts: whether the pads are on two parts that each have one of the nets.
     """
 
     part: str
     layers: tuple[str, ...]
     ends: tuple[Point, Point]
     room: int
-    inner: bool = False
-    apart: bool = False
+    two_parts: bool = False
 
     @property
     def middle(self) -> Point:
         """The point halfway between the pads."""
         first, second = self.ends
         return Point((first.x + second.x) // 2, (first.y + second.y) // 2)
+
+    @property
+    def distance(self) -> float:
+        """The distance between the pad centres in nm."""
+        first, second = self.ends
+        return math.dist((first.x, first.y), (second.x, second.y))
 
     @property
     def headings(self) -> tuple[int, int]:
@@ -175,12 +202,14 @@ class Exit:
     launch: Launch
     start: Point
     heading: int
-    cost: float
+    cost: float = 0
     lead: PairCopper = PairCopper()
 
 
 class LegRoom:
-    """Checks the copper of a leg exactly, apart from KiCad."""
+    """Checks the copper of a leg exactly, before KiCad does."""
+
+    CELLS = 10**7
 
     def __init__(
         self,
@@ -223,7 +252,7 @@ class LegRoom:
         for item in obstacles:
             if item.stops(via=True):
                 margin = (rules.vias.size + 1) // 2 + item.gap(
-                    rules.clearance, via=True
+                    rules.vias.clearance, via=True
                 )
                 for cell in self._track._spatial_cells(item.lower, item.upper, margin):
                     self._around_vias.setdefault(cell, []).append((item, margin))
@@ -233,7 +262,7 @@ class LegRoom:
         ]
 
     def _router(self, width, obstacles, window, step, check_budget, **options):
-        """A router of this layer to which the pads of both nets are foreign."""
+        """A router of all layers that treats every obstacle as copper of another net."""
         return GridRouter(
             *window,
             step,
@@ -245,7 +274,7 @@ class LegRoom:
             self.rules.via_pitch + self.rules.vias.size,
             self.rules.vias.drill,
             obstacles,
-            max_cells=10**7,
+            max_cells=self.CELLS,
             allowed_reused_vias=frozenset(),
             check_budget=check_budget,
             **options,
@@ -281,11 +310,15 @@ class LegRoom:
             )
             and not any(
                 _point_near_segment(
-                    via, part.start, part.end, half + rules.vias.apart - 1
+                    via, part.start, part.end, half + rules.vias.to_mate - 1
                 )
                 for track, vias in zip(tracks, reversed(copper.vias))
                 for part in track
                 for via in vias
+            )
+            and not any(
+                _point_near_segment(first, second, second, rules.vias.pitch - 1)
+                for first, second in combinations(chain(*copper.vias), 2)
             )
             and all(self._via_clear(via) for vias in copper.vias for via in vias)
             and not any(GridRouter.staircase_count(list(track)) for track in tracks)
@@ -304,9 +337,8 @@ class PairLeg:
     """Finds the copper of a leg: straight, else along a centre line that it searches."""
 
     REACH = mm(3)
-    APART = mm(1.5)
+    LOOSE = mm(1.5)
     FIRST_EXPANSIONS = 8_000
-    INNER_COST = 4
 
     def __init__(self, room: LegRoom):
         """Search in a prepared window."""
@@ -324,15 +356,6 @@ class PairLeg:
                         if copper := self._straight(first, last, layer):
                             return copper
         return self._searched(firsts, lasts)
-
-    @staticmethod
-    def _length(copper: PairCopper) -> float:
-        """The length of both tracks in nm."""
-        return sum(
-            math.dist((part.start.x, part.start.y), (part.end.x, part.end.y))
-            for track in copper.tracks
-            for part in track
-        )
 
     def _straight(self, first: Couple, last: Couple, layer: str) -> PairCopper | None:
         """The shortest leg on a layer with one straight centre line, or None."""
@@ -352,37 +375,44 @@ class PairLeg:
                 tracks = coupled_tracks(ends[0], [lane], ends[1], self.room.rules.half)
                 if tracks and self.room(copper := PairCopper(tracks)):
                     found.append(copper)
-        return min(found, key=self._length, default=None)
+        return min(found, key=lambda copper: sum(copper.lengths), default=None)
 
     def _reached(self, launch: Launch, lane: Lane) -> Launch | None:
         """The launch with the shortest straight run that reaches a lane between its
         pads."""
         if not launch.between(lane):
             return None
-        half = self.room.rules.half
-        for reach in range(0, self.REACH, self.room.body.step):
+        half, reaches = self.room.rules.half, self._reaches(launch.ends)
+        until = lane.ahead(launch.ends[0], 2 * reaches.stop)
+        for reach in (0, *reaches):
             longer = replace(launch, reach=reach)
-            until = lane.ahead(launch.ends[0], 2 * self.REACH)
             tracks = coupled_tracks.start(longer, lane, half, until)
             # Only the launch counts here: the run along the lane is checked later.
             if tracks and self.room(PairCopper(tuple(track[:-1] for track in tracks))):
                 return longer
         return None
 
+    def _reaches(self, ends: tuple[Point, Point]) -> range:
+        """The straight runs in nm to try ahead of two pads, longer for pads far apart."""
+        first, second = ends
+        distance = abs(first.x - second.x) + abs(first.y - second.y)
+        return range(
+            self.room.body.step, max(self.REACH, distance), self.room.body.step
+        )
+
     def _exits(self, couple: Couple) -> Iterator[Exit]:
         """The ways out of a couple of pads that are clear."""
         room, body, half = self.room, self.room.body, self.room.rules.half
-        cost = self.INNER_COST * couple.inner
         for layer, heading in product(
             [layer for layer in room.layers if layer in couple.layers], couple.headings
         ):
             launch = Launch(couple.ends, layer, couple.room, heading)
             sides = launch.side, -launch.side
             axis = Lane.through(couple.middle, heading)
-            yield from self._folded(launch, couple.middle, cost)
+            yield from self._folded(launch, couple.middle)
             for turn in (0, 1, 7):
                 ahead = (heading + turn) % 8
-                for reach in range(body.step, self.REACH, body.step):
+                for reach in self._reaches(couple.ends):
                     start = self._on_grid(axis.ahead(couple.middle, reach))
                     lane = Lane.through(start, ahead)
                     own = [lane.beside(side * half) for side in sides]
@@ -405,10 +435,10 @@ class PairLeg:
                         and room(PairCopper(tracks))
                         and body.edge_clear(start, beyond, layer)
                     ):
-                        yield Exit(launch, start, ahead, cost)
+                        yield Exit(launch, start, ahead)
                         break
 
-    def _folded(self, launch: Launch, middle: Point, cost: float) -> Iterator[Exit]:
+    def _folded(self, launch: Launch, middle: Point) -> Iterator[Exit]:
         """The exits through the nearest vias and back below the pads.
 
         They swap the sides of the two nets, for a part that has them the other way
@@ -418,7 +448,7 @@ class PairLeg:
         back = (launch.heading + 4) % 8
         lane = Lane.through(middle, launch.heading)
         launch = self._reached(launch, lane)
-        for reach in range(body.step, self.REACH, body.step) if launch else ():
+        for reach in self._reaches(launch.ends) if launch else ():
             place = self._on_grid(lane.ahead(middle, reach))
             if body._index(place) in body.via_blocked:
                 continue
@@ -432,9 +462,7 @@ class PairLeg:
                     for layer in self.room.layers:
                         if layer != launch.layer:
                             below = Launch(vias, layer, 0, back)
-                            yield Exit(
-                                below, place, back, cost + body.weights.via, lead
-                            )
+                            yield Exit(below, place, back, body.weights.via, lead)
                     return
 
     def _vias(self, place: Point, lane: Lane, side: int):
@@ -466,17 +494,18 @@ class PairLeg:
         ]
         for ways, couples in zip(ends, (firsts, lasts)):
             if not ways:
+                part = couples[0].part
                 raise PairBlocked(
-                    f"two tracks of {rules.width / 1e6:g} mm with a gap of "
-                    f"{rules.gap / 1e6:g} mm do not fit between the pads of "
-                    f"{couples[0].part}"
+                    f"no way was found to lead two tracks of {rules.width / 1e6:g} mm "
+                    f"with a gap of {rules.gap / 1e6:g} mm away from the pads of {part}",
+                    part,
                 )
         goals = {
             launch: [(way.start, way.launch.layer) for way in ways]
             for launch, ways in groupby(ends[1], key=lambda way: way.launch)
         }
         options = [
-            (self._apart(first, last), number, False, first, last)
+            (self._least_cost(first, last), number, False, first, last)
             for number, (first, last) in enumerate(product(*ends))
             if first.launch.side == -last.launch.side and first.start != last.start
         ]
@@ -514,7 +543,7 @@ class PairLeg:
         )
 
     @staticmethod
-    def _apart(first: Exit, last: Exit) -> float:
+    def _least_cost(first: Exit, last: Exit) -> float:
         """The cost of the shortest 45-degree track between two exits."""
         x, y = abs(first.start.x - last.start.x), abs(first.start.y - last.start.y)
         length = max(x, y) + (math.sqrt(2) - 1) * min(x, y)
@@ -611,4 +640,4 @@ class PairLeg:
     def _short(self, part: Segment) -> bool:
         """Whether two tracks may run along a segment without being side by side."""
         length = math.dist((part.start.x, part.start.y), (part.end.x, part.end.y))
-        return length <= self.APART
+        return length <= self.LOOSE

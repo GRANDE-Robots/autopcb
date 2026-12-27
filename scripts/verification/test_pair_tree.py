@@ -11,7 +11,7 @@ import unittest
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pcbnew
 
@@ -20,8 +20,14 @@ from core.compat import strict_zip
 from pcb.net_routing import runner
 from pcb.net_routing.controller import decode_checkpoint
 from pcb.net_routing.isolation import run_native
-from pcb.net_routing.pair_leg import Couple, PairBlocked, PairRules, PairVias
-from pcb.net_routing.pair_tree import pair_parts, pair_tree
+from pcb.net_routing.pair_leg import (
+    Couple,
+    LegRoom,
+    PairBlocked,
+    PairRules,
+    PairVias,
+)
+from pcb.net_routing.pair_tree import PairOutOfTime, pair_parts, pair_tree
 from pcb.net_routing.prepare import prepare_project
 from pcb.net_routing.runner import NativePreview, PairRound, run_project
 from pcb.net_routing.working_save import save_working
@@ -193,10 +199,10 @@ class PairPartsTests(unittest.TestCase):
         cls.source = usb_board(Path(folder.name))
 
     def found(self, board=None, layers=("F.Cu", "B.Cu")):
-        """The parts of the pair by name."""
+        """The parts of the pair by name; those without two pads for a leg have none."""
         board = board or pcbnew.LoadBoard(str(self.source))
-        parts = pair_parts(board, PAIR, layers)
-        return {part[0].part: part for part in parts}
+        parts, single = pair_parts(board, PAIR, layers)
+        return {**{part[0].part: part for part in parts}, **dict.fromkeys(single, [])}
 
     def test_a_part_offers_its_nearest_pads_of_both_nets(self):
         parts = self.found()
@@ -206,13 +212,11 @@ class PairPartsTests(unittest.TestCase):
         self.assertEqual(
             left.ends, (Point(7862500, 10050000), Point(7862500, 11950000))
         )
-        self.assertTrue(left.inner and right.inner)
+        self.assertEqual(right.ends[0], Point(10137500, 10050000))
         (chip,) = parts["U2"]
-        self.assertEqual(
-            (chip.layers, chip.room, chip.inner), (("F.Cu",), mm(0.15), False)
-        )
+        self.assertEqual((chip.layers, chip.room), (("F.Cu",), mm(0.15)))
 
-    def test_pads_without_a_common_layer_make_no_part(self):
+    def test_pads_on_no_layer_of_the_pair_make_no_part(self):
         self.assertEqual(self.found(layers=("B.Cu",)), {})
 
     def test_a_track_ends_at_the_middle_of_a_pad_of_another_shape(self):
@@ -228,36 +232,55 @@ class PairPartsTests(unittest.TestCase):
                 board, name, (x, 11), net_name=net
             )
         parts = self.found(board)
-        self.assertEqual({*parts}, {"J5", "U1", "U2", "R1 and R2"})
+        self.assertEqual({*parts}, {"J5", "U1", "U2", "R1 and R2", "R3"})
         self.assertEqual(
             parts["R1 and R2"][0].ends, (Point(mm(24), mm(11)), Point(mm(25), mm(11)))
         )
+        self.assertEqual(parts["R3"], [])
+
+    def test_pads_of_the_two_nets_on_different_sides_make_no_place_for_a_leg(self):
+        board = pcbnew.LoadBoard(str(self.source))
+        for name, net, below in (("R1", P, False), ("R2", N, True)):
+            net_fixtures.NativeNetRoutingTests.add_pad(
+                board, name, (25, 11), net_name=net, bottom=below
+            )
+        parts = self.found(board)
+        self.assertEqual((parts["R1"], parts["R2"]), ([], []))
 
 
 class PairTreeTests(unittest.TestCase):
     """Tests of the choice of legs, on parts with two pads each; positions in mm."""
 
-    VIAS = PairVias(mm(0.6), mm(0.3), mm(0.8), mm(0.5))
+    VIAS = PairVias(mm(0.6), mm(0.3), mm(0.2), mm(0.8), mm(0.5))
     RULES = PairRules(PAIR, mm(0.2), mm(0.15), mm(0.15), mm(0.2), VIAS)
 
-    def joined(self, *places, walls=(), apart=(), check_budget=lambda: None):
+    def joined(
+        self, *places, walls=(), two_parts=(), single=(), check_budget=lambda: None
+    ):
         """The names of the parts that each leg joins, the legs and what they miss.
 
         Inputs:
             places: middle of each part. Its pads lie 0.5 mm above and below.
             walls: boxes of foreign copper as (x, y, width, height).
-            apart: numbers of the places whose pads are on two parts.
+            two_parts: numbers of the places whose pads are on two parts.
+            single: places of pads of D+ alone, on parts of their own.
         """
         parts, obstacles = [], [self.box(*wall, "K") for wall in walls]
         for number, (x, y) in enumerate(places):
             ends = [Point(mm(x), mm(y + side)) for side in (-0.5, 0.5)]
             couple = Couple(f"U{number}", ("F.Cu",), tuple(ends), mm(0.15))
-            parts.append([replace(couple, apart=number in apart)])
+            parts.append([replace(couple, two_parts=number in two_parts)])
             obstacles += [
                 self.box(x, y + side, 0.6, 0.3, net)
                 for side, net in strict_zip((-0.5, 0.5), PAIR)
             ]
-        legs, far = pair_tree(self.RULES, parts, obstacles, ("F.Cu",), check_budget)
+        pads = {
+            f"R{number}": [(P, Point(mm(x), mm(y)))]
+            for number, (x, y) in enumerate(single)
+        }
+        legs, far = pair_tree(
+            self.RULES, parts, pads, obstacles, ("F.Cu",), check_budget
+        )
         return [(leg.first, leg.last) for leg in legs], legs, far
 
     @staticmethod
@@ -276,7 +299,7 @@ class PairTreeTests(unittest.TestCase):
         self.assertEqual((names, far), ([("U0", "U2"), ("U1", "U2")], {}))
 
     def test_two_single_pads_are_joined_after_the_parts_with_both_nets(self):
-        names, *_ = self.joined((0, 0), (12, 0), (-5, 0), apart={2})
+        names, *_ = self.joined((0, 0), (12, 0), (-5, 0), two_parts={2})
         self.assertEqual(names, [("U0", "U1"), ("U0", "U2")])
 
     def test_a_part_without_a_way_leaves_the_others_joined(self):
@@ -286,17 +309,32 @@ class PairTreeTests(unittest.TestCase):
             for x, y, width, height in ((1, 0, 0.25, 3), (0, 1.5, 2.25, 0.25))
         ]
         shut_in = (
-            "two tracks of 0.2 mm with a gap of 0.15 mm do not fit between the pads "
-            "of U0"
+            "no way was found to lead two tracks of 0.2 mm with a gap of 0.15 mm away "
+            "from the pads of U0"
         )
         for x, missed in ((5, {"U0": shut_in}), (3, {})):
             with self.subTest(x=x):
                 names, _, far = self.joined((0, 0), (x, 0), (12, 0), walls=cage)
                 self.assertEqual((names, far), ([("U1", "U2")], missed))
+        # A part behind a wall of its own is next to the one that is shut in.
+        names, _, far = self.joined(
+            (0, 0), (-9, 0), (-13, 0), (6, 0), walls=[*cage, (3, 0, 0.5, 40)]
+        )
+        self.assertEqual(names, [("U1", "U2")])
+        self.assertEqual(
+            far,
+            {
+                "U0": shut_in,
+                "U3": "no way was found for both tracks side by side on F.Cu",
+            },
+        )
+
+    def test_a_part_with_one_net_only_is_named_when_the_legs_miss_it(self):
+        _, _, far = self.joined((0, 0), (5, 0), single=[(2, 2), (2, 9)])
+        self.assertEqual(far, {"R1": pair_tree.SINGLE})
 
     def test_a_later_leg_keeps_clear_of_an_earlier_one(self):
-        # Seen from the last part the second one stands behind the first.
-        _, legs, _ = self.joined((0, 0), (4, 0), (-8, 0))
+        _, legs, _ = self.joined((0, 0), (4, 1), (4, -8))
         first, second = legs
         for own, other in ((0, 1), (1, 0)):
             for a in first.copper.tracks[own]:
@@ -325,12 +363,14 @@ class PairTreeTests(unittest.TestCase):
             self.joined((0, 0))
 
     def test_the_end_of_the_time_keeps_the_legs_that_are_there(self):
-        def late():
-            """Report that the time is up."""
-            raise SearchBudgetExceeded("late")
-
-        with self.assertRaisesRegex(PairBlocked, "within the time limit"):
-            self.joined((0, 0), (5, 0), check_budget=late)
+        late = SearchBudgetExceeded("late")
+        text = "no way was found within the time limit"
+        with self.assertRaisesRegex(PairOutOfTime, text):
+            self.joined((0, 0), (5, 0), check_budget=Mock(side_effect=late))
+        names, _, far = self.joined(
+            (0, 0), (5, 0), (5, 12), check_budget=Mock(side_effect=[*[None] * 5, late])
+        )
+        self.assertEqual((names, far), ([("U0", "U1")], {"U2": text}))
 
     def test_a_long_leg_is_searched_on_a_coarser_grid(self):
         couples = [
@@ -342,7 +382,7 @@ class PairTreeTests(unittest.TestCase):
         for low, high in ((lower.x, upper.x), (lower.y, upper.y)):
             self.assertEqual((high - low) % step, 0)
             cells *= (high - low) // step + 1
-        self.assertLessEqual(cells, pair_tree.CELLS)
+        self.assertLessEqual(cells, LegRoom.CELLS)
         self.assertEqual(step, mm(0.1))
         far = replace(couples[1], ends=(Point(mm(400), mm(400)), Point(mm(400), 0)))
         self.assertGreater(pair_tree.window([couples[0], far], 2)[1], mm(0.1))

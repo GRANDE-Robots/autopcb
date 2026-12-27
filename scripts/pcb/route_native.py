@@ -380,8 +380,9 @@ class PadObstacle:
                 annular = max(0, min(inscribed) - (int(drill.x) + 1) // 2)
                 track_clearance = max(0, int(settings.m_HoleClearance) - annular)
                 via_clearance = max(0, int(settings.m_HoleToHoleMin) - annular)
+        own = pad.GetClearanceOverrides(None)
         clearance = {
-            "min_track_clearance": track_clearance,
+            "min_track_clearance": max(track_clearance, own or 0),
             "min_via_clearance": via_clearance,
         }
         fallback = Obstacle(

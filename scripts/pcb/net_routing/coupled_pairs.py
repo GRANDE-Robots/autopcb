@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+from core.pcb_io import net_classes
 from pcb.net_routing.class_dimensions import ClassDimensions
 from pcb.net_routing.protection import WorkingScope, working_connectivity_classes
 from pcb.pair_tracks import PairTracks
@@ -22,7 +23,8 @@ class CoupledPairs:
 
     DRAWN = "it already has tracks or a pour; finish it in KiCad or remove them"
     SUPPLY = (
-        "it looks like a supply; declare it in autopcb.project.json if it is a pair"
+        "its net class asks for wide tracks, as for a supply; "
+        "declare it in autopcb.project.json if it is a pair"
     )
 
     def __call__(
@@ -55,11 +57,11 @@ class CoupledPairs:
         for pair in (*declared, *filter(known.isdisjoint, self._outside_scope(board))):
             if opened.isdisjoint(pair) or not left_out.isdisjoint(pair):
                 continue
-            track, dimensions = self._dimensions(board, pair)
+            supply, dimensions = self._dimensions(board, pair)
             reason = None
             if not drawn.isdisjoint(pair):
                 reason = self.DRAWN
-            elif known.isdisjoint(pair) and track > 2 * dimensions["width_nm"]:
+            elif supply and known.isdisjoint(pair):
                 reason = self.SUPPLY
             records.append(
                 {
@@ -90,21 +92,26 @@ class CoupledPairs:
                 yield name, mate.GetNetname()
 
     @staticmethod
-    def _dimensions(board, pair: tuple[str, str]) -> tuple[int, dict]:
+    def _dimensions(board, pair: tuple[str, str]) -> tuple[bool, dict]:
         """The dimensions that the net classes of a pair give it, in nm.
 
         Outputs:
-            The width of an ordinary track of its nets, and the dimensions as a record
-            has them, raised to the board's minima.
+            Whether a class asks for tracks more than twice as wide as those of a pair,
+            and the dimensions as a record has them, raised to the board's minima.
         """
-        limits = board.GetDesignSettings()
+        limits, default = board.GetDesignSettings(), net_classes(board)["Default"]
         classes = [board.FindNet(name).GetNetClassSlow() for name in pair]
-        track = max(one.GetTrackWidth() for one in classes)
         clearance = max(limits.m_MinClearance, *(c.GetClearance() for c in classes))
         # A class without a value has that of Default, and -1 when that has none either.
-        width = max(one.GetDiffPairWidth() for one in classes)
-        gap = max(one.GetDiffPairGap() for one in classes)
+        sizes = [(c.GetDiffPairWidth(), c.GetDiffPairGap()) for c in classes]
+        width, gap = map(max, zip(*sizes))
         gap = max(limits.m_MinClearance, gap if gap > 0 else clearance)
+        track = max(c.GetTrackWidth() for c in classes)
+        # A class without a track width has that of Default, which says nothing here.
+        chosen = track if track != default.GetTrackWidth() else 0
+        supply = 0 < 2 * width < chosen
+        if {*sizes} == {(default.GetDiffPairWidth(), default.GetDiffPairGap())}:
+            width = max(width, chosen)
         # KiCad allows a gap below the clearance only between nets that it pairs itself.
         mate = board.DpCoupledNet(board.FindNet(pair[0]))
         if mate is None or mate.GetNetname() != pair[1]:
@@ -112,8 +119,8 @@ class CoupledPairs:
         between = min(gap, clearance)
         size, drill = map(max, zip(*(ClassDimensions.via(limits, c) for c in classes)))
         # A class without a gap between vias gives -1.
-        apart = max(clearance, *(c.GetDiffPairViaGap() for c in classes))
-        return track, {
+        via_gap = max(clearance, *(c.GetDiffPairViaGap() for c in classes))
+        return supply, {
             "width_nm": max(limits.m_TrackMinWidth, width if width > 0 else track),
             "gap_nm": gap,
             "between_nm": between,
@@ -121,8 +128,11 @@ class CoupledPairs:
             "vias_nm": {
                 "size": size,
                 "drill": drill,
-                "pitch": max(size + apart, drill + limits.m_HoleToHoleMin),
-                "apart": max(
+                "clearance": max(
+                    clearance, limits.m_HoleClearance - (size - drill) // 2
+                ),
+                "pitch": max(size + via_gap, drill + limits.m_HoleToHoleMin),
+                "to_mate": max(
                     (size + 1) // 2 + between, (drill + 1) // 2 + limits.m_HoleClearance
                 ),
             },

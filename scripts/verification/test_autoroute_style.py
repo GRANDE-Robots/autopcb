@@ -140,6 +140,28 @@ class RoutingStyleTests(unittest.TestCase):
                     self.assertFalse(api.audit_style(board).staircases)
                     self.assertFalse(api.audit_style(board).invalid_bends)
 
+    def test_a_dogleg_stays_one_when_a_track_forks_off_it(self):
+        api = self.api()
+        path = ((0, 0), (2, 0), (4, 2), (4, 6), (6, 8), (8, 8))
+        # A fork on the first run, at its corner and on the diagonal.
+        for fork, end in (((1, 0), (1, -2)), ((2, 0), (2, -2)), ((3, 1), (3, 5))):
+            with self.subTest(fork=fork):
+                board = self.board()
+                points = sorted({*path, fork})
+                for a, b in zip(points, points[1:]):
+                    self.trace(board, a, b)
+                self.trace(board, fork, end)
+                self.assertFalse(api.audit_style(board).staircases)
+
+    def test_a_staircase_stays_one_when_a_track_forks_off_it(self):
+        api = self.api()
+        board = self.board()
+        points = ((0, 0), (1, 1), (2, 2), (4, 2), (6, 4))
+        for a, b in zip(points, points[1:]):
+            self.trace(board, a, b)
+        self.trace(board, (1, 1), (1, 4))
+        self.assertEqual(len(api.audit_style(board).staircases), 1)
+
     def test_locked_and_grouped_tracks_are_detected(self):
         api = self.api()
         board = self.board()

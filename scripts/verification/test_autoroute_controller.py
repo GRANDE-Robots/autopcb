@@ -417,6 +417,8 @@ class AutoControllerTests(unittest.TestCase):
         # One net, and one net at a time.
         self.assertEqual(opening(count=2), [])
         self.assertEqual(opening(max_batch_nets=1), [])
+        ((request,),) = opening(together={"N1", "N2"})
+        self.assertEqual([net["name"] for net in request["nets"]], ["N1"])
 
         def rounds(cells, finest=0.1, larger=9999):
             """The opening rounds when one net has a cell limit.

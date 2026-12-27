@@ -32,7 +32,7 @@ results/
 | `verify` | The verification report | `results/jobs/<project>/verification.json` |
 | `review draft` | An unfilled electrical review report | `data/projects/<project>/electrical-review.json`; an existing file is never replaced |
 | `review attach` | The review pointer, with the report's SHA-256 | `results/projects/<name>/autopcb.project.json` |
-| `route` | A run record and a lock file | `results/jobs/<project>/autoroute/` |
+| `route` | A run record and a lock file; the routing policy when the project has none | `results/jobs/<project>/autoroute/`, and `config/projects/<key>/autopcb.json` |
 | `apply` | The board, a recovery copy and the run record | `results/projects/<name>/` board file, and `results/jobs/<project>/autoroute/` |
 | `export` | A package folder | `results/exports/<project>-draft/` or `-checked/`, or the folder given with `--output` |
 | `qualify` | A complete workspace of its own | The new folder given with `--output` |
@@ -43,7 +43,7 @@ results/
 
 `serve` and `desktop` run these same commands, so their output lands in the same places. The desktop's Save requirements button also writes `data/requirements.txt`. `campaign` writes edit campaigns to `config/campaigns/<key>/`, outside `results/`.
 
-Every command prints one JSON report to standard output. It exits with 0 for a finished action, 2 for a blocked, stalled, interrupted, failed or incomplete one, and 130 for a cancelled one ([`cli.py`](../scripts/autopcb/cli.py)). When a `route` that had started a run record is cancelled or fails, its report names the record in `resume_run_id`.
+Every command prints one JSON report to standard output. While `route` runs, it also prints its progress to standard error, one JSON record per line: a `stage` with a message, and a `search` or `round` with the open connections of the saved board and of the best preview so far. It exits with 0 for a finished action, 2 for a blocked, stalled, interrupted, failed or incomplete one, and 130 for a cancelled one ([`cli.py`](../scripts/autopcb/cli.py)). When a `route` that had started a run record is cancelled or fails, its report names the record in `resume_run_id`.
 
 ## results/proposals/
 
@@ -112,7 +112,7 @@ The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, 
 | `resource_blocked` | A step ran out of memory. The last saved checkpoint is kept. |
 | `failed` | An error ended the run. The last saved checkpoint is kept. |
 
-`open_items` lists what the best preview still leaves open. Each entry has the two ends that a missing connection would join, with the `uuid`, the `description` and the position `pos` in mm that KiCad reports for each. The report of `compare` gives them under `after.open` as lines with `start`, `end` and `label`. A connection between two zones, or between two pieces of one zone, has no place of its own and no line there.
+`open_items` lists what the best preview still leaves open. Each entry has the two ends that a missing connection would join, with the `uuid`, the `description` and the position `pos` in mm that KiCad reports for each. The report of `compare` gives them under `after.open` as lines with `start`, `end` and `label`. A connection between two zones, or between two pieces of one zone, has no place of its own and no line there. `measured` in that report has the number of `open_connections` of the preview and the search time of the run so far in `seconds`, also while the run goes on.
 
 `moved_parts` lists the parts whose place in the best preview differs from the saved board. A run writes it when it ends, so the record of a stopped run can lack it. Each has its `ref`, the distance `shift_mm` in mm, the turn `turn_deg` in degrees and `locked`, which tells whether it is locked in KiCad. The reports of `compare`, `apply` and `placement-study` use the same list.
 
@@ -128,7 +128,7 @@ The `checkpoint` object inside the record is the retained candidate board. It ho
 
 ## results/exports/
 
-`export` writes a package folder. The default is `results/exports/<project>-draft` with `--draft` and `results/exports/<project>-checked` without it. `--output FOLDER` chooses another new folder. The folder must not exist, and a second export to the same name fails with "Select a new destination under an existing directory". The package is built in a hidden staging folder and renamed on success. Without `--draft` the export stops at any blocker with "Manufacturing export blocked" and creates no folder ([`jobs.py`](../scripts/autopcb/jobs.py)).
+`export` writes a package folder. The default is `results/exports/<project>-draft` with `--draft` and `results/exports/<project>-checked` without it. A later package gets a number after its name, for example `<project>-draft-2`. `--output FOLDER` chooses another folder, which must not exist. The package is built in a hidden staging folder and renamed on success. Without `--draft` the export stops at any blocker with "Manufacturing export blocked" and creates no folder ([`jobs.py`](../scripts/autopcb/jobs.py)).
 
 Observed contents:
 

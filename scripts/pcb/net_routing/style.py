@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 import pcbnew
 
 from core.pcb_io import copper_width
-from pcb.net_routing.geometry import _line, on_segment, vertices
+from pcb.net_routing.geometry import ForkedDogleg, _line, on_segment, vertices
 from pcb.net_routing.model import Site
 from pcb.route_optimizer import GridRouter, Point, Segment
 
@@ -266,6 +266,7 @@ class StyleAuditor:
                     if copper_width(first[0]) == copper_width(second[0]):
                         redundant.append(joint)
 
+            forked = ForkedDogleg(segments, graph, lambda site: anchored(site.point))
             visited = set()
             for track, middle in entries:
                 uid = track.m_Uuid.AsString()
@@ -328,6 +329,8 @@ class StyleAuditor:
                     # every other track in the connected chain. A run may contain
                     # multiple collinear tracks after geometric normalization.
                     runs = (first, middle, last)
+                    if forked(runs):
+                        continue
                     window_ids = {
                         item.m_Uuid.AsString()
                         for item, segment in entries

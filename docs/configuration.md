@@ -7,11 +7,11 @@ This page lists every key a user can set in the two routing configuration files,
 | File | Location | Written by | Read by |
 | --- | --- | --- | --- |
 | Routing defaults | `<workspace>/config/routing.defaults.json` | The user. The repository ships one at [`config/routing.defaults.json`](../config/routing.defaults.json). | [`policy.py`](../scripts/autopcb/policy.py), through [`cli.py`](../scripts/autopcb/cli.py) |
-| Project routing policy | `<workspace>/config/projects/<project>/autopcb.json` | `configure-layout` and `create`, then the user | [`checkpoints.py`](../scripts/pcb/checkpoints.py) `read_config`, then the routing engine |
+| Project routing policy | `<workspace>/config/projects/<project>/autopcb.json` | The first `route`, `configure-layout` or `create`, then the user | [`checkpoints.py`](../scripts/pcb/checkpoints.py) `read_config`, then the routing engine |
 
 The workspace is the folder given with `--workspace`, or the default folder that [results layout](results-layout.md#workspace) names. `<project>` is the board file name without its suffix when the board sits at `results/projects/<name>/`. For any other board it is the sanitized name, a hyphen and 16 hexadecimal digits of a hash of the board path, for example `My-Board-v2-2edcae959b804711` ([`paths.py`](../scripts/core/paths.py)).
 
-A policy is looked up at the path above first. When only a legacy copy exists, `autopcb/config/autopcb.json` beside the KiCad files if that folder exists, otherwise `config/autopcb.json` beside them, that copy is used. `route` stops with "Create and review the project routing policy before running layout." when neither file exists ([`layout.py`](../scripts/autopcb/layout.py)).
+A policy is looked up at the path above first. When only a legacy copy exists, `autopcb/config/autopcb.json` beside the KiCad files if that folder exists, otherwise `config/autopcb.json` beside them, that copy is used. When neither file exists, `route` writes the starter policy that `configure-layout` writes, and names it in `created_policy` of its report ([`layout.py`](../scripts/autopcb/layout.py)).
 
 ## Value rules
 
@@ -208,13 +208,13 @@ All keys are optional. An unknown key, a boolean, or a value outside the range f
 | `branch_sites` | integer, 1 or more | sites | `32` | Branch sites sampled on tree copper. |
 | `order_trials` | integer, 1 or more | orders | `4` | Net orders tried. |
 | `placement_trials` | integer, 1 or more | combinations | `8` | Explicit placement combinations allowed. |
-| `path_calls` | integer, 1 or more | searches | `400` | Path searches allowed per batch. A round that plans the whole board gets this number for every 15 nets, and at least once. Joining cut pours is a further search: see `seconds`. |
+| `path_calls` | integer, 1 or more | searches | `400` | Path searches allowed per batch. A round that plans the whole board gets this number for every 15 nets, and at least once. A second plan and joining cut pours are further searches: see `seconds`. |
 | `net_path_calls` | integer, 1 or more | searches | `120` | Path searches allowed per net. |
 | `endpoint_seconds` | integer, 1 or more | s | `5` | Time share for one access point. It must be a whole number. |
 | `cache_entries` | integer, 1 or more | entries | `128` | Path results cached. |
 | `validation_candidates` | integer, 1 or more | candidates | `3` | Candidates carried to validation. |
 | `smoothing_trials` | integer, 0 or more | trials | `256` | Shortcut trials per route. 0 turns smoothing off. |
-| `seconds` | number above 0 | s | `120.0` | Search time limit of one batch. A round that plans the whole board gets this time for every 15 nets, and at least once. Joining cut pours is a further search, with this limit for every 15 poured nets, and at least once. It runs after the batches, and up to twice in a whole-board round. |
+| `seconds` | number above 0 | s | `120.0` | Search time limit of one batch. A round that plans the whole board gets this time for every 15 nets, and at least once. Such a round is planned a second time, with the same limit, when the native checks reject its tracks for cutting pours apart. Joining cut pours is a further search, with this limit for every 15 poured nets, and at least once. It runs after the batches, and after each plan of the whole board. |
 | `seed` | integer, 0 or more | none | `0` | Seed for generated net orders. |
 
 ### recovery

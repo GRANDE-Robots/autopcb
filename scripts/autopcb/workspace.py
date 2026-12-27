@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass
+from itertools import count
 from pathlib import Path
 
 from core.paths import ProjectStorage
@@ -155,11 +156,14 @@ class Workspace:
             project: Project to export.
             draft: True for the draft package, False for the checked package.
         Outputs:
-            The path, named from the project's storage key and ``-draft`` or ``-checked``;
-            the exports folder is created when missing.
+            A path that does not exist yet, named from the project's storage key and
+            ``-draft`` or ``-checked``, with a number from 2 on after earlier packages.
+            The exports folder is created when missing.
         """
         root = self.results / "exports"
         root.mkdir(parents=True, exist_ok=True)
-        return root / (
-            self.storage(project.entry).key + ("-draft" if draft else "-checked")
+        name = self.storage(project.entry).key + ("-draft" if draft else "-checked")
+        numbers = ("" if number == 1 else f"-{number}" for number in count(1))
+        return next(
+            path for number in numbers if not (path := root / (name + number)).exists()
         )

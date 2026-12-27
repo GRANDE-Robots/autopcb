@@ -1,0 +1,140 @@
+"""findings.py: turn a verification report into the rows that the desktop lists.
+
+Copyright: GRANDE Robots and Aaron John Sabu
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Finding:
+    """One message of a check, with every place that has it.
+
+    Each place is the names of the items there and their first (x, y) in mm, or None.
+    """
+
+    check: str
+    message: str
+    severity: str
+    on_board: bool = True
+    places: list[tuple[str, tuple[float, float] | None]] = field(default_factory=list)
+
+
+class VerificationFindings:
+    """Groups the findings of a verification report by message, the worst first."""
+
+    CHECKS = {
+        "erc": "Schematic",
+        "ERC": "Schematic",
+        "violations": "Board",
+        "DRC": "Board",
+        "unconnected_items": "Open connection",
+        "schematic_parity": "Board and schematic",
+    }
+    RANKS = {"error": 0, "review": 1, "blocked": 2, "warning": 3}
+    REFERENCE = {
+        "sampled_reference_gap": "Gap in sampled reference copper",
+        "via_transition": "Layer transition needs return-path review",
+        "unsupported_trace": "Trace geometry needs reference review",
+    }
+
+    def __init__(self, report: dict):
+        """Group the findings of a verify report."""
+        self.report = report
+        self.groups: dict[tuple, Finding] = {}
+        for item in report["native"]["findings"]:
+            self._add(
+                self.CHECKS.get(item["check"], item["check"]),
+                item["description"],
+                item["severity"],
+                item["positions_mm"],
+                on_board=item["check"] != "erc",
+            )
+        reference = report.get("reference_screen") or {}
+        for message in reference.get("blockers", []):
+            self._add("Return path", message, "review", [])
+        for finding in reference.get("findings", []):
+            self._add_reference(finding)
+        if blocker := report.get("electrical_review_blocker"):
+            self._add("Electrical review", blocker, "review", [])
+
+    def _add(self, check, message, severity, positions, *, on_board=True) -> None:
+        """Add one finding to the group of its message.
+
+        Inputs:
+            check: Name of the check for the list.
+            message: What was found.
+            severity: KiCad's severity, ``blocked`` for a check that the project
+                ignores, or ``review``.
+            positions: Places in mm, with the name of the item when it has one.
+            on_board: False when the places are on a schematic sheet.
+        """
+        group = self.groups.setdefault(
+            (check, message, severity), Finding(check, message, severity, on_board)
+        )
+        names = " and ".join(
+            place["description"] for place in positions if place.get("description")
+        )
+        at = (positions[0]["x"], positions[0]["y"]) if positions else None
+        group.places.append((names, at))
+
+    def _add_reference(self, finding: dict) -> None:
+        """Add a finding of the reference-copper screen, one for each gap along a trace."""
+        route = f"{finding['net']} on {finding['signal_layer']}"
+        spans = finding.get("gap_spans")
+        for span in spans or ():
+            pads = ", ".join(
+                f"{pad['reference']}.{pad['pad']}" for pad in span["endpoint_pads"]
+            )
+            detail = f"Gap on {finding['reference_layer']}" + (
+                f" at {pads}" if pads else ""
+            )
+            self._add(
+                "Return path", f"{route} · {detail}", "review", [span["position_mm"]]
+            )
+        if not spans:
+            detail = (
+                "No single reference polygon spans the trace on "
+                f"{finding['reference_layer']}"
+                if spans == []
+                else self.REFERENCE[finding["type"]]
+            )
+            self._add(
+                "Return path",
+                f"{route} · {detail}",
+                "review",
+                finding["positions_mm"],
+            )
+
+    def rows(self) -> list[Finding]:
+        """The grouped findings, the worst first."""
+        return sorted(
+            self.groups.values(),
+            key=lambda row: self.RANKS.get(row.severity, len(self.RANKS)),
+        )
+
+    def summary(self) -> str:
+        """What the checks found, in one sentence."""
+        count = Counter()
+        for row in self.groups.values():
+            if row.check != self.CHECKS["unconnected_items"]:
+                count[row.severity] += len(row.places)
+        opens = self.report["native"]["open_connections"]
+        error = "other error" if opens else "error"
+        parts = [
+            f"{number} {one if number == 1 else many}"
+            for number, one, many in (
+                (opens, "open connection", "open connections"),
+                (count["error"], error, f"{error}s"),
+                (count["warning"], "warning", "warnings"),
+                (count["blocked"], "check switched off", "checks switched off"),
+                (count["review"], "point to review", "points to review"),
+            )
+            if number > 0
+        ]
+        if self.report["native"]["passed"]:
+            return " · ".join(["KiCad's checks pass", *parts])
+        return " · ".join(parts)

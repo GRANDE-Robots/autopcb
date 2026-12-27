@@ -58,12 +58,13 @@ write_json = JsonRecordWriter()
 class ReportPublisher:
     """Replaces a report file in one step."""
 
-    def __call__(self, target: Path, record: dict) -> None:
+    def __call__(self, target: Path, record: dict, *, patient: bool = True) -> None:
         """Publish a fresh machine result without partially replacing the previous report.
 
         Inputs:
             target: Report file; its folder is created when missing.
             record: JSON-compatible record; NaN is refused.
+            patient: as for ``replace_file``; False for a file that the user edits too.
         Outputs:
             None. The record is staged in a temporary file beside the target and moved over
             it, and the temporary file is removed on failure.
@@ -82,7 +83,7 @@ class ReportPublisher:
                 staged = Path(handle.name)
                 json.dump(record, handle, indent=2, ensure_ascii=False, allow_nan=False)
                 handle.write("\n")
-            replace_file(staged, target)
+            replace_file(staged, target, patient=patient)
         finally:
             if staged is not None:
                 staged.unlink(missing_ok=True)
@@ -633,7 +634,7 @@ class ReviewDraft:
             "schema_version": 1,
             "electrical_review": pointer,
         }
-        publish_report(paths.root / PROFILE_NAME, profile)
+        publish_report(paths.root / PROFILE_NAME, profile, patient=False)
         return {
             "schema_version": 1,
             "kind": "review_attach",

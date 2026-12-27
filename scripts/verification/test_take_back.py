@@ -51,7 +51,7 @@ class DraftedCopperTests(PouredBoardCase):
         copper = DraftedCopper(self.source, draft)
         if not copper.known():
             return None
-        board, self.nets = copper.only(copper.beside(ends, reach))
+        board, self.nets = copper.only(copper.outside(copper.around(ends, reach)))
         self.result = self.folder / "result.kicad_pcb"
         self.result.write_bytes(board)
         tracks = pcbnew.LoadBoard(str(self.result)).GetTracks()
@@ -218,23 +218,58 @@ class OpenConnectionTests(PouredBoardCase):
 class TakeBackTests(PouredBoardCase):
     """Tests of what is taken back from the same draft again and again."""
 
-    def test_the_same_copper_is_taken_back_only_once(self):
-        near = self.tracks("SIGNAL", self.DIRECT)
-        changes = [*near, *self.tracks("OTHER", self.LOOP)]
+    def trims(self, tracks: list[dict], *connections) -> list[TrimmedDraft]:
+        """What rounds take back from a draft until there is nothing new.
+
+        Inputs:
+            tracks: the drafted copper.
+            connections: the parts of the pads, or ZONE, that each open one would join.
+        """
         folder = self.folder / "draft"
         shutil.copytree(self.folder, folder, ignore=lambda *_: ["draft"])
         draft = folder / self.source.name
-        draft.write_bytes(CampaignPlanner(folder).plan("pcb", changes).after)
-        (pad,) = pcbnew.LoadBoard(str(draft)).FindFootprintByReference("J1").Pads()
-        items = [[{"uuid": pad.m_Uuid.AsString()}]]
-        turns, taken = {}, []
-        seen = []
-        while trimmed := take_back(self.source, draft, items, turns, seen, ()):
-            turns[trimmed.connection] = trimmed.tries
-            seen.append(trimmed.digest)
-            taken.append(trimmed.nets)
-        self.assertEqual(taken, [("SIGNAL",), ("OTHER", "SIGNAL")])
-        self.assertIsNone(take_back(self.source, draft, items, {}, (), ("SIGNAL",)))
+        draft.write_bytes(CampaignPlanner(folder).plan("pcb", tracks).after)
+        board = pcbnew.LoadBoard(str(draft))
+        uuids = {
+            part.GetReference(): next(iter(part.Pads())).m_Uuid.AsString()
+            for part in board.GetFootprints()
+        }
+        uuids.update(ZONE=next(iter(board.Zones())).m_Uuid.AsString())
+        items = [[{"uuid": uuids[end]} for end in ends] for ends in connections]
+        tries, found = {}, []
+        while trimmed := take_back(
+            self.source, draft, items, tries, [one.digest for one in found], ()
+        ):
+            tries[trimmed.connection] = trimmed.tries
+            found.append(trimmed)
+        blocked = {net for trimmed in found for net in trimmed.beside}
+        self.assertIsNone(take_back(self.source, draft, items, {}, (), blocked))
+        return found
+
+    def test_the_same_copper_is_taken_back_only_once(self):
+        tracks = self.tracks("SIGNAL", self.DIRECT)
+        tracks += self.tracks("OTHER", self.LOOP)
+        found = self.trims(tracks, ("J1", "J2"))
+        self.assertEqual(
+            [one.nets for one in found], [("SIGNAL",), ("OTHER", "SIGNAL")]
+        )
+
+    def test_the_same_copper_goes_again_for_a_net_that_was_not_planned(self):
+        self.pads(("N1", (12, 6), "NEAR"), ("N2", (13, 6), "NEAR"))
+        self.pads(("F1", (24, 2), "FAR"), ("F2", (24, 7), "FAR"))
+        found = self.trims(
+            self.tracks("GND", ((11, 5), (25, 5))), ("N1", "N2"), ("F1", "F2")
+        )
+        self.assertEqual({one.nets for one in found}, {("GND",)})
+        self.assertEqual(
+            [one.beside for one in found], [("NEAR",), ("FAR",), ("FAR", "NEAR")]
+        )
+
+    def test_a_connection_of_two_zones_is_planned_with_every_other(self):
+        found = self.trims(
+            self.tracks("OTHER", self.LOOP), ("J1", "J2"), ("ZONE", "ZONE")
+        )
+        self.assertEqual([one.beside for one in found], [("GND", "SIGNAL")])
 
 
 class TakeBackTurnsTests(unittest.TestCase):
@@ -379,6 +414,44 @@ class TakeBackRoundTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), saved)
         self.assertNotIn("take_back", result)
 
+    def planned(self, nets: tuple[str, ...], beside: tuple[str, ...]):
+        """The nets and the result of a round that takes all drafted copper back.
+
+        Inputs:
+            nets: nets that lost copper.
+            beside: nets with an open end near it.
+        """
+        trimmed = TrimmedDraft(
+            self.source.read_bytes(), nets, beside, "x y", 1, "digest"
+        )
+        native, plan = runner.run_native, runner.make_work_plan
+
+        def trim(function, *arguments, **options):
+            """Return that draft, and run all else."""
+            if function is take_back:
+                return trimmed
+            return native(function, *arguments, **options)
+
+        with (
+            patch.object(runner, "run_native", side_effect=trim),
+            patch.object(runner, "make_work_plan", side_effect=plan) as planner,
+        ):
+            result = self.resumed()
+        return planner.call_args_list[0].kwargs["together"], result
+
+    def test_only_nets_that_lost_copper_or_are_open_beside_it_are_planned(self):
+        together, result = self.planned(("OTHER",), ("SIGNAL",))
+        self.assertEqual(together, {"OTHER", "SIGNAL"})
+        self.assertEqual(result["best_preview_opens"], 0)
+
+    def test_a_single_net_gets_a_plan_of_its_own(self):
+        together, result = self.planned(("SIGNAL",), ("SIGNAL",))
+        self.assertEqual(together, {"SIGNAL"})
+        # Its connection is found, and OTHER has lost its own.
+        self.assertEqual(result["best_preview_opens"], 1)
+        attempts = result["last_result"]["attempts"]
+        self.assertEqual(attempts[0]["status"], "geometric_candidate_only")
+
     def test_a_branch_that_is_no_better_leaves_the_draft(self):
         nothing = {"opening": [], "rounds": [], "island_counts": {}}
         with patch.object(runner, "make_work_plan", return_value=nothing):
@@ -420,7 +493,7 @@ class TakeBackRoundTests(unittest.TestCase):
             The number of the trim on the branch as its only byte, and the state.
         """
         trims = [
-            TrimmedDraft(bytes([n]), ("A",), "x y", n, str(n))
+            TrimmedDraft(bytes([n]), ("A",), ("A",), "x y", n, str(n))
             for n in range(len(errors))
         ]
         state = {
@@ -478,6 +551,7 @@ class TakeBackRoundTests(unittest.TestCase):
         round_ = runner.TakeBackRound(
             SimpleNamespace(policy={}, workers=1, state={"reference": {}})
         )
+        round_.trimmed = TrimmedDraft(b"", ("A",), ("A",), "x y", 1, "digest")
         prepared = {"drc": {"open_connections": 0}}
         with patch.object(runner, "make_work_plan", return_value={"opening": []}):
             opens = round_._planned(SimpleNamespace(directory=None), prepared)

@@ -12,7 +12,7 @@ import pcbnew
 
 from pcb.footprint_pose import native_pose_change
 from pcb.move_scope import MoveScope
-from pcb.net_routing.batch import BatchCopper
+from pcb.net_routing.batch import BatchCopper, preview_round
 from pcb.net_routing.mend import mend_pours, settled
 from pcb.net_routing.native import Snapshot
 from pcb.route_optimizer import mm
@@ -72,6 +72,178 @@ class MendTests(PouredBoardCase):
             self.assertIsNone(whole("starved_thermal", "GND", new_via_in_pad=["J1.1"]))
             self.assertIsNone(whole("starved_thermal", "SIGNAL"))
             self.assertIsNotNone(whole("starved_thermal", "GND"))
+
+    def link(self) -> dict:
+        """A plan for OTHER, which cuts J7 off, and for GND, which joins it to J8."""
+        proposal = self.proposal({"OTHER": self.LOOP, "GND": ((12, 4), (17, 4))})
+        proposal["unvalidated_campaign_changes"][-1:] = [
+            *self.tracks("GND", ((12, 4), (13, 4))),
+            self.via("GND", (13, 4)),
+            *self.tracks("GND", ((13, 4), (15.5, 4)), "B.Cu"),
+            self.via("GND", (15.5, 4)),
+            *self.tracks("GND", ((15.5, 4), (17, 4))),
+        ]
+        return proposal
+
+    def test_a_planned_link_stays_when_a_faulty_net_goes(self):
+        proposal = self.link()
+        beside_j7 = ((2, 2), (4, 4), (11.6, 4), (10.6, 5), (8, 5))
+        faulty = self.proposal({"SIGNAL": beside_j7})
+        with Snapshot(self.source) as snapshot:
+            copper = BatchCopper(snapshot, [faulty, proposal], MoveScope(), cut=True)
+            share, evidence = copper.salvage(copper.evidence(copper.everything))
+        self.assertEqual(evidence["status"], "no_new_drc_violations")
+        self.assertEqual((share.names, share.cut), (("OTHER", "GND"), frozenset()))
+
+    def test_a_net_whose_cut_is_joined_stays_when_another_cut_is_not(self):
+        ends = ((27.5, 0.9), (27.5, 7.1))
+        self.pads(
+            ("J9", (28.7, 4), "GND"),
+            *((part, at, "THIRD") for part, at in zip(("J10", "J11"), ends)),
+        )
+        proposal, cutting = self.link(), self.proposal({"THIRD": ends})
+        with Snapshot(self.source) as snapshot:
+            copper = BatchCopper(snapshot, [cutting, proposal], MoveScope(), cut=True)
+            evidence = copper.evidence(copper.everything)
+            share, evidence = copper.salvage(evidence)
+        self.assertEqual(evidence["status"], "no_new_drc_violations")
+        self.assertEqual((share.names, share.cut), (("OTHER", "GND"), frozenset()))
+
+    def test_a_round_is_planned_again_with_the_pieces_of_the_pours_it_cuts(self):
+        self.search["shared"]["assume_zone_refill"] = True
+        request = {**self.search, "nets": [{"name": "OTHER"}], "mend": self.search}
+        first = {**self.proposal({"OTHER": self.LOOP}), "search": {}, "trials": []}
+        first["status"] = "geometric_candidate_only"
+        with patch("pcb.net_routing.batch._search", return_value=first):
+            with patch("pcb.net_routing.batch.mend_pours", return_value=None):
+                result = preview_round(self.folder, [request], workers=1)
+                failed = {**first, "status": "no_complete_candidate_found"}
+                fewer = {**first, **self.proposal({"SIGNAL": self.LOOP})}
+                for second in (failed, fewer):
+                    with patch(
+                        "pcb.net_routing.batch.plan_nets", return_value=second
+                    ) as planned:
+                        kept = preview_round(self.folder, [request], workers=1)
+                    self.assertEqual(planned.call_count, 1)
+                    self.assertEqual(kept["status"], "rejected")
+        self.assertEqual(result["status"], "validated_preview", result)
+        self.assertEqual(result["nets"], ["OTHER", "GND"])
+        self.assertEqual(result["validation"]["candidate_unconnected"], 1)
+
+    def replanned(self, first: dict, second, **mend) -> dict:
+        """The result of a round whose two searches find the given plans.
+
+        Inputs:
+            first: tracks of the first plan, by net, as corners.
+            second: tracks of the second plan, or the error that ends its search.
+            mend: more values of the search that joins the pours.
+        """
+        request = {
+            **self.search,
+            "nets": [{"name": name} for name in first],
+            "mend": {**self.search, **mend},
+        }
+        found = {"status": "geometric_candidate_only", "search": {}, "trials": []}
+        plan = (
+            {"side_effect": second}
+            if isinstance(second, Exception)
+            else {"return_value": {**self.proposal(second), **found}}
+        )
+        with (
+            patch(
+                "pcb.net_routing.batch._search",
+                return_value={**self.proposal(first), **found},
+            ),
+            patch("pcb.net_routing.batch.plan_nets", **plan) as planned,
+        ):
+            result = preview_round(self.folder, [request], workers=1)
+        self.assertEqual(planned.call_count, 1)
+        return result
+
+    def test_the_plan_wins_that_keeps_more_once_the_faulty_tracks_are_gone(self):
+        ends = ((10, 1.5), (10, 6.5))
+        self.pads(
+            *((part, at, "FOURTH") for part, at in zip(("J9", "J10"), ends)),
+            ("J11", (6, 3.5), "THIRD"),
+            ("J12", (9, 4), "THIRD"),
+        )
+        self.search["shared"].update(assume_zone_refill=True, layers=["F.Cu"])
+        clear = {"OTHER": self.LOOP, "FOURTH": ends}
+        around = {
+            "OTHER": ((20, 2), (23, 2), (26, 5)),
+            "FOURTH": ((10, 1.5), (9.5, 2), (9.5, 6), (10, 6.5)),
+        }
+        # The first plan has more open connections before its faulty track is left out.
+        cases = (
+            (
+                {"SIGNAL": ((2, 2), (2, 3), (4, 5), (8, 5)), **clear},
+                {"SIGNAL": ((2, 2), (4, 4), (7.5, 4), (8, 4.5), (8, 5)), **around},
+            ),
+            ({**clear, "SIGNAL": ((2, 2), (4, 4), (8, 4), (8, 5))}, around),
+        )
+        for first, second in cases:
+            alone = self.replanned(first, RuntimeError("No time left"))
+            both = self.replanned(first, second)
+            with self.subTest(first=first):
+                self.assertLessEqual(
+                    both["validation"]["candidate_unconnected"],
+                    alone["validation"]["candidate_unconnected"],
+                )
+
+    def test_a_round_whose_second_plan_cannot_be_made_keeps_the_first(self):
+        over_a_pad = ((2, 2), (4, 4), (12, 4), (11, 5), (8, 5))
+        first = {"OTHER": self.LOOP, "SIGNAL": over_a_pad}
+        for error in (
+            ValueError("Grid exceeds max_cells"),
+            RuntimeError("No access to an existing GND island"),
+        ):
+            result = self.replanned(first, error)
+            self.assertEqual(result["status"], "validated_preview", result)
+            self.assertEqual(result["nets"], ["OTHER", "GND"])
+
+    def test_a_round_whose_pour_cannot_be_joined_keeps_the_other_nets(self):
+        error = ValueError("No access to an existing GND island")
+        with patch("pcb.net_routing.mend.plan_nets", side_effect=error):
+            result = self.replanned(
+                {"OTHER": self.LOOP, "SIGNAL": ((2, 2), (5, 5), (8, 5))}, error
+            )
+        self.assertEqual(result["status"], "validated_preview", result)
+        self.assertEqual(result["nets"], ["SIGNAL"])
+
+    def test_the_note_on_a_pour_that_other_tracks_join_does_not_call_it_left_out(self):
+        self.pads(("J9", (28, 1), "GND"))
+        self.search["shared"]["assume_zone_refill"] = True
+        over_a_pad = ((2, 2), (4, 4), (12, 4), (11, 5), (8, 5))
+        across_other = ((28, 1), (28, 3), (26, 5), (17, 5), (17, 4))
+        result = self.replanned(
+            {"SIGNAL": over_a_pad, "OTHER": self.LOOP},
+            {"SIGNAL": self.DIRECT, "OTHER": self.LOOP, "GND": across_other},
+            nets=[{"name": "GND"}],
+        )
+        self.assertEqual(result["nets"], ["SIGNAL", "OTHER", "GND"])
+        for attempt in result["attempts"]:
+            for rejected in attempt.get("rejected_candidates", []):
+                self.assertNotIn("GND", rejected["nets"])
+
+    def test_a_plan_that_cannot_beat_the_other_gives_up_without_a_check(self):
+        over_a_pad = ((2, 2), (4, 4), (12, 4), (11, 5), (8, 5))
+        with Snapshot(self.source) as snapshot:
+            copper = self.copper(snapshot, self.search, SIGNAL=over_a_pad)
+            found = copper.evidence(copper.everything)
+            with patch.object(copper, "evidence") as check:
+                share, evidence = copper.salvage(found, found["candidate_unconnected"])
+        self.assertEqual((share.names, evidence, check.call_count), ((), None, 0))
+
+    def test_the_same_copper_is_checked_once(self):
+        with Snapshot(self.source) as snapshot:
+            copper = self.copper(
+                snapshot, self.search, SIGNAL=self.DIRECT, OTHER=self.LOOP
+            )
+            with patch.object(copper, "_checked", wraps=copper._checked) as check:
+                first = copper.evidence(copper.everything)
+                self.assertEqual(copper.evidence(copper.everything), first)
+                copper.evidence(copper.nets(("SIGNAL",)))
+        self.assertEqual(check.call_count, 2)
 
     def test_a_faulty_net_goes_and_the_pour_is_joined_around_the_others(self):
         over_a_pad = ((2, 2), (4, 4), (12, 4), (11, 5), (8, 5))

@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_right
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from functools import lru_cache
 from itertools import islice
 
@@ -267,6 +267,66 @@ class SegmentVertices:
 vertices = SegmentVertices()
 
 
+class ForkedDogleg:
+    """Finds the outer runs of a dogleg where other tracks fork off it.
+
+    A chain of tracks ends at a fork, so that the staircase check no longer sees the
+    straight runs that make its two diagonals a dogleg.
+    """
+
+    def __init__(
+        self,
+        segments: Iterable[Segment],
+        graph: dict[Site, set[int]],
+        anchored: Callable[[Site], bool],
+    ):
+        """Remember the copper of one net.
+
+        Inputs:
+            segments: its tracks.
+            graph: their vertices with the headings that leave each.
+            anchored: whether a site is on pad or via copper, where a chain ends.
+        """
+        self._segments = tuple(segments)
+        self._graph, self._anchored = graph, anchored
+
+    def __call__(self, window: tuple[Segment, Segment, Segment]) -> bool:
+        """Whether a staircase window has the outer runs of a dogleg at both ends."""
+        first, middle, last = window
+        diagonal = GridRouter._direction(first.start, first.end)
+        outer = 2 * diagonal - GridRouter._direction(middle.start, middle.end)
+        return self._turns(
+            Site(first.end, first.layer), (diagonal + 4) % 8, (outer + 4) % 8
+        ) and self._turns(Site(last.start, last.layer), diagonal, outer % 8)
+
+    def _turns(self, site: Site, heading: int, outer: int) -> bool:
+        """Whether a track leaves for the outer heading somewhere straight ahead."""
+        while (site := self._ahead(site, heading)) and not self._anchored(site):
+            if outer in self._graph[site]:
+                return True
+        return False
+
+    def _ahead(self, site: Site, heading: int) -> Site | None:
+        """The next vertex on the track that leaves a site for a heading, or None."""
+        found = [
+            other
+            for segment in self._segments
+            if segment.layer == site.layer and on_segment(site.point, segment)
+            for other in self._graph
+            if other.layer == site.layer
+            and other != site
+            and on_segment(other.point, segment)
+            and GridRouter._direction(site.point, other.point) == heading
+        ]
+        return min(
+            found,
+            key=lambda other: (
+                abs(other.point.x - site.point.x) + abs(other.point.y - site.point.y)
+            ),
+            default=None,
+        )
+
+
 class ExistingLines:
     """Merged and indexed existing collinear copper, cached for recent copper sets."""
 
@@ -413,6 +473,7 @@ class RouteAggregator:
             for segment in checked:
                 ends[Site(segment.start, segment.layer)].append(segment)
                 ends[Site(segment.end, segment.layer)].append(segment)
+            forked = ForkedDogleg(checked, graph, anchored)
             visited: set[Segment] = set()
 
             def extend(
@@ -455,7 +516,8 @@ class RouteAggregator:
                     site = Site(point, segment.layer)
                 return run
 
-            for seed in segments:
+            # New copper that goes on straight from a saved track is one piece with it.
+            for seed in checked:
                 if seed in visited:
                     continue
                 visited.add(seed)
@@ -483,7 +545,7 @@ class RouteAggregator:
                                 )
                                 if witness not in witnesses:
                                     witnesses.append(witness)
-                    if touched:
+                    if touched and not forked(window):
                         turn = window[1].start
                         raise StaircaseGeometryError(
                             f"A combined route forms a staircase on {seed.layer} "

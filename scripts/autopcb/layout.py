@@ -59,6 +59,36 @@ class MachineBudget:
         self.workers, self.seconds_scale = self.PROFILES[name]
 
 
+class RouterLog:
+    """Passes on what a running router reports in its error output."""
+
+    EVENTS = ("stage", "search", "round")
+
+    def __init__(self, path: Path, watch):
+        """Follow a log from its start.
+
+        Inputs:
+            path: File that the router writes its error output to.
+            watch: Called with each record whose event is one of ``EVENTS``.
+        """
+        self.stream, self.watch, self.rest = path.open("rb"), watch, b""
+
+    def __call__(self) -> None:
+        """Pass on the records that were completed since the last call."""
+        *lines, self.rest = (self.rest + self.stream.read()).split(b"\n")
+        for line in lines:
+            record = None
+            with suppress(ValueError):
+                record = json.loads(line)
+            if isinstance(record, dict) and record.get("event") in self.EVENTS:
+                self.watch(record)
+
+    def close(self) -> None:
+        """Pass on the last records and close the log."""
+        self()
+        self.stream.close()
+
+
 class Layout:
     """Routing preview, comparison and guarded apply for one native project."""
 
@@ -91,7 +121,14 @@ class Layout:
         return run_id
 
     def policy(self, *, defaults: Path | None = None) -> dict:
-        """Create a conservative starter policy on explicit request only."""
+        """Create a conservative starter policy, or copy the project's older one.
+
+        Inputs:
+            defaults: Routing defaults file; the engine's own when None.
+        Outputs:
+            A ``routing_policy`` report. Raises FileExistsError rather than change a
+            policy that exists.
+        """
         target = self.storage.config / "autopcb.json"
         if target.exists():
             raise FileExistsError(f"A routing policy already exists: {target}")
@@ -200,12 +237,23 @@ class Layout:
             return f"The routing process was ended by {name}{hint}."
         return plain or f"The routing process ended with exit status {code}."
 
-    def _invoke(self, module: str, arguments: list[str]) -> dict:
+    @staticmethod
+    def _output(process: subprocess.Popen, log: RouterLog | None) -> str:
+        """Wait for the router's output and pass on its log twice a second meanwhile."""
+        while log:
+            try:
+                return process.communicate(timeout=0.5)[0]
+            except subprocess.TimeoutExpired:
+                log()
+        return process.communicate()[0]
+
+    def _invoke(self, module: str, arguments: list[str], watch=None) -> dict:
         """Run a routing module in KiCad's Python and read its JSON result.
 
         Inputs:
             module: Dotted module name, run with ``-m`` from the engine folder.
             arguments: Arguments placed after ``--project``; ``--json`` is appended.
+            watch: Called with the router's progress records while it runs, or None.
         Outputs:
             The JSON object the module printed. Raises RuntimeError with the reason
             when it printed nothing, the result is not an object or the exit status is
@@ -221,7 +269,9 @@ class Layout:
             ENTRY_ENV: str(self.project.entry),
             **self.storage.environment(self.project.entry),
         }
-        with tempfile.TemporaryFile() as stderr, self._scratch() as scratch:
+        with self._scratch() as scratch:
+            errors = Path(scratch) / "router.log"
+            stderr = errors.open("wb")
             process = subprocess.Popen(
                 [
                     str(self.native.python),
@@ -246,13 +296,16 @@ class Layout:
                     else {"preexec_fn": os.setpgrp}
                 ),
             )
+            stderr.close()
+            log = RouterLog(errors, watch) if watch else None
             try:
                 with self._paused_together(process):
-                    output, _ = process.communicate()
+                    output = self._output(process, log)
             finally:
                 self._end(process)
-            stderr.seek(0)
-            detail = stderr.read().decode("utf-8", errors="replace").strip()
+                if log:
+                    log.close()
+            detail = errors.read_text(encoding="utf-8", errors="replace").strip()
         result = json.loads(output) if output.strip() else None
         if not isinstance(result, dict) or process.returncode not in (0, 2):
             raise RuntimeError(self._failure(detail, process.returncode))
@@ -268,8 +321,12 @@ class Layout:
         allow_placement: bool = False,
         renew: str | None = None,
         machine: MachineBudget | None = None,
+        defaults: Path | None = None,
+        watch=None,
     ) -> dict:
         """Run a bounded routing preview and keep it as a source-bound run.
+
+        A project without a routing policy gets the starter policy first.
 
         Inputs:
             rounds: Search rounds after which the run pauses.
@@ -279,19 +336,18 @@ class Layout:
             allow_placement: Let the router move parts; otherwise placement is kept.
             renew: ID of a preview to recheck and rebuild in a new run.
             machine: Worker count and search-time scale; ``standard`` when None.
+            defaults: Routing defaults file for a new policy; the engine's own when None.
+            watch: Called with the router's progress records while it runs, or None.
         Outputs:
-            The router's result plus kind ``layout_preview`` and the path of the run
-            record. Raises ValueError when the schematic, board or routing policy is not
-            saved or an ID is malformed, and RuntimeError when the router did not retain a
-            run ID. An error or interrupt that leaves a run to resume carries its ID as
-            ``resume_run_id``.
+            The router's result plus kind ``layout_preview``, the path of the run record
+            and, when this run wrote it, that of the ``created_policy``. Raises ValueError
+            when the schematic or board is not saved or an ID is malformed, and
+            RuntimeError when the router did not retain a run ID. An error or interrupt
+            that leaves a run to resume carries its ID as ``resume_run_id``, and one after
+            a new policy its path as ``created_policy``.
         """
         if not self.project.schematic.is_file() or not self.project.board.is_file():
             raise ValueError("Routing needs a saved schematic and PCB")
-        if not self.storage.config_file("autopcb.json").is_file():
-            raise ValueError(
-                "Create and review the project routing policy before running layout."
-            )
         machine = machine or MachineBudget()
         args = [
             "run",
@@ -310,11 +366,15 @@ class Layout:
             args.extend(("--resume", self.check_id(resume)))
         if renew is not None:
             args.extend(("--renew", self.check_id(renew)))
+        created = {}
+        if not self.storage.config_file("autopcb.json").is_file():
+            created["created_policy"] = self.policy(defaults=defaults)["policy"]
         earlier = self._records()
         try:
-            result = self._invoke("pcb.net_routing.autoroute_cli", args)
+            result = self._invoke("pcb.net_routing.autoroute_cli", args, watch)
         except (KeyboardInterrupt, RuntimeError) as error:
             left = self._records().items() - earlier.items()
+            error.created_policy = created.get("created_policy")
             error.resume_run_id = None
             if left:
                 error.resume_run_id = max(left, key=lambda item: item[1])[0]
@@ -325,6 +385,7 @@ class Layout:
             raise RuntimeError("The router did not retain a source-bound run")
         return {
             **result,
+            **created,
             "schema_version": 1,
             "kind": "layout_preview",
             "record": str(
@@ -345,8 +406,8 @@ class Layout:
 
         Outputs:
             A ``layout_compare`` report with the geometry of the saved board (before) and
-            of the preview (after), and the parts that the preview moves. Raises
-            ValueError for a malformed run ID.
+            of the preview (after), the parts that the preview moves and what the run
+            ``measured`` on it. Raises ValueError for a malformed run ID.
         """
         self.check_id(run_id)
         with tempfile.TemporaryDirectory(prefix="autopcb-compare-") as working:

@@ -2,7 +2,40 @@
 
 ## Overview
 
-AutoPCB takes design requirements or an existing KiCad project through layout preview, verification, and reproducible fabrication export. The desktop and CLI run the same jobs. Edit the native schematic and board in KiCad.
+AutoPCB for KiCad® routes the open connections of a board on a private copy, lets KiCad's own rule check judge every step, and changes your board only when you press Apply.
+
+[![KiCad with an unrouted board, AutoPCB routing a copy of it, and KiCad showing the routed board](docs/media/kicad-session.gif)](docs/media/kicad-session.mp4)
+
+1. Place the parts in KiCad. Draw the tracks that matter to you, lock them, and save.
+2. Press the AutoPCB button in KiCad, or open the project in AutoPCB, and choose **Preview routing**.
+3. Compare the result with your board. **Apply preview** saves it, and the open KiCad window loads it.
+
+For the button and the reload, turn on Preferences > Plugins > Enable KiCad API in KiCad and add the button from AutoPCB's Tools menu once. Without them, close the board in KiCad before you apply.
+
+It runs on your own computer under Windows, macOS or Linux, needs no account and uploads nothing. It is free software under the GPL, version 3 or later.
+
+### Results on KiCad's demo boards
+
+Each board was stripped of its tracks and vias and routed from there with default settings on a 4-core computer (Intel Xeon, 2.1 GHz). All have two copper layers.
+
+| Board | Parts | Pads | Open connections before | after | Search time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ecc83 | 15 | 33 | 14 | 0 | 6 to 7 s |
+| sonde xilinx | 25 | 108 | 48 | 0 | 11 to 13 s |
+| complex_hierarchy | 68 | 165 | 87 | 0 | 31 to 61 s |
+| pic_programmer, with VCC and VPP kept and locked | 63 | 247 | 70 | 0 | 43 to 44 s |
+| interf_u | 25 | 379 | 164 | 13 | 18 min |
+
+The first four were routed three times each, and every run ended at 0; interf_u was routed once. With each project's own settings, KiCad's rule check finds no more problems of any kind on the routed boards than on the original ones. The search time leaves out reading the board and the checks before and after the search: the preview in the film took 76 s from the click to the result. `python scripts/run.py --project . demo record BOARD.kicad_pro FOLDER` repeats a row ([demo tools](scripts/demo/README.md)).
+
+### What it does not do
+
+- It does not route differential pairs on an existing board. Pairs that are already routed stay.
+- It does not finish every crowded board, as interf_u shows. AutoPCB then says which connections stay open and why, and you can apply what it has.
+- It does not know your analog, power or antenna layout rules. Draw such tracks yourself and lock them.
+- No board routed with it has been built and measured yet. Review the result as you would review your own.
+
+AutoPCB also turns written requirements for two reference circuits into a draft KiCad project, and exports fabrication packages with a list of what still blocks production. The desktop, the command line and a phone page run the same jobs.
 
 The [workflow map](docs/workflow.html) shows how board area, routing cost and electrical evidence affect each decision. The [algorithm guide](docs/algorithm.pdf) explains the search and its limits, and its [editable source](docs/algorithm.md) stays beside it.
 
@@ -129,9 +162,9 @@ On a machine with 2 cores, add `--budget low` to `route`: the search runs one wo
 
 A preview with zero measured opens and no queued work has the status `preview_zero_opens`. Pending work can be resumed while the project files are unchanged, also after Ctrl-C or an error: the report then names the run in `resume_run_id`. An exhausted search with opens reports `stalled` and exits with code 2. Apply saves a validated improvement, also on a board whose parts differ from the schematic, and Verify independently checks the saved board. Before it saves, Apply copies the board to `results/jobs/<project>/autoroute/preimages/`, and its report names the copy in `preimage`. To undo an Apply, close KiCad and copy that file over the board.
 
-The board can stay open in KiCad's PCB editor when Preferences > Plugins > Enable KiCad API is on there. Apply then saves the file only while the editor holds the same board as the file, without changes that are not saved, and lets the editor load the new board. KiCad's undo list starts anew, as after File > Revert. Without the API, close the board before Apply. Unsaved changes in Board Setup are not seen; save them first. Routing does not start while KiCad shows changes that the file lacks, because no preview of that file could be applied.
+The board can stay open in KiCad's PCB editor when Preferences > Plugins > Enable KiCad API is on there. Apply then saves the file only while the editor holds the same board as the file, without changes that are not saved, and lets the editor load the new board. KiCad's undo list starts anew, as after File > Revert. Without the API, close the board before Apply. Close KiCad's dialogs before Apply, and do not edit there until Apply has finished. Unsaved changes in Board Setup are not seen; save them first. KiCad stores a newly chosen drawing sheet, layer presets and viewports only when its editor closes, so close and open the board once before Apply to keep them. On Windows only the KiCad that was started first has the API; open the board in a single one. Routing does not start while KiCad shows changes that the file lacks, because no preview of that file could be applied.
 
-In the desktop, Tools > "Show an AutoPCB button in KiCad" adds a button to the toolbar of the PCB editor. It opens the board of that window in AutoPCB, and needs the same KiCad API setting. The button starts the AutoPCB that added it, so add it again after moving the program.
+In the desktop, Tools > "Show an AutoPCB button in KiCad" adds a button to the toolbar of the PCB editor. It opens the board of that window in AutoPCB, and needs the same KiCad API setting. The button starts the AutoPCB and the workspace that added it, so switch the entry off and on again after moving either.
 
 Checked manufacturing export also requires a source-bound electrical review.
 
@@ -250,9 +283,9 @@ Generated output goes to `results/`, which Git ignores.
 
 Copyright (C) 2026 GRANDE Robots and Aaron John Sabu.
 
-AutoPCB and its documentation are free software: you may use, change and share them under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 or, at your option, any later version. They come without any warranty. See [LICENSE](LICENSE).
+AutoPCB and its documentation are free software: you may use, change and share them under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 or, at your option, any later version. They come without any warranty. See [LICENSE](LICENSE). The pictures and films in [`docs/media`](docs/media/README.md) show boards of others and are under the license named there.
 
-KiCad, whose `pcbnew` module AutoPCB loads, has the same license and is installed separately.
+KiCad, whose `pcbnew` module AutoPCB loads, has the same license and is installed separately. KiCad® is a registered trademark of LF Projects, LLC. AutoPCB is an independent project, not affiliated with or endorsed by the KiCad project or LF Projects.
 
 As additional permissions under section 7 of the license, you may:
 

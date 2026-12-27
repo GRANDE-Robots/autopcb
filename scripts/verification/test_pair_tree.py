@@ -357,10 +357,25 @@ class PairRunTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
 
-    def routed(self, source: Path, **options) -> dict:
-        """Start or go on with a run and return its state. The board stays as it is."""
-        before = source.read_bytes()
-        run_id = run_project(source.parent, **options)["run_id"]
+    def routed(self, source: Path, stop_after: int | None = None, **options) -> dict:
+        """Start or go on with a run and return its state. The board stays as it is.
+
+        Inputs:
+            stop_after: Rounds of any kind after which the run is interrupted.
+        """
+        before, ended = source.read_bytes(), []
+
+        def progress(record: dict) -> None:
+            """Count the rounds and press Ctrl-C after the last one."""
+            if record["event"] == "round":
+                ended.append(record["run_id"])
+                if len(ended) == stop_after:
+                    raise KeyboardInterrupt
+
+        try:
+            run_id = run_project(source.parent, progress=progress, **options)["run_id"]
+        except KeyboardInterrupt:
+            run_id = ended[0]
         self.assertEqual(source.read_bytes(), before)
         record = source.parent / "results" / "autoroute" / f"{run_id}.json"
         return json.loads(record.read_text("utf-8"))
@@ -465,7 +480,7 @@ class PairRunTests(unittest.TestCase):
 
     def test_a_pair_is_drawn_before_all_other_nets_and_then_stays_as_it_is(self):
         source = usb_board(self.folder)
-        first = self.routed(source, max_rounds=1)
+        first = self.routed(source, stop_after=1)
         (pair,) = first["coupled_pairs"]
         self.assertEqual((pair["reason"], pair["pending"]), (None, True))
         self.assertEqual(
@@ -489,7 +504,7 @@ class PairRunTests(unittest.TestCase):
         )
 
         # The next round joins the other pads of the connector.
-        joined = self.routed(source, resume=first["run_id"], max_rounds=1)
+        joined = self.routed(source, resume=first["run_id"], stop_after=1)
         self.assertEqual({*joined["last_result"]["nets"]}, {*PAIR})
         self.assertEqual(joined["coupled_pairs"], [{**pair, "pending": False}])
         self.assertTrue(joined["blocked_nets"].keys().isdisjoint(PAIR))
@@ -511,7 +526,7 @@ class PairRunTests(unittest.TestCase):
 
     def test_a_pair_reaches_a_part_on_the_back_through_two_vias(self):
         source = usb_board(self.folder, chip_below=True)
-        state = self.routed(source, max_rounds=1)
+        state = self.routed(source, stop_after=1)
         (pair,) = state["coupled_pairs"]
         self.assertEqual(sorted(leg["vias"] for leg in pair["legs"]), [0, 1])
         tracks, vias = self.measured(source, state)
@@ -522,7 +537,10 @@ class PairRunTests(unittest.TestCase):
         )
         self.assertGreaterEqual(math.dist(*(via[-1] for via in vias)), mm(0.8))
 
-        state = self.routed(source, resume=state["run_id"], max_rounds=3)
+        # The rounds of the pair do not count, so the other nets have a round too.
+        state = self.routed(source, resume=state["run_id"], max_rounds=1)
+        self.assertEqual(state["attempted_rounds"], 1)
+        self.assertTrue({*PAIR}.isdisjoint(state["last_result"]["nets"]))
         self.assertTrue(state["blocked_nets"].keys().isdisjoint(PAIR))
         self.measured(source, state)
         path = self.preview(source, state)
@@ -538,8 +556,8 @@ class PairRunTests(unittest.TestCase):
 
     def test_a_pad_without_a_way_leaves_the_tracks_of_the_pair_in_place(self):
         source = usb_board(self.folder, blind_pad=True)
-        drawn = self.routed(source, max_rounds=1)
-        state = self.routed(source, resume=drawn["run_id"], max_rounds=3)
+        drawn = self.routed(source, stop_after=1)
+        state = self.routed(source, resume=drawn["run_id"], max_rounds=2)
         self.assertEqual(
             {name: state["blocked_nets"].get(name) for name in PAIR},
             {
@@ -558,7 +576,7 @@ class PairRunTests(unittest.TestCase):
 
     def test_a_part_that_the_tracks_do_not_reach_gets_no_single_tracks(self):
         source = usb_board(self.folder, walled=True)
-        state = self.routed(source, max_rounds=4)
+        state = self.routed(source, max_rounds=2)
         (pair,) = state["coupled_pairs"]
         self.assertEqual(
             {(leg["from"], leg["to"]) for leg in pair["legs"]}, {("J5", "U1")}
@@ -594,7 +612,7 @@ class PairRunTests(unittest.TestCase):
             "differential pair D+ / D-: no way was found for both tracks side by side "
             "on F.Cu and B.Cu"
         )
-        state = self.routed(source, max_rounds=1)
+        state = self.routed(source, stop_after=1)
         self.assertEqual(state["blocked_nets"], dict.fromkeys(PAIR, text))
         self.assertEqual(state["last_result"]["nets"], [*PAIR])
         for options in ({"max_rounds": 4}, {"max_rounds": 1}):
@@ -610,7 +628,7 @@ class PairRunTests(unittest.TestCase):
         self.assertEqual((state["status"], state["queue"]), ("paused", []))
         text = "differential pair D+ / D-: waits for its turn as a coupled pair"
         self.assertEqual({state["blocked_nets"][name] for name in PAIR}, {text})
-        state = self.routed(source, resume=state["run_id"], max_rounds=1)
+        state = self.routed(source, resume=state["run_id"], stop_after=1)
         self.assertEqual(len(state["coupled_pairs"][0]["legs"]), 2)
 
     def test_what_goes_wrong_with_a_pair_leaves_the_other_nets_their_turn(self):
@@ -640,7 +658,7 @@ class PairRunTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 source = usb_board(self.folder)
                 with patch.object(runner, "run_native", side_effect=native):
-                    state = self.routed(source, max_rounds=2)
+                    state = self.routed(source, max_rounds=1)
                 (pair,) = state["coupled_pairs"]
                 self.assertEqual((pair["reason"], pair["legs"]), (reason, []))
                 self.assertLessEqual(

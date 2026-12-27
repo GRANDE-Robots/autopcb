@@ -2907,6 +2907,7 @@ class SearchRound:
 
     TAKES_BACK = False
     LOOKS_AHEAD = True
+    COUNTS = True
 
     def __init__(self, run: RunSession):
         """Start a round on a session.
@@ -3372,8 +3373,8 @@ class SearchRound:
         run = self.run
         state = run.state
         state["attempted_searches"] = sorted(run.attempted)
-        state["attempted_rounds"] += 1
-        run.rounds += 1
+        state["attempted_rounds"] += self.COUNTS
+        run.rounds += self.COUNTS
         state["last_result"] = {
             "nets": self.result.get("nets", self.names)
             if self.accepted
@@ -3748,10 +3749,13 @@ class PairRound(SearchRound):
     """A round that joins the parts of one coupled pair with two tracks side by side, or
     the pads that these tracks leave open.
 
-    The pairs come before all other rounds, while their tracks still have room.
+    The pairs come before all other rounds, while their tracks still have room. They do
+    not count toward the round limit, which would leave the other nets of a board with
+    many pairs without a round.
     """
 
     LOOKS_AHEAD = False
+    COUNTS = False
 
     @staticmethod
     def due(state: dict) -> dict | None:

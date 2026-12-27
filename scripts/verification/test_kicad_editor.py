@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from core.kicad_editor import EditorBusy, EditorError, KiCadApi, OpenBoard, OpenBoards
 from core.kicad_ipc import IpcLink, wire_format
+from core.paths import CACHE_ENV
 
 DOCUMENT = bytes.fromhex("0803220b612e6b696361645f7063622a080a016112032f622f")
 SAVED = bytes.fromhex(
@@ -129,6 +130,17 @@ class KiCadMessageTests(unittest.TestCase):
         self.assertEqual(fields[1], [(1 << 64) - 120123456])
         self.assertEqual((fields[2], fields[3]), ([1 << 40], ["µm".encode()]))
 
+    @unittest.skipIf(os.name == "nt", "Windows has no Unix sockets")
+    def test_a_linked_temporary_folder_does_not_show_a_kicad_twice(self):
+        with tempfile.TemporaryDirectory() as folder:
+            link = Path(folder) / "link"
+            link.symlink_to("/tmp", target_is_directory=True)
+            with (
+                patch.dict(os.environ, {CACHE_ENV: str(link)}),
+                patch.object(Path, "glob", lambda at, _: [at / "api.sock"]),
+            ):
+                self.assertEqual(len(list(OpenBoards()._addresses())), 1)
+
     def test_a_message_that_breaks_off_is_refused(self):
         for end in (1, len(SAVED) - 1):
             with self.subTest(end=end), self.assertRaises(ValueError):
@@ -177,7 +189,7 @@ class KiCadSearchTests(unittest.TestCase):
         with patch.dict(os.environ, ours):
             self.assertEqual(self.boards.beside_button(), self.board)
             with patch.dict(os.environ, {"KICAD_API_TOKEN": "another KiCad"}):
-                with self.assertRaisesRegex(EditorError, "token did not match"):
+                with self.assertRaisesRegex(EditorError, "started first answers"):
                     self.boards.beside_button()
             self.board.unlink()
             with self.assertRaisesRegex(EditorError, "^Save the board in KiCad first"):

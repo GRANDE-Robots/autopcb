@@ -170,7 +170,9 @@ class Desktop(QMainWindow):
             lambda: self.start("configure-layout", self.policy_ready),
         )
         tools.addAction("Export toolchain diagnostics", self.diagnostics)
-        self.kicad_button = KiCadButton(self.windowIcon(), self.workspace.root)
+        self.kicad_button = KiCadButton(
+            self.windowIcon(), self.workspace.root, self.cli, self.python
+        )
         self.in_kicad = tools.addAction("Show an AutoPCB button in KiCad")
         self.in_kicad.setCheckable(True)
         self.in_kicad.setChecked(self.kicad_button.shown)
@@ -918,6 +920,8 @@ class Desktop(QMainWindow):
             self.status.setText(f"Saved to the KiCad board.{window} {outcome}")
 
         self.select_project(self.location, loaded)
+        if window:
+            self.notice(window.strip())
 
     def findings_ready(self, result):
         """List what a verification found in the Verify tab, one row for each message.

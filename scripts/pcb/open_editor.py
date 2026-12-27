@@ -26,9 +26,10 @@ class UnsavedEdits(RuntimeError):
 class BoardContent:
     """Reads the parts of a board text, to compare what the editor holds with a file.
 
-    Left out are zone fills, the marks of the program that wrote the text, the project's
-    text variables, which KiCad's Python copies into a board it saves, and the items'
-    IDs, because KiCad gives a part's fields new ones when the user takes a move back.
+    Left out are zone fills and whether a zone is filled, the marks of the program that
+    wrote the text, the project's text variables, which KiCad's Python copies into a
+    board it saves, and the items' IDs, because KiCad gives a part's fields new ones
+    when the user takes a move back.
     """
 
     OTHER = frozenset(
@@ -38,10 +39,15 @@ class BoardContent:
 
     def _values(self, form: Form) -> tuple:
         """The words and nested expressions that count of an expression."""
+        zone_fill = form.name == "fill" and any(form.children())
         return tuple(
             self._values(item) if isinstance(item, Form) else item.value
             for item in form.items
-            if not (isinstance(item, Form) and item.name in self.OTHER)
+            if not (
+                item.name in self.OTHER
+                if isinstance(item, Form)
+                else zone_fill and item.value == "yes"
+            )
         )
 
     def __call__(self, text: str) -> Counter[tuple]:
@@ -132,8 +138,8 @@ class OpenEditor:
         """Repeat a step while the user is in the middle of an operation in KiCad.
 
         Outputs:
-            What the step returns. Raises RuntimeError when KiCad stays busy, refuses or
-            does not answer.
+            What the step returns. Raises RuntimeError when KiCad stays busy, no longer
+            has the board or does not answer.
         """
         end = time.monotonic() + self._wait_s
         while True:
@@ -141,14 +147,16 @@ class OpenEditor:
                 self._board.verify_idle()
                 return step()
             except EditorBusy as error:
-                if time.monotonic() > end:
+                if time.monotonic() >= end:
                     raise RuntimeError(
                         "KiCad is in the middle of an operation. Finish it there, or "
                         "press Esc, and apply again."
                     ) from error
                 time.sleep(self.PAUSE_S)
-            except OSError as error:
-                raise RuntimeError(f"KiCad does not answer: {error}") from error
+            except (EditorError, OSError) as error:
+                raise RuntimeError(
+                    f"KiCad closed the board or does not answer ({error}). Try again."
+                ) from error
 
     def verify_saved(self, path: Path) -> None:
         """Refuse a board with edits in KiCad that its file does not have.
@@ -170,7 +178,11 @@ class OpenEditor:
             )
 
     def verify_unchanged(self) -> None:
-        """Raise RuntimeError when the board was edited in KiCad after ``verify_saved``."""
+        """Raise RuntimeError when the board was edited or opened in a second window.
+
+        Only what happened after ``verify_saved`` counts.
+        """
+        self.holding(self._board.path)
         if self._when_idle(self._board.text) != self._text:
             raise RuntimeError(
                 "The board was changed in KiCad while the preview was checked. Save it "
@@ -178,26 +190,23 @@ class OpenEditor:
             )
 
     def _reload(self) -> None:
-        """Load the file again. Raises EditorError when that would lose an edit."""
+        """Load the file again. Raises EditorError when the board was edited before."""
         if self._board.text() != self._text:
             raise EditorError("The board was changed in KiCad")
         self._board.reload()
 
-    def show(self, path: Path) -> bool:
+    def show(self) -> bool:
         """Let KiCad load the board that was just saved.
 
-        Inputs:
-            path: The saved board file.
         Outputs:
-            Whether the window now holds that board. If not, the user has to choose
-            File > Revert in KiCad.
+            Whether the window left the old board. If not, the user has to choose File >
+            Revert in KiCad.
         """
         try:
             self._when_idle(self._reload)
-            shown = board_content(self._when_idle(self._board.text))
-        except RuntimeError:
+            return self._board.text() != self._text
+        except (OSError, RuntimeError):
             return False
-        return shown == run_native(BoardContent.of_file, path)
 
 
 board_content = BoardContent()

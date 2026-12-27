@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.kicad_editor import EditorBusy, open_boards
+from core.kicad_editor import EditorBusy, EditorError, open_boards
 from core.paths import CACHE_ENV
 from core.toolchain import kicad_cli
 from pcb import open_editor
@@ -25,7 +25,8 @@ from verification.test_autoroute_single import SingleNetSearchTests
 BOARD = """(kicad_pcb (version 20260206) (generator "pcbnew") (property "REV" "2")
  (footprint "R" (version 1) (uuid "r") (at 1 2) (property "Reference" "R3" (uuid "f")))
  (segment (start 1 1) (end 2 2) (net "A") (uuid "s"))
- (zone (net "GND") (uuid "z") (filled_polygon (pts (xy 0 0)))))"""
+ (gr_circle (center 1 1) (end 2 1) (fill no) (uuid "c"))
+ (zone (net "GND") (uuid "z") (fill (thermal_gap 0.5) (island_removal_mode 0))))"""
 
 
 class PretendBoard:
@@ -33,7 +34,7 @@ class PretendBoard:
 
     def __init__(self, file: Path) -> None:
         """Hold the text of a file."""
-        self.file, self.busy = file, 0
+        self.path, self.busy = file, 0
         self.reload()
 
     def verify_idle(self) -> None:
@@ -48,7 +49,7 @@ class PretendBoard:
 
     def reload(self) -> None:
         """Take the text of the file."""
-        self.held = self.file.read_text(encoding="utf-8")
+        self.held = self.path.read_text(encoding="utf-8")
 
 
 class OpenEditorTests(unittest.TestCase):
@@ -72,10 +73,15 @@ class OpenEditorTests(unittest.TestCase):
         )
         native.start()
         self.addCleanup(native.stop)
+        opened = patch.object(open_editor, "open_boards", return_value=[self.board])
+        self.opened = opened.start()
+        self.addCleanup(opened.stop)
 
     def test_new_ids_fills_and_order_are_no_edit(self):
         self.board.held = """(kicad_pcb (version 20260206) (generator "autopcb")
-         (zone (net "GND") (uuid "z") (filled_polygon (pts (xy 5 5))))
+         (zone (net "GND") (uuid "z") (fill yes (thermal_gap 0.5)
+          (island_removal_mode 0)) (filled_polygon (pts (xy 5 5))))
+         (gr_circle (center 1 1) (end 2 1) (fill no) (uuid "c"))
          (segment (start 1 1) (end 2 2) (net "A") (uuid "s"))
          (footprint "R" (uuid "r") (at 1 2) (property "Reference" "R3" (uuid "g"))))"""
         self.editor.verify_saved(self.file)
@@ -84,6 +90,7 @@ class OpenEditorTests(unittest.TestCase):
         for old, new, name in (
             ("(at 1 2)", "(at 1 3)", "footprint R3"),
             ("(end 2 2)", "(end 2 3)", "segment"),
+            ("(fill no)", "(fill yes)", "gr_circle"),
         ):
             with self.subTest(name=name):
                 self.board.held = BOARD.replace(old, new)
@@ -93,15 +100,29 @@ class OpenEditorTests(unittest.TestCase):
     def test_the_new_file_is_shown(self):
         self.editor.verify_saved(self.file)
         self.file.write_text(BOARD.replace("(end 2 2)", "(end 3 3)"), encoding="utf-8")
-        self.assertTrue(self.editor.show(self.file))
+        self.assertTrue(self.editor.show())
         self.assertIn("(end 3 3)", self.board.held)
+
+    def test_an_edit_right_after_the_reload_leaves_the_new_board_shown(self):
+        self.editor.verify_saved(self.file)
+        self.file.write_text(BOARD.replace("(end 2 2)", "(end 3 3)"), encoding="utf-8")
+        load = self.board.reload
+
+        def load_and_edit():
+            """Load the file; then the user moves a part and starts a track."""
+            load()
+            self.board.held = self.board.held.replace("(at 1 2)", "(at 1 3)")
+            self.board.busy = 10_000
+
+        with patch.object(self.board, "reload", load_and_edit):
+            self.assertTrue(self.editor.show())
 
     def test_an_edit_during_the_check_stops_the_save_and_the_reload(self):
         self.editor.verify_saved(self.file)
         self.board.held = edited = BOARD.replace("(at 1 2)", "(at 1 3)")
         with self.assertRaisesRegex(RuntimeError, "was changed in KiCad"):
             self.editor.verify_unchanged()
-        self.assertFalse(self.editor.show(self.file))
+        self.assertFalse(self.editor.show())
         self.assertEqual(self.board.held, edited)
 
     def test_a_short_operation_is_waited_for_and_a_long_one_is_not(self):
@@ -114,23 +135,35 @@ class OpenEditorTests(unittest.TestCase):
     def test_a_window_that_does_not_answer_is_not_counted_as_shown(self):
         self.editor.verify_saved(self.file)
         with patch.object(self.board, "reload", side_effect=TimeoutError("timed out")):
-            self.assertFalse(self.editor.show(self.file))
+            self.assertFalse(self.editor.show())
+
+    def test_a_window_that_closes_during_the_check_is_named(self):
+        self.editor.verify_saved(self.file)
+        closed = EditorError("no handler available for request")
+        with patch.object(self.board, "verify_idle", side_effect=closed):
+            with self.assertRaisesRegex(RuntimeError, "closed the board or does not"):
+                self.editor.verify_unchanged()
 
     def test_routing_does_not_start_on_a_board_with_edits_that_are_not_saved(self):
-        with patch.object(open_editor, "open_boards", return_value=[self.board]):
+        OpenEditor.refuse_unsaved(self.file, self.file)
+        self.board.held = BOARD.replace("(at 1 2)", "(at 1 3)")
+        with self.assertRaisesRegex(UnsavedEdits, r"\(footprint R3\)"):
             OpenEditor.refuse_unsaved(self.file, self.file)
-            self.board.held = BOARD.replace("(at 1 2)", "(at 1 3)")
-            with self.assertRaisesRegex(UnsavedEdits, r"\(footprint R3\)"):
-                OpenEditor.refuse_unsaved(self.file, self.file)
-            self.board.busy = 1
+        self.board.busy = 1
+        with patch.object(open_editor.time, "monotonic", return_value=5.0):
             OpenEditor.refuse_unsaved(self.file, self.file)
 
-    def test_two_windows_with_the_board_are_refused(self):
-        with patch.object(open_editor, "open_boards", return_value=[1, 2]):
+    def test_a_second_window_with_the_board_is_refused_at_every_check(self):
+        self.editor.verify_saved(self.file)
+        self.opened.return_value = [self.board, self.board]
+        for check in (
+            self.editor.verify_unchanged,
+            lambda: OpenEditor.holding(self.file),
+        ):
             with self.assertRaisesRegex(RuntimeError, "two KiCad windows"):
-                OpenEditor.holding(self.file)
-        with patch.object(open_editor, "open_boards", return_value=[]):
-            self.assertIsNone(OpenEditor.holding(self.file))
+                check()
+        self.opened.return_value = []
+        self.assertIsNone(OpenEditor.holding(self.file))
 
 
 class LiveKiCad:
@@ -161,6 +194,7 @@ class LiveKiCad:
                 **os.environ,
                 "KICAD_CONFIG_HOME": str(settings.parent),
                 "KICAD_DOCUMENTS_HOME": str(folder / "documents"),
+                "KICAD_SOFTWARE_RENDERING": "1",
             },
         )
         end = time.monotonic() + self.START_S

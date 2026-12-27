@@ -436,6 +436,8 @@ class DesktopWorkflowTests(unittest.TestCase):
             ):
                 window = Desktop(home, self.native.cli, self.native.python)
                 self.addCleanup(window.close)
+                tools = ["--kicad-cli", str(window.cli)]
+                tools += ["--kicad-python", str(window.python)]
                 button = window.kicad_button
                 window.in_kicad.trigger()
                 self.assertFalse(window.in_kicad.isChecked())
@@ -450,15 +452,26 @@ class DesktopWorkflowTests(unittest.TestCase):
                 files = [action["entrypoint"], *action["icons-light"], "plugin.json"]
                 self.assertCountEqual(os.listdir(button.folder), files)
 
-                subprocess.run([str(button.folder / action["entrypoint"])], check=True)
+                subprocess.run(
+                    [str(button.folder / action["entrypoint"])],
+                    env={**os.environ, "PYTHONHOME": str(home)},
+                    check=True,
+                )
                 deadline = monotonic() + 30
                 while not noted.exists() and monotonic() < deadline:
                     sleep(0.1)
                 self.assertEqual(
                     json.loads(noted.read_text()),
-                    ["--workspace", str(home), "desktop", "--from-kicad"],
+                    ["--workspace", str(home), *tools, "desktop", "--from-kicad"],
                 )
 
+                other = button.folder / "of someone else.txt"
+                other.touch()
+                window.in_kicad.trigger()
+                self.assertIn("Removed", window.status.text())
+                self.assertEqual(os.listdir(button.folder), [other.name])
+                other.unlink()
+                window.in_kicad.trigger()
                 window.in_kicad.trigger()
                 self.assertFalse(window.in_kicad.isChecked())
                 self.assertFalse(button.folder.exists())
@@ -521,6 +534,8 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.assertIn(
                     "Open connections: 13 before, 1 after", window.status.text()
                 )
+                window.preview_saved({**report, "shown_in_kicad": False})
+                self.assertIn("Choose File > Revert in KiCad", window.status.text())
 
     def test_requirements_to_verified_draft_package(self):
         from autopcb.desktop import Desktop

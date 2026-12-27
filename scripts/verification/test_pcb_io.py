@@ -12,6 +12,7 @@ import os
 import tempfile
 import types
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from core import pcb_io
@@ -217,6 +218,24 @@ class BoardSaveGuardTests(unittest.TestCase):
                 guard.save(object(), source, open_board)
             self.assertEqual(source.read_bytes(), b"original")
             self.assertEqual(list(Path(directory).glob(".board-save-*")), [])
+
+    def test_a_file_that_changes_while_the_editor_is_busy_is_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, checks = self.board_file(directory), []
+
+            def wait_for_the_editor() -> None:
+                """Stand-in for a busy window; another program writes meanwhile."""
+                checks.append(source.read_bytes())
+                if len(checks) == 3:
+                    source.write_bytes(b"newer")
+
+            guard = replace(
+                BoardSaveGuard.capture(source, self.digest(source)),
+                verify_open_editor=wait_for_the_editor,
+            )
+            with self.assertRaisesRegex(RuntimeError, "input changed"):
+                guard.save(object(), source, self.save_new)
+            self.assertEqual(source.read_bytes(), b"newer")
 
     def test_other_existing_destination_is_never_overwritten(self):
         with tempfile.TemporaryDirectory(prefix="jessie-pcb-test-") as directory:

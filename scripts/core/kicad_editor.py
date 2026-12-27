@@ -19,6 +19,12 @@ from core.kicad_ipc import IpcLink, wire_format
 from core.paths import CACHE_ENV
 
 
+ONE_KICAD = (
+    "On Windows only the KiCad that was started first answers. Close every KiCad and "
+    "open the board in a single one."
+)
+
+
 class EditorError(RuntimeError):
     """KiCad refused a request."""
 
@@ -31,7 +37,7 @@ class KiCadApi:
     """Sends commands to one running KiCad."""
 
     COMMANDS = "type.googleapis.com/kiapi.common.commands."
-    OK, NOT_READY, BUSY = 1, 4, 7
+    OK, NOT_READY, OTHER_KICAD, BUSY = 1, 4, 6, 7
 
     def __init__(self, link: IpcLink, token: str = "") -> None:
         """Use the socket or pipe of a running KiCad.
@@ -61,6 +67,8 @@ class KiCadApi:
         code = status.get(1, [0])[0]
         if code != self.OK:
             reason = status.get(2, [b"KiCad refused the request"])[0].decode()
+            if code == self.OTHER_KICAD:
+                reason = f"Another KiCad answered. {ONE_KICAD}"
             busy = code in (self.NOT_READY, self.BUSY)
             raise (EditorBusy if busy else EditorError)(reason)
         return unpack(unpack(answer.get(3, [b""])[0]).get(2, [b""])[0])
@@ -115,7 +123,7 @@ class OpenBoards:
         folders = {"/tmp"}
         if sys.platform != "darwin":
             folders.add(os.environ.get(CACHE_ENV, tempfile.gettempdir()))
-        for folder in sorted(folders):
+        for folder in sorted(set(map(os.path.realpath, folders))):
             yield from map(str, Path(folder, "kicad").glob("api*.sock"))
 
     def _saved(self, api: KiCadApi) -> list[OpenBoard]:

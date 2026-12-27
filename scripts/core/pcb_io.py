@@ -354,8 +354,9 @@ class BoardSaveGuard:
                         os.fsync(handle.fileno())
                     if staged.read_bytes() != content:
                         raise RuntimeError("Staged PCB failed readback.")
-                    self.verify_unchanged()
+                    # A busy editor takes time, so the files are compared last.
                     self.verify_editor_unlocked()
+                    self.verify_unchanged()
                     replace_file(staged, destination)
                 finally:
                     if staged.exists():

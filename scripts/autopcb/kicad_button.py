@@ -8,8 +8,10 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -26,12 +28,16 @@ class KiCadButton:
     VERSION = "10.0"
     ICONS = {f"icon-{size}.png": size for size in (24, 48)}
 
-    def __init__(self, icon: QIcon, workspace: Path) -> None:
+    def __init__(
+        self, icon: QIcon, workspace: Path, cli: Path | None, python: Path | None
+    ) -> None:
         """Describe the button's folder; nothing is written yet.
 
         Inputs:
             icon: The picture on the button.
             workspace: Workspace folder for the boards that the button opens.
+            cli: ``kicad-cli`` that AutoPCB was told to use, if any.
+            python: KiCad's Python that AutoPCB was told to use, if any.
         """
         linux = sys.platform.startswith("linux")
         place = QStandardPaths.StandardLocation
@@ -40,7 +46,18 @@ class KiCadButton:
         ) or QStandardPaths.writableLocation(
             place.GenericDataLocation if linux else place.DocumentsLocation
         )
-        self.icon, self.workspace = icon, workspace.resolve()
+        self.icon = icon
+        chosen = {
+            "--workspace": workspace,
+            "--kicad-cli": cli or os.environ.get("KICAD_CLI"),
+            "--kicad-python": python or os.environ.get("KICAD_PYTHON"),
+        }
+        self.options = [
+            word
+            for name, path in chosen.items()
+            if path
+            for word in (name, os.path.abspath(path))
+        ]
         self.folder = Path(
             documents,
             "kicad" if linux else "KiCad",
@@ -82,19 +99,22 @@ class KiCadButton:
         """The program that KiCad starts for the button.
 
         KiCad keeps the output of a plugin until it ends, so the desktop writes none.
-        On Windows it hides the first window of a plugin, which ``start`` takes back.
+        On Windows it hides the first window of a plugin, which ``start`` takes back. On
+        a Mac it hands on the home of its own Python, where another one cannot start.
         """
-        workspace = ("--workspace", str(self.workspace))
-        command = [*own_command(), *workspace, "desktop", "--from-kicad"]
+        command = [*own_command(), *self.options, "desktop", "--from-kicad"]
         sources = str(Path(__file__).resolve().parents[1])
         if os.name == "nt":
-            words = " ".join(f'"{word}"' for word in command)
+            # A backslash before a quotation mark would make it part of the word.
+            words = " ".join(
+                '"' + re.sub(r"(\\+)$", r"\1\1", word) + '"' for word in command
+            )
             return (
-                "@echo off\nchcp 65001 >nul\n"
+                '@echo off\nchcp 65001 >nul\nset "PYTHONHOME="\n'
                 f'set "PYTHONPATH={sources}"\nstart "" {words}\n'
             ).replace("%", "%%")
         return (
-            f"#!/bin/sh\nPYTHONPATH={shlex.quote(sources)} "
+            f"#!/bin/sh\nunset PYTHONHOME\nPYTHONPATH={shlex.quote(sources)} "
             f"exec {shlex.join(command)} >/dev/null 2>&1\n"
         )
 
@@ -120,7 +140,11 @@ class KiCadButton:
         )
 
     def remove(self) -> None:
-        """Delete the button's folder, unless it holds files of someone else."""
+        """Delete the button's files, and its folder unless something else needs it.
+
+        Windows keeps the folder while an AutoPCB that the button started runs.
+        """
         for name in ("plugin.json", self.launcher, *self.ICONS):
             (self.folder / name).unlink(missing_ok=True)
-        self.folder.rmdir()
+        with contextlib.suppress(OSError):
+            self.folder.rmdir()

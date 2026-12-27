@@ -20,6 +20,7 @@ from pathlib import Path
 
 from core.paths import asset_root, config_path, data_path, results_path, stored_result
 from core.kicad_sexpr import parse
+from core.kicad_editor import ONE_KICAD
 from core.pcb_io import BoardSaveGuard, quiet_duplicate_image_handlers
 from pcb.checkpoints import read_config
 from pcb.freeroute_delta import read_copper
@@ -320,7 +321,7 @@ class WorkingSave:
             raise RuntimeError(
                 f"{error}. Close the board in KiCad, or turn on Preferences > Plugins > "
                 "Enable KiCad API there so that AutoPCB can reload it. Answer any question "
-                "KiCad shows, and apply again."
+                f"KiCad shows, and apply again. {ONE_KICAD}"
             ) from error
         return None
 
@@ -587,7 +588,6 @@ class WorkingSave:
             )
             if board_path.read_bytes() != candidate:
                 raise RuntimeError("The saved PCB did not match the checked preview")
-            shown = None if editor is None else editor.show(board_path)
             for path, expected in guard.fingerprints:
                 if path != board_path and sha(path) != expected:
                     raise RuntimeError("A protected input changed during saving")
@@ -601,6 +601,7 @@ class WorkingSave:
                     "The preview changed after the checked board was saved"
                 )
             _save(state_path, rebound)
+            shown = None if editor is None else editor.show()
             return {
                 "status": "saved_work_in_progress",
                 "improvement": improvement,
@@ -832,6 +833,12 @@ class WorkingSaveCommand:
             )
             if "preimage" in result:
                 print("The board before this save:", result["preimage"], flush=True)
+            if result.get("shown_in_kicad") is False:
+                print(
+                    "Choose File > Revert in KiCad now: its window still shows the old "
+                    "board, and saving there would put it back.",
+                    flush=True,
+                )
             print(
                 "Electrical, high-speed and manufacturing qualification remain incomplete.",
                 flush=True,

@@ -24,7 +24,7 @@ Needs JDK 17 or newer and the Android SDK (`ANDROID_HOME`, platform `android-35`
 
 The first two build the debug APK (`app/build/outputs/apk/debug/app-debug.apk`), run the JVM unit tests (link parser, origin check, certificate pin, `/api/info` classifier) and compile the instrumented tests. The third runs the instrumented tests and needs an emulator:
 
-- `LanguageTest` checks that the phone's language list chooses the texts.
+- `LanguageTest` checks that the phone's language list chooses the texts, also after a web view has added its own languages to the app's.
 - `PairFlowTest` pairs over HTTP with an in-process fake server on 127.0.0.1.
 - `BackTest` presses Back with an open dialog in the page, as an enlarged board is one, and expects only the dialog to close. The next press leaves the app.
 - `RendererTest` kills the process that renders the page, as Android does when memory runs out, and expects the page back.

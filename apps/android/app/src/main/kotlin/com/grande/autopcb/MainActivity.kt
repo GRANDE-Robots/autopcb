@@ -17,10 +17,9 @@ import android.webkit.WebView
 import android.widget.Button
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AppCompatActivity
 
 /** Shows the paired AutoPCB page, or an overlay when the server cannot be used. */
-class MainActivity : AppCompatActivity() {
+class MainActivity : LocalizedActivity() {
 
     private val message = StatusMessage()
     private val infoClient = InfoClient()

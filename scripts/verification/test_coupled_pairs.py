@@ -1,0 +1,309 @@
+"""test_coupled_pairs.py: check which pairs of nets a run lists, with which dimensions,
+and why one is left alone.
+
+Copyright: GRANDE Robots and Aaron John Sabu
+"""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import pcbnew
+
+from core.project import PROFILE_NAME
+from pcb.net_routing.controller import conflict_policy, make_work_plan
+from pcb.net_routing.coupled_pairs import CoupledPairs, coupled_pairs
+from pcb.net_routing.isolation import run_native
+from pcb.net_routing.prepare import prepare_project
+from pcb.net_routing.runner import run_project
+from pcb.net_routing.working_save import save_working
+from verification import test_class_dimensions as class_fixtures
+from verification import test_net_routing as net_fixtures
+
+PAIR = "D+", "D-"
+
+
+class PairBoardCase(unittest.TestCase):
+    """Builds boards with pairs of nets in KiCad net classes; lengths in mm."""
+
+    SCOPE = ("Default", "CORE_SIGNAL")
+    USB = {
+        "clearance": 0.2,
+        "track_width": 0.25,
+        "diff_pair_width": 0.3,
+        "diff_pair_gap": 0.15,
+    }
+
+    def setUp(self):
+        """Make a folder for the projects."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def project(
+        self, *pairs, classes=None, assigned=(("D*", "USB"),), scope=SCOPE, minima=None
+    ) -> Path:
+        """Save a project whose board has a pad at each end of every net of some pairs.
+
+        Inputs:
+            pairs: pairs of net names, D+ and D- without any.
+            classes: values of net classes by name; one of None is left out.
+            assigned: (net name pattern, net class) pairs.
+            scope: the net classes of the policy's working scope, {} for an empty one
+                and None for a policy without one.
+            minima: board design-rule minima.
+        Outputs:
+            The path of the board.
+        """
+        source = class_fixtures.ClassDimensionTests().project(
+            tempfile.mkdtemp(dir=self.folder), minima=minima, assigned=assigned
+        )
+        settings = source.with_suffix(".kicad_pro")
+        project = json.loads(settings.read_text("utf-8"))
+        for one in project["net_settings"]["classes"]:
+            one.update((classes or {"USB": self.USB}).get(one["name"], {}))
+            for name in [name for name, value in one.items() if value is None]:
+                del one[name]
+        settings.write_text(json.dumps(project), encoding="utf-8")
+        if scope is not None:
+            path = source.parent / "config" / "autopcb.json"
+            policy = json.loads(path.read_text("utf-8"))
+            policy["working_scope"] = scope and {
+                "kind": "connectivity",
+                "classes": scope,
+                "manufacturing_approved": False,
+            }
+            path.write_text(json.dumps(policy), encoding="utf-8")
+        board = pcbnew.LoadBoard(str(source))
+        for row, names in enumerate(pairs or [PAIR]):
+            for side, name in enumerate(names):
+                board.Add(pcbnew.NETINFO_ITEM(board, name))
+                for end, x in enumerate((9 + 2 * row, 9.8 + 2 * row)):
+                    net_fixtures.NativeNetRoutingTests.add_pad(
+                        board, f"P{row}{side}{end}", (x, 6 + side), net_name=name
+                    )
+        pcbnew.SaveBoard(str(source), board)
+        return source
+
+
+class CoupledPairsTests(PairBoardCase):
+    """Tests of the pairs that are found on a board and of their dimensions."""
+
+    def found(self, *pairs, declared=(), **options):
+        """The records of a board that ``project`` builds, with every net open.
+
+        Inputs:
+            declared: pairs of net names that the project declares.
+        """
+        board = pcbnew.LoadBoard(str(self.project(*pairs, **options)))
+        return coupled_pairs(
+            board, declared, set(map(str, board.GetNetsByName())), set()
+        )
+
+    def test_a_pair_has_the_dimensions_of_its_class(self):
+        self.assertEqual(
+            self.found(),
+            [
+                {
+                    "nets": ["D+", "D-"],
+                    "width_nm": 300000,
+                    "gap_nm": 150000,
+                    "between_nm": 150000,
+                    "clearance_nm": 200000,
+                    "reason": CoupledPairs.BY_HAND,
+                    "pending": False,
+                    "legs": [],
+                    "stubs": [],
+                }
+            ],
+        )
+
+    def test_a_class_without_pair_dimensions_takes_them_from_default(self):
+        (pair,) = self.found(classes={"USB": {}})
+        self.assertEqual((pair["width_nm"], pair["gap_nm"]), (200000, 250000))
+        # KiCad allows the gap, though the class asks for a clearance of 0.4 mm.
+        self.assertEqual((pair["clearance_nm"], pair["between_nm"]), (400000, 250000))
+
+    def test_a_pair_without_pair_dimensions_has_the_width_and_clearance_of_its_class(
+        self,
+    ):
+        blank = {"diff_pair_width": None, "diff_pair_gap": None}
+        (pair,) = self.found(
+            classes={"Default": blank, "USB": {**self.USB, **blank, "clearance": 0.18}}
+        )
+        self.assertEqual((pair["width_nm"], pair["gap_nm"]), (250000, 180000))
+
+    def test_dimensions_are_raised_to_the_board_s_minima(self):
+        (pair,) = self.found(minima={"min_track_width": 0.35, "min_clearance": 0.22})
+        self.assertEqual(
+            [pair[f"{name}_nm"] for name in ("width", "gap", "between", "clearance")],
+            [350000, 220000, 220000, 220000],
+        )
+
+    def test_nets_of_two_classes_share_the_larger_dimensions(self):
+        (pair,) = self.found(
+            assigned=(("D+", "USB"), ("D-", "OTHER_USB")),
+            classes={
+                "USB": self.USB,
+                "OTHER_USB": {"diff_pair_width": 0.2, "diff_pair_gap": 0.18},
+            },
+        )
+        self.assertEqual((pair["width_nm"], pair["gap_nm"]), (300000, 180000))
+        self.assertEqual(pair["clearance_nm"], 400000)
+
+    def test_a_pair_that_kicad_does_not_know_keeps_the_class_clearance(self):
+        names = "USB_DP", "USB_DM"
+        (pair,) = self.found(names, declared=[names], assigned=(("USB*", "USB"),))
+        self.assertEqual(pair["nets"], list(names))
+        self.assertEqual((pair["gap_nm"], pair["between_nm"]), (200000, 200000))
+
+    def test_only_names_that_kicad_knows_make_an_undeclared_pair(self):
+        found = self.found(
+            ("CLK_N0", "CLK_P0"),
+            ("d_p", "d_n"),
+            ("USB_DP", "USB_DM"),
+            assigned=[(name, "USB") for name in ("CLK*", "d_*", "USB*")],
+        )
+        self.assertEqual([pair["nets"] for pair in found], [["CLK_P0", "CLK_N0"]])
+
+    def test_a_pair_in_the_scope_is_listed_only_when_it_is_declared(self):
+        pairs = ("A+", "A-"), PAIR
+        found = self.found(*pairs, assigned=(), declared=[PAIR])
+        self.assertEqual([pair["nets"] for pair in found], [list(PAIR)])
+
+    def test_a_declared_pair_is_listed_once(self):
+        found = self.found(declared=[PAIR[::-1]])
+        self.assertEqual([pair["nets"] for pair in found], [["D-", "D+"]])
+
+    def test_a_policy_without_a_scope_lists_only_declared_pairs(self):
+        for scope in (None, {}):
+            with self.subTest(scope=scope):
+                pairs = ("A+", "A-"), PAIR
+                found = self.found(*pairs, scope=scope, declared=[PAIR])
+                self.assertEqual([pair["nets"] for pair in found], [list(PAIR)])
+
+    def test_usb_data_is_a_pair_though_the_scope_lists_it(self):
+        found = self.found(
+            assigned=(("D*", "USB_DATA"),), scope=("Default", "USB_DATA")
+        )
+        self.assertEqual([pair["nets"] for pair in found], [list(PAIR)])
+
+    def test_nets_that_look_like_a_supply_have_to_be_declared(self):
+        supply = {"POWER": {"track_width": 1.0}}
+        names = "V+", "V-"
+        for declared, reason in (
+            ((), CoupledPairs.SUPPLY),
+            ([names], CoupledPairs.BY_HAND),
+        ):
+            with self.subTest(declared=declared):
+                (pair,) = self.found(
+                    names,
+                    declared=declared,
+                    assigned=(("V*", "POWER"),),
+                    classes=supply,
+                )
+                self.assertEqual((pair["reason"], pair["pending"]), (reason, False))
+
+    def test_pairs_that_need_no_route_or_may_have_none_are_left_out(self):
+        board = pcbnew.LoadBoard(str(self.project()))
+        for opened, left_out, count in (
+            ({"D-"}, {"SIGNAL"}, 1),
+            ({"SIGNAL"}, set(), 0),
+            (set(PAIR), {"D-"}, 0),
+        ):
+            with self.subTest(opened=opened, left_out=left_out):
+                self.assertEqual(len(coupled_pairs(board, (), opened, left_out)), count)
+
+    def test_a_pair_with_copper_of_its_own_stays_as_it_is(self):
+        board = pcbnew.LoadBoard(str(self.project()))
+        for kind in (pcbnew.PCB_TRACK, pcbnew.PCB_VIA, pcbnew.ZONE):
+            with self.subTest(kind=kind):
+                item = kind(board)
+                item.SetLayer(pcbnew.F_Cu)
+                board.Add(item)
+                item.SetNetCode(board.FindNet("D-").GetNetCode())
+                (pair,) = coupled_pairs(board, (), set(PAIR), set())
+                self.assertEqual(pair["reason"], CoupledPairs.DRAWN)
+                board.Remove(item)
+
+
+class ReportedPairTests(PairBoardCase):
+    """Tests of what a run says about its pairs."""
+
+    BY_HAND = f"differential pair D+ / D-: {CoupledPairs.BY_HAND}"
+
+    def test_a_plan_names_the_pair_and_why_it_stays_open(self):
+        source = self.project(assigned=())
+        (source.parent / PROFILE_NAME).write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "high_speed_reviewed": True,
+                    "differential_pairs": [PAIR],
+                }
+            ),
+            encoding="utf-8",
+        )
+        prepared = run_native(prepare_project, source.parent)
+        self.assertEqual(prepared["reference_copper"]["high_speed_nets"], [*PAIR])
+        (pair,) = prepared["coupled_pairs"]
+        self.assertEqual(pair["nets"], [*PAIR])
+        for change, text in (
+            ({}, self.BY_HAND),
+            ({"reason": "no way"}, "differential pair D+ / D-: no way"),
+            (
+                {"reason": None, "pending": True},
+                "differential pair D+ / D-: waits for its turn as a coupled pair",
+            ),
+            (
+                {"reason": None, "legs": [{}]},
+                "differential pair D+ / D-: its tracks are drawn; a pad is still open",
+            ),
+        ):
+            with self.subTest(change=change):
+                policy = conflict_policy({}, prepared["drc"], [{**pair, **change}])
+                blocked = make_work_plan(prepared, policy)["blocked_nets"]
+                self.assertEqual(blocked, dict.fromkeys(PAIR, text))
+
+    def state(self, project: Path, run_id: str) -> dict:
+        """The saved state of a run; its file is ``record``."""
+        self.record = project / "results" / "autoroute" / f"{run_id}.json"
+        return json.loads(self.record.read_text("utf-8"))
+
+    def test_a_run_keeps_its_pairs_and_their_reasons(self):
+        project = self.project().parent
+        run_id = run_project(project, max_rounds=0)["run_id"]
+        state = self.state(project, run_id)
+        self.assertEqual(state["blocked_nets"], dict.fromkeys(PAIR, self.BY_HAND))
+
+        state["queue"] = []
+        state["coupled_pairs"][0]["reason"] = "no way"
+        self.record.write_text(json.dumps(state), encoding="utf-8")
+        resumed = run_project(project, resume=run_id, max_rounds=0)
+        text = "differential pair D+ / D-: no way"
+        self.assertEqual(resumed["blocked_nets"], dict.fromkeys(PAIR, text))
+
+        renewed = run_project(project, renew=run_id, max_rounds=0)
+        self.assertEqual(renewed["blocked_nets"], dict.fromkeys(PAIR, self.BY_HAND))
+
+    def test_a_run_from_before_pairs_were_listed_goes_on(self):
+        project = self.project().parent
+        run_id = run_project(project, max_rounds=0)["run_id"]
+        state = self.state(project, run_id)
+        del state["coupled_pairs"]
+        self.record.write_text(json.dumps(state), encoding="utf-8")
+        resumed = run_project(project, resume=run_id, max_rounds=1)
+        self.assertLess(resumed["best_preview_opens"], state["best_preview_opens"])
+
+    def test_an_applied_preview_still_names_its_pairs(self):
+        project = self.project().parent
+        run_id = run_project(project, max_rounds=1)["run_id"]
+        save_working(project, run_id, apply=True, progress=lambda _: None)
+        state = self.state(project, run_id)
+        self.assertEqual(len(state["coupled_pairs"]), 1)
+        self.assertEqual(state["blocked_nets"], dict.fromkeys(PAIR, self.BY_HAND))
+
+
+if __name__ == "__main__":
+    unittest.main()

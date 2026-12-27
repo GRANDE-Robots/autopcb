@@ -100,7 +100,7 @@ This folder holds the records of jobs run on one project. It is `ProjectStorage.
 
 #### Run record
 
-The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, `status`, `publication_enabled` (always `false`), `keep_placement`, `saved_board_opens`, `best_preview_opens`, `open_items`, `accepted_preview_batches`, `attempted_rounds`, `blocked_nets`, `baseline_blockers`, `queue`, `last_result`, `reference`, `elapsed_seconds`, `checkpoint`, `moved_parts`, `pairs_as_tracks`, `resource_limits`, `search_limits`, `progress_samples`, `target_attempts` and `take_back`. `status` is one of:
+The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, `status`, `publication_enabled` (always `false`), `keep_placement`, `saved_board_opens`, `best_preview_opens`, `open_items`, `accepted_preview_batches`, `attempted_rounds`, `blocked_nets`, `baseline_blockers`, `queue`, `last_result`, `reference`, `elapsed_seconds`, `checkpoint`, `moved_parts`, `coupled_pairs`, `pairs_as_tracks`, `resource_limits`, `search_limits`, `progress_samples`, `target_attempts` and `take_back`. `status` is one of:
 
 | Status | Meaning |
 | --- | --- |
@@ -115,6 +115,8 @@ The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, 
 `open_items` lists what the best preview still leaves open. Each entry has the two ends that a missing connection would join, with the `uuid`, the `description` and the position `pos` in mm that KiCad reports for each. The report of `compare` gives them under `after.open` as lines with `start`, `end` and `label`. A connection between two zones, or between two pieces of one zone, has no place of its own and no line there. `measured` in that report has the number of `open_connections` of the preview and the search time of the run so far in `seconds`, also while the run goes on.
 
 `moved_parts` lists the parts whose place in the best preview differs from the saved board. A run writes it when it ends, so the record of a stopped run can lack it. Each has its `ref`, the distance `shift_mm` in mm, the turn `turn_deg` in degrees and `locked`, which tells whether it is locked in KiCad. The reports of `compare`, `apply` and `placement-study` use the same list.
+
+`coupled_pairs` lists the differential pairs with an open net that the run leaves to you: those that the project's `autopcb.project.json` declares, and those that KiCad knows by their names when `working_scope` leaves out both nets. Each has its two `nets` and the dimensions that their net classes give a pair: the track width `width_nm`, the gap between the tracks `gap_nm`, and the clearances `between_nm` its nets and `clearance_nm` to other nets, all in nm. `reason` says why the pair stays open, as `blocked_nets` does for each of its nets. A run draws no pair yet, so `pending` is `false` and `legs` and `stubs` are empty.
 
 `pairs_as_tracks` lists the pairs of nets, by their names, that the run drew as ordinary tracks, each as its two names. The names of a pair differ only in + and -, P and N, or P and M near their end, such as `USB_D+` and `USB_D-`. A pair that needs a coupled route should then be drawn by hand. The names cannot tell such a pair from nets like `BAT+` and `BAT-`. The report of `compare` has the same list.
 

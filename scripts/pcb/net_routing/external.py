@@ -865,7 +865,9 @@ class CandidateRetention:
                     "Invalid net-search batching mode in the source preview"
                 )
             policy = conflict_policy(
-                board_policy(policy, snapshot.board_path), verified["drc"]
+                board_policy(policy, snapshot.board_path),
+                verified["drc"],
+                old.get("coupled_pairs", ()),
             )
             plan = _replan(
                 snapshot, policy, verified["reference_copper"], workers=2, single=single

@@ -680,7 +680,7 @@ class SavedPreview:
             single = bool(state.get("single_net_search"))
             plan = make_work_plan(
                 checked,
-                conflict_policy(policy, checked["drc"]),
+                conflict_policy(policy, checked["drc"], checked["coupled_pairs"]),
                 workers=2,
                 max_batch_nets=1 if single else 3,
             )
@@ -691,6 +691,7 @@ class SavedPreview:
                 queue=plan["rounds"],
                 island_counts=plan["island_counts"],
                 blocked_nets=plan["blocked_nets"],
+                coupled_pairs=checked["coupled_pairs"],
                 reference=checked["reference_copper"],
             )
             result.pop("attempted_searches", None)

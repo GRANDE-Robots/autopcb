@@ -2540,7 +2540,9 @@ class RunSession:
                     state["best_preview_opens"],
                     progress=self.progress,
                 )
-            self.policy = conflict_policy(self.policy, verified["drc"])
+            self.policy = conflict_policy(
+                self.policy, verified["drc"], state.get("coupled_pairs", ())
+            )
         self.check_sources()
         state.pop("failure", None)
         state["reference"] = verified["reference_copper"]
@@ -2589,7 +2591,9 @@ class RunSession:
             state["best_preview_opens"],
             progress=self.progress,
         )
-        self.policy = conflict_policy(self.policy, verified["drc"])
+        self.policy = conflict_policy(
+            self.policy, verified["drc"], verified["coupled_pairs"]
+        )
         plan = _replan(
             snapshot,
             self.policy,
@@ -2633,6 +2637,7 @@ class RunSession:
             publication_enabled=False,
             queue=plan["opening"] + plan["rounds"],
             blocked_nets=plan["blocked_nets"],
+            coupled_pairs=verified["coupled_pairs"],
             island_counts=plan["island_counts"],
             failed_sweeps=0,
             sweep_start_opens=state["best_preview_opens"],
@@ -2676,7 +2681,9 @@ class RunSession:
         if preparation["tool_sha256"] != snapshot.tool_hashes:
             raise RuntimeError("Routing tools changed during preparation")
         self.stage("Planning checkpoint order and reference-copper repairs")
-        self.policy = conflict_policy(self.policy, preparation["drc"])
+        self.policy = conflict_policy(
+            self.policy, preparation["drc"], preparation["coupled_pairs"]
+        )
         plan = make_work_plan(
             preparation,
             self.policy,
@@ -2708,6 +2715,7 @@ class RunSession:
             "sweep_start_opens": preparation["drc"]["open_connections"],
             "reference": preparation["reference_copper"],
             "blocked_nets": plan["blocked_nets"],
+            "coupled_pairs": preparation["coupled_pairs"],
             "island_counts": plan["island_counts"],
             "baseline_blockers": preparation["completion_issues"],
             "queue": plan["opening"] + plan["rounds"],

@@ -199,21 +199,21 @@ class ProjectIntakeTests(unittest.TestCase):
     def test_family_empty_pair_declaration_differs_from_unknown_model(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            self.assertIsNone(ProjectProfile.declared_high_speed(root, {"GND"}))
+            self.assertIsNone(ProjectProfile.declared_pairs(root, {"GND"}))
             profile = root / PROFILE_NAME
             profile.write_text(
                 '{"schema_version":1,"high_speed_reviewed":true,"differential_pairs":[]}'
             )
-            self.assertEqual(ProjectProfile.declared_high_speed(root, {"GND"}), set())
+            self.assertEqual(ProjectProfile.declared_pairs(root, {"GND"}), ())
             profile.write_text(
                 '{"schema_version":1,"high_speed_reviewed":true,"differential_pairs":[["P","N"]]}'
             )
             self.assertEqual(
-                ProjectProfile.declared_high_speed(root, {"/P", "/N", "GND"}),
-                {"/P", "/N"},
+                ProjectProfile.declared_pairs(root, {"/P", "/N", "GND"}),
+                (("/P", "/N"),),
             )
             with self.assertRaisesRegex(ValueError, "Missing"):
-                ProjectProfile.declared_high_speed(root, {"P", "/P", "N"})
+                ProjectProfile.declared_pairs(root, {"P", "/P", "N"})
 
 
 class WorkspaceTests(unittest.TestCase):

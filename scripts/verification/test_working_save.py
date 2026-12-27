@@ -92,6 +92,7 @@ class WorkingSaveTests(unittest.TestCase):
                 ]
             },
             "unqualified_nets": [],
+            "coupled_pairs": [],
             "reference_copper": {"high_speed_nets": []},
         }
         policy = {"max_pins": 3, "route": {"layers": ["F.Cu", "B.Cu"]}}
@@ -131,6 +132,7 @@ class WorkingSaveTests(unittest.TestCase):
             "drc": {"open_connections": 0},
             "work": {"items": []},
             "unqualified_nets": [],
+            "coupled_pairs": [],
             "reference_copper": {},
         }
         with patch.object(

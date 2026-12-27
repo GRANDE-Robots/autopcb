@@ -91,26 +91,51 @@ bounded_step = StepBound()
 
 
 class ConflictPolicy:
-    """Keeps a run off the nets on which the board contradicts its schematic."""
+    """Keeps the ordinary searches of a run off the nets that they must not route.
 
-    def __call__(self, policy: dict, checks: dict) -> dict:
-        """Exclude the nets of known conflicts from a run.
+    These are the nets on which the board contradicts its schematic and those of pairs
+    that need two tracks side by side.
+    """
+
+    def __call__(
+        self, policy: dict, checks: dict, pairs: Collection[dict] = ()
+    ) -> dict:
+        """Exclude the nets of known conflicts from a run and say why pairs stay open.
 
         Inputs:
             policy: routing policy.
             checks: native checks of the board, with ``parity_blocked_nets``.
+            pairs: records of ``CoupledPairs``.
         Outputs:
             The policy with the nets in ``exclude_nets``, and in ``conflict_nets`` for
-            the reason that the work plan gives.
+            the reason that the work plan gives. ``open_pairs`` has that reason for each
+            net of a pair.
         """
         nets = checks.get("parity_blocked_nets")
-        if not nets:
-            return policy
-        return {
-            **policy,
-            "exclude_nets": sorted({*policy.get("exclude_nets", ()), *nets}),
-            "conflict_nets": nets,
-        }
+        if nets:
+            policy = {
+                **policy,
+                "exclude_nets": sorted({*policy.get("exclude_nets", ()), *nets}),
+                "conflict_nets": nets,
+            }
+        if pairs:
+            policy = {
+                **policy,
+                "open_pairs": {
+                    net: f"differential pair {' / '.join(pair['nets'])}: "
+                    + self._state(pair)
+                    for pair in pairs
+                    for net in pair["nets"]
+                },
+            }
+        return policy
+
+    @staticmethod
+    def _state(pair: dict) -> str:
+        """Why an open net of a pair is not routed now."""
+        if pair["legs"]:
+            return "its tracks are drawn; a pad is still open"
+        return pair["reason"] or "waits for its turn as a coupled pair"
 
 
 conflict_policy = ConflictPolicy()
@@ -190,6 +215,7 @@ class WorkPlan:
                 "needs a coupled route; the ordinary router preserves differential "
                 "copper",
             ),
+            **policy.get("open_pairs", {}),
         }
         items = []
         blocked = {}

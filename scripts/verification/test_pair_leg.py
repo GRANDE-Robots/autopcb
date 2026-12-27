@@ -140,11 +140,12 @@ class PairLegTests(unittest.TestCase):
         self.assertEqual(str(refused.exception)[-2:], refused.exception.part)
 
     def test_a_leg_starts_between_pads_far_apart(self):
-        # A terminal block with 7.62 mm between its pads and a chip off its axis.
-        pads = [self.box(5, 12, 2, 2, P), self.box(5, 19.62, 2, 2, N)]
-        ends = self.point(5, 12), self.point(5, 19.62)
+        # A terminal block beside the edge of the board and a chip off its axis.
+        pads = [self.box(5, 9.6, 2, 2, P), self.box(5, 17.22, 2, 2, N)]
+        edge = self.box(0, 16, 1, 16)
+        ends = self.point(5, 9.6), self.point(5, 17.22)
         pins, last = self.chip()
-        copper = PairLeg(self.room([*pads, *pins]))(
+        copper = PairLeg(self.room([*pads, *pins, edge]))(
             [Couple("J1", (FRONT,), ends, mm(1))], [last]
         )
         self.assertLess(max(self.lengths(copper)), 30)

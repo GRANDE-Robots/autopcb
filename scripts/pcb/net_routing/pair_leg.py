@@ -450,6 +450,8 @@ class PairLeg:
         launch = self._reached(launch, lane)
         for reach in self._reaches(launch.ends) if launch else ():
             place = self._on_grid(lane.ahead(middle, reach))
+            if not body._inside_point(place, 0):
+                return
             if body._index(place) in body.via_blocked:
                 continue
             for vias in self._vias(place, Lane.through(place, back), -launch.side):

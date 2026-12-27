@@ -296,10 +296,11 @@ class PairTree:
             layers: number of copper layers of the grid.
         """
         columns, rows = zip(*((end.x, end.y) for one in couples for end in one.ends))
+        margin = cls.MARGIN + round(max(one.distance for one in couples) / 2)
         step = cls.STEP
         while True:
-            lower = Point(*((min(v) - cls.MARGIN) // step for v in (columns, rows)))
-            upper = Point(*((max(v) + cls.MARGIN) // step + 1 for v in (columns, rows)))
+            lower = Point(*((min(v) - margin) // step for v in (columns, rows)))
+            upper = Point(*((max(v) + margin) // step + 1 for v in (columns, rows)))
             cells = (upper.x - lower.x + 1) * (upper.y - lower.y + 1) * layers
             if cells <= LegRoom.CELLS:
                 corners = lower, upper

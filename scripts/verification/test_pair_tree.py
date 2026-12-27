@@ -378,6 +378,8 @@ class PairTreeTests(unittest.TestCase):
             for x in (0, 400)
         ]
         (lower, upper), step = pair_tree.window(couples, 2)
+        # Pads far apart get more room for the tracks to come together.
+        self.assertEqual((lower.x, lower.y), (-mm(5.5), -mm(5.5)))
         cells = 2
         for low, high in ((lower.x, upper.x), (lower.y, upper.y)):
             self.assertEqual((high - low) % step, 0)

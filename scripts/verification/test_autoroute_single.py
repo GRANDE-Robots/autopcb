@@ -8,13 +8,15 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pcbnew
 
 from autopcb.native_worker import BoardGeometry, PreviewComparison
+from pcb.net_routing.native import sha
 from pcb.net_routing.runner import run_project
 from pcb.net_routing.working_save import save_working
+from pcb.open_editor import OpenEditor
 from verification import test_autoroute_batch as batch_fixtures
 from verification import test_net_routing as net_fixtures
 
@@ -104,9 +106,16 @@ class SingleNetSearchTests(unittest.TestCase):
             self.assertEqual(
                 (result["saved_board_opens"], result["best_preview_opens"]), (2, 0)
             )
-            saved = save_working(
-                project, result["run_id"], apply=True, progress=lambda _: None
-            )
+            record = project / "results" / "autoroute" / f"{result['run_id']}.json"
+            window = Mock()
+            window.show.side_effect = lambda: json.loads(record.read_text())[
+                "checkpoint"
+            ]["inputs"][source.name]
+            with patch.object(OpenEditor, "holding", return_value=window):
+                saved = save_working(
+                    project, result["run_id"], apply=True, progress=lambda _: None
+                )
+            self.assertEqual(saved["shown_in_kicad"], sha(source))
             self.assertEqual(saved["status"], "saved_work_in_progress")
             self.assertRegex(saved["preimage"], r"\d{8}T\d{6}Z-v4\.1\.kicad_pcb$")
             self.assertEqual(Path(saved["preimage"]).read_bytes(), before)

@@ -8,6 +8,10 @@ on:
   pull_request:
     paths: ["scripts/**", "config/**", "packaging/**", "README.md", "pyproject.toml", ".github/workflows/**"]
   workflow_dispatch:
+    inputs:
+      modules:
+        description: "Test modules to run alone, such as test_open_editor; all when empty"
+        default: ""
   workflow_call:
 
 permissions:
@@ -15,9 +19,10 @@ permissions:
 
 env:
   PYTHONFAULTHANDLER: "1"
+  MODULES: ${{ inputs.modules }}
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}
+  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ inputs.modules }}
   cancel-in-progress: true
 
 jobs:
@@ -27,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/2", "2/2"]
+        shard: ${{ fromJSON(inputs.modules && '["1/1"]' || '["1/2", "2/2"]') }}
     steps:
       - uses: actions/checkout@v5
       - name: Install KiCad 10
@@ -38,7 +43,7 @@ jobs:
           sudo /usr/bin/python3 -m pip install --break-system-packages psutil markdown-it-py Pillow pypdfium2 ruff segno cryptography PySide6-Essentials
           kicad-cli version
       - name: Test
-        run: xvfb-run -a /usr/bin/python3 scripts/run.py --project . --kicad-python /usr/bin/python3 test -v --shard ${{ matrix.shard }}
+        run: xvfb-run -a /usr/bin/python3 scripts/run.py --project . --kicad-python /usr/bin/python3 test -v ${MODULES:---shard ${{ matrix.shard }}}
 
   macos:
     # GitHub drops jobs for Apple silicon when it has no free machine. The installer
@@ -48,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/2", "2/2"]
+        shard: ${{ fromJSON(inputs.modules && '["1/1"]' || '["1/2", "2/2"]') }}
     env:
       KICAD_CLI: /Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli
     steps:
@@ -62,7 +67,7 @@ jobs:
           python=$(ls /Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/*/bin/python3 | head -1)
           "$python" -m ensurepip --upgrade || true
           "$python" -m pip install --only-binary cryptography psutil markdown-it-py Pillow pypdfium2 ruff segno cryptography
-          "$python" scripts/run.py --project . --kicad-python "$python" test -v --shard ${{ matrix.shard }}
+          "$python" scripts/run.py --project . --kicad-python "$python" test -v ${MODULES:---shard ${{ matrix.shard }}}
 
   windows:
     runs-on: windows-2022
@@ -70,7 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/2", "2/2"]
+        shard: ${{ fromJSON(inputs.modules && '["1/1"]' || '["1/2", "2/2"]') }}
     steps:
       - uses: actions/checkout@v5
       - name: Install KiCad 10
@@ -81,7 +86,8 @@ jobs:
         run: |
           $python = "C:\Program Files\KiCad\10.0\bin\python.exe"
           & $python -m pip install psutil markdown-it-py Pillow pypdfium2 ruff segno cryptography
-          & $python scripts\run.py --project . --kicad-python $python test -v --shard ${{ matrix.shard }}
+          [string[]]$selection = if ($env:MODULES) { -split $env:MODULES } else { "--shard", "${{ matrix.shard }}" }
+          & $python scripts\run.py --project . --kicad-python $python test -v @selection
           $code = $LASTEXITCODE
           Write-Host "Test process exit code: $code"
           if ($code -ne 0) { exit 1 }

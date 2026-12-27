@@ -139,7 +139,7 @@ $$
 | Step | Required evidence |
 | --- | --- |
 | Preview | Refill zones. Check native rules, protected geometry, and retained connectivity. At budget exhaustion, keep the best checked preview and report opens. |
-| Apply | Connectivity runs require fewer opens. Dedicated cleanup modes can prove an equal-open improvement. Match saved inputs and policy, check the editor lock and keep a recoverable board copy. |
+| Apply | Connectivity runs require fewer opens. Dedicated cleanup modes can prove an equal-open improvement. Match saved inputs and policy, check that no KiCad window holds other content, and keep a recoverable board copy. A window that has the board open loads the new one. |
 | **Checked export** | **Zero opens and clean DRC, ERC, and schematic parity.** Bind electrical review and reference findings to the exact sources. Track hardware and production approval separately. |
 
 Resume with matching inputs. Renew after tool changes. Start a fresh preview after a source or policy change.

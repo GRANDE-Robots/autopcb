@@ -70,7 +70,7 @@ class WindowPictures:
             for button in self.window.findChildren(QPushButton)
             if button.text() == text
         )
-        agree = QMessageBox.StandardButton.Yes
+        agree = QMessageBox.StandardButton.Save
         with patch.object(QMessageBox, "question", return_value=agree):
             button.click()
             self._wait(picture)

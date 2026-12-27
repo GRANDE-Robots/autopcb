@@ -21,6 +21,7 @@
 | [`configuration.md`](configuration.md) | Reference for the routing defaults and the project policy: every key with its type, unit, default and the code that reads it. | None | Root `README.md` |
 | [`cut-certificate.md`](cut-certificate.md) | The cut certificate: a checkable lower bound on the nets that cannot all be routed, with its evidence and limits. | None | Root `README.md` |
 | [`impedance-geometry.md`](impedance-geometry.md) | The layer-specific geometry review for paired signals. | None | [`data/README.md`](../data/README.md) |
+| [`media/`](media/README.md) | Films and pictures of real runs, with the credits of the boards in them. | None | Root `README.md` |
 | [`results-layout.md`](results-layout.md) | The folders and files AutoPCB writes under `results/`, and the command that writes each. | None | Root `README.md` |
 | [`temperature-sensor-review.md`](temperature-sensor-review.md) | Measured KiCad results, calculated supply, bus and self-heating figures, and a bench bring-up procedure for the catalog temperature sensor design. | None | Root `README.md` |
 | [`usb-breakout-review.md`](usb-breakout-review.md) | Launch dispositions and a bench bring-up procedure for the catalog USB breakout design. | None | Root `README.md` |

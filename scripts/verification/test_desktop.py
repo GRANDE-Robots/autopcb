@@ -134,6 +134,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         (net 0 "") (net 1 "S")
         (footprint "Local:Test" (layer "F.Cu") (at 10 10)
           (property "Reference" "J1" (at 0 -3 0) (layer "F.SilkS"))
+          (fp_rect (start -3 -2) (end 3 2) (stroke (width 0.12) (type default)) (fill none) (layer "F.SilkS"))
           (pad "1" thru_hole oval (at 0 0 90) (size 4 2) (drill oval 2.4 1)
                (layers "*.Cu" "*.Mask") (net 1 "S")))
         (gr_rect (start 2 2) (end 24 20) (stroke (width 0.05) (type default)) (fill none) (layer "Edge.Cuts"))
@@ -148,6 +149,8 @@ class DesktopWorkflowTests(unittest.TestCase):
             board.write_text(source, encoding="utf-8")
             self.native.worker("inspect", board, report, output=report)
             geometry = json.loads(report.read_text(encoding="utf-8"))
+        (rectangle,) = geometry["footprints"][0]["front_silk"]
+        self.assertEqual(len(rectangle), 2, "one line around and the space inside it")
         view = BoardView("No board")
         missing = {"start": [10, 10], "end": [16, 10], "label": "J1.1 to a via"}
         view.show_board({**geometry, "open": [missing]})
@@ -255,6 +258,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 report(progress[1])
                 # This was the board of an earlier run.
                 after.assert_not_called()
+                self.assertEqual(window.after_title.text(), "Preview")
                 window.shown_opens = None
                 report(progress[1])
                 before.assert_called_once_with(saved)
@@ -414,6 +418,68 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(view.transform(), whole)
         self.assertTrue(view.focusPolicy() & self.qt.Qt.FocusPolicy.WheelFocus)
 
+    def test_the_tools_menu_adds_a_button_to_kicad_that_starts_the_desktop(self):
+        from autopcb import kicad_button
+        from autopcb.desktop import Desktop
+
+        with tempfile.TemporaryDirectory(prefix="autopcb 100% Zoë ") as folder:
+            home = Path(folder).resolve()
+            noted, program = home / "noted.json", home / "a program.py"
+            program.write_text(
+                "import json, pathlib, sys\n"
+                "import autopcb.workspace\n"
+                f"note = pathlib.Path({str(noted)!r})\n"
+                "note.with_suffix('.new').write_text(json.dumps(sys.argv[1:]))\n"
+                "note.with_suffix('.new').rename(note)\n",
+                encoding="utf-8",
+            )
+            started = [sys.executable, str(program)]
+            with (
+                patch.dict(os.environ, {"KICAD_DOCUMENTS_HOME": str(home)}),
+                patch.object(kicad_button, "own_command", return_value=started),
+            ):
+                window = Desktop(home, self.native.cli, self.native.python)
+                self.addCleanup(window.close)
+                tools = ["--kicad-cli", str(window.cli)]
+                tools += ["--kicad-python", str(window.python)]
+                button = window.kicad_button
+                window.in_kicad.trigger()
+                self.assertFalse(window.in_kicad.isChecked())
+                self.assertIn("Start KiCad 10 once", window.status.text())
+
+                button.folder.parent.mkdir(parents=True)
+                window.in_kicad.trigger()
+                self.assertTrue(window.in_kicad.isChecked())
+                self.assertIn("Enable KiCad API", window.status.text())
+                text = (button.folder / "plugin.json").read_text(encoding="utf-8")
+                (action,) = json.loads(text)["actions"]
+                files = [action["entrypoint"], *action["icons-light"], "plugin.json"]
+                self.assertCountEqual(os.listdir(button.folder), files)
+
+                subprocess.run(
+                    [str(button.folder / action["entrypoint"])],
+                    env={**os.environ, "PYTHONHOME": str(home)},
+                    check=True,
+                )
+                deadline = monotonic() + 30
+                while not noted.exists() and monotonic() < deadline:
+                    sleep(0.1)
+                self.assertEqual(
+                    json.loads(noted.read_text()),
+                    ["--workspace", str(home), *tools, "desktop", "--from-kicad"],
+                )
+
+                other = button.folder / "of someone else.txt"
+                other.touch()
+                window.in_kicad.trigger()
+                self.assertIn("Removed", window.status.text())
+                self.assertEqual(os.listdir(button.folder), [other.name])
+                other.unlink()
+                window.in_kicad.trigger()
+                window.in_kicad.trigger()
+                self.assertFalse(window.in_kicad.isChecked())
+                self.assertFalse(button.folder.exists())
+
     def test_a_job_without_a_report_leaves_its_last_words(self):
         from autopcb.desktop import Desktop
 
@@ -434,7 +500,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
             window = Desktop(Path(folder), None, None)
             self.addCleanup(window.close)
-            answer = self.widgets.QMessageBox.StandardButton.Yes
+            answer = self.widgets.QMessageBox.StandardButton.Save
             with (
                 patch.object(window, "start") as start,
                 patch.object(window.before, "show_board"),
@@ -451,6 +517,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                         "blocked_nets": {"GRID": reason},
                     }
                 )
+                self.assertEqual(window.after_title.text(), "Preview")
                 moved = [{"ref": "C3", "locked": False}, {"ref": "J2", "locked": True}]
                 start.call_args.args[1](
                     {"before": {}, "after": {}, "moved_parts": moved}
@@ -464,13 +531,16 @@ class DesktopWorkflowTests(unittest.TestCase):
                 window.apply_preview()
                 for text in (window.status.text(), question.call_args.args[2]):
                     self.assertIn("Parts moved: C3, J2 (locked in KiCad).", text)
-                start.call_args.args[1]({"saved_opens": 13, "preview_opens": 1})
+                report = {"saved_opens": 13, "preview_opens": 1}
+                start.call_args.args[1]({**report, "shown_in_kicad": None})
                 self.assertEqual(start.call_args.args[0], "inspect")
                 start.call_args.args[1]({"geometry": {}})
                 self.assertIn("Saved to the KiCad board", window.status.text())
                 self.assertIn(
                     "Open connections: 13 before, 1 after", window.status.text()
                 )
+                window.preview_saved({**report, "shown_in_kicad": False})
+                self.assertIn("Choose File > Revert in KiCad", window.status.text())
 
     def test_requirements_to_verified_draft_package(self):
         from autopcb.desktop import Desktop
@@ -529,7 +599,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 with patch.object(
                     self.widgets.QMessageBox,
                     "question",
-                    side_effect=(answers.No, answers.Yes),
+                    side_effect=(answers.Cancel, answers.Save),
                 ):
                     self._click(window, "Apply preview")
                     original.verify_unchanged()

@@ -2,9 +2,44 @@
 
 ## Overview
 
-AutoPCB takes design requirements or an existing KiCad project through layout preview, verification, and reproducible fabrication export. The desktop and CLI run the same jobs. Edit the native schematic and board in KiCad.
+AutoPCB for KiCad® routes the open connections of a board on a private copy, lets KiCad's own rule check judge every step, and changes your board only when you press Apply.
 
-The [workflow map](docs/workflow.html) shows how board area, routing cost and electrical evidence affect each decision. The [algorithm guide](docs/algorithm.pdf) explains the search and its limits, and its [editable source](docs/algorithm.md) stays beside it.
+[![KiCad with an unrouted board, AutoPCB routing a copy of it, and KiCad showing the routed board](docs/media/kicad-session.gif)](docs/media/kicad-session.mp4)
+
+<sub>Board: KiCad demo pic_programmer by J-P Charras and the KiCad developers, routing changed. Board and film: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), see the [credits](docs/media/README.md).</sub>
+
+1. Place the parts in KiCad. Draw the tracks that matter to you, lock them, and save.
+2. Press the AutoPCB button in KiCad, or open the project in AutoPCB, and choose **Preview routing**.
+3. Compare the result with your board. **Apply preview** saves it, and the open KiCad window loads it.
+
+The button needs a setup, once: choose Tools > Show an AutoPCB button in KiCad in AutoPCB, turn on Preferences > Plugins > Enable KiCad API in KiCad, and open the PCB editor again. The reload needs the same KiCad setting; without it, close the board in KiCad before you apply.
+
+It runs on your own computer under Windows, macOS or Linux, needs no account and uploads nothing. It is free software under the GPL, version 3 or later.
+
+### Results on KiCad's demo boards
+
+Each board was stripped of its tracks and vias, kept its ground pour, and was routed from there with default settings on a 4-core computer (Intel Xeon, 2.1 GHz). All have two copper layers.
+
+| Board | Parts | Pads | Open connections before | after | Search time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ecc83 | 15 | 33 | 14 | 0 | 6 to 7 s |
+| sonde xilinx | 25 | 108 | 48 | 0 | 11 to 13 s |
+| complex_hierarchy | 68 | 165 | 87 | 0 | 31 to 60 s |
+| pic_programmer, with VCC and VPP kept and locked | 63 | 247 | 70 | 0 | 43 to 44 s |
+| interf_u | 25 | 379 | 164 | 13 | 18 min |
+
+The first four were routed three times each, and every run ended at 0; interf_u was routed once. Apart from the 13 open connections on interf_u, KiCad's rule check, with each project's own settings, finds no more problems of any kind on the routed boards than on the original ones. The search time leaves out reading the board and the checks before and after the search. In the film, made while the screen was being recorded, the search took 64 s and the whole preview 76 s. `python scripts/run.py --project . demo record BOARD.kicad_pro FOLDER` repeats a row; add `--keep VCC --keep VPP` for pic_programmer ([demo tools](scripts/demo/README.md)).
+
+### What it does not do
+
+- It does not route differential pairs as pairs on an existing board. Draw them yourself and lock them, or give the two nets a net class of their own. AutoPCB leaves that class alone when the names of the nets end in + and -, or in P and N, by which KiCad knows a pair. For other names, such as USB_DM or CANL, take the class out of `working_scope.classes` in the [policy](docs/configuration.md). In the Default class it routes the two nets as ordinary tracks.
+- It does not finish every crowded board: on interf_u, 13 connections were still open after the ten rounds of a default run. AutoPCB marks the connections that stay open, and you can apply what it has or resume the search.
+- It does not know your analog, power or antenna layout rules. Draw such tracks yourself and lock them.
+- No board routed with it has been built and measured yet. Review the result as you would review your own.
+
+AutoPCB can also draft a KiCad project from written requirements, but only for two reference circuits, an I²C temperature sensor and a USB Type-B breakout. It exports fabrication packages with a list of what still blocks production. The desktop and the command line do all of this. A phone page checks a board, previews and applies routing, and exports drafts.
+
+The [workflow map](docs/workflow.html) shows how AutoPCB decides at each step; download the file and open it in a browser. The [algorithm guide](docs/algorithm.pdf) explains the search and its limits, and its [editable source](docs/algorithm.md) stays beside it.
 
 ## Responsibilities
 
@@ -19,7 +54,9 @@ AutoPCB does not replace editing in KiCad or engineering review. Production appr
 
 ## Requirements
 
-- Python 3.9 or newer. The board workers run in the Python that can import KiCad's `pcbnew`. KiCad's `wx` bindings are needed only to quiet a log notice; a Python that imports `pcbnew` but not `wx` still works.
+With an installer you need only KiCad 10. From the source tree:
+
+- Python 3.9 or newer. The parts that read and change boards run in the Python that can import KiCad's `pcbnew`. KiCad's `wx` bindings are needed only to quiet a log notice; a Python that imports `pcbnew` but not `wx` still works.
 - KiCad 10 with a Python that can import `pcbnew`. Set `KICAD_CLI` and `KICAD_PYTHON` if the executables need to be selected explicitly. The KiCad version each check used:
 
   | Check | KiCad |
@@ -34,7 +71,11 @@ AutoPCB does not replace editing in KiCad or engineering review. Production appr
 
 ## Installation
 
-Installers for Windows, Linux and macOS come with each [release](https://github.com/GRANDE-Robots/autopcb/releases). Install KiCad 10 first. On Ubuntu 24.04 the package takes KiCad 10 from its own archive:
+Install KiCad 10. Then take the file for your system from the [releases](https://github.com/GRANDE-Robots/autopcb/releases). If none is listed there yet, install from the source tree as described below.
+
+- Windows: run the `.exe`. It is not signed; if Windows shows "Windows protected your PC", choose More info, then Run anyway. Start AutoPCB from the Start menu.
+- macOS: open the `arm64` disk image on Apple silicon or the `x86_64` one on Intel, and drag AutoPCB to Applications. It is not notarized, so macOS blocks the first start; allow it under System Settings > Privacy & Security > Open Anyway.
+- Ubuntu 24.04: install the `.deb` with the commands below and start AutoPCB from the application menu. The package takes KiCad 10 from KiCad's archive:
 
 ```bash
 sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt update
@@ -117,7 +158,7 @@ autopcb --project "path/to/board.kicad_pro" verify
 autopcb --project "path/to/board.kicad_pro" export --draft
 ```
 
-The first `route` of a project without a routing policy writes one to `config/projects/<project>/autopcb.json`, and the report names it in `created_policy`. An older policy beside the KiCad files is used where it is. Use `configure-layout` to write the policy, or to copy the older one, without routing, for example to review it first. A new policy leaves track widths, clearances and vias to the board's KiCad net classes and lists the classes that routing may change. It leaves out a class with a differential pair, which needs a coupled route. Use `autopcb campaign new --name "Layout review"` to start an edit campaign. Use `--resume RUN_ID` for matching sources or `--renew RUN_ID` to recheck after tool changes. Preview runs against a private copy. Apply checks the files, protected geometry, and editor state before saving a validated improvement. For runs that allow placement, Apply checks each moved footprint against the rigid translation and rotation produced by KiCad and the project’s placement policy.
+The first `route` of a project without a routing policy writes one to `config/projects/<project>/autopcb.json`, and the report names it in `created_policy`. An older policy beside the KiCad files is used where it is. Use `configure-layout` to write the policy, or to copy the older one, without routing, for example to review it first. A new policy leaves track widths, clearances and vias to the board's KiCad net classes and lists the classes that routing may change. It leaves out a class with a differential pair, which needs a coupled route; KiCad knows a pair by names that end in + and -, or in P and N. Use `autopcb campaign new --name "Layout review"` to start an edit campaign. Use `--resume RUN_ID` for matching sources or `--renew RUN_ID` to recheck after tool changes. Preview runs against a private copy. Apply checks the files, protected geometry, and editor state before saving a validated improvement. For runs that allow placement, Apply checks each moved footprint against the rigid translation and rotation produced by KiCad and the project’s placement policy.
 
 `route` takes any KiCad project with a saved schematic and board, including boards with renamed copper layers. Place the parts first: a net with a part outside the board's outline is listed under `blocked_nets` and waits. So is a net on which the board contradicts the schematic: update the board from the schematic in KiCad first. The desktop window and the phone page show the reason. Open and save a board of an older KiCad once in the PCB editor first. `kicad-cli pcb upgrade` converts it too, but does not repair items that share an ID.
 
@@ -127,7 +168,13 @@ The ordinary router preserves declared differential copper. Pair seeding current
 
 On a machine with 2 cores, add `--budget low` to `route`: the search runs one worker process instead of two and gives each batch twice the `--seconds`. The automatic memory budget is half of the available memory and at least 2 GiB; routing does not start with less than 2.25 GiB available. On a machine with 4 GB of memory, `--budget low --memory-gib 2` starts it as long as physical memory and swap together have that much left. A machine with only 4 GB of memory has not been tested.
 
-A preview with zero measured opens and no queued work has the status `preview_zero_opens`. Pending work can be resumed while the project files are unchanged, also after Ctrl-C or an error: the report then names the run in `resume_run_id`. An exhausted search with opens reports `stalled` and exits with code 2. Apply saves a validated improvement, also on a board whose parts differ from the schematic, and Verify independently checks the saved board. Before it saves, Apply copies the board to `results/jobs/<project>/autoroute/preimages/`, and its report names the copy in `preimage`. To undo an Apply, close KiCad and copy that file over the board. Checked manufacturing export also requires a source-bound electrical review.
+A preview with zero measured opens and no queued work has the status `preview_zero_opens`. Pending work can be resumed while the project files are unchanged, also after Ctrl-C or an error: the report then names the run in `resume_run_id`. An exhausted search with opens reports `stalled` and exits with code 2. Apply saves a validated improvement, also on a board whose parts differ from the schematic, and Verify independently checks the saved board. Before it saves, Apply copies the board to `results/jobs/<project>/autoroute/preimages/`, and its report names the copy in `preimage`. To undo an Apply, close KiCad and copy that file over the board.
+
+The board can stay open in KiCad's PCB editor when Preferences > Plugins > Enable KiCad API is on there. Apply then saves the file only while the editor holds the same board as the file, without changes that are not saved, and lets the editor load the new board. KiCad's undo list starts anew, as after File > Revert. Without the API, close the board before Apply. Close KiCad's dialogs before Apply, and do not edit there until Apply has finished. Unsaved changes in Board Setup are not seen; save them first. KiCad stores a newly chosen drawing sheet, layer presets and viewports only when its editor closes, so close and open the board once before Apply to keep them. On Windows only the KiCad that was started first has the API; open the board in a single one. Routing does not start while KiCad shows changes that the file lacks, because no preview of that file could be applied.
+
+In the desktop, Tools > "Show an AutoPCB button in KiCad" adds a button to the toolbar of the PCB editor. It opens the board of that window in AutoPCB, and needs the same KiCad API setting. The button starts the AutoPCB and the workspace that added it, so switch the entry off and on again after moving either.
+
+Checked manufacturing export also requires a source-bound electrical review.
 
 While Preview routing runs, the desktop counts the open connections and draws the best board found so far. Cancel job keeps that board for review, and Apply or Resume work on it as after a full run. In its Layout tab, the saved and preview boards show native pad outlines, drill holes, curved tracks, and front footprint markings. Pink lines mark the connections that are still open on the preview and those that were open on the saved board when the preview started; point at one to read what it would join. A board that was only opened shows none. One between two copper fills has no line; the route summary lists it. Copper fills are hidden in this view. In Verify, activate a reference-gap row to locate an uncovered sample on the saved board. Gaps with the same description share a row that says how many there are; open it for a row of each place. A pin label identifies a plated through-hole pad touched at a trace endpoint. The JSON report records the first and last uncovered sampling stations in millimetres measured along the trace from its start. Each gap still requires electrical review.
 
@@ -135,9 +182,9 @@ While Preview routing runs, the desktop counts the open connections and draws th
 
 ### Use AutoPCB from a phone
 
-KiCad runs on Windows, macOS and Linux, so phones drive a computer that has it. On that computer run `autopcb serve --host ADDRESS`, using its LAN or Tailscale address. With the `phone` extra installed (`python -m pip install ".[phone]"`) it serves HTTPS, prints a pairing link `https://ADDRESS:8765/#token=...&pin=...` and draws the same link as a QR code. Scan the QR code or open the link on an Android phone or iPhone. The page lists the workspace's projects, shows each board, runs verify, route preview, apply and draft export, and shows every job's result and how many connections a running preview still has open. Without `--host` the page is reachable only from the same computer.
+KiCad runs on Windows, macOS and Linux, so phones drive a computer that has it. On that computer run `autopcb serve --host ADDRESS`, using its LAN or Tailscale address. With the `phone` extra installed (`python -m pip install ".[phone]"`) it serves HTTPS, prints a pairing link `https://ADDRESS:8765/#token=...&pin=...` and draws the same link as a QR code. Scan the QR code or open the link on an Android phone or iPhone. The page lists the workspace's projects, shows each board, runs verify, route preview, apply and draft export, and shows every job's result and how many connections a running preview still has open. A finished preview is drawn like the board, with its open connections, before it can be applied. The pictures leave out copper fills, as the desktop does. Without `--host` the page is reachable only from the same computer.
 
-`serve` shows the projects of one workspace: the folder given with `--workspace` before `serve`, else the per-user workspace of an installed AutoPCB, or the current folder in a source tree. Copy a project folder into the workspace's `results/projects/`.
+`serve` shows the projects of one workspace: the folder given with `--workspace` before `serve`, else the per-user workspace of an installed AutoPCB, or the current folder in a source tree. Copy a project folder into the workspace's `results/projects/`, or name one board where it is: `autopcb --project PATH/board.kicad_pro serve --host ADDRESS`.
 
 The token travels in the link's fragment, which a browser never sends to the server, and in the `Authorization` header of every API call. The server rejects a token in the URL. `GET /api/info` needs no token and reports the product, version, API level and whether the request's token is right, so an app can check a server before it stores anything. Anyone holding the link can run jobs, so show it only on your own screen.
 
@@ -192,7 +239,7 @@ python packaging/build_desktop.py --output results/distribution --bundle-only
 autopcb qualify --output results/host-qualification
 ```
 
-Pull requests that change code run the full suite with KiCad 10 on Windows, macOS and Linux, in two parallel shards per system (`.github/workflows/tests.yml`). `--shard K/N` runs every N-th test module by file name, starting at the K-th. The manual [Installers workflow](.github/workflows/installers.yml) builds the Windows installer, a Debian package and two macOS disk images from the selected commit and uploads each with its SHA-256. Every job then installs KiCad 10 and what it built, and runs [the installed-program check](packaging/check_installed.py): `start` checks the license texts and `doctor`, opens the desktop window and saves a screenshot, and `qualify` runs both reference projects. On Linux [a script](packaging/check_linux_release.sh) wraps it in three phases, `install`, `qualify` and `remove`, the last of which checks that nothing is left behind. Set `CHECK_KICAD_PYTHON` when the system `python3` is not the interpreter that imports `pcbnew`. Run `qualify` from a fresh install on each target system. It creates both reference designs, verifies every guarded Apply against the saved PCB, and starts another preview when opens fall and rounds remain. A preview with no improvement ends that case's routing search. The report records the host, outline, toolchain, per-pass budget, saved opens and release blockers. The output directory retains the native projects, checks and draft packages. An incomplete qualification exits with status 2. Use `autopcb benchmark --baseline PATH` for a measured comparison under equal rule and resource budgets. The `--refinement` benchmark compares greedy routing with negotiated recovery under equal budgets. The original `scripts/run.py` commands remain available for existing KiCad projects, also as `autopcb legacy`; some of them were written for one earlier board and stop on others.
+Pull requests that change code run the full suite with KiCad 10 on Windows, macOS and Linux, in two parallel shards per system (`.github/workflows/tests.yml`). `--shard K/N` runs every N-th test module by file name, starting at the K-th; `test test_serve` runs one module alone. The manual [Installers workflow](.github/workflows/installers.yml) builds the Windows installer, a Debian package and two macOS disk images from the selected commit and uploads each with its SHA-256. Every job then installs KiCad 10 and what it built, and runs [the installed-program check](packaging/check_installed.py): `start` checks the license texts and `doctor`, opens the desktop window and saves a screenshot, and `qualify` runs both reference projects. On Linux [a script](packaging/check_linux_release.sh) wraps it in three phases, `install`, `qualify` and `remove`, the last of which checks that nothing is left behind. Set `CHECK_KICAD_PYTHON` when the system `python3` is not the interpreter that imports `pcbnew`. Run `qualify` from a fresh install on each target system. It creates both reference designs, verifies every guarded Apply against the saved PCB, and starts another preview when opens fall and rounds remain. A preview with no improvement ends that case's routing search. The report records the host, outline, toolchain, per-pass budget, saved opens and release blockers. The output directory retains the native projects, checks and draft packages. An incomplete qualification exits with status 2. Use `autopcb benchmark --baseline PATH` for a measured comparison under equal rule and resource budgets. The `--refinement` benchmark compares greedy routing with negotiated recovery under equal budgets. The original `scripts/run.py` commands remain available for existing KiCad projects, also as `autopcb legacy`; some of them were written for one earlier board and stop on others.
 
 `python scripts/run.py --project . check code` audits the class, header, docstring and README rules, including that each folder README's File Structure table lists the files Git tracks in that folder and that this README has the sections above in order. Its baseline of older breaches, `scripts/verification/code_rules_baseline.json`, may only shrink.
 
@@ -244,9 +291,9 @@ Generated output goes to `results/`, which Git ignores.
 
 Copyright (C) 2026 GRANDE Robots and Aaron John Sabu.
 
-AutoPCB and its documentation are free software: you may use, change and share them under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 or, at your option, any later version. They come without any warranty. See [LICENSE](LICENSE).
+AutoPCB and its documentation are free software: you may use, change and share them under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 or, at your option, any later version. They come without any warranty. See [LICENSE](LICENSE). The pictures and films in [`docs/media`](docs/media/README.md) are not under this license: they show KiCad demo boards and are under CC BY-SA 4.0, with the credits given there.
 
-KiCad, whose `pcbnew` module AutoPCB loads, has the same license and is installed separately.
+KiCad, whose `pcbnew` module AutoPCB loads, has the same license and is installed separately. KiCad® is a registered trademark of LF Projects, LLC. AutoPCB is an independent project, not affiliated with or endorsed by the KiCad project or LF Projects.
 
 As additional permissions under section 7 of the license, you may:
 

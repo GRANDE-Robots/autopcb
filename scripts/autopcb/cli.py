@@ -246,7 +246,13 @@ class CommandParser:
             action="store_true",
             help="label package as draft and include blockers",
         )
-        commands.add_parser("desktop", help="start the AutoPCB desktop application")
+        commands.add_parser(
+            "desktop", help="start the AutoPCB desktop application"
+        ).add_argument(
+            "--from-kicad",
+            action="store_true",
+            help="open the board of the KiCad whose toolbar button started this",
+        )
         serve = commands.add_parser(
             "serve", help="serve a phone-friendly page that runs jobs on this computer"
         )
@@ -542,6 +548,7 @@ class AutoPcbCommand:
             args.kicad_cli,
             args.kicad_python,
             workspace=workspace,
+            from_kicad=args.from_kicad,
         )
 
     @staticmethod
@@ -597,11 +604,13 @@ class AutoPcbCommand:
         """Serve the phone page until interrupted, printing its link first.
 
         Inputs:
-            args: Parsed command line with the host, port and new-token switch.
+            args: Parsed command line with the project, host, port and new-token switch.
         Outputs:
-            0 after the server stops. An address beyond this computer is served over
-            TLS with the certificate kept in the per-user AutoPCB folder. The access
-            token is kept there too, and replaced only once the port is bound. Over
+            0 after the server stops. The page lists the project given with
+            ``--project`` before those of the workspace. An address beyond this
+            computer is served over TLS with the certificate kept in the per-user
+            AutoPCB folder. The access token is kept there too, and replaced only once
+            the port is bound. Over
             plain HTTP beyond this computer, or when the folder cannot be written,
             the run uses a token of its own and leaves any kept one alone. Raises
             ValueError without a workspace, and OSError when the port cannot be bound
@@ -617,6 +626,9 @@ class AutoPcbCommand:
         )
 
         workspace = Workspace(DefaultWorkspace.select(args.workspace))
+        chosen = workspace.project(args.project).entry if args.project else None
+        if chosen and not chosen.is_file():
+            raise ValueError(f"There is no KiCad project at {args.project}")
         extra = tuple(
             item
             for flag, value in (
@@ -631,7 +643,10 @@ class AutoPcbCommand:
         local = certificate.local(args.host)
         secure = not local and certificate()
         app = ServeApp(
-            workspace, kept.make(), JobRunner(workspace, extra), args.kicad_cli
+            workspace,
+            kept.make(),
+            JobRunner(workspace, extra),
+            chosen,
         )
         server = Server(app, args.host, args.port, certificate if secure else None)
         lifetime = "The link stops working when this server stops."

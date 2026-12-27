@@ -36,6 +36,19 @@ class EnginePath:
 engine_path = EnginePath()
 
 
+class OwnCommand:
+    """Starts this program again, frozen or from its Python sources."""
+
+    def __call__(self) -> list[str]:
+        """The program and the arguments that come before those of ``autopcb``."""
+        if getattr(sys, "frozen", False):
+            return [sys.executable]
+        return [sys.executable, "-B", "-m", "autopcb"]
+
+
+own_command = OwnCommand()
+
+
 @dataclass(frozen=True)
 class Native:
     """A KiCad CLI and a Python with the same version of ``pcbnew``."""

@@ -20,10 +20,12 @@ from pathlib import Path
 
 from core.paths import asset_root, config_path, data_path, results_path, stored_result
 from core.kicad_sexpr import parse
+from core.kicad_editor import ONE_KICAD
 from core.pcb_io import BoardSaveGuard, quiet_duplicate_image_handlers
 from pcb.checkpoints import read_config
 from pcb.freeroute_delta import read_copper
 from pcb.move_scope import MoveScope, moved_parts
+from pcb.open_editor import OpenEditor
 from pcb.net_routing.controller import (
     decode_checkpoint,
     rebind_exact_saved_checkpoint,
@@ -298,6 +300,31 @@ class WorkingSave:
         Path(path).write_bytes(content)
         return True
 
+    @staticmethod
+    def _open_editor(board: Path, copy: Path) -> OpenEditor | None:
+        """The KiCad window that has the board open, once it is safe to save the file.
+
+        Inputs:
+            board: The saved board file.
+            copy: A copy of it.
+        Outputs:
+            None when the board is not open. Raises RuntimeError when it is open in a
+            KiCad that does not report it or that has changes which are not saved.
+        """
+        editor = OpenEditor.holding(board)
+        if editor is not None:
+            editor.verify_saved(copy)
+            return editor
+        try:
+            BoardSaveGuard(board, ()).verify_editor_unlocked()
+        except RuntimeError as error:
+            raise RuntimeError(
+                f"{error}. Close the board in KiCad, or turn on Preferences > Plugins > "
+                "Enable KiCad API there so that AutoPCB can reload it. Answer any question "
+                f"KiCad shows, and apply again. {ONE_KICAD}"
+            ) from error
+        return None
+
     def __call__(
         self, project: Path, run_id: str, *, apply: bool = False, progress=print
     ) -> dict:
@@ -311,7 +338,8 @@ class WorkingSave:
         Outputs:
             A dictionary with status dry_run_passed or saved_work_in_progress, the
             improvement label, saved and preview open and warning counts, the moved parts
-            and, after saving, the preimage path. Raises ValueError for invalid arguments and RuntimeError
+            and, after saving, the preimage path and ``shown_in_kicad``: whether the KiCad
+            window that has the board open loaded it again, or None without one. Raises ValueError for invalid arguments and RuntimeError
             when a check, guard or source comparison fails.
         """
         import pcbnew
@@ -354,9 +382,7 @@ class WorkingSave:
                 WorkingQualification.verify_design(
                     snapshot.board_path, snapshot.original, candidate, schematic, scope
                 )
-                BoardSaveGuard(
-                    board_path, tuple(snapshot.fingerprints.items())
-                ).verify_editor_unlocked()
+                editor = WorkingSave._open_editor(board_path, snapshot.board_path)
                 progress(
                     "Checking the saved board and the selected work-in-progress preview"
                 )
@@ -521,7 +547,11 @@ class WorkingSave:
                     if path.is_file():
                         dependencies[path.resolve()] = sha(path)
                 dependencies[policy_path.resolve()] = policy_hash
-                guard = BoardSaveGuard(board_path, tuple(dependencies.items()))
+                guard = BoardSaveGuard(
+                    board_path,
+                    tuple(dependencies.items()),
+                    editor.verify_unchanged if editor else None,
+                )
                 guard.verify_unchanged()
                 guard.verify_editor_unlocked()
                 tools = dict(snapshot.tool_hashes)
@@ -571,6 +601,7 @@ class WorkingSave:
                     "The preview changed after the checked board was saved"
                 )
             _save(state_path, rebound)
+            shown = None if editor is None else editor.show()
             return {
                 "status": "saved_work_in_progress",
                 "improvement": improvement,
@@ -580,6 +611,7 @@ class WorkingSave:
                 "preview_warnings": after["warnings"],
                 "moved_parts": moved,
                 "preimage": str(backup),
+                "shown_in_kicad": shown,
             }
 
 
@@ -801,6 +833,12 @@ class WorkingSaveCommand:
             )
             if "preimage" in result:
                 print("The board before this save:", result["preimage"], flush=True)
+            if result.get("shown_in_kicad") is False:
+                print(
+                    "Choose File > Revert in KiCad now: its window still shows the old "
+                    "board, and saving there would put it back.",
+                    flush=True,
+                )
             print(
                 "Electrical, high-speed and manufacturing qualification remain incomplete.",
                 flush=True,

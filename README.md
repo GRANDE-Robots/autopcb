@@ -174,7 +174,7 @@ The board can stay open in KiCad's PCB editor when Preferences > Plugins > Enabl
 
 The desktop shows the saved board and the preview side by side. Zoom or drag one, and the other follows; a double-click or the Home key shows the whole board again.
 
-In the desktop, Tools > "Show an AutoPCB button in KiCad" adds a button to the toolbar of the PCB editor. It opens the board of that window in AutoPCB, and needs the same KiCad API setting. The button starts the AutoPCB and the workspace that added it, so switch the entry off and on again after moving either.
+In the desktop, Tools > "Show an AutoPCB button in KiCad" adds a button to the toolbar of the PCB editor. It opens the board of that window in AutoPCB, or brings the AutoPCB window that already shows it to the front, and needs the same KiCad API setting. The button starts the AutoPCB and the workspace that added it, so switch the entry off and on again after moving either.
 
 Checked manufacturing export also requires a source-bound electrical review.
 

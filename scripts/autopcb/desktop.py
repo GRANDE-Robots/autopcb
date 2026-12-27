@@ -27,6 +27,7 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
     QUrl,
+    Signal,
 )
 from PySide6.QtGui import QDesktopServices, QFont, QIcon
 from PySide6.QtWidgets import (
@@ -51,6 +52,7 @@ from PySide6.QtWidgets import (
 )
 
 
+from autopcb.board_claim import BoardClaim
 from autopcb.board_view import BoardView
 from autopcb.findings import VerificationFindings
 from autopcb.kicad_button import KiCadButton
@@ -63,6 +65,8 @@ from core.paths import CACHE_ENV
 class Desktop(QMainWindow):
     """The main window: tabs that run AutoPCB jobs and show their reports."""
 
+    # Emitted with the file of a project that the window now shows.
+    selected = Signal(Path)
     SIZE = QSize(1280, 820)
     ICON = Path(__file__).with_name("autopcb.svg")
     EXAMPLE = "Two-layer I2C temperature sensor at 3.3 V"
@@ -186,6 +190,19 @@ class Desktop(QMainWindow):
             self.showNormal()
         else:
             self.showMaximized()
+
+    def called(self) -> None:
+        """Come to the front and, unless a job runs or a preview waits, load the board.
+
+        The button in KiCad calls the window that already shows the board, which may
+        have been saved anew since.
+        """
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.raise_()
+        self.activateWindow()
+        idle = self.process.state() == QProcess.ProcessState.NotRunning
+        if idle and not self.reviewed:
+            self.start("inspect", self.show_saved)
 
     def show_in_kicad(self, wanted: bool) -> None:
         """Add the button to KiCad's PCB editor, or take it out."""
@@ -647,6 +664,7 @@ class Desktop(QMainWindow):
         self.after.show_board({})
         self.tabs.setCurrentIndex(2)
         self.start("inspect", loaded or self.show_saved)
+        self.selected.emit(self.location)
 
     def show_saved(self, result):
         """Show the saved board in the left view.
@@ -1153,7 +1171,8 @@ class DesktopLauncher:
             cli: KiCad CLI to pass to jobs, or None.
             python: KiCad Python to pass to jobs, or None.
             workspace: Workspace folder; the project's folder when None.
-            from_kicad: Whether to open the board of the KiCad whose button was used.
+            from_kicad: Whether to open the board of the KiCad whose button was used. A
+                window that shows it already comes to the front instead.
         Outputs:
             The application's exit status.
         """
@@ -1167,7 +1186,13 @@ class DesktopLauncher:
                 project = open_boards.beside_button()
             except (OSError, EditorError) as error:
                 problem = f"KiCad did not name its board: {error}"
+            else:
+                if BoardClaim.show_other(project):
+                    return 0
         window = Desktop(project, cli, python, workspace=workspace)
+        claim = BoardClaim(window.called)
+        claim(window.location)
+        window.selected.connect(claim)
         window.open()
         if problem:
             window.status.setText(problem)

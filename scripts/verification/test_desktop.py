@@ -547,6 +547,34 @@ class DesktopWorkflowTests(unittest.TestCase):
             ):
                 self.assertEqual(self._ended(window, code).status.text(), text)
 
+    def test_a_called_window_loads_the_board_unless_a_preview_waits(self):
+        from autopcb.desktop import Desktop
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
+            window = Desktop(Path(folder), None, None)
+            self.addCleanup(window.close)
+            window.showMinimized()
+            with patch.object(window, "start") as start:
+                window.called()
+                start.assert_called_once_with("inspect", window.show_saved)
+                window.reviewed = ("run", 3, 0)
+                window.called()
+                start.assert_called_once()
+            self.assertFalse(window.isMinimized())
+
+    def test_the_button_in_kicad_opens_no_second_window_for_a_board(self):
+        from autopcb import desktop
+
+        board = Path("shown.kicad_pcb")
+        with (
+            patch.object(desktop.open_boards, "beside_button", return_value=board),
+            patch.object(desktop.BoardClaim, "show_other", return_value=True) as other,
+            patch.object(desktop, "Desktop") as window,
+        ):
+            self.assertEqual(desktop.main(Path("."), None, None, from_kicad=True), 0)
+        other.assert_called_once_with(board)
+        window.assert_not_called()
+
     def test_the_window_says_what_stays_open_and_that_the_routing_was_saved(self):
         from autopcb.desktop import Desktop
 

@@ -956,7 +956,7 @@ class NativePreview:
         limits: dict,
         seconds: float | None,
     ) -> dict:
-        """Draw a coupled pair and check it.
+        """Draw a coupled pair, or join the pads that its legs leave open, and check it.
 
         Inputs:
             directory: Snapshot folder.
@@ -967,12 +967,16 @@ class NativePreview:
             critical_nets: High-speed nets.
             limits, seconds: As for ``SearchBudget``.
         Outputs:
-            A preview round, with the ``legs`` of the pair when there are any.
+            A preview round, with the ``legs`` of the pair when it draws them.
         """
         request = make_work_plan.pair(
             NativePreview._preparation(directory, policy, reference), policy, pair
         )
         apply_search_budget([request], limits, seconds)
+        if pair["legs"]:
+            return NativePreview.preview_round(
+                directory, [request], workers, critical_nets
+            )
         try:
             drawn = pair_search(native_path(directory, ".kicad_pcb"), pair, request)
         except PairBlocked as error:
@@ -3607,7 +3611,8 @@ class TakeBackRound(SearchRound):
 
 
 class PairRound(SearchRound):
-    """A round that joins the parts of one coupled pair with two tracks side by side.
+    """A round that joins the parts of one coupled pair with two tracks side by side, or
+    the pads that these tracks leave open.
 
     The pairs come before all other rounds, while their tracks still have room.
     """
@@ -3618,11 +3623,13 @@ class PairRound(SearchRound):
     def due(state: dict) -> dict | None:
         """The record of the next pair that waits for a round, or None.
 
+        The tracks of every pair come before the pads that they leave open.
+
         Inputs:
             state: State of a run; one from before pairs were listed has none.
         """
-        pairs = state.get("coupled_pairs", ())
-        return next((pair for pair in pairs if pair["pending"]), None)
+        pending = [pair for pair in state.get("coupled_pairs", ()) if pair["pending"]]
+        return min(pending, key=lambda pair: bool(pair["legs"]), default=None)
 
     def select(self) -> bool:
         """Take the next pair. No request in the queue is for its nets."""
@@ -3637,7 +3644,12 @@ class PairRound(SearchRound):
 
     def announce(self) -> None:
         """Report the pair."""
-        self.run.stage(f"Routing {' / '.join(self.names)} side by side")
+        names = " / ".join(self.names)
+        self.run.stage(
+            f"Joining the open pads of {names}"
+            if self.pair["legs"]
+            else f"Routing {names} side by side"
+        )
 
     def preview(self) -> None:
         """Draw the pair and check it. An error ends the turn of this pair only."""
@@ -3674,9 +3686,10 @@ class PairRound(SearchRound):
     def requeue_accepted(self) -> None:
         """Keep the legs and plan the other nets around them."""
         state = self.run.state
-        self.pair.update(legs=self.result["legs"], pending=False)
+        self.pair["legs"] = self.result.get("legs", self.pair["legs"])
         self._explain()
         super().requeue_accepted()
+        self.pair["pending"] = any(name in state["blocked_nets"] for name in self.names)
         state["sweep_start_opens"] = state["best_preview_opens"]
 
     def _explain(self) -> None:

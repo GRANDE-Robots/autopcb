@@ -208,7 +208,9 @@ class Settings:
             electrical limits without whole_net_upper_bound.
         """
         _fields(
-            self.raw, SHARED_FIELDS | {"obstacles", "current_model"}, "net settings"
+            self.raw,
+            SHARED_FIELDS | {"obstacles", "current_model", "coupled"},
+            "net settings",
         )
         self.lower, self.upper = _bounds(self.raw.get("bounds_mm"))
         self.step = mm(self.raw.get("step_mm", 0.25))
@@ -268,6 +270,7 @@ class Settings:
                 self.clearance,
                 width_floor=self.width if self.constraints else 0,
                 clearance_floor=self.clearance if self.constraints else 0,
+                coupled=self.raw.get("coupled", False),
             )
             if self.saved_rules
             else None

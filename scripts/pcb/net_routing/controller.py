@@ -145,6 +145,8 @@ class WorkPlan:
     """Builds search requests from a board preparation and a routing policy."""
 
     LAYERS = ("F.Cu", "In1.Cu", "In2.Cu", "B.Cu")
+    # The grid on which the open pads of a coupled pair are joined, where it fits.
+    PAIR_STEP_MM = 0.1
 
     def __call__(
         self,
@@ -248,18 +250,34 @@ class WorkPlan:
         }
 
     def pair(self, preparation: dict, policy: dict, pair: dict) -> dict:
-        """Build the request that joins the parts of a coupled pair.
+        """Build the request that draws a coupled pair, or that joins the pads which its
+        legs leave open.
 
         Inputs:
             preparation, policy: as for the other requests.
             pair: record of ``CoupledPairs``.
         Outputs:
-            A request for both nets over the whole board.
+            A request for both nets over the whole board. With legs it plans the nets
+            that are still open together, as wide as the pair and around their pads.
         """
-        return {
-            **self._request(pair["nets"], preparation["board_bounds_mm"], policy),
-            **self._mend(preparation, policy, self._reasons(preparation, policy)),
-        }
+        mend = self._mend(preparation, policy, self._reasons(preparation, policy))
+        if not pair["legs"]:
+            request = self._request(
+                pair["nets"], preparation["board_bounds_mm"], policy
+            )
+            return {**request, **mend}
+        left = [i for i in preparation["work"]["items"] if i["name"] in pair["nets"]]
+        lefts, tops, rights, bottoms = zip(*(item["window"] for item in left))
+        window = min(lefts), min(tops), max(rights), max(bottoms)
+        request = self._request([item["name"] for item in left], window, policy)
+        layers = request["shared"].get("layers", self.LAYERS)
+        most = RecoveryPolicy.from_config(policy.get("recovery")).max_cells
+        width = pair["width_nm"] / 1e6
+        pitch = width + pair["clearance_nm"] / 1e6
+        step = bounded_step(window, self.PAIR_STEP_MM, len(layers), most, pitch)
+        for net in request["nets"]:
+            net.update(coupled=True, width_mm=width, step_mm=step, max_cells=most)
+        return {**request, "joint": True, **mend}
 
     @staticmethod
     def _reasons(preparation: dict, policy: dict) -> dict[str, str]:

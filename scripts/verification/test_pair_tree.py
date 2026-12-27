@@ -23,7 +23,7 @@ from pcb.net_routing.isolation import run_native
 from pcb.net_routing.pair_leg import Couple, PairBlocked, PairRules, PairVias
 from pcb.net_routing.pair_tree import pair_parts, pair_tree
 from pcb.net_routing.prepare import prepare_project
-from pcb.net_routing.runner import NativePreview, run_project
+from pcb.net_routing.runner import NativePreview, PairRound, run_project
 from pcb.net_routing.working_save import save_working
 from pcb.route_optimizer import Obstacle, Point, SearchBudgetExceeded, mm
 from verification import test_class_dimensions as class_fixtures
@@ -51,7 +51,13 @@ class UsbBoard:
     CHIP = (20, 11)
 
     def __call__(
-        self, folder: Path, *, chip_below=False, walled=False, excluded=()
+        self,
+        folder: Path,
+        *,
+        chip_below=False,
+        walled=False,
+        blind_pad=False,
+        excluded=(),
     ) -> Path:
         """Save the project.
 
@@ -60,6 +66,8 @@ class UsbBoard:
             chip_below: whether the chip is on the back of the board.
             walled: whether the board has no ESD part, and rule areas on both layers
                 shut the chip in.
+            blind_pad: whether rule areas keep every track off the outer D+ pad of the
+                connector.
             excluded: nets that the policy leaves out.
         Outputs:
             The path of the board.
@@ -110,7 +118,16 @@ class UsbBoard:
         self.part(board, "U2", pads, (1.5, 0.3), below=chip_below)
         self.part(board, "J6", [(14, 14.5, "GND")], (0.5, 0.5))
         if walled:
-            self.shut_in(board)
+            for box in (
+                (-4, -4.5, -3.5, 4.5),
+                (3.5, -4.5, 4, 4.5),
+                (-4, -4.5, 4, -4),
+                (-4, 4, 4, 4.5),
+            ):
+                self.shut(board, self.CHIP, box)
+        if blind_pad:
+            for box in ((-1.2, 0.5, -0.65, 1), (0.65, 0.5, 1.2, 1)):
+                self.shut(board, self.CONNECTOR, box)
         pcbnew.SaveBoard(str(source), board)
         return source
 
@@ -139,27 +156,26 @@ class UsbBoard:
                 pad.ResetUuid()
                 part.Add(pad)
 
-    @classmethod
-    def shut_in(cls, board) -> None:
-        """Add rule areas around the chip that no track and no via may cross."""
-        x, y = cls.CHIP
-        for left, top, right, bottom in (
-            (-4, -4.5, -3.5, 4.5),
-            (3.5, -4.5, 4, 4.5),
-            (-4, -4.5, 4, -4),
-            (-4, 4, 4, 4.5),
-        ):
-            area = pcbnew.ZONE(board)
-            area.SetIsRuleArea(True)
-            area.SetDoNotAllowTracks(True)
-            area.SetDoNotAllowVias(True)
-            area.SetDoNotAllowPads(False)
-            area.SetDoNotAllowFootprints(False)
-            area.SetLayerSet(pcbnew.LSET.AllCuMask(2))
-            area.Outline().NewOutline()
-            for dx, dy in ((left, top), (right, top), (right, bottom), (left, bottom)):
-                area.Outline().Append(mm(x + dx), mm(y + dy))
-            board.Add(area)
+    @staticmethod
+    def shut(board, part, box) -> None:
+        """Add a rule area on both layers that no track and no via may cross.
+
+        Inputs:
+            part: position of a part.
+            box: left, top, right and bottom edge of the area from there.
+        """
+        left, top, right, bottom = box
+        area = pcbnew.ZONE(board)
+        area.SetIsRuleArea(True)
+        area.SetDoNotAllowTracks(True)
+        area.SetDoNotAllowVias(True)
+        area.SetDoNotAllowPads(False)
+        area.SetDoNotAllowFootprints(False)
+        area.SetLayerSet(pcbnew.LSET.AllCuMask(2))
+        area.Outline().NewOutline()
+        for dx, dy in ((left, top), (right, top), (right, bottom), (left, bottom)):
+            area.Outline().Append(mm(part[0] + dx), mm(part[1] + dy))
+        board.Add(area)
 
 
 usb_board = UsbBoard()
@@ -403,7 +419,7 @@ class PairRunTests(unittest.TestCase):
         return tracks, [item for item in items if not item[1]]
 
     def reached(self, path: Path, net: str, part: str) -> set[str]:
-        """The parts with a pad that copper of a net joins to its pads on one part."""
+        """The pads that copper of a net joins to its pads on one part, as "J5.2"."""
         board = pcbnew.LoadBoard(str(path))
         connected = board.GetConnectivity()
         todo = [
@@ -411,21 +427,22 @@ class PairRunTests(unittest.TestCase):
             for pad in board.FindFootprintByReference(part).Pads()
             if pad.GetNetname() == net
         ]
-        seen, parts = set(), set()
+        seen, pads = set(), set()
         while todo:
             item = todo.pop()
             if item.m_Uuid.AsString() not in seen:
                 seen.add(item.m_Uuid.AsString())
                 if item.GetClass() == "PAD":
-                    parts.add(item.GetParentFootprint().GetReference())
+                    name = item.GetParentFootprint().GetReference()
+                    pads.add(f"{name}.{item.GetNumber()}")
                 todo.extend(connected.GetConnectedItems(item))
-        return parts
+        return pads
 
     def test_a_pair_is_drawn_before_all_other_nets_and_then_stays_as_it_is(self):
         source = usb_board(self.folder)
         first = self.routed(source, max_rounds=1)
         (pair,) = first["coupled_pairs"]
-        self.assertEqual((pair["reason"], pair["pending"]), (None, False))
+        self.assertEqual((pair["reason"], pair["pending"]), (None, True))
         self.assertEqual(
             {frozenset((leg["from"], leg["to"])) for leg in pair["legs"]},
             {frozenset(("J5", "U1")), frozenset(("U1", "U2"))},
@@ -434,16 +451,32 @@ class PairRunTests(unittest.TestCase):
         tracks, vias = self.measured(source, first)
         self.assertEqual(({item[1] for item in tracks}, vias), ({"F.Cu"}, []))
         path = self.preview(source, first)
-        for net in PAIR:
-            self.assertEqual(self.reached(path, net, "U2"), {"J5", "U1", "U2"})
+        legs = self.copper(path)
+        self.assertLessEqual(
+            {"J5.3", "U1.1", "U1.4", "U2.5"}, self.reached(path, P, "U2")
+        )
+        self.assertLessEqual(
+            {"J5.4", "U1.3", "U1.6", "U2.6"}, self.reached(path, N, "U2")
+        )
         self.assertEqual(
             {track.GetNetname() for track in pcbnew.LoadBoard(str(path)).GetTracks()},
             {*PAIR},
         )
 
+        # The next round joins the other pads of the connector.
+        joined = self.routed(source, resume=first["run_id"], max_rounds=1)
+        self.assertEqual({*joined["last_result"]["nets"]}, {*PAIR})
+        self.assertEqual(joined["coupled_pairs"], [{**pair, "pending": False}])
+        self.assertTrue(joined["blocked_nets"].keys().isdisjoint(PAIR))
+        self.measured(source, joined)
+        path = self.preview(source, joined)
+        self.assertLessEqual({"J5.3", "J5.5"}, self.reached(path, P, "U2"))
+        self.assertLessEqual({"J5.2", "J5.4"}, self.reached(path, N, "U2"))
+        self.assertLessEqual(legs, self.copper(path))
+
         # The rounds that follow include one that takes new copper back.
         last = self.routed(source, resume=first["run_id"], max_rounds=5)
-        self.assertLess(last["best_preview_opens"], first["best_preview_opens"])
+        self.assertLess(last["best_preview_opens"], joined["best_preview_opens"])
         self.assertTrue(last["take_back"]["tries"])
         self.assertEqual(self.copper(self.preview(source, last)), self.copper(path))
         self.assertEqual(last["pairs_as_tracks"], [])
@@ -463,13 +496,53 @@ class PairRunTests(unittest.TestCase):
             [(name, None, mm(0.6), mm(0.3)) for name in sorted(PAIR)],
         )
         self.assertGreaterEqual(math.dist(*(via[-1] for via in vias)), mm(0.8))
+
+        state = self.routed(source, resume=state["run_id"], max_rounds=3)
+        self.assertTrue(state["blocked_nets"].keys().isdisjoint(PAIR))
+        self.measured(source, state)
         path = self.preview(source, state)
-        for net in PAIR:
-            self.assertEqual(self.reached(path, net, "U2"), {"U1", "U2"})
+        for net, pads in (
+            (P, {"J5.3", "J5.5", "U1.1", "U1.4", "U2.5"}),
+            (N, {"J5.2", "J5.4", "U1.3", "U1.6", "U2.6"}),
+        ):
+            self.assertEqual(self.reached(path, net, "U2"), pads)
         save_working(
             source.parent, state["run_id"], apply=True, progress=lambda _: None
         )
         self.assertEqual(self.copper(source), self.copper(path))
+
+    def test_a_pad_without_a_way_leaves_the_tracks_of_the_pair_in_place(self):
+        source = usb_board(self.folder, blind_pad=True)
+        drawn = self.routed(source, max_rounds=1)
+        state = self.routed(source, resume=drawn["run_id"], max_rounds=3)
+        self.assertEqual(
+            {name: state["blocked_nets"].get(name) for name in PAIR},
+            {
+                P: "differential pair D+ / D-: its tracks are drawn; "
+                "a pad is still open",
+                N: None,
+            },
+        )
+        (pair,) = state["coupled_pairs"]
+        self.assertEqual((len(pair["legs"]), pair["pending"]), (2, False))
+        path = self.preview(source, state)
+        self.assertLessEqual({"J5.2", "J5.4"}, self.reached(path, N, "U2"))
+        self.assertNotIn("J5.5", self.reached(path, P, "U2"))
+        self.assertLessEqual(
+            self.copper(self.preview(source, drawn)), self.copper(path)
+        )
+
+    def test_the_tracks_of_every_pair_come_before_the_pads_they_leave_open(self):
+        def pair(name: str, pending: bool, legs: int) -> dict:
+            """A record of a pair."""
+            return {"nets": [name], "pending": pending, "legs": [{}] * legs}
+
+        waiting = [pair("A", True, 2), pair("B", False, 0), pair("C", True, 0)]
+        state = {"coupled_pairs": waiting}
+        self.assertEqual(PairRound.due(state)["nets"], ["C"])
+        waiting[-1].update(legs=[{}])
+        self.assertEqual(PairRound.due(state)["nets"], ["A"])
+        self.assertIsNone(PairRound.due({}))
 
     def test_a_pair_without_a_way_stays_open_with_its_reason(self):
         source = usb_board(self.folder, walled=True)

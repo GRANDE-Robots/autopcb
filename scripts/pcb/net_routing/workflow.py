@@ -329,7 +329,7 @@ class Configurations:
         for request in raw:
             request = _fields(
                 request,
-                SHARED_FIELDS | {"name", "obstacles", "current_model"},
+                SHARED_FIELDS | {"name", "obstacles", "current_model", "coupled"},
                 "net request",
             )
             name = request.get("name")

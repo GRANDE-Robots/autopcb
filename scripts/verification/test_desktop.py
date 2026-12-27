@@ -518,10 +518,11 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.assertEqual(state["best_preview_opens"], 0)
                 self.assertEqual(state["status"], "preview_zero_opens")
                 self.assertFalse(state["publication_enabled"])
-                self.assertGreater(
-                    len(window.after.scene().items()),
-                    len(window.before.scene().items()),
+                saved_tracks, preview_tracks = (
+                    sum(item.toolTip().endswith(".Cu") for item in view.scene().items())
+                    for view in (window.before, window.after)
                 )
+                self.assertGreater(preview_tracks, saved_tracks)
                 original.verify_unchanged()
 
                 answers = self.widgets.QMessageBox.StandardButton

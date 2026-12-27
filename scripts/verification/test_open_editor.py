@@ -13,7 +13,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.kicad_editor import EditorBusy, EditorError, open_boards
+from core.kicad_editor import EditorBusy, EditorError, KiCadApi, open_boards
+from core.kicad_ipc import IpcLink
 from core.paths import CACHE_ENV
 from core.toolchain import kicad_cli
 from pcb import open_editor
@@ -200,9 +201,26 @@ class LiveKiCad:
         end = time.monotonic() + self.START_S
         while not self.boards(board):
             if self.process.poll() is not None or time.monotonic() > end:
+                state = self.state()
                 self.close()
-                raise RuntimeError("KiCad's PCB editor did not open the board")
+                raise RuntimeError(f"KiCad did not open the board: {state}")
             time.sleep(1)
+
+    def state(self) -> str:
+        """The exit code of the editor and how KiCad answers at each address."""
+        answers = {}
+        for address in open_boards._addresses():
+            try:
+                api = KiCadApi(IpcLink(address, 5))
+                answers[address] = [item.path for item in open_boards._saved(api)]
+            except (OSError, EditorError) as error:
+                answers[address] = repr(error)
+        state = f"exit code {self.process.poll()}, answers {answers}"
+        if os.name == "nt":
+            shown = "Get-Process pcbnew | Format-List CPU, Responding, MainWindowTitle"
+            command = ["powershell", "-NoProfile", "-Command", shown]
+            state += subprocess.run(command, capture_output=True, text=True).stdout
+        return state
 
     @staticmethod
     def boards(board: Path) -> list:

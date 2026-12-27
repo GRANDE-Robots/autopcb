@@ -497,6 +497,12 @@ on hold until reviewed; a status check or image is not a fabrication approval.
         test = groups.add_parser(
             "test", help="run the isolated script regression tests"
         )
+        test.add_argument(
+            "modules",
+            nargs="*",
+            metavar="MODULE",
+            help="test module to run alone, such as test_serve",
+        )
         test.add_argument("-v", "--verbose", action="store_true", help="list each test")
         test.add_argument(
             "--all-warnings",
@@ -758,17 +764,13 @@ class Launcher:
         if args.group == "test":
             if rest:
                 parser.error("test takes no additional arguments")
-            selection = (
-                args.shard.modules(SCRIPTS / "verification")
-                if args.shard
-                else [
-                    "discover",
-                    "-s",
-                    str(SCRIPTS / "verification"),
-                    "-p",
-                    "test_*.py",
-                ]
-            )
+            if args.modules:
+                selection = [f"verification.{name}" for name in args.modules]
+            elif args.shard:
+                selection = args.shard.modules(SCRIPTS / "verification")
+            else:
+                folder = str(SCRIPTS / "verification")
+                selection = ["discover", "-s", folder, "-p", "test_*.py"]
             command = [
                 str(args.kicad_python),
                 "-B",
@@ -795,9 +797,9 @@ class Launcher:
                     ).returncode
                 return run_test_suite(value)
 
-            # Only an unsharded run and shard 1 run the PDF tests; they check the
+            # A run of the whole suite and shard 1 run the PDF tests; they check the
             # document Python before the long suite starts.
-            pdf_tests = not args.shard or args.shard.part == 1
+            pdf_tests = not args.modules and (not args.shard or args.shard.part == 1)
             try:
                 document_python = (
                     resolve_document_python(args.document_python) if pdf_tests else None

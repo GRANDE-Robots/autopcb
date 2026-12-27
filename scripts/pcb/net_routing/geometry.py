@@ -280,22 +280,15 @@ class ForkedDogleg:
         graph: dict[Site, set[int]],
         anchored: Callable[[Site], bool],
     ):
-        """Index the copper of one net.
+        """Remember the copper of one net.
 
         Inputs:
             segments: its tracks.
             graph: their vertices with the headings that leave each.
             anchored: whether a site is on pad or via copper, where a chain ends.
         """
+        self._segments = tuple(segments)
         self._graph, self._anchored = graph, anchored
-        self._onward = {}
-        for segment in segments:
-            heading = GridRouter._direction(segment.start, segment.end)
-            start, end = (
-                Site(at, segment.layer) for at in (segment.start, segment.end)
-            )
-            self._onward[start, heading] = end
-            self._onward[end, (heading + 4) % 8] = start
 
     def __call__(self, window: tuple[Segment, Segment, Segment]) -> bool:
         """Whether a staircase window has the outer runs of a dogleg at both ends."""
@@ -303,16 +296,35 @@ class ForkedDogleg:
         diagonal = GridRouter._direction(first.start, first.end)
         outer = 2 * diagonal - GridRouter._direction(middle.start, middle.end)
         return self._turns(
-            Site(first.start, first.layer), (diagonal + 4) % 8, (outer + 4) % 8
-        ) and self._turns(Site(last.end, last.layer), diagonal, outer % 8)
+            Site(first.end, first.layer), (diagonal + 4) % 8, (outer + 4) % 8
+        ) and self._turns(Site(last.start, last.layer), diagonal, outer % 8)
 
-    def _turns(self, site: Site | None, heading: int, outer: int) -> bool:
-        """Whether a track leaves for the outer heading at a site or straight behind."""
-        while site and not self._anchored(site):
+    def _turns(self, site: Site, heading: int, outer: int) -> bool:
+        """Whether a track leaves for the outer heading somewhere straight ahead."""
+        while (site := self._ahead(site, heading)) and not self._anchored(site):
             if outer in self._graph[site]:
                 return True
-            site = self._onward.get((site, heading))
         return False
+
+    def _ahead(self, site: Site, heading: int) -> Site | None:
+        """The next vertex on the track that leaves a site for a heading, or None."""
+        found = [
+            other
+            for segment in self._segments
+            if segment.layer == site.layer and on_segment(site.point, segment)
+            for other in self._graph
+            if other.layer == site.layer
+            and other != site
+            and on_segment(other.point, segment)
+            and GridRouter._direction(site.point, other.point) == heading
+        ]
+        return min(
+            found,
+            key=lambda other: (
+                abs(other.point.x - site.point.x) + abs(other.point.y - site.point.y)
+            ),
+            default=None,
+        )
 
 
 class ExistingLines:
@@ -504,7 +516,8 @@ class RouteAggregator:
                     site = Site(point, segment.layer)
                 return run
 
-            for seed in segments:
+            # New copper that goes on straight from a saved track is one piece with it.
+            for seed in checked:
                 if seed in visited:
                     continue
                 visited.add(seed)

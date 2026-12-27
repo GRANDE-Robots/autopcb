@@ -64,18 +64,25 @@ class ClassDimensions:
             The named dimensions in mm, as in a ``route`` section.
         """
         limits = board.GetDesignSettings()
-        drill = max(netclass.GetViaDrill(), limits.m_MinThroughDrill)
-        size = max(
-            netclass.GetViaDiameter(),
-            limits.m_ViasMinSize,
-            drill + 2 * limits.m_ViasMinAnnularWidth,
-        )
+        size, drill = ClassDimensions.via(limits, netclass)
         values = {
             "width_mm": max(netclass.GetTrackWidth(), limits.m_TrackMinWidth) / 1e6,
             "clearance_mm": max(netclass.GetClearance(), limits.m_MinClearance) / 1e6,
             "via": {"size_mm": size / 1e6, "drill_mm": drill / 1e6},
         }
         return {name: values[name] for name in names}
+
+    @staticmethod
+    def via(limits, netclass) -> tuple[int, int]:
+        """The diameters of a net class's via and of its hole in nm.
+
+        Inputs:
+            limits: the board's design settings, whose minima they are raised to.
+            netclass: as for ``_dimensions``.
+        """
+        drill = max(netclass.GetViaDrill(), limits.m_MinThroughDrill)
+        ring = drill + 2 * limits.m_ViasMinAnnularWidth
+        return max(netclass.GetViaDiameter(), limits.m_ViasMinSize, ring), drill
 
 
 class_dimensions = ClassDimensions()

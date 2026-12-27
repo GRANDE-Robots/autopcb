@@ -130,6 +130,7 @@ class Couple:
         ends: pad centres in the order of the nets.
         room: distance in nm from its centre within which a track may end on a pad.
         inner: whether other pads of the pair lie on both sides of these two.
+        apart: whether the pads are on two parts that each have one of the nets.
     """
 
     part: str
@@ -137,6 +138,7 @@ class Couple:
     ends: tuple[Point, Point]
     room: int
     inner: bool = False
+    apart: bool = False
 
     @property
     def middle(self) -> Point:

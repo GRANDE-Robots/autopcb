@@ -702,7 +702,12 @@ class TakeBackRoundTests(unittest.TestCase):
     def test_the_tracks_of_a_coupled_pair_are_not_taken_back(self):
         state = self.state()
         state["coupled_pairs"] = [
-            {"nets": ["OTHER", "ANOTHER"], "reason": None, "legs": [{}]}
+            {
+                "nets": ["OTHER", "ANOTHER"],
+                "reason": None,
+                "pending": False,
+                "legs": [{}],
+            }
         ]
         self.path.write_text(json.dumps(state), encoding="utf-8")
         result = self.resumed()

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+from pcb.net_routing.class_dimensions import ClassDimensions
 from pcb.net_routing.protection import WorkingScope, working_connectivity_classes
 from pcb.pair_tracks import PairTracks
 from pcb.route_native import native_zones
@@ -23,7 +24,6 @@ class CoupledPairs:
     SUPPLY = (
         "it looks like a supply; declare it in autopcb.project.json if it is a pair"
     )
-    BY_HAND = "route it by hand in KiCad"
 
     def __call__(
         self,
@@ -44,8 +44,8 @@ class CoupledPairs:
             its ``nets``, the positive one first when KiCad knows them; the ``width_nm``
             of its tracks and the ``gap_nm`` that is drawn between them; the clearance
             ``between_nm`` its nets and the ``clearance_nm`` to other nets; the
-            ``reason`` why it is left alone, or None; whether it is ``pending``; the
-            ``legs`` that were drawn; and ``stubs``, nets with a pad that no leg reached.
+            dimensions ``vias_nm`` of ``PairVias``; the ``reason`` why it is left alone,
+            or None; whether it is ``pending``; and the ``legs`` that were drawn.
         """
         drawn = {item.GetNetname() for item in board.GetTracks()}
         drawn |= {z.GetNetname() for z in native_zones(board) if not z.GetIsRuleArea()}
@@ -55,7 +55,7 @@ class CoupledPairs:
             if opened.isdisjoint(pair) or not left_out.isdisjoint(pair):
                 continue
             track, dimensions = self._dimensions(board, pair)
-            reason = self.BY_HAND
+            reason = None
             if not drawn.isdisjoint(pair):
                 reason = self.DRAWN
             elif known.isdisjoint(pair) and track > 2 * dimensions["width_nm"]:
@@ -67,7 +67,6 @@ class CoupledPairs:
                     "reason": reason,
                     "pending": reason is None,
                     "legs": [],
-                    "stubs": [],
                 }
             )
         return records
@@ -89,7 +88,7 @@ class CoupledPairs:
                 yield name, mate.GetNetname()
 
     @staticmethod
-    def _dimensions(board, pair: tuple[str, str]) -> tuple[int, dict[str, int]]:
+    def _dimensions(board, pair: tuple[str, str]) -> tuple[int, dict]:
         """The dimensions that the net classes of a pair give it, in nm.
 
         Outputs:
@@ -108,11 +107,23 @@ class CoupledPairs:
         mate = board.DpCoupledNet(board.FindNet(pair[0]))
         if mate is None or mate.GetNetname() != pair[1]:
             gap = max(gap, clearance)
+        between = min(gap, clearance)
+        size, drill = map(max, zip(*(ClassDimensions.via(limits, c) for c in classes)))
+        # A class without a gap between vias gives -1.
+        apart = max(clearance, *(c.GetDiffPairViaGap() for c in classes))
         return track, {
             "width_nm": max(limits.m_TrackMinWidth, width if width > 0 else track),
             "gap_nm": gap,
-            "between_nm": min(gap, clearance),
+            "between_nm": between,
             "clearance_nm": clearance,
+            "vias_nm": {
+                "size": size,
+                "drill": drill,
+                "pitch": max(size + apart, drill + limits.m_HoleToHoleMin),
+                "apart": max(
+                    (size + 1) // 2 + between, (drill + 1) // 2 + limits.m_HoleClearance
+                ),
+            },
         }
 
 

@@ -8,13 +8,11 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 import pcbnew
 
 from core.kicad_campaign import CampaignPlanner
 from core.project import PROFILE_NAME
-from pcb.net_routing import working_save
 from pcb.net_routing.controller import (
     conflict_policy,
     encode_checkpoint,
@@ -120,10 +118,15 @@ class CoupledPairsTests(PairBoardCase):
                     "gap_nm": 150000,
                     "between_nm": 150000,
                     "clearance_nm": 200000,
-                    "reason": CoupledPairs.BY_HAND,
-                    "pending": False,
+                    "vias_nm": {
+                        "size": 600000,
+                        "drill": 300000,
+                        "pitch": 800000,
+                        "apart": 450000,
+                    },
+                    "reason": None,
+                    "pending": True,
                     "legs": [],
-                    "stubs": [],
                 }
             ],
         )
@@ -149,6 +152,26 @@ class CoupledPairsTests(PairBoardCase):
             [pair[f"{name}_nm"] for name in ("width", "gap", "between", "clearance")],
             [350000, 220000, 220000, 220000],
         )
+
+    def test_the_vias_of_a_pair_keep_the_class_gap_and_the_board_s_minima(self):
+        size = {"via_diameter": 0.5, "via_drill": 0.3}
+        for values, minima, expected in (
+            ({"diff_pair_via_gap": 0.3}, {}, (500000, 300000, 800000, 400000)),
+            (
+                {"diff_pair_via_gap": 0.1},
+                {"min_hole_to_hole": 0.6, "min_hole_clearance": 0.4},
+                (500000, 300000, 900000, 550000),
+            ),
+            (
+                {},
+                {"min_through_hole_diameter": 0.4, "min_via_annular_width": 0.15},
+                (700000, 400000, 900000, 500000),
+            ),
+        ):
+            with self.subTest(values=values, minima=minima):
+                classes = {"USB": {**self.USB, **size, **values}}
+                (pair,) = self.found(classes=classes, minima=minima)
+                self.assertEqual(tuple(pair["vias_nm"].values()), expected)
 
     def test_nets_of_two_classes_share_the_larger_dimensions(self):
         (pair,) = self.found(
@@ -203,7 +226,7 @@ class CoupledPairsTests(PairBoardCase):
         names = "V+", "V-"
         for declared, reason in (
             ((), CoupledPairs.SUPPLY),
-            ([names], CoupledPairs.BY_HAND),
+            ([names], None),
         ):
             with self.subTest(declared=declared):
                 (pair,) = self.found(
@@ -212,7 +235,9 @@ class CoupledPairsTests(PairBoardCase):
                     assigned=(("V*", "POWER"),),
                     classes=supply,
                 )
-                self.assertEqual((pair["reason"], pair["pending"]), (reason, False))
+                self.assertEqual(
+                    (pair["reason"], pair["pending"]), (reason, bool(declared))
+                )
 
     def test_pairs_that_need_no_route_or_may_have_none_are_left_out(self):
         board = pcbnew.LoadBoard(str(self.project()))
@@ -240,7 +265,7 @@ class CoupledPairsTests(PairBoardCase):
 class ReportedPairTests(PairBoardCase):
     """Tests of what a run says about its pairs."""
 
-    BY_HAND = f"differential pair D+ / D-: {CoupledPairs.BY_HAND}"
+    WAITS = "differential pair D+ / D-: waits for its turn as a coupled pair"
 
     def test_a_plan_names_the_pair_and_why_it_stays_open(self):
         source = self.project(assigned=())
@@ -259,14 +284,10 @@ class ReportedPairTests(PairBoardCase):
         (pair,) = prepared["coupled_pairs"]
         self.assertEqual(pair["nets"], [*PAIR])
         for change, text in (
-            ({}, self.BY_HAND),
+            ({}, self.WAITS),
             ({"reason": "no way"}, "differential pair D+ / D-: no way"),
             (
-                {"reason": None, "pending": True},
-                "differential pair D+ / D-: waits for its turn as a coupled pair",
-            ),
-            (
-                {"reason": None, "legs": [{}]},
+                {"legs": [{}]},
                 "differential pair D+ / D-: its tracks are drawn; a pad is still open",
             ),
         ):
@@ -284,17 +305,17 @@ class ReportedPairTests(PairBoardCase):
         project = self.project().parent
         run_id = run_project(project, max_rounds=0)["run_id"]
         state = self.state(project, run_id)
-        self.assertEqual(state["blocked_nets"], dict.fromkeys(PAIR, self.BY_HAND))
+        self.assertEqual(state["blocked_nets"], dict.fromkeys(PAIR, self.WAITS))
 
         state["queue"] = []
-        state["coupled_pairs"][0]["reason"] = "no way"
+        state["coupled_pairs"][0].update(reason="no way", pending=False)
         self.record.write_text(json.dumps(state), encoding="utf-8")
         resumed = run_project(project, resume=run_id, max_rounds=0)
         text = "differential pair D+ / D-: no way"
         self.assertEqual(resumed["blocked_nets"], dict.fromkeys(PAIR, text))
 
         renewed = run_project(project, renew=run_id, max_rounds=0)
-        self.assertEqual(renewed["blocked_nets"], dict.fromkeys(PAIR, self.BY_HAND))
+        self.assertEqual(renewed["blocked_nets"], dict.fromkeys(PAIR, self.WAITS))
 
     def test_a_run_from_before_pairs_were_listed_goes_on(self):
         project = self.project().parent
@@ -306,7 +327,7 @@ class ReportedPairTests(PairBoardCase):
         self.assertLess(resumed["best_preview_opens"], state["best_preview_opens"])
 
     def drafted(
-        self, *nets: str, claimed=(PAIR,), classes=("USB", "USB_DATA")
+        self, *nets: str, claimed=(PAIR,), classes=("USB", "USB_DATA"), values=None
     ) -> tuple[Path, str, dict]:
         """Save a run whose preview has a track between the pads of some nets.
 
@@ -317,11 +338,15 @@ class ReportedPairTests(PairBoardCase):
             nets: names of the nets with a track.
             claimed: pairs that the record of the run gives a leg.
             classes: the net class of D+ and D-, and that of X1 and X2.
+            values: as ``classes`` for ``project``.
         Outputs:
             The project, the run's ID and its state.
         """
         source = self.project(
-            PAIR, ("X1", "X2"), assigned=tuple(zip(("D*", "X*"), classes))
+            PAIR,
+            ("X1", "X2"),
+            assigned=tuple(zip(("D*", "X*"), classes)),
+            classes=values,
         )
         project = source.parent
         run_id = run_project(project, max_rounds=0)["run_id"]
@@ -345,30 +370,19 @@ class ReportedPairTests(PairBoardCase):
             best_preview_opens=state["best_preview_opens"] - len(nets),
             accepted_preview_batches=1,
             coupled_pairs=[
-                {**pair, "nets": [*names], "reason": None, "legs": [{}]}
+                {**pair, "nets": [*names], "pending": False, "legs": [{}]}
                 for names in claimed
             ],
         )
         self.record.write_text(json.dumps(state), encoding="utf-8")
         return project, run_id, state
 
-    @staticmethod
-    def native(function, *arguments, **options):
-        """Run a function on a board whose pairs may be routed."""
-        result = run_native(function, *arguments, **options)
-        if function is prepare_project:
-            for pair in result["coupled_pairs"]:
-                if pair["reason"] == CoupledPairs.BY_HAND:
-                    pair["reason"] = None
-        return result
-
     def test_apply_saves_the_tracks_of_a_pair_that_the_run_drew(self):
         # The nets of USB_DATA are high-speed nets, which have checks of their own.
         for classes in (("USB", "USB_DATA"), ("USB_DATA", "USB")):
             with self.subTest(classes=classes):
                 project, run_id, _ = self.drafted(*PAIR, classes=classes)
-                with patch.object(working_save, "run_native", side_effect=self.native):
-                    save_working(project, run_id, apply=True, progress=lambda _: None)
+                save_working(project, run_id, apply=True, progress=lambda _: None)
                 (saved,) = project.glob("*.kicad_pcb")
                 board = pcbnew.LoadBoard(str(saved))
                 self.assertEqual({t.GetNetname() for t in board.GetTracks()}, {*PAIR})
@@ -380,19 +394,17 @@ class ReportedPairTests(PairBoardCase):
         for nets, claimed in ((("X1",), [PAIR, ("X1", "X2")]), (PAIR, [])):
             with self.subTest(nets=nets, claimed=claimed):
                 project, run_id, _ = self.drafted(*nets, claimed=claimed)
-                with (
-                    patch.object(working_save, "run_native", side_effect=self.native),
-                    self.assertRaisesRegex(
-                        RuntimeError,
-                        f"changed nets: {', '.join(nets)}".replace("+", r"\+"),
-                    ),
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    f"changed nets: {', '.join(nets)}".replace("+", r"\+"),
                 ):
                     save_working(project, run_id, progress=lambda _: None)
 
     def test_apply_refuses_the_tracks_of_a_pair_that_the_saved_board_leaves_to_you(
         self,
     ):
-        project, run_id, _ = self.drafted(*PAIR)
+        supply = {"USB": {"track_width": 1.0}}
+        project, run_id, _ = self.drafted(*PAIR, values=supply)
         with self.assertRaisesRegex(RuntimeError, r"changed nets: D\+, D-"):
             save_working(project, run_id, progress=lambda _: None)
 
@@ -413,13 +425,18 @@ class ReportedPairTests(PairBoardCase):
         self.assertEqual((pair["nets"], pair["legs"]), ([*PAIR], [{}]))
         self.assertEqual(drawn_pairs(state), {*PAIR})
 
-    def test_an_applied_preview_still_names_its_pairs(self):
+    def test_an_applied_preview_still_says_why_a_pair_is_open(self):
         project = self.project().parent
-        run_id = run_project(project, max_rounds=1)["run_id"]
-        save_working(project, run_id, apply=True, progress=lambda _: None)
+        run_id = run_project(project, max_rounds=0)["run_id"]
         state = self.state(project, run_id)
-        self.assertEqual(len(state["coupled_pairs"]), 1)
-        self.assertEqual(state["blocked_nets"], dict.fromkeys(PAIR, self.BY_HAND))
+        state["coupled_pairs"][0].update(reason="no way", pending=False)
+        self.record.write_text(json.dumps(state), encoding="utf-8")
+        run_project(project, resume=run_id, max_rounds=1)
+        save_working(project, run_id, apply=True, progress=lambda _: None)
+        applied = self.state(project, run_id)
+        self.assertEqual(applied["coupled_pairs"], state["coupled_pairs"])
+        text = "differential pair D+ / D-: no way"
+        self.assertEqual(applied["blocked_nets"], dict.fromkeys(PAIR, text))
 
 
 if __name__ == "__main__":

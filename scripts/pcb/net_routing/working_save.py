@@ -691,10 +691,20 @@ class SavedPreview:
             from pcb.net_routing.recovery import RecoveryPolicy
             from pcb.net_routing.take_back import TakeBackTurns
 
+            # The saved board says no more about a pair that found no way in the run.
+            tried = {
+                tuple(pair["nets"]): pair
+                for pair in state.get("coupled_pairs", ())
+                if not pair["legs"]
+            }
+            pairs = [
+                tried.get(tuple(pair["nets"]), pair)
+                for pair in checked["coupled_pairs"]
+            ]
             single = bool(state.get("single_net_search"))
             plan = make_work_plan(
                 checked,
-                conflict_policy(policy, checked["drc"], checked["coupled_pairs"]),
+                conflict_policy(policy, checked["drc"], pairs),
                 workers=2,
                 max_batch_nets=1 if single else 3,
             )
@@ -705,7 +715,7 @@ class SavedPreview:
                 queue=plan["rounds"],
                 island_counts=plan["island_counts"],
                 blocked_nets=plan["blocked_nets"],
-                coupled_pairs=checked["coupled_pairs"],
+                coupled_pairs=pairs,
                 reference=checked["reference_copper"],
             )
             result.pop("attempted_searches", None)

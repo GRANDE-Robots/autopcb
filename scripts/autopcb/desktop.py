@@ -105,8 +105,8 @@ class Desktop(QMainWindow):
         )
         self.cli, self.python = cli, python
         self.run_id = self.reviewed = None
-        self.moves = ""
-        self.unrouted = []
+        self.moves = self.ended = ""
+        self.unrouted, self.offers = [], []
         self.package = None
         self.proposal_file = None
         self.proposal_id = None
@@ -562,22 +562,29 @@ class Desktop(QMainWindow):
     def stopped(self, why: str) -> None:
         """Say why a job ended early, and offer the best routing preview there is.
 
-        The best board of a stopped routing job is kept like that of a finished one.
+        The best board of a stopped routing job is kept like that of a finished one. One
+        that cannot be shown, since the design has changed, gives way to the next.
 
         Inputs:
             why: What ended the job, for the status line.
         """
+        if self.action == "route":
+            self.ended, self.offers = why, [self.reviewed] if self.reviewed else []
+            if run := self.latest:
+                self.run_id = run["run_id"]
+                self.resume.setEnabled(True)
+                saved, preview = run["saved_opens"], run["preview_opens"]
+                if preview < saved:
+                    self.offers.insert(0, (self.run_id, saved, preview))
+            self.offers.sort(key=lambda offer: offer[2])
+            self.reviewed = None
+        elif self.cancelled:
+            self.offers = []
+        elif self.action == "compare" and self.ended:
+            why = self.ended
         self.status.setText(why)
-        if self.action != "route":
-            return
-        found = [self.reviewed] if self.reviewed else []
-        if run := self.latest:
-            self.run_id = run["run_id"]
-            self.resume.setEnabled(True)
-            if run["preview_opens"] < run["saved_opens"]:
-                found.insert(0, (self.run_id, run["saved_opens"], run["preview_opens"]))
-        if found:
-            self.review(*min(found, key=lambda preview: preview[2]), why)
+        if self.offers and self.action in ("route", "compare"):
+            self.review(self.offers.pop(0), self.ended)
 
     def open_project(self):
         """Ask for a KiCad project, board or schematic and select it."""
@@ -604,6 +611,8 @@ class Desktop(QMainWindow):
         self.resume.setEnabled(False)
         self.findings.clear()
         self.verdict.setText(self.CHECKS)
+        self.unrouted = []
+        self.before_title.setText("Saved")
         self.after_title.setText("Preview")
         self.before.show_board({})
         self.after.show_board({})
@@ -645,9 +654,9 @@ class Desktop(QMainWindow):
                 self.requirements.toPlainText().strip() + "\n", encoding="utf-8"
             )
         except OSError as error:
-            self.status.setText(str(error))
+            self.notice(str(error))
             return
-        self.status.setText("Saved to data/requirements.txt.")
+        self.notice("Saved to data/requirements.txt.")
 
     def propose(self):
         """Run the propose job on the requirements text.
@@ -773,7 +782,7 @@ class Desktop(QMainWindow):
             options = (*options, "--allow-placement")
         if self.start("route", self.route_ready, *options):
             self.apply_button.setEnabled(False)
-            self.shown_opens, self.unrouted = None, []
+            self.shown_opens = None
 
     def route_ready(self, result):
         """Handle a routing preview report.
@@ -783,7 +792,8 @@ class Desktop(QMainWindow):
                 is compared with it. Otherwise the status explains why not.
         """
         self.run_id = result["run_id"]
-        self.moves = ""
+        self.moves = self.ended = ""
+        self.offers = []
         before, after = (
             result.get("saved_board_opens"),
             result.get("best_preview_opens"),
@@ -794,7 +804,7 @@ class Desktop(QMainWindow):
             self.show_counts(before, after)
         self.resume.setEnabled(not zero_open_preview)
         if isinstance(before, int) and isinstance(after, int) and after < before:
-            self.review(self.run_id, before, after, reasons)
+            self.review((self.run_id, before, after), reasons)
         elif zero_open_preview:
             self.status.setText(
                 "The preview has zero open connections. Verify checks the saved board."
@@ -808,31 +818,30 @@ class Desktop(QMainWindow):
         self.before_title.setText(f"Saved · {self.count(before)}")
         self.after_title.setText(f"Preview · {self.count(after)}")
 
-    def review(self, run_id: str, before: int, after: int, note: str) -> None:
+    def review(self, preview: tuple[str, int, int], note: str) -> None:
         """Draw a preview beside the saved board, so that it can be applied.
 
         Inputs:
-            run_id: Routing run of the preview.
-            before: Open connections of the saved board.
-            after: Open connections of the preview.
+            preview: ID of its routing run and the open connections of the saved board
+                and the preview.
             note: Why connections stay open or the run ended, or an empty text.
         """
-        self.run_id, self.reviewed = run_id, (run_id, before, after)
-        self.show_counts(before, after)
-        outcome = f"{self.open_connections(before, after)} {note}".strip()
         self.start(
             "compare",
-            lambda comparison: self.comparison_ready(comparison, outcome),
-            run_id,
+            lambda comparison: self.comparison_ready(comparison, preview, note),
+            preview[0],
         )
 
-    def comparison_ready(self, result, outcome: str):
+    def comparison_ready(self, result, preview: tuple[str, int, int], note: str):
         """Show the saved and previewed boards and allow applying the preview.
 
         Inputs:
             result: Comparison report with the geometry before and after.
-            outcome: What the preview leaves open, and why, for the status line.
+            preview, note: as for ``review``.
         """
+        self.reviewed = preview
+        self.show_counts(*preview[1:])
+        outcome = f"{self.open_connections(*preview[1:])} {note}".strip()
         self.before.show_board({**result["before"], "open": self.unrouted})
         self.after.show_board(result["after"])
         self.apply_button.setEnabled(True)
@@ -857,7 +866,7 @@ class Desktop(QMainWindow):
 
     def apply_preview(self):
         """After confirmation, save the previewed routing and reload the saved board."""
-        if not self.run_id:
+        if not self.reviewed:
             return
         choice = QMessageBox.question(
             self,
@@ -865,7 +874,7 @@ class Desktop(QMainWindow):
             f"Save the checked routing to the KiCad board? {self.moves}".strip(),
         )
         if choice == QMessageBox.StandardButton.Yes:
-            self.start("apply", self.preview_saved, self.run_id)
+            self.start("apply", self.preview_saved, self.reviewed[0])
 
     def preview_saved(self, result):
         """Reload the saved board and say what the save changed.

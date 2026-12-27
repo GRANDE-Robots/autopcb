@@ -51,7 +51,7 @@ class BareProject:
                 text = text[: form.start].rstrip("\t") + text[form.end :].lstrip("\r\n")
         if missing := keep - kept.keys():
             raise ValueError(f"No tracks on the net {', '.join(sorted(missing))}")
-        self.project.board.write_text(text, encoding="utf-8", newline="\n")
+        self.project.board.write_bytes(text.encode("utf-8"))
 
     @staticmethod
     def _net(form: Form) -> str:

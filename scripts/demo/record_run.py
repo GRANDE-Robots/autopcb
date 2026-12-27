@@ -74,7 +74,8 @@ class RunRecorder:
         Inputs:
             record: Progress record of the router.
         """
-        if "round" in record or ("run_id" in record and not self.stages):
+        begins = "run_id" in record and not self.stages
+        if begins or record.get("event") == "round":
             self._keep(record["run_id"])
 
     def _keep(self, run_id: str) -> None:

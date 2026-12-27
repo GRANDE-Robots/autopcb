@@ -173,12 +173,15 @@ class SingleNetSearchTests(unittest.TestCase):
             project = Path(temporary)
             run_id, path = self.stalled_run(project, status="running")
             entry = next(project.glob("*.kicad_pro"))
+            # A run has no progress samples until its first round ends.
+            state = json.loads(path.read_text())
+            state.pop("progress_samples")
+            path.write_text(json.dumps(state))
             result = PreviewComparison(entry, run_id).run()
             self.assertEqual(
                 set(result), {"before", "after", "moved_parts", "measured"}
             )
             missing = result["after"]["open"]
-            state = json.loads(path.read_text())
             opens = state["best_preview_opens"]
             self.assertEqual(len(missing), opens)
             self.assertEqual(

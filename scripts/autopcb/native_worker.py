@@ -711,8 +711,8 @@ class PreviewComparison:
         Outputs:
             The geometry of the saved board (before) and of the preview (after) with its
             connections that are still ``open``, the parts that the preview moves, and what
-            the run ``measured`` on it: the number of ``open_connections`` and the search
-            time in ``seconds``. Raises ValueError when the run record is invalid.
+            the run ``measured``: the number of its ``open_connections`` and the search
+            time so far in ``seconds``. Raises ValueError when the run record is invalid.
         """
         from autopcb.layout import Layout
         from core.paths import asset_root, config_path, stored_result
@@ -747,14 +747,13 @@ class PreviewComparison:
                 "open": preview.open_connections(state.get("open_items", [])),
             }
             moved = moved_parts(baseline.original, candidate)
-        sample = state["progress_samples"][-1]
         return {
             "before": before,
             "after": after,
             "moved_parts": moved,
             "measured": {
-                "open_connections": sample["open_connections"],
-                "seconds": sample["routing_run_seconds"],
+                "open_connections": state["best_preview_opens"],
+                "seconds": state["elapsed_seconds"],
             },
         }
 

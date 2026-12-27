@@ -78,6 +78,8 @@ class BoardView(QGraphicsView):
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setBackgroundBrush(self.HOLE)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        # The Home key works after a zoom without a click on the board.
+        self.setFocusPolicy(Qt.FocusPolicy.WheelFocus)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.highlight = None
@@ -256,6 +258,7 @@ class BoardView(QGraphicsView):
             y: Vertical position in mm.
         """
         self.fitted = False
+        self.setFocus()
         if self.highlight:
             self.scene().removeItem(self.highlight)
         self.highlight = self.scene().addEllipse(

@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 from math import sqrt
+import os
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
@@ -201,6 +202,7 @@ class FilmCommand:
             "--computer", required=True, help="computer that ran the search"
         )
         args = parser.parse_args(argv)
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         application = QApplication.instance() or QApplication(["autopcb-demo"])
         record = json.loads((args.folder / "run.json").read_text(encoding="utf-8"))
         video = args.folder / "routing.mp4"

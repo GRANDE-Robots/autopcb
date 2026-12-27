@@ -1095,7 +1095,12 @@ class ElectricalEvidenceTests(unittest.TestCase):
                 "via_transition/current"
             ] = "Reviewed launch"
             path.write_text(json.dumps(report), encoding="utf-8")
-            jobs.ReviewDraft.attach(project, storage)
+            with mock.patch.object(
+                jobs, "replace_file", wraps=jobs.replace_file
+            ) as replace:
+                jobs.ReviewDraft.attach(project, storage)
+            # The user edits the project profile too.
+            self.assertEqual(replace.call_args.kwargs, {"patient": False})
 
             def blocker():
                 """The review blocker for the project as it is saved now."""

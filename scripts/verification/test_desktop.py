@@ -271,16 +271,15 @@ class DesktopWorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
             window = Desktop(Path(folder), None, None)
             self.addCleanup(window.close)
-            jobs = []
+            jobs, changed = [], set()
 
             def launch(process, action, *options):
-                """Note the job; a compare job reports two boards."""
+                """Note the job; a compare job reports two boards, unless they changed."""
                 jobs.append((action, *options))
                 report = {"before": {}, "after": {}, "moved_parts": []}
-                code = {
-                    "compare": f"print({json.dumps(report)!r})",
-                    "route": "raise SystemExit('Out of memory')",
-                }[action]
+                code = f"print({json.dumps(report)!r})"
+                if action == "route" or options[0] in changed:
+                    code = f"raise SystemExit({f'No {action}'!r})"
                 process.start(sys.executable, ["-I", "-c", code])
 
             with (
@@ -299,12 +298,28 @@ class DesktopWorkflowTests(unittest.TestCase):
                         }
                         self._wait_for_job(window)
                         self.assertEqual(jobs[-1], ("compare", shown))
-                        self.assertEqual(window.run_id, shown)
+                        self.assertEqual(window.reviewed, (shown, 9, min(opens, 5)))
+                        self.assertEqual(window.run_id, run)
                         self.assertTrue(window.apply_button.isEnabled())
                         self.assertTrue(window.resume.isEnabled())
-                        self.assertIn("Out of memory", window.status.text())
+                        self.assertIn("No route", window.status.text())
 
-                window.run_id = window.reviewed = None
+                # The design has changed since the best of them.
+                changed.add("c")
+                window.preview_route()
+                window.latest = {"run_id": "e", "saved_opens": 9, "preview_opens": 8}
+                self._wait_for_job(window)
+                self.assertEqual(jobs[-2:], [("compare", "c"), ("compare", "e")])
+                self.assertEqual(window.reviewed, ("e", 9, 8))
+                self.assertTrue(window.apply_button.isEnabled())
+
+                changed.add("e")
+                window.preview_route()
+                self._wait_for_job(window)
+                self.assertEqual(window.status.text(), "No route")
+                self.assertIsNone(window.reviewed)
+                self.assertFalse(window.apply_button.isEnabled())
+
                 window.preview_route()
                 window.latest = {"run_id": "d", "saved_opens": 9, "preview_opens": 9}
                 self._wait_for_job(window)
@@ -353,8 +368,11 @@ class DesktopWorkflowTests(unittest.TestCase):
                 patch.object(window.before, "show_board"),
             ):
                 window.select_project(Path(folder) / "other.kicad_pro")
+                self.assertEqual(window.verdict.text(), window.CHECKS)
+                self.assertEqual(window.before_title.text(), "Saved")
+                window.show_counts(9, 5)
+                window.unrouted = [{"label": "A"}]
                 start.call_args.args[1]({"geometry": {}})
-            self.assertEqual(window.verdict.text(), window.CHECKS)
             self.assertEqual(window.before_title.text(), "Saved")
             self.assertEqual(window.unrouted, [])
 
@@ -394,6 +412,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertNotEqual(view.transform(), whole)
         self.qtest.keyClick(view, self.qt.Qt.Key.Key_Home)
         self.assertEqual(view.transform(), whole)
+        self.assertTrue(view.focusPolicy() & self.qt.Qt.FocusPolicy.WheelFocus)
 
     def test_a_job_without_a_report_leaves_its_last_words(self):
         from autopcb.desktop import Desktop

@@ -88,7 +88,6 @@ class RunRecorderTests(unittest.TestCase):
         recorder.stages, recorder.layout = [], mock.Mock()
         boards = [
             ([], 9, 0),
-            ([], 9, 5),
             (["a"], 4, 11),
             (["b"], 4, 20),
             (["b"], 4, 25),
@@ -102,10 +101,12 @@ class RunRecorderTests(unittest.TestCase):
         ]
         recorder._watch({"event": "stage", "message": "Reading the board"})
         # The counts of the log can be older than the board that the run has by now.
-        recorder._watch({"event": "search", "run_id": "run", "preview_opens": 9})
-        recorder._watch({"event": "search", "run_id": "run", "preview_opens": 9})
-        for number in range(1, 5):
-            recorder._watch({"run_id": "run", "round": number, "preview_opens": 9})
+        search = {"event": "search", "run_id": "run", "round": 1, "preview_opens": 9}
+        ends = {"event": "round", "run_id": "run", "preview_opens": 9}
+        # A round that takes copper back begins with a message only.
+        message = {"event": "stage", "message": "Taking new copper back"}
+        for record in (search, ends, search, message, ends, message, ends):
+            recorder._watch(record)
         self.assertEqual(
             [(stage["seconds"], stage["opens"]) for stage in recorder.stages],
             [(0, 9), (11, 4), (20, 4)],

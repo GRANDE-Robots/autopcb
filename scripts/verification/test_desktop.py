@@ -280,7 +280,12 @@ class DesktopWorkflowTests(unittest.TestCase):
             def launch(process, action, *options):
                 """Note the job; a compare job reports two boards, unless they changed."""
                 jobs.append((action, *options))
-                report = {"before": {}, "after": {}, "moved_parts": []}
+                report = {
+                    "before": {},
+                    "after": {},
+                    "moved_parts": [],
+                    "pairs_as_tracks": [],
+                }
                 code = f"print({json.dumps(report)!r})"
                 if action == "route" or options[0] in changed:
                     code = f"raise SystemExit({f'No {action}'!r})"
@@ -520,7 +525,12 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.assertEqual(window.after_title.text(), "Preview")
                 moved = [{"ref": "C3", "locked": False}, {"ref": "J2", "locked": True}]
                 start.call_args.args[1](
-                    {"before": {}, "after": {}, "moved_parts": moved}
+                    {
+                        "before": {},
+                        "after": {},
+                        "moved_parts": moved,
+                        "pairs_as_tracks": [[f"D{n}+", f"D{n}-"] for n in range(5)],
+                    }
                 )
                 self.assertTrue(window.apply_button.isEnabled())
                 self.assertIn(
@@ -531,6 +541,9 @@ class DesktopWorkflowTests(unittest.TestCase):
                 window.apply_preview()
                 for text in (window.status.text(), question.call_args.args[2]):
                     self.assertIn("Parts moved: C3, J2 (locked in KiCad).", text)
+                    self.assertIn(
+                        "tracks: D0+ / D0-, D1+ / D1-, D2+ / D2- and 2 more.", text
+                    )
                 report = {"saved_opens": 13, "preview_opens": 1}
                 start.call_args.args[1]({**report, "shown_in_kicad": None})
                 self.assertEqual(start.call_args.args[0], "inspect")

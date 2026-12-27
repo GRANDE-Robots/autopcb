@@ -69,6 +69,7 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "{open} open, checks pass",
   "native_blocked": "{open} open, checks blocked",
   "preview_open": "preview {open} open",
+  "pairs_as_tracks": "pairs drawn as ordinary tracks ({count}): {nets}",
   "board_alt": "Board preview of {name}",
   "see_preview": "See the preview",
   "apply_preview": "Apply this preview",
@@ -103,6 +104,7 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "Conexiones sin enrutar: {open}; comprobaciones superadas",
   "native_blocked": "Conexiones sin enrutar: {open}; comprobaciones bloqueadas",
   "preview_open": "Vista previa: {open} sin enrutar",
+  "pairs_as_tracks": "pares trazados como pistas normales ({count}): {nets}",
   "board_alt": "Vista previa de la placa de {name}",
   "see_preview": "Ver la vista previa",
   "apply_preview": "Aplicar esta vista previa",
@@ -137,6 +139,7 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "अनरूटेड कनेक्शन: {open}; जाँचें सफल",
   "native_blocked": "अनरूटेड कनेक्शन: {open}; जाँचें अवरुद्ध",
   "preview_open": "पूर्वावलोकन: {open} अनरूटेड",
+  "pairs_as_tracks": "साधारण ट्रैक के रूप में बनी जोड़ियाँ ({count}): {nets}",
   "board_alt": "{name} के बोर्ड का पूर्वावलोकन",
   "see_preview": "पूर्वावलोकन देखें",
   "apply_preview": "यह पूर्वावलोकन लागू करें",
@@ -171,6 +174,7 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "未布线连接：{open}；检查通过",
   "native_blocked": "未布线连接：{open}；检查未通过",
   "preview_open": "预览：{open} 未布线",
+  "pairs_as_tracks": "按普通走线布线的差分对（{count}）：{nets}",
   "board_alt": "{name} 的电路板预览",
   "see_preview": "查看预览",
   "apply_preview": "应用此预览",
@@ -302,6 +306,9 @@ function summary(job) {
   if (r.native) parts.push(local.text(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
   if (r.best_preview_opens !== undefined) parts.push(local.text("preview_open", { open: r.best_preview_opens }));
   parts.push(...new Set(Object.values(r.blocked_nets || {})));
+  const pairs = (r.pairs_as_tracks || []).map((pair) => pair.join(" / "));
+  const nets = pairs.slice(0, 3).join(", ") + (pairs.length > 3 ? ", …" : "");
+  if (nets) parts.push(local.text("pairs_as_tracks", { count: pairs.length, nets }));
   if (r.shown_in_kicad === false) parts.push(local.text("revert_in_kicad"));
   if (r.package) parts.push(r.package);
   return parts.join(" · ");

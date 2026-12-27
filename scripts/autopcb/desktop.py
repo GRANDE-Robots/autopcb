@@ -107,7 +107,7 @@ class Desktop(QMainWindow):
         )
         self.cli, self.python = cli, python
         self.run_id = self.reviewed = None
-        self.moves = self.ended = ""
+        self.cautions = self.ended = ""
         self.unrouted, self.offers = [], []
         self.package = None
         self.proposal_file = None
@@ -821,7 +821,7 @@ class Desktop(QMainWindow):
                 is compared with it. Otherwise the status explains why not.
         """
         self.run_id = result["run_id"]
-        self.moves = self.ended = ""
+        self.cautions = self.ended = ""
         self.offers = []
         before, after = (
             result.get("saved_board_opens"),
@@ -876,10 +876,18 @@ class Desktop(QMainWindow):
         self.before.show_board({**result["before"], "open": self.unrouted})
         self.after.show_board(result["after"])
         self.apply_button.setEnabled(True)
-        self.moves = self.moved_parts(result["moved_parts"])
+        self.cautions = " ".join(
+            filter(
+                None,
+                (
+                    self.moved_parts(result["moved_parts"]),
+                    self.pairs_as_tracks(result["pairs_as_tracks"]),
+                ),
+            )
+        )
         self.status.setText(
             "Preview ready for review. Apply saves the checked changes to KiCad. "
-            f"{outcome} {self.moves}".strip()
+            f"{outcome} {self.cautions}".strip()
         )
 
     @staticmethod
@@ -895,11 +903,25 @@ class Desktop(QMainWindow):
         )
         return f"Parts moved: {names}." if parts else ""
 
+    @staticmethod
+    def pairs_as_tracks(pairs: list) -> str:
+        """A sentence that counts the pairs of nets that a preview draws one by one and
+        names the first three, or nothing without any.
+
+        Inputs:
+            pairs: ``pairs_as_tracks`` of a comparison report.
+        """
+        names = ", ".join(" / ".join(pair) for pair in pairs[:3])
+        more = f" and {len(pairs) - 3} more" if len(pairs) > 3 else ""
+        return f"Pairs drawn as ordinary tracks: {names}{more}." if pairs else ""
+
     def apply_preview(self):
         """After confirmation, save the previewed routing and reload the saved board."""
         if not self.reviewed:
             return
-        question = f"Save the checked routing to the KiCad board? {self.moves}".strip()
+        question = (
+            f"Save the checked routing to the KiCad board? {self.cautions}".strip()
+        )
         if self._may_save("Apply routing preview", question):
             self.start("apply", self.preview_saved, self.reviewed[0])
 

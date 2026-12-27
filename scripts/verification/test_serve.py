@@ -651,6 +651,15 @@ Promise.all(drawn).then(() => console.log(picture.src));
         tail = f"console.log(summary({{ report: {json.dumps(report)} }}));"
         self.assertEqual(self.page_output(tail).split(" · ")[1:], ["why"])
 
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_counts_the_pairs_drawn_as_ordinary_tracks(self):
+        report = {"pairs_as_tracks": [[f"D{n}+", f"D{n}-"] for n in range(5)]}
+        tail = f"console.log(summary({{ report: {json.dumps(report)} }}));"
+        self.assertEqual(
+            self.page_output(tail),
+            "pairs drawn as ordinary tracks (5): D0+ / D0-, D1+ / D1-, D2+ / D2-, …",
+        )
+
     @unittest.skipUnless(
         importlib.util.find_spec("cryptography"), "needs autopcb[phone]"
     )

@@ -188,7 +188,8 @@ class SingleNetSearchTests(unittest.TestCase):
             path.write_text(json.dumps(state))
             result = PreviewComparison(entry, run_id).run()
             self.assertEqual(
-                set(result), {"before", "after", "moved_parts", "measured"}
+                set(result),
+                {"before", "after", "moved_parts", "pairs_as_tracks", "measured"},
             )
             missing = result["after"]["open"]
             opens = state["best_preview_opens"]

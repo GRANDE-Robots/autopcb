@@ -32,7 +32,7 @@ The first four were routed three times each, and every run ended at 0; interf_u 
 
 ### What it does not do
 
-- It does not route differential pairs as pairs on an existing board. Draw them yourself and lock them, or give the two nets a net class of their own. AutoPCB leaves that class alone when the names of the nets end in + and -, or in P and N, by which KiCad knows a pair. For other names, such as USB_DM or CANL, take the class out of `working_scope.classes` in the [policy](docs/configuration.md). In the Default class it routes the two nets as ordinary tracks.
+- It does not route differential pairs as pairs on an existing board. Draw them yourself and lock them, or give the two nets a net class of their own. AutoPCB leaves that class alone when the names of the nets end in + and -, or in P and N, by which KiCad knows a pair. For other names, such as USB_DM or CANL, take the class out of `working_scope.classes` in the [policy](docs/configuration.md). In the Default class it routes the two nets as ordinary tracks, and the preview names them.
 - It does not finish every crowded board: on interf_u, 13 connections were still open after the ten rounds of a default run. AutoPCB marks the connections that stay open, and you can apply what it has or resume the search.
 - It does not know your analog, power or antenna layout rules. Draw such tracks yourself and lock them.
 - No board routed with it has been built and measured yet. Review the result as you would review your own.

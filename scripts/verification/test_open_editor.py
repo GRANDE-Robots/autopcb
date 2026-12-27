@@ -53,6 +53,22 @@ class PretendBoard:
         self.held = self.path.read_text(encoding="utf-8")
 
 
+class PretendTime:
+    """A clock that moves only when somebody sleeps."""
+
+    def __init__(self) -> None:
+        """Start at zero."""
+        self.now_s = 0.0
+
+    def monotonic(self) -> float:
+        """The seconds slept so far."""
+        return self.now_s
+
+    def sleep(self, seconds: float) -> None:
+        """Let the seconds pass at once."""
+        self.now_s += seconds
+
+
 class OpenEditorTests(unittest.TestCase):
     """Checks the guards around a save with a stand-in for KiCad's window."""
 
@@ -63,10 +79,10 @@ class OpenEditorTests(unittest.TestCase):
         self.file = Path(folder.name) / "a.kicad_pcb"
         self.file.write_text(BOARD, encoding="utf-8")
         self.board = PretendBoard(self.file)
-        self.editor = OpenEditor(self.board, wait_s=0.1)
-        pause = patch.object(OpenEditor, "PAUSE_S", 0.01)
-        pause.start()
-        self.addCleanup(pause.stop)
+        self.editor = OpenEditor(self.board)
+        clock = patch.object(open_editor, "time", PretendTime())
+        clock.start()
+        self.addCleanup(clock.stop)
         native = patch.object(
             open_editor,
             "run_native",
@@ -151,8 +167,7 @@ class OpenEditorTests(unittest.TestCase):
         with self.assertRaisesRegex(UnsavedEdits, r"\(footprint R3\)"):
             OpenEditor.refuse_unsaved(self.file, self.file)
         self.board.busy = 1
-        with patch.object(open_editor.time, "monotonic", return_value=5.0):
-            OpenEditor.refuse_unsaved(self.file, self.file)
+        OpenEditor.refuse_unsaved(self.file, self.file)
 
     def test_a_second_window_with_the_board_is_refused_at_every_check(self):
         self.editor.verify_saved(self.file)

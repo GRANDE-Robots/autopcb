@@ -711,8 +711,8 @@ class PreviewComparison:
 
         Outputs:
             The geometry of the saved board (before) and of the preview (after) with its
-            connections that are still ``open``, the parts that the preview moves, and what
-            the run ``measured``: the number of its ``open_connections`` and the search
+            connections that are still ``open``, the parts that the preview moves, the
+            pairs of nets that it draws as ordinary tracks, and what the run ``measured``: the number of its ``open_connections`` and the search
             time so far in ``seconds``. Raises ValueError when the run record is invalid.
         """
         from autopcb.layout import Layout
@@ -723,6 +723,7 @@ class PreviewComparison:
         from pcb.net_routing.controller import decode_checkpoint
         from pcb.net_routing.native import Snapshot
         from pcb.net_routing.runner import _source_hashes
+        from pcb.pair_tracks import pair_tracks
 
         paths = ProjectPaths(self.entry)
         state = json.loads(
@@ -747,11 +748,13 @@ class PreviewComparison:
                 **preview.as_dict(),
                 "open": preview.open_connections(state.get("open_items", [])),
             }
-            moved = moved_parts(baseline.original, candidate)
+            boards = baseline.original, candidate
+            moved, pairs = moved_parts(*boards), pair_tracks(*boards)
         return {
             "before": before,
             "after": after,
             "moved_parts": moved,
+            "pairs_as_tracks": pairs,
             "measured": {
                 "open_connections": state["best_preview_opens"],
                 "seconds": state["elapsed_seconds"],

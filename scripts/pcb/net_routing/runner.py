@@ -62,6 +62,7 @@ from pcb.net_routing.reroute import compile_reroutes
 from pcb.net_routing.scheduler import SearchWindow, work_from_board
 from pcb.net_routing.style import audit_style, normalize_segment_identities
 from pcb.net_routing.take_back import TakeBackTurns, take_back
+from pcb.pair_tracks import pair_tracks
 from pcb.route_validation import (
     _broken_existing_connections,
     _net_identities,
@@ -2803,9 +2804,9 @@ class RunSession:
         """Record the final status and progress, then save the run state."""
         state = self.state
         state["status"] = PreviewStatus.stopped(state)
-        state["moved_parts"] = moved_parts(
-            self.snapshot.original, self.snapshot.board_path.read_bytes()
-        )
+        boards = self.snapshot.original, self.snapshot.board_path.read_bytes()
+        state["moved_parts"] = moved_parts(*boards)
+        state["pairs_as_tracks"] = pair_tracks(*boards)
         state["blockers"] = [
             "Checked manufacturing export requires independent design checks and a source-bound electrical review."
         ]

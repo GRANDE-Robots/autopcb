@@ -280,7 +280,12 @@ class DesktopWorkflowTests(unittest.TestCase):
             def launch(process, action, *options):
                 """Note the job; a compare job reports two boards, unless they changed."""
                 jobs.append((action, *options))
-                report = {"before": {}, "after": {}, "moved_parts": []}
+                report = {
+                    "before": {},
+                    "after": {},
+                    "moved_parts": [],
+                    "pairs_as_tracks": [],
+                }
                 code = f"print({json.dumps(report)!r})"
                 if action == "route" or options[0] in changed:
                     code = f"raise SystemExit({f'No {action}'!r})"
@@ -418,6 +423,51 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(view.transform(), whole)
         self.assertTrue(view.focusPolicy() & self.qt.Qt.FocusPolicy.WheelFocus)
 
+    def test_both_boards_show_the_same_place(self):
+        from autopcb.board_view import BoardView
+
+        def board(size):
+            """A square board with an edge of ``size`` mm."""
+            bounds = [[0, 0], [size, size]]
+            return {"outline": [], "bounds": bounds, "tracks": [], "footprints": []}
+
+        def place(view):
+            """The scale of a view and the point in its middle, in mm."""
+            middle = view.mapToScene(view.viewport().rect().center())
+            return [view.transform().m11(), *middle.toTuple()]
+
+        def same(one, other) -> bool:
+            """Whether two places are the same but for a few pixels."""
+            return all(abs(a - b) < 0.3 for a, b in zip(one, other))
+
+        saved, preview = BoardView("Saved"), BoardView("Preview")
+        saved.link(preview)
+        for view in (saved, preview):
+            self.addCleanup(view.close)
+            view.resize(400, 300)
+            view.show()
+        saved.show_board(board(50))
+        whole = place(saved)
+        saved.locate(10, 40)
+        near = place(saved)
+        self.assertFalse(same(near, whole))
+        preview.show_board(board(50))
+        self.assertTrue(same(place(preview), near))
+
+        key = self.qt.Qt.Key
+        self.qtest.keyClick(preview, key.Key_Right)
+        self.assertFalse(same(place(preview), near))
+        self.assertTrue(same(place(saved), place(preview)))
+        self.qtest.keyClick(saved, key.Key_Home)
+        self.assertTrue(same(place(saved), whole) and same(place(preview), whole))
+
+        preview.show_board({})
+        saved.locate(10, 40)
+        saved.show_board(board(80))
+        preview.show_board(board(80))
+        self.assertTrue(same(place(preview), place(saved)))
+        self.assertTrue(saved.fitted and preview.fitted)
+
     def test_the_tools_menu_adds_a_button_to_kicad_that_starts_the_desktop(self):
         from autopcb import kicad_button
         from autopcb.desktop import Desktop
@@ -520,7 +570,12 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.assertEqual(window.after_title.text(), "Preview")
                 moved = [{"ref": "C3", "locked": False}, {"ref": "J2", "locked": True}]
                 start.call_args.args[1](
-                    {"before": {}, "after": {}, "moved_parts": moved}
+                    {
+                        "before": {},
+                        "after": {},
+                        "moved_parts": moved,
+                        "pairs_as_tracks": [[f"D{n}+", f"D{n}-"] for n in range(5)],
+                    }
                 )
                 self.assertTrue(window.apply_button.isEnabled())
                 self.assertIn(
@@ -531,6 +586,9 @@ class DesktopWorkflowTests(unittest.TestCase):
                 window.apply_preview()
                 for text in (window.status.text(), question.call_args.args[2]):
                     self.assertIn("Parts moved: C3, J2 (locked in KiCad).", text)
+                    self.assertIn(
+                        "tracks: D0+ / D0-, D1+ / D1-, D2+ / D2- and 2 more.", text
+                    )
                 report = {"saved_opens": 13, "preview_opens": 1}
                 start.call_args.args[1]({**report, "shown_in_kicad": None})
                 self.assertEqual(start.call_args.args[0], "inspect")

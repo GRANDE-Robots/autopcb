@@ -19,7 +19,7 @@ from core.toolchain import kicad_cli
 from pcb import open_editor
 from pcb.net_routing.runner import run_project
 from pcb.net_routing.working_save import save_working
-from pcb.open_editor import OpenEditor, board_content
+from pcb.open_editor import OpenEditor, UnsavedEdits, board_content
 from verification.test_autoroute_single import SingleNetSearchTests
 
 BOARD = """(kicad_pcb (version 20260206) (generator "pcbnew") (property "REV" "2")
@@ -61,11 +61,10 @@ class OpenEditorTests(unittest.TestCase):
         self.file = Path(folder.name) / "a.kicad_pcb"
         self.file.write_text(BOARD, encoding="utf-8")
         self.board = PretendBoard(self.file)
-        self.editor = OpenEditor(self.board)
-        for name, value in {"WAIT_S": 0.1, "PAUSE_S": 0.01}.items():
-            patcher = patch.object(OpenEditor, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.editor = OpenEditor(self.board, wait_s=0.1)
+        pause = patch.object(OpenEditor, "PAUSE_S", 0.01)
+        pause.start()
+        self.addCleanup(pause.stop)
         native = patch.object(
             open_editor,
             "run_native",
@@ -116,6 +115,15 @@ class OpenEditorTests(unittest.TestCase):
         self.editor.verify_saved(self.file)
         with patch.object(self.board, "reload", side_effect=TimeoutError("timed out")):
             self.assertFalse(self.editor.show(self.file))
+
+    def test_routing_does_not_start_on_a_board_with_edits_that_are_not_saved(self):
+        with patch.object(open_editor, "open_boards", return_value=[self.board]):
+            OpenEditor.refuse_unsaved(self.file, self.file)
+            self.board.held = BOARD.replace("(at 1 2)", "(at 1 3)")
+            with self.assertRaisesRegex(UnsavedEdits, r"\(footprint R3\)"):
+                OpenEditor.refuse_unsaved(self.file, self.file)
+            self.board.busy = 1
+            OpenEditor.refuse_unsaved(self.file, self.file)
 
     def test_two_windows_with_the_board_are_refused(self):
         with patch.object(open_editor, "open_boards", return_value=[1, 2]):
@@ -206,8 +214,8 @@ class LiveApplyTests(unittest.TestCase):
                 kicad = LiveKiCad(Path(temporary), source)
                 self.addCleanup(kicad.close)
                 source.write_bytes(before.replace(b"SIGNAL", b"SIGNALS"))
-                with self.assertRaisesRegex(RuntimeError, "not saved"):
-                    OpenEditor.holding(source).verify_saved(source)
+                with self.assertRaisesRegex(UnsavedEdits, "not saved"):
+                    run_project(project, max_rounds=1, workers=2)
                 source.write_bytes(before)
                 saved = save_working(
                     project, run_id, apply=True, progress=lambda _: None

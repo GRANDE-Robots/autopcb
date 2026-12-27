@@ -19,6 +19,10 @@ from core.kicad_sexpr import Form, parse
 from pcb.net_routing.isolation import run_native
 
 
+class UnsavedEdits(RuntimeError):
+    """The board in KiCad differs from its file."""
+
+
 class BoardContent:
     """Reads the parts of a board text, to compare what the editor holds with a file.
 
@@ -81,9 +85,14 @@ class OpenEditor:
 
     WAIT_S, PAUSE_S = 30, 1
 
-    def __init__(self, board: OpenBoard) -> None:
-        """Watch one open board; ``verify_saved`` must be the first check."""
-        self._board, self._text = board, ""
+    def __init__(self, board: OpenBoard, wait_s: float = WAIT_S) -> None:
+        """Watch one open board; ``verify_saved`` must be the first check.
+
+        Inputs:
+            board: The board as KiCad's API reports it.
+            wait_s: How long to wait while KiCad is busy.
+        """
+        self._board, self._text, self._wait_s = board, "", wait_s
 
     @classmethod
     def holding(cls, path: Path) -> OpenEditor | None:
@@ -100,6 +109,25 @@ class OpenEditor:
             )
         return cls(found[0]) if found else None
 
+    @classmethod
+    def refuse_unsaved(cls, board: Path, copy: Path) -> None:
+        """Raise UnsavedEdits when KiCad shows the board with changes its file lacks.
+
+        Routing works on the file, so no preview of it could be applied. A window that
+        is busy or does not answer passes, because Apply asks again.
+
+        Inputs:
+            board: The saved board file.
+            copy: A copy of it.
+        """
+        for item in open_boards(board):
+            try:
+                cls(item, wait_s=0).verify_saved(copy)
+            except UnsavedEdits:
+                raise
+            except RuntimeError:
+                continue
+
     def _when_idle(self, step: Callable):
         """Repeat a step while the user is in the middle of an operation in KiCad.
 
@@ -107,7 +135,7 @@ class OpenEditor:
             What the step returns. Raises RuntimeError when KiCad stays busy, refuses or
             does not answer.
         """
-        end = time.monotonic() + self.WAIT_S
+        end = time.monotonic() + self._wait_s
         while True:
             try:
                 self._board.verify_idle()
@@ -128,17 +156,17 @@ class OpenEditor:
         Inputs:
             path: A copy of the saved board file.
         Outputs:
-            Raises RuntimeError with the first part that differs.
+            Raises UnsavedEdits with the first part that differs.
         """
         self._text = self._when_idle(self._board.text)
         difference = board_content.first_difference(
             board_content(self._text), run_native(BoardContent.of_file, path)
         )
         if difference:
-            raise RuntimeError(
+            raise UnsavedEdits(
                 f"The board in KiCad has changes that are not saved ({difference}). "
-                "Save them there and start a new preview, or choose File > Revert there "
-                "and apply again."
+                "Save them there and start a new preview, or drop them with File > "
+                "Revert and try again."
             )
 
     def verify_unchanged(self) -> None:

@@ -246,7 +246,13 @@ class CommandParser:
             action="store_true",
             help="label package as draft and include blockers",
         )
-        commands.add_parser("desktop", help="start the AutoPCB desktop application")
+        commands.add_parser(
+            "desktop", help="start the AutoPCB desktop application"
+        ).add_argument(
+            "--from-kicad",
+            action="store_true",
+            help="open the board of the KiCad whose toolbar button started this",
+        )
         serve = commands.add_parser(
             "serve", help="serve a phone-friendly page that runs jobs on this computer"
         )
@@ -542,6 +548,7 @@ class AutoPcbCommand:
             args.kicad_cli,
             args.kicad_python,
             workspace=workspace,
+            from_kicad=args.from_kicad,
         )
 
     @staticmethod

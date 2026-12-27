@@ -7,6 +7,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import os
 import sys
@@ -32,9 +33,15 @@ class KiCadApi:
     COMMANDS = "type.googleapis.com/kiapi.common.commands."
     OK, NOT_READY, BUSY = 1, 4, 7
 
-    def __init__(self, link: IpcLink) -> None:
-        """Use the socket or pipe of a running KiCad."""
-        self._link = link
+    def __init__(self, link: IpcLink, token: str = "") -> None:
+        """Use the socket or pipe of a running KiCad.
+
+        Inputs:
+            link: Connection to that KiCad.
+            token: Name that this KiCad gave itself, so that another one refuses, or
+                nothing to talk to any.
+        """
+        self._link, self._token = link, token
 
     def __call__(self, command: str, content: bytes) -> dict[int, list[int | bytes]]:
         """Run a command and return the fields of its answer.
@@ -48,7 +55,8 @@ class KiCadApi:
         """
         pack, unpack = wire_format.pack, wire_format.unpack
         message = pack((1, self.COMMANDS + command), (2, content))
-        answer = unpack(self._link(pack((1, pack((2, "AutoPCB"))), (2, message))))
+        header = pack(*([(1, self._token)] if self._token else ()), (2, "AutoPCB"))
+        answer = unpack(self._link(pack((1, header), (2, message))))
         status = unpack(answer.get(2, [b""])[0])
         code = status.get(1, [0])[0]
         if code != self.OK:
@@ -110,22 +118,41 @@ class OpenBoards:
         for folder in sorted(folders):
             yield from map(str, Path(folder, "kicad").glob("api*.sock"))
 
+    def _saved(self, api: KiCadApi) -> list[OpenBoard]:
+        """The boards that a KiCad has open and that exist as a file."""
+        answer = api("GetOpenDocuments", wire_format.pack((1, self.PCB)))
+        opened = (OpenBoard(api, document) for document in answer.get(1, ()))
+        return [item for item in opened if item.path.is_file()]
+
     def __call__(self, board: Path) -> list[OpenBoard]:
         """The open boards whose file is ``board``, one for each PCB editor."""
         found = []
         for address in self._addresses():
-            try:
+            with contextlib.suppress(OSError, EditorError):
                 api = KiCadApi(IpcLink(address, self.TIMEOUT_S))
-                answer = api("GetOpenDocuments", wire_format.pack((1, self.PCB)))
-            except (OSError, EditorError):
-                continue
-            opened = (OpenBoard(api, document) for document in answer.get(1, ()))
-            found += [
-                item
-                for item in opened
-                if item.path.is_file() and os.path.samefile(item.path, board)
-            ]
+                found += [
+                    item
+                    for item in self._saved(api)
+                    if os.path.samefile(item.path, board)
+                ]
         return found
+
+    def beside_button(self) -> Path:
+        """The board in the KiCad whose toolbar button started this program.
+
+        Outputs:
+            The board file. Raises EditorError or OSError with what the user can do.
+        """
+        address = os.environ.get("KICAD_API_SOCKET", "").removeprefix("ipc://")
+        api = KiCadApi(
+            IpcLink(address, self.TIMEOUT_S), os.environ.get("KICAD_API_TOKEN", "")
+        )
+        found = self._saved(api)
+        if not found:
+            raise EditorError(
+                "Save the board in KiCad first, then use the button again."
+            )
+        return found[0].path
 
 
 open_boards = OpenBoards()

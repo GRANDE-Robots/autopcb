@@ -129,7 +129,9 @@ On a machine with 2 cores, add `--budget low` to `route`: the search runs one wo
 
 A preview with zero measured opens and no queued work has the status `preview_zero_opens`. Pending work can be resumed while the project files are unchanged, also after Ctrl-C or an error: the report then names the run in `resume_run_id`. An exhausted search with opens reports `stalled` and exits with code 2. Apply saves a validated improvement, also on a board whose parts differ from the schematic, and Verify independently checks the saved board. Before it saves, Apply copies the board to `results/jobs/<project>/autoroute/preimages/`, and its report names the copy in `preimage`. To undo an Apply, close KiCad and copy that file over the board.
 
-The board can stay open in KiCad's PCB editor when Preferences > Plugins > Enable KiCad API is on there. Apply then saves the file only while the editor holds the same board as the file, without changes that are not saved, and lets the editor load the new board. KiCad's undo list starts anew, as after File > Revert. Without the API, close the board before Apply. Unsaved changes in Board Setup are not seen; save them first.
+The board can stay open in KiCad's PCB editor when Preferences > Plugins > Enable KiCad API is on there. Apply then saves the file only while the editor holds the same board as the file, without changes that are not saved, and lets the editor load the new board. KiCad's undo list starts anew, as after File > Revert. Without the API, close the board before Apply. Unsaved changes in Board Setup are not seen; save them first. Routing does not start while KiCad shows changes that the file lacks, because no preview of that file could be applied.
+
+In the desktop, Tools > "Show an AutoPCB button in KiCad" adds a button to the toolbar of the PCB editor. It opens the board of that window in AutoPCB, and needs the same KiCad API setting. The button starts the AutoPCB that added it, so add it again after moving the program.
 
 Checked manufacturing export also requires a source-bound electrical review.
 

@@ -53,8 +53,10 @@ from PySide6.QtWidgets import (
 
 from autopcb.board_view import BoardView
 from autopcb.findings import VerificationFindings
-from autopcb.native import Native
+from autopcb.kicad_button import KiCadButton
+from autopcb.native import Native, own_command
 from autopcb.workspace import Workspace
+from core.kicad_editor import EditorError, open_boards
 from core.paths import CACHE_ENV
 
 
@@ -168,6 +170,11 @@ class Desktop(QMainWindow):
             lambda: self.start("configure-layout", self.policy_ready),
         )
         tools.addAction("Export toolchain diagnostics", self.diagnostics)
+        self.kicad_button = KiCadButton(self.windowIcon(), self.workspace.root)
+        self.in_kicad = tools.addAction("Show an AutoPCB button in KiCad")
+        self.in_kicad.setCheckable(True)
+        self.in_kicad.setChecked(self.kicad_button.shown)
+        self.in_kicad.triggered.connect(self.show_in_kicad)
         if self.location.is_file():
             self.select_project(self.location)
 
@@ -177,6 +184,23 @@ class Desktop(QMainWindow):
             self.showNormal()
         else:
             self.showMaximized()
+
+    def show_in_kicad(self, wanted: bool) -> None:
+        """Add the button to KiCad's PCB editor, or take it out."""
+        try:
+            if wanted:
+                self.kicad_button.add()
+                message = (
+                    "Added. In KiCad, turn on Preferences > Plugins > Enable KiCad API, "
+                    "then open the PCB editor again to see the button."
+                )
+            else:
+                self.kicad_button.remove()
+                message = "Removed. KiCad drops the button when it starts again."
+        except OSError as error:
+            message = str(error)
+        self.in_kicad.setChecked(self.kicad_button.shown)
+        self.status.setText(message)
 
     @staticmethod
     def _panel(title: str, parent: QWidget | None) -> tuple[QWidget, QVBoxLayout]:
@@ -410,14 +434,11 @@ class Desktop(QMainWindow):
         for name in ("TMPDIR", "TEMP", "TMP"):
             runtime.insert(name, self.temp.name)
         process.setProcessEnvironment(runtime)
-        program = Path(sys.executable)
-        if program.stem == "AutoPCBw":
+        program, *invocation = own_command()
+        if Path(program).stem == "AutoPCBw":
             # Without a console to share, every KiCad command would open its own.
-            program = program.with_stem("AutoPCB")
-        invocation = [] if getattr(sys, "frozen", False) else ["-B", "-m", "autopcb"]
-        process.start(
-            str(program), [*invocation, *arguments, action, *map(str, options)]
-        )
+            program = str(Path(program).with_stem("AutoPCB"))
+        process.start(program, [*invocation, *arguments, action, *map(str, options)])
 
     def notice(self, text: str) -> None:
         """Show a message while a job runs, for long enough to read it."""
@@ -1090,6 +1111,7 @@ class DesktopLauncher:
         python: Path | None,
         *,
         workspace: Path | None = None,
+        from_kicad: bool = False,
     ) -> int:
         """Show the desktop window and run the Qt event loop.
 
@@ -1098,6 +1120,7 @@ class DesktopLauncher:
             cli: KiCad CLI to pass to jobs, or None.
             python: KiCad Python to pass to jobs, or None.
             workspace: Workspace folder; the project's folder when None.
+            from_kicad: Whether to open the board of the KiCad whose button was used.
         Outputs:
             The application's exit status.
         """
@@ -1105,8 +1128,16 @@ class DesktopLauncher:
         app = QApplication.instance() or QApplication(["autopcb"])
         app.setDesktopFileName("autopcb")
         self.dress(app)
+        problem = ""
+        if from_kicad:
+            try:
+                project = open_boards.beside_button()
+            except (OSError, EditorError) as error:
+                problem = f"KiCad did not name its board: {error}"
         window = Desktop(project, cli, python, workspace=workspace)
         window.open()
+        if problem:
+            window.status.setText(problem)
         if sys.platform != "win32":
             # On Windows Qt needs the paths again for each plugin that it loads.
             Native.prepare_tools()

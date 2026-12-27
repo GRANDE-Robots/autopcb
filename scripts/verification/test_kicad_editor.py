@@ -53,6 +53,8 @@ class RecordedLink:
 class PretendKiCad:
     """Serves one open board on a Unix socket as KiCad does, in small pieces."""
 
+    TOKEN = b"this KiCad"
+
     def __init__(self, socket_path: Path, board: Path) -> None:
         """Listen at a path and report a board file as open."""
         socket_path.parent.mkdir(exist_ok=True)
@@ -82,7 +84,10 @@ class PretendKiCad:
     def _answer(self, request: bytes) -> bytes:
         """The answer to one request: the open board, or its text."""
         pack = wire_format.pack
-        message = wire_format.unpack(wire_format.unpack(request)[2][0])
+        request = wire_format.unpack(request)
+        if wire_format.unpack(request[1][0]).get(1, [self.TOKEN]) != [self.TOKEN]:
+            return pack((2, pack((1, 6), (2, "the token did not match"))))
+        message = wire_format.unpack(request[2][0])
         project = pack((1, "p"), (2, f"{self.board.parent}/"))
         document = pack((1, 3), (4, self.board.name), (5, project))
         content = pack((1, document))
@@ -164,6 +169,19 @@ class KiCadSearchTests(unittest.TestCase):
         self.kicad("api-12.sock", self.board)
         (found,) = self.boards(link)
         self.assertEqual(found.text(), self.board.read_text(encoding="utf-8"))
+
+    def test_the_button_opens_the_board_of_its_own_kicad(self):
+        self.kicad("api.sock", self.board)
+        address = f"ipc://{self.folder / 'kicad' / 'api.sock'}"
+        ours = {"KICAD_API_SOCKET": address, "KICAD_API_TOKEN": "this KiCad"}
+        with patch.dict(os.environ, ours):
+            self.assertEqual(self.boards.beside_button(), self.board)
+            with patch.dict(os.environ, {"KICAD_API_TOKEN": "another KiCad"}):
+                with self.assertRaisesRegex(EditorError, "token did not match"):
+                    self.boards.beside_button()
+            self.board.unlink()
+            with self.assertRaisesRegex(EditorError, "^Save the board in KiCad first"):
+                self.boards.beside_button()
 
     def test_a_socket_without_a_kicad_is_passed_over(self):
         socket_file = self.folder / "kicad" / "api.sock"

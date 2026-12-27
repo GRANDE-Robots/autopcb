@@ -34,7 +34,7 @@ from pathlib import Path
 from socketserver import TCPServer
 from urllib.parse import parse_qs, urlsplit
 
-from autopcb.native import engine_path
+from autopcb.native import engine_path, own_command
 from autopcb.version import installed_version
 from autopcb.workspace import Workspace
 
@@ -92,17 +92,14 @@ class JobRunner:
             job: Job to run.
             run_id: Routing preview to apply; used by the ``apply`` action only.
         Outputs:
-            This process's executable, running ``autopcb`` unless frozen, with the
-            workspace, extra options, project, action and the action's fixed arguments.
+            This program with the workspace, extra options, project, action and the action's fixed arguments.
         """
         arguments = [
             *self.ACTIONS[job.action],
             *((run_id,) if job.action == "apply" else ()),
         ]
-        invocation = [] if getattr(sys, "frozen", False) else ["-B", "-m", "autopcb"]
         return [
-            sys.executable,
-            *invocation,
+            *own_command(),
             "--workspace",
             str(self.workspace.root),
             *self.extra,

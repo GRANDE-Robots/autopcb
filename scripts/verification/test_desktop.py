@@ -414,6 +414,55 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(view.transform(), whole)
         self.assertTrue(view.focusPolicy() & self.qt.Qt.FocusPolicy.WheelFocus)
 
+    def test_the_tools_menu_adds_a_button_to_kicad_that_starts_the_desktop(self):
+        from autopcb import kicad_button
+        from autopcb.desktop import Desktop
+
+        with tempfile.TemporaryDirectory(prefix="autopcb 100% Zoë ") as folder:
+            home = Path(folder).resolve()
+            noted, program = home / "noted.json", home / "a program.py"
+            program.write_text(
+                "import json, pathlib, sys\n"
+                "import autopcb.workspace\n"
+                f"note = pathlib.Path({str(noted)!r})\n"
+                "note.with_suffix('.new').write_text(json.dumps(sys.argv[1:]))\n"
+                "note.with_suffix('.new').rename(note)\n",
+                encoding="utf-8",
+            )
+            started = [sys.executable, str(program)]
+            with (
+                patch.dict(os.environ, {"KICAD_DOCUMENTS_HOME": str(home)}),
+                patch.object(kicad_button, "own_command", return_value=started),
+            ):
+                window = Desktop(home, self.native.cli, self.native.python)
+                self.addCleanup(window.close)
+                button = window.kicad_button
+                window.in_kicad.trigger()
+                self.assertFalse(window.in_kicad.isChecked())
+                self.assertIn("Start KiCad 10 once", window.status.text())
+
+                button.folder.parent.mkdir(parents=True)
+                window.in_kicad.trigger()
+                self.assertTrue(window.in_kicad.isChecked())
+                self.assertIn("Enable KiCad API", window.status.text())
+                text = (button.folder / "plugin.json").read_text(encoding="utf-8")
+                (action,) = json.loads(text)["actions"]
+                files = [action["entrypoint"], *action["icons-light"], "plugin.json"]
+                self.assertCountEqual(os.listdir(button.folder), files)
+
+                subprocess.run([str(button.folder / action["entrypoint"])], check=True)
+                deadline = monotonic() + 30
+                while not noted.exists() and monotonic() < deadline:
+                    sleep(0.1)
+                self.assertEqual(
+                    json.loads(noted.read_text()),
+                    ["--workspace", str(home), "desktop", "--from-kicad"],
+                )
+
+                window.in_kicad.trigger()
+                self.assertFalse(window.in_kicad.isChecked())
+                self.assertFalse(button.folder.exists())
+
     def test_a_job_without_a_report_leaves_its_last_words(self):
         from autopcb.desktop import Desktop
 

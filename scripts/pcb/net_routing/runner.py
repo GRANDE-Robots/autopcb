@@ -46,6 +46,7 @@ from pcb.net_routing.isolation import end_with_parent, run_native
 from pcb.net_routing.native import Snapshot, sha
 from pcb.net_routing.prepare import prepare_project
 from pcb.move_scope import MoveScope, moved_parts
+from pcb.open_editor import OpenEditor
 from pcb.net_routing.protection import ProtectedState, unqualified_working_nets
 from pcb.net_routing.reference import reference_report
 from pcb.net_routing.reference_repair import compile_reference_repairs
@@ -2439,6 +2440,7 @@ class RunSession:
             self.stage("Preparing a private routing board; saved PCB stays unchanged")
             with Snapshot(native_path(self.project, ".kicad_pcb")) as snapshot:
                 self.snapshot = snapshot
+                OpenEditor.refuse_unsaved(snapshot.source, snapshot.board_path)
                 self.policy = board_policy(self.policy, snapshot.board_path)
                 self.inputs = _source_hashes(snapshot, self.project, self.assets)
                 self.schematic = (

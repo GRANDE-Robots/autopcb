@@ -24,11 +24,13 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from unittest import mock
 
 from autopcb import cli
+from autopcb.board_picture import BoardColors
 from autopcb.serve import (
     PAGE,
     Job,
@@ -113,6 +115,22 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(
             (status, json.loads(payload)["projects"][0]["path"]), (200, self.entry)
         )
+
+    def test_a_board_named_at_the_start_is_served_from_its_own_folder(self):
+        folder = Path(self.folder.name) / "Elsewhere"
+        folder.mkdir()
+        chosen = (folder / "Mine.kicad_pro").resolve()
+        chosen.write_text("", encoding="utf-8")
+        request = {"project": str(chosen), "action": "verify"}
+        self.assertEqual(self.call("POST", "/api/jobs", request)[0], 404)
+        self.app = ServeApp(self.runner.workspace, "secret", self.runner, chosen=chosen)
+        status, payload = self.call("GET", "/api/projects")
+        self.assertEqual(
+            (status, [item["name"] for item in json.loads(payload)["projects"]]),
+            (200, ["Mine", "Board"]),
+        )
+        self.assertEqual(self.call("POST", "/api/jobs", request)[0], 202)
+        self.assertEqual(self.runner.last[0].project, str(chosen))
 
     def test_ten_wrong_tokens_quiet_an_address_but_the_right_token_still_works(self):
         now = [0.0]
@@ -236,10 +254,45 @@ class ServeTests(unittest.TestCase):
             ],
             409,
         )
-        job, _ = self.runner.last
         self.assertEqual(
-            self.runner.command(job, None)[-3:], ["--project", self.entry, "verify"]
+            self.runner.command(self.entry, "verify")[-3:],
+            ["--project", self.entry, "verify"],
         )
+
+    def test_a_board_picture_shows_the_saved_board_or_a_preview(self):
+        saved = {"bounds": [[0, 0], [10, 10]], "tracks": [], "footprints": []}
+        missing = {"start": [1, 1], "end": [2, 2], "label": "GND"}
+        reports = {
+            ("inspect",): {"geometry": saved},
+            ("compare", "b" * 32): {"after": {**saved, "open": [missing]}},
+        }
+
+        def read(project, *arguments):
+            """The report of a reader that was asked for the test's project."""
+            self.assertEqual(project, self.entry)
+            return reports[arguments]
+
+        url = "/api/board.svg?" + urllib.parse.urlencode({"project": self.entry})
+        with mock.patch.object(self.runner, "read", read):
+            status, picture = self.call("GET", url)
+            self.assertEqual((status, picture[:4]), (200, b"<svg"))
+            self.assertNotIn(BoardColors.OPEN.encode(), picture)
+            preview = self.call("GET", f"{url}&run_id={'b' * 32}")[1]
+            self.assertIn(BoardColors.OPEN.encode(), preview)
+
+    def test_a_reader_that_fails_tells_why(self):
+        for code, reason in (
+            ("""print('{"error": "No board"}'); raise SystemExit(2)""", "No board"),
+            ("raise SystemExit('It broke')", "It broke\n"),
+        ):
+            command = [sys.executable, "-I", "-c", code]
+            with (
+                self.subTest(reason=reason),
+                mock.patch.object(self.runner, "command", return_value=command),
+                self.assertRaises(ValueError) as failed,
+            ):
+                self.runner.read(self.entry, "inspect")
+            self.assertEqual(str(failed.exception), reason)
 
     def test_a_job_s_report_leaves_out_the_list_of_open_connections(self):
         report = {"status": "paused", "best_preview_opens": 2, "open_items": [[], []]}

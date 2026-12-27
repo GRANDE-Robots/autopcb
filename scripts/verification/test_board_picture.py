@@ -1,0 +1,89 @@
+"""test_board_picture.py: tests of the board pictures of the phone page.
+
+Copyright: GRANDE Robots and Aaron John Sabu
+"""
+
+from __future__ import annotations
+
+import unittest
+import xml.etree.ElementTree as ElementTree
+
+from autopcb.board_picture import BoardColors, BoardPicture
+
+
+class BoardPictureTests(unittest.TestCase):
+    """What a drawn board shows, and in which order."""
+
+    BOARD = {
+        "bounds": [[10, 20], [30, 40]],
+        "tracks": [
+            {"layer": "F.Cu", "start": [12, 22], "end": [14, 22], "via": False},
+            {"layer": "In1.Cu", "start": [12, 23], "end": [14, 23], "via": False},
+            {"layer": "B.Cu", "start": [12, 24], "end": [14, 24], "via": False},
+            {
+                "layer": "F.Cu",
+                "start": [14, 22],
+                "end": [14, 22],
+                "via": True,
+                "width_mm": 0.6,
+                "drill_mm": 0.3,
+            },
+        ],
+        "footprints": [
+            {
+                "ref": "R<1>",
+                "at": [20, 30],
+                "front_silk": [[[[19, 29], [21, 29], [21, 31]]]],
+                "pads": [
+                    {
+                        "at": [18, 30],
+                        "size": [2, 1],
+                        "hole": {"start": [18, 30], "end": [18, 30], "width_mm": 0.8},
+                    }
+                ],
+            }
+        ],
+    }
+
+    def shapes(self, board: dict) -> list[tuple]:
+        """The tag and the color of each shape of a drawn board, from the back."""
+        image = ElementTree.fromstring(BoardPicture()(board))
+        return [
+            (
+                shape.tag.rpartition("}")[2],
+                shape.get("fill") or shape.get("stroke"),
+            )
+            for shape in image
+        ]
+
+    def test_the_front_covers_the_back_and_drill_holes_stay_visible(self):
+        front, inner, back = map(BoardColors.copper, ("F.Cu", "In1.Cu", "B.Cu"))
+        self.assertEqual(
+            self.shapes(self.BOARD),
+            [
+                ("path", BoardColors.SURFACE),
+                ("path", back),
+                ("path", inner),
+                ("path", front),
+                ("path", BoardColors.PAD),
+                ("path", BoardColors.SILK),
+                ("path", BoardColors.PAD),
+                ("path", BoardColors.HOLE),
+                ("path", BoardColors.HOLE),
+                ("text", BoardColors.LABEL),
+            ],
+        )
+
+    def test_an_open_connection_is_drawn_above_everything(self):
+        missing = {"start": [12, 22], "end": [20, 30], "label": "GND: R1.1 to R2.1"}
+        shapes = self.shapes({**self.BOARD, "open": [missing]})
+        self.assertEqual(shapes[-1], ("path", BoardColors.OPEN))
+
+    def test_the_picture_holds_the_whole_board_and_the_name_of_each_part(self):
+        image = ElementTree.fromstring(BoardPicture()(self.BOARD))
+        self.assertEqual(image.get("viewBox"), "7.000 17.000 26.000 26.000")
+        self.assertEqual(image[-1].text, "R<1>")
+
+
+if __name__ == "__main__":
+    unittest.main()

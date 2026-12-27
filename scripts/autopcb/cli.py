@@ -604,11 +604,13 @@ class AutoPcbCommand:
         """Serve the phone page until interrupted, printing its link first.
 
         Inputs:
-            args: Parsed command line with the host, port and new-token switch.
+            args: Parsed command line with the project, host, port and new-token switch.
         Outputs:
-            0 after the server stops. An address beyond this computer is served over
-            TLS with the certificate kept in the per-user AutoPCB folder. The access
-            token is kept there too, and replaced only once the port is bound. Over
+            0 after the server stops. The page lists the project given with
+            ``--project`` before those of the workspace. An address beyond this
+            computer is served over TLS with the certificate kept in the per-user
+            AutoPCB folder. The access token is kept there too, and replaced only once
+            the port is bound. Over
             plain HTTP beyond this computer, or when the folder cannot be written,
             the run uses a token of its own and leaves any kept one alone. Raises
             ValueError without a workspace, and OSError when the port cannot be bound
@@ -638,7 +640,10 @@ class AutoPcbCommand:
         local = certificate.local(args.host)
         secure = not local and certificate()
         app = ServeApp(
-            workspace, kept.make(), JobRunner(workspace, extra), args.kicad_cli
+            workspace,
+            kept.make(),
+            JobRunner(workspace, extra),
+            workspace.project(args.project).entry if args.project else None,
         )
         server = Server(app, args.host, args.port, certificate if secure else None)
         lifetime = "The link stops working when this server stops."

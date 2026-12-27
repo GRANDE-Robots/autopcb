@@ -25,6 +25,8 @@ button.act { min-height: 44px; border: 0; border-radius: 10px; background: var(-
 button.act:disabled { opacity: .5; }
 .job { padding: 10px 0; border-top: 1px solid var(--line); }
 .job:first-child { border-top: 0; }
+.job .board, .job .act { margin-top: 8px; }
+.job .act { width: 100%; }
 .row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .pill { font-size: 13px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; }
 .pill.ok { color: var(--ok); border-color: var(--ok); } .pill.bad { color: var(--bad); border-color: var(--bad); }
@@ -68,6 +70,7 @@ header h1 { margin: 0; font-size: 17px; }
   "native_blocked": "{open} open, checks blocked",
   "preview_open": "preview {open} open",
   "board_alt": "Board preview of {name}",
+  "see_preview": "See the preview",
   "apply_preview": "Apply this preview",
   "revert_in_kicad": "Choose File > Revert in KiCad now: its window still shows the old board, and saving there would put it back.",
   "status_running": "Running",
@@ -101,6 +104,7 @@ header h1 { margin: 0; font-size: 17px; }
   "native_blocked": "Conexiones sin enrutar: {open}; comprobaciones bloqueadas",
   "preview_open": "Vista previa: {open} sin enrutar",
   "board_alt": "Vista previa de la placa de {name}",
+  "see_preview": "Ver la vista previa",
   "apply_preview": "Aplicar esta vista previa",
   "revert_in_kicad": "Elige ahora Archivo > Revertir en KiCad: su ventana aún muestra la placa anterior, y guardar allí la restauraría.",
   "status_running": "En curso",
@@ -134,6 +138,7 @@ header h1 { margin: 0; font-size: 17px; }
   "native_blocked": "अनरूटेड कनेक्शन: {open}; जाँचें अवरुद्ध",
   "preview_open": "पूर्वावलोकन: {open} अनरूटेड",
   "board_alt": "{name} के बोर्ड का पूर्वावलोकन",
+  "see_preview": "पूर्वावलोकन देखें",
   "apply_preview": "यह पूर्वावलोकन लागू करें",
   "revert_in_kicad": "अब KiCad में File > Revert चुनें: उसकी विंडो में अभी पुराना बोर्ड है, और वहाँ सेव करने से वही वापस आ जाएगा।",
   "status_running": "चल रहा है",
@@ -167,6 +172,7 @@ header h1 { margin: 0; font-size: 17px; }
   "native_blocked": "未布线连接：{open}；检查未通过",
   "preview_open": "预览：{open} 未布线",
   "board_alt": "{name} 的电路板预览",
+  "see_preview": "查看预览",
   "apply_preview": "应用此预览",
   "revert_in_kicad": "请立即在 KiCad 中选择“文件 > 还原”（File > Revert）：其窗口仍显示旧电路板，在那里保存会恢复旧版本。",
   "status_running": "运行中",
@@ -242,7 +248,7 @@ let token = linkToken || "";
 try { token = token || sessionStorage.getItem(tokenKey) || ""; } catch (error) { /* private mode */ }
 const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
 let selected = null;
-let boardUrl = null;
+let preview = {};  // the run whose board is shown among the jobs, and its picture once it is drawn
 let poll = null;
 
 async function api(path, options = {}) {
@@ -253,13 +259,29 @@ async function api(path, options = {}) {
   return body;
 }
 
-async function showBoard(project) {
-  const query = new URLSearchParams({ project: project.path, t: Date.now() });
-  const response = await fetch("/api/board.svg?" + query, { headers });
+/** Load a board into an img element: the project's saved one, or that of a routing run. */
+async function draw(picture, board) {
+  const response = await fetch("/api/board.svg?" + new URLSearchParams({ ...board, t: Date.now() }), { headers });
   if (!response.ok) throw new Error(local.explain((await response.json()).error || response.statusText));
-  if (boardUrl) URL.revokeObjectURL(boardUrl);
-  boardUrl = URL.createObjectURL(await response.blob());
-  document.getElementById("board").src = boardUrl;
+  URL.revokeObjectURL(picture.src);
+  picture.src = URL.createObjectURL(await response.blob());
+}
+
+/** Show the board of a finished routing run among the jobs, where it can then be applied. */
+async function review(project, name, runId) {
+  const opened = preview = { runId };
+  loadJobs();
+  const picture = document.createElement("img");
+  picture.className = "board";
+  picture.alt = local.text("board_alt", { name });
+  try {
+    await draw(picture, { project, run_id: runId });
+    opened.picture = picture;
+  } catch (error) {
+    preview = {};
+    alert(error.message);
+  }
+  loadJobs();
 }
 
 function text(tag, value, className) {
@@ -297,12 +319,12 @@ async function loadProjects() {
 }
 
 function choose(project, button) {
-  selected = project;
+  selected = { path: project.path };
   document.querySelectorAll(".project").forEach((node) => node.setAttribute("aria-pressed", String(node === button)));
   document.getElementById("selected").hidden = false;
   document.getElementById("name").textContent = project.name;
   document.getElementById("board").alt = local.text("board_alt", { name: project.name });
-  showBoard(project).catch((error) => alert(error.message));
+  loadJobs();
 }
 
 async function start(action, extra = {}, project = selected && selected.path) {
@@ -316,6 +338,11 @@ async function loadJobs() {
   const box = document.getElementById("jobs");
   try {
     const { jobs } = await api("/api/jobs");
+    const saves = jobs.filter((job) => job.project === (selected || {}).path && job.status === "saved_work_in_progress").length;
+    if (selected && selected.saves !== saves) {  // chosen now, or changed by an apply
+      selected.saves = saves;
+      draw(document.getElementById("board"), { project: selected.path }).catch((error) => alert(error.message));
+    }
     if (!jobs.length) return;
     box.replaceChildren();
     const saved = new Set();
@@ -325,16 +352,19 @@ async function loadJobs() {
       item.className = "job";
       const row = document.createElement("div");
       row.className = "row";
-      row.append(text("strong", `${local.textOr(job.action, job.action)} · ${job.project.split(/[\\/]/).pop().replace(/\.kicad_pro$/, "")}`));
+      const name = job.project.split(/[\\/]/).pop().replace(/\.kicad_pro$/, "");
+      row.append(text("strong", `${local.textOr(job.action, job.action)} · ${name}`));
       const ok = ["native_passed", "preview_zero_opens", "created", "draft", "saved_work_in_progress", "measured"].includes(job.status);
       row.append(text("span", local.textOr("status_" + job.status, job.status), "pill " + (["running", "paused"].includes(job.status) ? "" : ok ? "ok" : "bad")));
       item.append(row, text("div", summary(job), "detail"));
       const report = job.report || {}, runId = report.run_id;
       const improved = !saved.has(job.project) && report.best_preview_opens < report.saved_board_opens;
       if (job.action === "route" && runId && improved && job.finished) {
-        const apply = text("button", local.text("apply_preview"), "act");
-        apply.onclick = () => start("apply", { run_id: runId }, job.project);
-        item.append(apply);
+        const { picture } = preview.runId === runId ? preview : {};
+        const next = text("button", local.text(picture ? "apply_preview" : "see_preview"), "act");
+        next.disabled = preview.runId === runId && !picture;
+        next.onclick = () => picture ? start("apply", { run_id: runId }, job.project) : review(job.project, name, runId);
+        item.append(...[picture, next].filter(Boolean));
       }
       box.append(item);
     }

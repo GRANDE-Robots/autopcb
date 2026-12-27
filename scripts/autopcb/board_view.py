@@ -11,6 +11,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QGraphicsScene, QGraphicsView
 
+from autopcb.board_picture import BoardColors
+
 
 class BoardView(QGraphicsView):
     """A zoomable drawing of one board's outline, tracks, vias, pads and front silkscreen.
@@ -21,7 +23,7 @@ class BoardView(QGraphicsView):
 
     # With more open connections than this, only their lines are drawn.
     MARKED_ENDS = 20
-    HOLE = QColor("#131c21")
+    HOLE = QColor(BoardColors.HOLE)
 
     @staticmethod
     def contour_path(rings: list) -> QPainterPath:
@@ -102,7 +104,8 @@ class BoardView(QGraphicsView):
         if not (x1 > x0 and y1 > y0):
             scene.setSceneRect(QRectF())
             return
-        edge, surface = QPen(QColor("#7c9a8c"), 0.10), QColor("#15372f")
+        edge = QPen(QColor(BoardColors.EDGE), 0.10)
+        surface, gold = QColor(BoardColors.SURFACE), QColor(BoardColors.PAD)
         no_pen = QPen(Qt.PenStyle.NoPen)
         if "outline" in board:
             scene.addPath(BoardView.contour_path(board["outline"]), edge, surface)
@@ -113,21 +116,19 @@ class BoardView(QGraphicsView):
         for fp in board["footprints"]:
             for rings in fp.get("front_silk", ()):
                 scene.addPath(
-                    BoardView.contour_path(rings), no_pen, QColor("#d9e9d7")
+                    BoardView.contour_path(rings), no_pen, QColor(BoardColors.SILK)
                 ).setZValue(4)
             for pad in fp["pads"]:
                 if "contours" in pad:
                     item = scene.addPath(
                         BoardView.contour_path(pad["contours"]),
                         no_pen,
-                        QColor("#e9c674"),
+                        gold,
                     )
                 else:
                     x, y = pad["at"]
                     w, h = pad["size"]
-                    item = scene.addRect(
-                        x - w / 2, y - h / 2, w, h, no_pen, QColor("#e9c674")
-                    )
+                    item = scene.addRect(x - w / 2, y - h / 2, w, h, no_pen, gold)
                 item.setZValue(5)
                 item.setToolTip(f"{fp['ref']}.{pad['number']} · {pad['net']}")
                 if pad.get("hole"):
@@ -142,7 +143,7 @@ class BoardView(QGraphicsView):
                     hole.setZValue(6)
                     hole.setToolTip(item.toolTip())
             text = scene.addText(fp["ref"], QFont("Inter", 9))
-            text.setDefaultTextColor(QColor("#ecf1e9"))
+            text.setDefaultTextColor(QColor(BoardColors.LABEL))
             text.setScale(0.12)
             label_at = fp.get("label_at", fp["at"])
             text.setPos(
@@ -168,8 +169,7 @@ class BoardView(QGraphicsView):
             The items of the scene that show it.
         """
         scene, layer = self.scene(), track["layer"]
-        copper = {"F.Cu": "#f08a68", "B.Cu": "#67c5df"}.get(layer, "#b7a1d8")
-        color = QColor("#e9c674" if track["via"] else copper)
+        color = QColor(BoardColors.PAD if track["via"] else BoardColors.copper(layer))
         if "contours" in track:
             item = scene.addPath(
                 BoardView.contour_path(track["contours"]),
@@ -201,7 +201,7 @@ class BoardView(QGraphicsView):
         Outputs:
             The items of the scene that show it.
         """
-        missing = QPen(QColor("#ff7ae6"), width)
+        missing = QPen(QColor(BoardColors.OPEN), width)
         missing.setCosmetic(True)
         places = connection["start"], connection["end"]
         items = [self.scene().addLine(*places[0], *places[1], missing)]

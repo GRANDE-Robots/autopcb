@@ -10,7 +10,8 @@ The product: the installed `autopcb` command, the Qt desktop app, and a small se
 | [`__main__.py`](__main__.py) | Run the AutoPCB command with ``python -m autopcb``. | `cli` | None |
 | [`autopcb.svg`](autopcb.svg) | The application icon: a gold octilinear trace with three pads on a green board. | None | `desktop`, `demo` (1), `packaging/build_desktop.py` |
 | [`benchmark.py`](benchmark.py) | Measure routing arms on isolated copies of one design. | `core/paths`, `core/project`, `layout`, `native`, `pcb/net_routing/autoroute_cli`, `private_copy`, `run`, `psutil` | `cli` |
-| [`board_view.py`](board_view.py) | A zoomable drawing of a board for the desktop window. | `PySide6` | `desktop`, `demo` (2), `verification/test_desktop.py` |
+| [`board_picture.py`](board_picture.py) | A board drawn as an SVG image for the phone page, and the colors of every drawn board. | None | `board_view`, `serve`, `verification` (2) |
+| [`board_view.py`](board_view.py) | A zoomable drawing of a board for the desktop window. | `board_picture`, `PySide6` | `desktop`, `demo` (2), `verification/test_desktop.py` |
 | [`catalog.json`](catalog.json) | The offline engineering component catalog that `design.py` reads when a workspace has no `data/catalog.json`. | None | `design` |
 | [`cli.py`](cli.py) | The installed AutoPCB command and its machine-readable job interface. | `__init__`, `benchmark`, `core/launcher`, `core/project`, `design`, `desktop`, `jobs`, `layout`, `native`, `placement_study`, 4 more | `__main__` |
 | [`design.py`](design.py) | Turn requirements and a local engineering catalog into a reviewable proposal. | `__init__`, `core/compat`, `core/kicad_sexpr` | `cli`, `jobs`, `qualification` |
@@ -29,6 +30,6 @@ The product: the installed `autopcb` command, the Qt desktop app, and a small se
 | [`qualification.py`](qualification.py) | Exercise the reference projects on the installed native toolchain. | `__init__`, `core/export_helpers`, `core/paths`, `core/project`, `design`, `jobs`, `layout`, `native`, `release`, `workspace` | `cli` |
 | [`research.py`](research.py) | Fetch source documents only through an explicit local job. | `jobs` | `cli` |
 | [`serve.html`](serve.html) | The page that `serve.py` serves to a phone or browser, with its texts in English, Spanish, Hindi and Simplified Chinese. | None | `serve` |
-| [`serve.py`](serve.py) | Serve AutoPCB to a phone or any browser that can reach this computer, over TLS with a kept self-signed certificate beyond this computer, and with an access token kept between runs. | `__init__`, `core/toolchain`, `native`, `pcb`, `workspace`, optional `cryptography` and `segno` | `cli`, `verification/test_serve.py` |
+| [`serve.py`](serve.py) | Serve AutoPCB to a phone or any browser that can reach this computer, over TLS with a kept self-signed certificate beyond this computer, and with an access token kept between runs. | `__init__`, `board_picture`, `native`, `version`, `workspace`, optional `cryptography` and `segno` | `cli`, `verification/test_serve.py` |
 | [`version.py`](version.py) | The version of the installed AutoPCB package. | None | `cli`, `serve`, `demo` (1), `verification/test_serve.py` |
 | [`workspace.py`](workspace.py) | Standard locations for AutoPCB inputs, policy and generated projects, and the per-user AutoPCB folder. | `core/paths`, `core/project` | `cli`, `desktop`, `qualification`, `serve`, `demo` (1) |

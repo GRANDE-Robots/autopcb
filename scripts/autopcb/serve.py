@@ -34,6 +34,7 @@ from pathlib import Path
 from socketserver import TCPServer
 from urllib.parse import parse_qs, urlsplit
 
+from autopcb.board_picture import BoardPicture
 from autopcb.native import engine_path, own_command
 from autopcb.version import installed_version
 from autopcb.workspace import Workspace
@@ -85,29 +86,43 @@ class JobRunner:
         self.jobs: dict[str, Job] = {}
         self.lock = threading.Lock()
 
-    def command(self, job: Job, run_id: str | None) -> list[str]:
-        """The command line that runs a job.
-
-        Inputs:
-            job: Job to run.
-            run_id: Routing preview to apply; used by the ``apply`` action only.
-        Outputs:
-            This program with the workspace, extra options, project, action and the action's fixed arguments.
-        """
-        arguments = [
-            *self.ACTIONS[job.action],
-            *((run_id,) if job.action == "apply" else ()),
-        ]
+    def command(self, project: str, action: str, *arguments: str) -> list[str]:
+        """The command line of an action on a project, with its own arguments."""
         return [
             *own_command(),
             "--workspace",
             str(self.workspace.root),
             *self.extra,
             "--project",
-            job.project,
-            job.action,
+            project,
+            action,
             *arguments,
         ]
+
+    @staticmethod
+    def environment() -> dict[str, str]:
+        """The variables of a command: this program's, with the engine on its path."""
+        paths = str(engine_path()), os.environ.get("PYTHONPATH")
+        return {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, paths))}
+
+    def read(self, project: str, action: str, *arguments: str) -> dict:
+        """Run an action that only reads the project, and wait for its report.
+
+        Outputs:
+            The JSON report. Raises ValueError with the error that it names, or with the
+            last 2000 characters of the error output when the action printed none.
+        """
+        done = subprocess.run(
+            self.command(project, action, *arguments),
+            capture_output=True,
+            text=True,
+            errors="replace",
+            env=self.environment(),
+        )
+        report = json.loads(done.stdout or "{}")
+        if done.returncode:
+            raise ValueError(report.get("error") or done.stderr[-2000:])
+        return report
 
     @staticmethod
     def _progress(job: Job, line: str) -> bool:
@@ -134,22 +149,19 @@ class JobRunner:
             status comes from the report and is ``failed`` when it has none or the command
             cannot run.
         """
-        env = {
-            **os.environ,
-            "PYTHONPATH": os.pathsep.join(
-                filter(None, (str(engine_path()), os.environ.get("PYTHONPATH")))
-            ),
-        }
+        arguments = [*self.ACTIONS[job.action]]
+        if job.action == "apply":
+            arguments.append(run_id)
         try:
             with (
                 tempfile.TemporaryFile("w+", errors="replace") as output,
                 subprocess.Popen(
-                    self.command(job, run_id),
+                    self.command(job.project, job.action, *arguments),
                     stdout=output,
                     stderr=subprocess.PIPE,
                     text=True,
                     errors="replace",
-                    env=env,
+                    env=self.environment(),
                 ) as process,
             ):
                 notes = [
@@ -244,20 +256,21 @@ class ServeApp:
         workspace: Workspace,
         token: str,
         runner: JobRunner,
-        cli: Path | None = None,
+        chosen: Path | None = None,
     ):
         """Inputs:
         workspace: Workspace to serve.
         token: Access token every request except the page must carry.
         runner: Runs the jobs.
-        cli: KiCad CLI for board images; the discovered one when None.
+        chosen: Resolved entry of a project to list first, wherever it is.
         """
-        self.workspace, self.token, self.runner, self.cli = (
+        self.workspace, self.token, self.runner, self.chosen = (
             workspace,
             token,
             runner,
-            cli,
+            chosen,
         )
+        self.picture = BoardPicture()
         self.lockout = TokenLockout()
 
     def authorized(self, headers) -> bool:
@@ -272,56 +285,42 @@ class ServeApp:
         supplied = headers.get("Authorization", "").removeprefix("Bearer ")
         return secrets.compare_digest(supplied.encode(), self.token.encode())
 
+    def entries(self) -> tuple[Path, ...]:
+        """The project entries to serve: the chosen one, then the workspace's others."""
+        found = self.workspace.entries()
+        if self.chosen is None:
+            return found
+        return (self.chosen, *(entry for entry in found if entry != self.chosen))
+
     def projects(self) -> list[dict]:
-        """The workspace's projects as name and path."""
-        return [
-            {"name": entry.stem, "path": str(entry)}
-            for entry in self.workspace.entries()
-        ]
+        """The served projects as name and path."""
+        return [{"name": entry.stem, "path": str(entry)} for entry in self.entries()]
 
     def project(self, path: str) -> Path:
-        """Resolve a path to one of the workspace's project entries.
+        """Resolve a path to one of the served project entries.
 
         Outputs:
-            The resolved entry. Raises LookupError when it is not in the workspace.
+            The resolved entry. Raises LookupError when it is not served.
         """
         entry = Path(path).resolve()
-        if entry not in self.workspace.entries():
+        if entry not in self.entries():
             raise LookupError("That project is not in this workspace")
         return entry
 
-    def board_svg(self, entry: Path) -> bytes:
-        """Render a project's board as an SVG image with the KiCad CLI.
+    def board_svg(self, entry: Path, run_id: str | None) -> bytes:
+        """Draw the saved board of a project, or the board of a routing preview.
 
+        Inputs:
+            entry: Project entry.
+            run_id: Routing preview to draw; the saved board when None.
         Outputs:
-            The SVG bytes of the copper, silkscreen and edge layers. The CLI is given 120
-            s, and its failure is raised.
+            The SVG image. Raises ValueError when the board cannot be read.
         """
-        from core.toolchain import kicad_cli
-
-        with tempfile.TemporaryDirectory(prefix="autopcb-serve-") as folder:
-            target = Path(folder) / "board.svg"
-            subprocess.run(
-                [
-                    str(self.cli or kicad_cli()),
-                    "pcb",
-                    "export",
-                    "svg",
-                    "--mode-single",
-                    "--layers",
-                    "F.Cu,B.Cu,F.Silkscreen,Edge.Cuts",
-                    "--page-size-mode",
-                    "2",
-                    "--exclude-drawing-sheet",
-                    "--output",
-                    str(target),
-                    str(entry.with_suffix(".kicad_pcb")),
-                ],
-                capture_output=True,
-                check=True,
-                timeout=120,
-            )
-            return target.read_bytes()
+        if run_id is None:
+            board = self.runner.read(str(entry), "inspect")["geometry"]
+        else:
+            board = self.runner.read(str(entry), "compare", run_id)["after"]
+        return self.picture(board).encode()
 
     def handle(
         self, method: str, url: str, headers, body: bytes, client: str = ""
@@ -391,7 +390,10 @@ class ServeApp:
                 return (
                     200,
                     "image/svg+xml",
-                    self.board_svg(self.project(query.get("project", [""])[0])),
+                    self.board_svg(
+                        self.project(query.get("project", [""])[0]),
+                        query.get("run_id", [None])[0],
+                    ),
                 )
             if method == "POST" and parts.path == "/api/jobs":
                 request = json.loads(body or b"{}")
@@ -405,7 +407,7 @@ class ServeApp:
             return self.json(404, {"error": str(error)})
         except RuntimeError as error:
             return self.json(409, {"error": str(error)})
-        except (ValueError, subprocess.SubprocessError) as error:
+        except ValueError as error:
             return self.json(400, {"error": str(error)})
         return self.json(404, {"error": "Not found"})
 

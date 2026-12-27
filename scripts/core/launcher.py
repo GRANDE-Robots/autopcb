@@ -268,6 +268,12 @@ ACTIONS = {
     "apps": {
         "texts": ActionSpec("utils.app_texts", "python", "none"),
     },
+    "demo": {
+        "record": ActionSpec("demo.record_run", "python", "none"),
+        "film": ActionSpec("demo.board_film", "python", "none"),
+        "turn": ActionSpec("demo.turntable", "python", "none"),
+        "window": ActionSpec("demo.window_pictures", "python", "none"),
+    },
     "release": {
         "build": ActionSpec("release.generate_factory_review", "kicad", "project"),
         "stage-inputs": ActionSpec("release.stage_release_inputs", "python", "project"),
@@ -819,8 +825,10 @@ class Launcher:
                     "-v" if args.verbose else "-q",
                 ]
             )
+        # The demo tools take the paths of their files as the caller types them.
+        folder = None if args.group == "demo" else SCRIPTS
         try:
-            return subprocess.run(command, cwd=SCRIPTS, env=env).returncode
+            return subprocess.run(command, cwd=folder, env=env).returncode
         except KeyboardInterrupt:
             print("AutoPCB stopped.", file=sys.stderr)
             return 130

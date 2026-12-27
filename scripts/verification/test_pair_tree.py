@@ -548,8 +548,9 @@ class PairRunTests(unittest.TestCase):
                 N: None,
             },
         )
-        (pair,) = state["coupled_pairs"]
-        self.assertEqual((len(pair["legs"]), pair["pending"]), (2, False))
+        self.assertEqual(
+            state["coupled_pairs"], [{**drawn["coupled_pairs"][0], "pending": False}]
+        )
         path = self.preview(source, state)
         self.assertLessEqual({"J5.2", "J5.4"}, self.reached(path, N, "U2"))
         self.assertNotIn("J5.5", self.reached(path, P, "U2"))

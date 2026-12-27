@@ -3673,13 +3673,15 @@ class PairRound(SearchRound):
             self.result = NativePreview.no_pair("pair_failed", str(error))
 
     def retry_failed(self) -> None:
-        """Keep the reason why the pair stays open. It is not tried again."""
-        checked = summarize_attempts(self.result)[-1]["reason"]
-        reason = self.result.get("reason") or checked or self.reason
-        if self.result["status"] == "rejected":
-            reason = reason.removeprefix("Native validation: ")
-            reason = f"its tracks do not pass KiCad's checks: {reason}"
-        self.pair.update(reason=reason, pending=False)
+        """Keep the reason why there are no legs. The pair is not tried again."""
+        self.pair["pending"] = False
+        if not self.pair["legs"]:
+            checked = summarize_attempts(self.result)[-1]["reason"]
+            reason = self.result.get("reason") or checked or self.reason
+            if self.result["status"] == "rejected":
+                reason = reason.removeprefix("Native validation: ")
+                reason = f"its tracks do not pass KiCad's checks: {reason}"
+            self.pair["reason"] = reason
         self._explain()
         blocked, texts = self.run.state["blocked_nets"], self.run.policy["open_pairs"]
         blocked.update((name, texts[name]) for name in self.names if name in blocked)

@@ -530,7 +530,7 @@ class ServeTests(unittest.TestCase):
             self.assertEqual(self.refused("--new-token"), "read-only")
 
     BROWSER = """
-const box = () => ({ textContent: process.argv.at(-2), replaceChildren() {}, append() {}, setAttribute() {} });
+const box = () => ({ textContent: process.argv.at(-2), replaceChildren() {}, append() {}, setAttribute() {}, addEventListener() {}, querySelector: box });
 globalThis.document = {
   documentElement: {}, getElementById: box, createElement: box, querySelector: box, querySelectorAll: () => [],
 };
@@ -655,6 +655,32 @@ Promise.all(drawn).then(() => console.log(picture.src));
         report = {"best_preview_opens": 2, "blocked_nets": {"A": "why", "B": "why"}}
         tail = f"console.log(summary({{ report: {json.dumps(report)} }}));"
         self.assertEqual(self.page_output(tail).split(" · ")[1:], ["why"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_two_fingers_zoom_the_board_around_the_place_between_them(self):
+        tail = """
+const at = (clientX, clientY) => ({ clientX, clientY });
+const before = BoardViewer.grip([at(100, 100), at(200, 100)]);
+const after = BoardViewer.grip([at(90, 120), at(290, 120)]);
+const place = BoardViewer.zoomed({ x: 0, y: 0, scale: 1 }, before, after, after.spread / before.spread);
+console.log(JSON.stringify(place));
+console.log(BoardViewer.zoomed(place, before, before, 1000).scale, BoardViewer.zoomed(place, before, before, 0.01).scale);
+"""
+        place, limits = self.page_output(tail).splitlines()
+        # The board's point 150, 100 is now below the fingers' middle at 190, 120.
+        self.assertEqual(json.loads(place), {"x": -110, "y": -80, "scale": 2})
+        self.assertEqual(limits, "40 1")
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_key_that_enlarges_a_board_does_not_also_close_it(self):
+        tail = """
+const picture = box(), done = [];
+viewer.open = () => done.push("open");
+viewer.attach(picture);
+for (const key of ["Enter", " ", "Tab"]) picture.onkeydown({ key, preventDefault: () => done.push("kept") });
+console.log(done.join(" "));
+"""
+        self.assertEqual(self.page_output(tail), "kept open kept open")
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_tells_the_step_of_a_running_preview(self):

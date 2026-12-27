@@ -11,17 +11,24 @@ import unittest
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pcbnew
 
+from autopcb.native_worker import PreviewComparison
 from autopcb.policy import RoutingPolicy
 from core.compat import strict_zip
 from pcb.net_routing import runner
 from pcb.net_routing.controller import decode_checkpoint
 from pcb.net_routing.isolation import run_native
-from pcb.net_routing.pair_leg import Couple, PairBlocked, PairRules, PairVias
-from pcb.net_routing.pair_tree import pair_parts, pair_tree
+from pcb.net_routing.pair_leg import (
+    Couple,
+    LegRoom,
+    PairBlocked,
+    PairRules,
+    PairVias,
+)
+from pcb.net_routing.pair_tree import PairOutOfTime, pair_parts, pair_tree
 from pcb.net_routing.prepare import prepare_project
 from pcb.net_routing.runner import NativePreview, PairRound, run_project
 from pcb.net_routing.working_save import save_working
@@ -58,6 +65,7 @@ class UsbBoard:
         protected=True,
         walled=False,
         blind_pad=False,
+        wide_class=False,
         excluded=(),
     ) -> Path:
         """Save the project.
@@ -66,21 +74,23 @@ class UsbBoard:
             folder: folder that receives it.
             chip_below: whether the chip is on the back of the board.
             protected: whether the board has the ESD part.
-            walled: whether rule areas on both layers shut the chip in.
+            walled: whether rule areas on both layers shut the chip in. Two slits are
+                wide enough for one track each.
             blind_pad: whether rule areas keep every track off the outer D+ pad of the
                 connector.
+            wide_class: whether a pad beside the way to the chip is of a net whose class
+                has a clearance of 1 mm.
             excluded: nets that the policy leaves out.
         Outputs:
             The path of the board.
         """
         source = class_fixtures.ClassDimensionTests().project(
-            tempfile.mkdtemp(dir=folder), assigned=(("D*", "USB"),)
+            tempfile.mkdtemp(dir=folder), assigned=(("D*", "USB"), ("HV", "WIDE"))
         )
         settings = source.with_suffix(".kicad_pro")
         project = json.loads(settings.read_text("utf-8"))
         for one in project["net_settings"]["classes"]:
-            if one["name"] == "USB":
-                one.update(self.USB)
+            one.update({"USB": self.USB, "WIDE": {"clearance": 1}}.get(one["name"], {}))
         settings.write_text(json.dumps(project), encoding="utf-8")
         policy = RoutingPolicy.compile(
             ("F.Cu", "B.Cu"), classes=["Default"], excluded=excluded
@@ -90,7 +100,7 @@ class UsbBoard:
             json.dumps(policy), encoding="utf-8"
         )
         board = pcbnew.LoadBoard(str(source))
-        for name in (*PAIR, "GND"):
+        for name in (*PAIR, "GND", "HV"):
             board.Add(pcbnew.NETINFO_ITEM(board, name))
         # The board of the fixture is 30 mm by 8 mm.
         for edge in board.GetDrawings():
@@ -118,9 +128,13 @@ class UsbBoard:
         pads = [(x, y - 2 + 0.5 * row, nets.get(row, "")) for row in range(10)]
         self.part(board, "U2", pads, (1.5, 0.3), below=chip_below)
         self.part(board, "J6", [(14, 14.5, "GND")], (0.5, 0.5))
+        if wide_class:
+            self.part(board, "J7", [(14.5, 12.4, "HV")], (0.5, 0.5))
         if walled:
             for box in (
-                (-4, -4.5, -3.5, 4.5),
+                (-4, -4.5, -3.5, -1.15),
+                (-4, -0.85, -3.5, 0.85),
+                (-4, 1.15, -3.5, 4.5),
                 (3.5, -4.5, 4, 4.5),
                 (-4, -4.5, 4, -4),
                 (-4, 4, 4, 4.5),
@@ -193,10 +207,10 @@ class PairPartsTests(unittest.TestCase):
         cls.source = usb_board(Path(folder.name))
 
     def found(self, board=None, layers=("F.Cu", "B.Cu")):
-        """The parts of the pair by name."""
+        """The parts of the pair by name; those without two pads for a leg have none."""
         board = board or pcbnew.LoadBoard(str(self.source))
-        parts = pair_parts(board, PAIR, layers)
-        return {part[0].part: part for part in parts}
+        parts, single = pair_parts(board, PAIR, layers)
+        return {**{part[0].part: part for part in parts}, **dict.fromkeys(single, [])}
 
     def test_a_part_offers_its_nearest_pads_of_both_nets(self):
         parts = self.found()
@@ -206,13 +220,11 @@ class PairPartsTests(unittest.TestCase):
         self.assertEqual(
             left.ends, (Point(7862500, 10050000), Point(7862500, 11950000))
         )
-        self.assertTrue(left.inner and right.inner)
+        self.assertEqual(right.ends[0], Point(10137500, 10050000))
         (chip,) = parts["U2"]
-        self.assertEqual(
-            (chip.layers, chip.room, chip.inner), (("F.Cu",), mm(0.15), False)
-        )
+        self.assertEqual((chip.layers, chip.room), (("F.Cu",), mm(0.15)))
 
-    def test_pads_without_a_common_layer_make_no_part(self):
+    def test_pads_on_no_layer_of_the_pair_make_no_part(self):
         self.assertEqual(self.found(layers=("B.Cu",)), {})
 
     def test_a_track_ends_at_the_middle_of_a_pad_of_another_shape(self):
@@ -228,36 +240,55 @@ class PairPartsTests(unittest.TestCase):
                 board, name, (x, 11), net_name=net
             )
         parts = self.found(board)
-        self.assertEqual({*parts}, {"J5", "U1", "U2", "R1 and R2"})
+        self.assertEqual({*parts}, {"J5", "U1", "U2", "R1 and R2", "R3"})
         self.assertEqual(
             parts["R1 and R2"][0].ends, (Point(mm(24), mm(11)), Point(mm(25), mm(11)))
         )
+        self.assertEqual(parts["R3"], [])
+
+    def test_pads_of_the_two_nets_on_different_sides_make_no_place_for_a_leg(self):
+        board = pcbnew.LoadBoard(str(self.source))
+        for name, net, below in (("R1", P, False), ("R2", N, True)):
+            net_fixtures.NativeNetRoutingTests.add_pad(
+                board, name, (25, 11), net_name=net, bottom=below
+            )
+        parts = self.found(board)
+        self.assertEqual((parts["R1"], parts["R2"]), ([], []))
 
 
 class PairTreeTests(unittest.TestCase):
     """Tests of the choice of legs, on parts with two pads each; positions in mm."""
 
-    VIAS = PairVias(mm(0.6), mm(0.3), mm(0.8), mm(0.5))
+    VIAS = PairVias(mm(0.6), mm(0.3), mm(0.2), mm(0.8), mm(0.5))
     RULES = PairRules(PAIR, mm(0.2), mm(0.15), mm(0.15), mm(0.2), VIAS)
 
-    def joined(self, *places, walls=(), apart=(), check_budget=lambda: None):
+    def joined(
+        self, *places, walls=(), two_parts=(), single=(), check_budget=lambda: None
+    ):
         """The names of the parts that each leg joins, the legs and what they miss.
 
         Inputs:
             places: middle of each part. Its pads lie 0.5 mm above and below.
             walls: boxes of foreign copper as (x, y, width, height).
-            apart: numbers of the places whose pads are on two parts.
+            two_parts: numbers of the places whose pads are on two parts.
+            single: places of pads of D+ alone, on parts of their own.
         """
         parts, obstacles = [], [self.box(*wall, "K") for wall in walls]
         for number, (x, y) in enumerate(places):
             ends = [Point(mm(x), mm(y + side)) for side in (-0.5, 0.5)]
             couple = Couple(f"U{number}", ("F.Cu",), tuple(ends), mm(0.15))
-            parts.append([replace(couple, apart=number in apart)])
+            parts.append([replace(couple, two_parts=number in two_parts)])
             obstacles += [
                 self.box(x, y + side, 0.6, 0.3, net)
                 for side, net in strict_zip((-0.5, 0.5), PAIR)
             ]
-        legs, far = pair_tree(self.RULES, parts, obstacles, ("F.Cu",), check_budget)
+        pads = {
+            f"R{number}": [(P, Point(mm(x), mm(y)))]
+            for number, (x, y) in enumerate(single)
+        }
+        legs, far = pair_tree(
+            self.RULES, parts, pads, obstacles, ("F.Cu",), check_budget
+        )
         return [(leg.first, leg.last) for leg in legs], legs, far
 
     @staticmethod
@@ -276,7 +307,7 @@ class PairTreeTests(unittest.TestCase):
         self.assertEqual((names, far), ([("U0", "U2"), ("U1", "U2")], {}))
 
     def test_two_single_pads_are_joined_after_the_parts_with_both_nets(self):
-        names, *_ = self.joined((0, 0), (12, 0), (-5, 0), apart={2})
+        names, *_ = self.joined((0, 0), (12, 0), (-5, 0), two_parts={2})
         self.assertEqual(names, [("U0", "U1"), ("U0", "U2")])
 
     def test_a_part_without_a_way_leaves_the_others_joined(self):
@@ -286,17 +317,32 @@ class PairTreeTests(unittest.TestCase):
             for x, y, width, height in ((1, 0, 0.25, 3), (0, 1.5, 2.25, 0.25))
         ]
         shut_in = (
-            "two tracks of 0.2 mm with a gap of 0.15 mm do not fit between the pads "
-            "of U0"
+            "no way was found to lead two tracks of 0.2 mm with a gap of 0.15 mm away "
+            "from the pads of U0"
         )
         for x, missed in ((5, {"U0": shut_in}), (3, {})):
             with self.subTest(x=x):
                 names, _, far = self.joined((0, 0), (x, 0), (12, 0), walls=cage)
                 self.assertEqual((names, far), ([("U1", "U2")], missed))
+        # A part behind a wall of its own is next to the one that is shut in.
+        names, _, far = self.joined(
+            (0, 0), (-9, 0), (-13, 0), (6, 0), walls=[*cage, (3, 0, 0.5, 40)]
+        )
+        self.assertEqual(names, [("U1", "U2")])
+        self.assertEqual(
+            far,
+            {
+                "U0": shut_in,
+                "U3": "no way was found for both tracks side by side on F.Cu",
+            },
+        )
+
+    def test_a_part_with_one_net_only_is_named_when_the_legs_miss_it(self):
+        _, _, far = self.joined((0, 0), (5, 0), single=[(2, 2), (2, 9)])
+        self.assertEqual(far, {"R1": pair_tree.SINGLE})
 
     def test_a_later_leg_keeps_clear_of_an_earlier_one(self):
-        # Seen from the last part the second one stands behind the first.
-        _, legs, _ = self.joined((0, 0), (4, 0), (-8, 0))
+        _, legs, _ = self.joined((0, 0), (4, 1), (4, -8))
         first, second = legs
         for own, other in ((0, 1), (1, 0)):
             for a in first.copper.tracks[own]:
@@ -325,12 +371,14 @@ class PairTreeTests(unittest.TestCase):
             self.joined((0, 0))
 
     def test_the_end_of_the_time_keeps_the_legs_that_are_there(self):
-        def late():
-            """Report that the time is up."""
-            raise SearchBudgetExceeded("late")
-
-        with self.assertRaisesRegex(PairBlocked, "within the time limit"):
-            self.joined((0, 0), (5, 0), check_budget=late)
+        late = SearchBudgetExceeded("late")
+        text = "no way was found within the time limit"
+        with self.assertRaisesRegex(PairOutOfTime, text):
+            self.joined((0, 0), (5, 0), check_budget=Mock(side_effect=late))
+        names, _, far = self.joined(
+            (0, 0), (5, 0), (5, 12), check_budget=Mock(side_effect=[*[None] * 5, late])
+        )
+        self.assertEqual((names, far), ([("U0", "U1")], {"U2": text}))
 
     def test_a_long_leg_is_searched_on_a_coarser_grid(self):
         couples = [
@@ -338,11 +386,13 @@ class PairTreeTests(unittest.TestCase):
             for x in (0, 400)
         ]
         (lower, upper), step = pair_tree.window(couples, 2)
+        # Pads far apart get more room for the tracks to come together.
+        self.assertEqual((lower.x, lower.y), (-mm(5.5), -mm(5.5)))
         cells = 2
         for low, high in ((lower.x, upper.x), (lower.y, upper.y)):
             self.assertEqual((high - low) % step, 0)
             cells *= (high - low) // step + 1
-        self.assertLessEqual(cells, pair_tree.CELLS)
+        self.assertLessEqual(cells, LegRoom.CELLS)
         self.assertEqual(step, mm(0.1))
         far = replace(couples[1], ends=(Point(mm(400), mm(400)), Point(mm(400), 0)))
         self.assertGreater(pair_tree.window([couples[0], far], 2)[1], mm(0.1))
@@ -520,6 +570,9 @@ class PairRunTests(unittest.TestCase):
         self.assertTrue(last["take_back"]["tries"])
         self.assertEqual(self.copper(self.preview(source, last)), self.copper(path))
         self.assertEqual(last["pairs_as_tracks"], [])
+        project = source.with_suffix(".kicad_pro")
+        compared = PreviewComparison(project, last["run_id"]).run()
+        self.assertEqual(compared["pairs_as_tracks"], [])
 
         save_working(source.parent, last["run_id"], apply=True, progress=lambda _: None)
         self.assertEqual(self.copper(source), self.copper(path))
@@ -554,6 +607,12 @@ class PairRunTests(unittest.TestCase):
         )
         self.assertEqual(self.copper(source), self.copper(path))
 
+    def test_a_pair_keeps_the_clearance_of_the_class_of_another_net(self):
+        source = usb_board(self.folder, wide_class=True)
+        state = self.routed(source, stop_after=1)
+        self.assertEqual(len(state["coupled_pairs"][0]["legs"]), 2)
+        self.measured(source, state)
+
     def test_a_pad_without_a_way_leaves_the_tracks_of_the_pair_in_place(self):
         source = usb_board(self.folder, blind_pad=True)
         drawn = self.routed(source, stop_after=1)
@@ -573,6 +632,35 @@ class PairRunTests(unittest.TestCase):
         self.assertLessEqual({"J5.2", "J5.4"}, self.reached(path, N, "U2"))
         self.assertNotIn("J5.5", self.reached(path, P, "U2"))
         self.assert_kept(self.copper(self.preview(source, drawn)), self.copper(path))
+        renewed = self.routed(source, renew=state["run_id"], max_rounds=0)
+        self.assertEqual(renewed["coupled_pairs"], drawn["coupled_pairs"])
+
+    def test_the_open_pads_of_a_pair_are_joined_after_its_tracks_were_applied(self):
+        source = usb_board(self.folder)
+        run_id = self.routed(source, stop_after=1)["run_id"]
+        save_working(source.parent, run_id, apply=True, progress=lambda _: None)
+        legs = self.copper(source)
+        state = self.routed(source, resume=run_id, max_rounds=1)
+        self.assertTrue(state["blocked_nets"].keys().isdisjoint(PAIR))
+        save_working(source.parent, run_id, apply=True, progress=lambda _: None)
+        self.assertLessEqual({"J5.3", "J5.5"}, self.reached(source, P, "U2"))
+        self.assertLessEqual({"J5.2", "J5.4"}, self.reached(source, N, "U2"))
+        self.assert_kept(legs, self.copper(source))
+
+    def test_a_pair_that_ran_out_of_time_is_tried_again_with_a_longer_limit(self):
+        source = usb_board(self.folder)
+        state = self.routed(source, stop_after=1, seconds_per_batch=0.01)
+        (pair,) = state["coupled_pairs"]
+        self.assertRegex(pair["reason"], "within the time limit; .* longer one")
+        for seconds, legs in ((0.01, 0), (30, 2)):
+            with self.subTest(seconds=seconds):
+                state = self.routed(
+                    source,
+                    resume=state["run_id"],
+                    stop_after=1,
+                    seconds_per_batch=seconds,
+                )
+                self.assertEqual(len(state["coupled_pairs"][0]["legs"]), legs)
 
     def test_a_part_that_the_tracks_do_not_reach_gets_no_single_tracks(self):
         source = usb_board(self.folder, walled=True)
@@ -631,39 +719,80 @@ class PairRunTests(unittest.TestCase):
         state = self.routed(source, resume=state["run_id"], stop_after=1)
         self.assertEqual(len(state["coupled_pairs"][0]["legs"]), 2)
 
-    def test_what_goes_wrong_with_a_pair_leaves_the_other_nets_their_turn(self):
+    def routed_with(self, source: Path, outcome) -> dict:
+        """The state after two rounds in which drawing the pair gives an outcome.
+
+        Inputs:
+            outcome: a preview round, or an exception to raise.
+        """
+
+        def native(function, *arguments, **options):
+            """Run a function of the router, or give the outcome."""
+            if function is not NativePreview.preview_pair:
+                return run_native(function, *arguments, **options)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        with patch.object(runner, "run_native", side_effect=native):
+            state = self.routed(source, max_rounds=1)
+        self.assertEqual(state["coupled_pairs"][0]["legs"], [])
+        # The second round is that of the other nets.
+        self.assertLessEqual({"SIGNAL", "OTHER"}, {*state["last_result"]["nets"]})
+        return state
+
+    def test_an_error_ends_the_turn_of_a_pair_until_the_run_is_resumed(self):
+        source = usb_board(self.folder)
+        state = self.routed_with(source, RuntimeError("Worker stopped"))
+        self.assertEqual(
+            state["coupled_pairs"][0]["reason"],
+            "its search stopped with an error, so a resumed run tries it again: "
+            "Worker stopped",
+        )
+        state = self.routed(source, resume=state["run_id"], stop_after=1)
+        self.assertEqual(len(state["coupled_pairs"][0]["legs"]), 2)
+
+    def test_a_pair_that_kicad_refuses_stays_open_with_the_words_of_its_checks(self):
+        clearance = "Clearance violation (netclass 'USB' clearance 0.2 mm; actual 0.1)"
         refused = {
             "status": "rejected",
             "validation": {
-                "new_violations": [{"severity": "error", "type": "clearance"}]
+                "new_violations": [
+                    {"severity": "error", "type": "clearance", "description": text}
+                    for text in (clearance, "Clearance violation (another one)")
+                ],
+                "broken_existing_connections": [{"net": "GND"}],
             },
-            "legs": [{}],
         }
-        for outcome, reason in (
-            (ValueError("Invalid routing bounds"), "Invalid routing bounds"),
-            (
-                refused,
-                "its tracks do not pass KiCad's checks: 1 new error clearance",
-            ),
+        state = self.routed_with(usb_board(self.folder), refused)
+        self.assertEqual(
+            state["coupled_pairs"][0]["reason"],
+            f"KiCad's checks refuse its tracks: {clearance}; "
+            "the net GND would come apart",
+        )
+
+    def test_a_round_of_a_pair_that_helps_nothing_is_not_built_on(self):
+        round_ = PairRound(Mock(state={"best_preview_opens": 5}))
+        round_.requests, round_.combined_ordinary = [], False
+        round_.parallel_repair = round_.parallel_ordinary = False
+        round_.run.protected.differences.return_value = ()
+        round_.result = {
+            "status": "validated_preview",
+            "new_style_issues": (),
+            "validation": {
+                "status": "no_new_drc_violations",
+                "schematic_parity_checked": True,
+                "candidate_unconnected": 5,
+                "reference_comparison": {"status": "unchanged_sampled"},
+            },
+        }
+        with (
+            patch.object(runner, "_validated_board"),
+            patch.object(runner, "_neutral_lookahead") as lookahead,
         ):
-
-            def native(function, *arguments, outcome=outcome, **options):
-                """Run a function of the router, or give what drawing a pair does."""
-                if function is not NativePreview.preview_pair:
-                    return run_native(function, *arguments, **options)
-                if isinstance(outcome, Exception):
-                    raise outcome
-                return outcome
-
-            with self.subTest(reason=reason):
-                source = usb_board(self.folder)
-                with patch.object(runner, "run_native", side_effect=native):
-                    state = self.routed(source, max_rounds=1)
-                (pair,) = state["coupled_pairs"]
-                self.assertEqual((pair["reason"], pair["legs"]), (reason, []))
-                self.assertLessEqual(
-                    {"SIGNAL", "OTHER"}, {*state["last_result"]["nets"]}
-                )
+            round_.judge()
+        self.assertFalse(round_.accepted)
+        lookahead.assert_not_called()
 
 
 if __name__ == "__main__":

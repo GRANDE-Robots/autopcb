@@ -12,6 +12,7 @@ from pcb.net_routing.pair_leg import (
     Couple,
     LegRoom,
     PairBlocked,
+    PairCopper,
     PairLeg,
     PairRules,
     PairVias,
@@ -25,7 +26,7 @@ P, N = "D+", "D-"
 class PairLegTests(unittest.TestCase):
     """Legs between parts with the pads of real packages; positions in mm."""
 
-    VIAS = PairVias(mm(0.6), mm(0.3), mm(0.8), mm(0.5))
+    VIAS = PairVias(mm(0.6), mm(0.3), mm(0.2), mm(0.8), mm(0.5))
     RULES = PairRules((P, N), mm(0.2), mm(0.15), mm(0.15), mm(0.2), VIAS)
     WINDOW = Point(mm(0), mm(8)), Point(mm(35), mm(24))
     CHIP = 18.0
@@ -103,7 +104,7 @@ class PairLegTests(unittest.TestCase):
         nets = {-1.25: "SBU", -0.75: N, -0.25: P, 0.25: N, 0.75: P, 1.25: "SBU2"}
         connector = [self.box(5, 15 + y, 1.15, 0.3, net) for y, net in nets.items()]
         ends = self.point(5, 14.75), self.point(5, 15.25)
-        inner = Couple("J1", (FRONT,), ends, mm(0.15), inner=True)
+        inner = Couple("J1", (FRONT,), ends, mm(0.15))
         for shift, longest in ((0, 4.33), (0.4, 4.5)):
             with self.subTest(shift=shift):
                 pads, last = self.protector(9, 15 + shift)
@@ -132,8 +133,22 @@ class PairLegTests(unittest.TestCase):
 
     def test_tracks_too_wide_for_the_pads_are_refused_with_the_part(self):
         wide = PairRules((P, N), mm(0.8), mm(0.5), mm(0.2), mm(0.2), self.VIAS)
-        with self.assertRaisesRegex(PairBlocked, "0.8 mm .* 0.5 mm do not fit .* U"):
+        with self.assertRaisesRegex(
+            PairBlocked, "0.8 mm with a gap of 0.5 mm away from the pads of U"
+        ) as refused:
             self.across(rules=wide)
+        self.assertEqual(str(refused.exception)[-2:], refused.exception.part)
+
+    def test_a_leg_starts_between_pads_far_apart(self):
+        # A terminal block beside the edge of the board and a chip off its axis.
+        pads = [self.box(5, 9.6, 2, 2, P), self.box(5, 17.22, 2, 2, N)]
+        edge = self.box(0, 16, 1, 16)
+        ends = self.point(5, 9.6), self.point(5, 17.22)
+        pins, last = self.chip()
+        copper = PairLeg(self.room([*pads, *pins, edge]))(
+            [Couple("J1", (FRONT,), ends, mm(1))], [last]
+        )
+        self.assertLess(max(self.lengths(copper)), 30)
 
     def test_a_search_that_gave_up_does_not_claim_that_there_is_no_way(self):
         pads, first = self.protector(13.1375, 16)
@@ -210,6 +225,15 @@ class PairLegTests(unittest.TestCase):
         )
         self.assertIn((way_back - way_out) % 8, {3, 4, 5})
 
+    def test_all_vias_of_a_leg_keep_their_distance(self):
+        # The vias of two layer changes can come as near as those of one.
+        room = self.room([], (FRONT, BACK))
+        for distance, clear in ((0.79, False), (0.8, True)):
+            first, second = self.point(10, 16), self.point(10 + distance, 16)
+            for vias in (((first,), (second,)), ((first, second), ())):
+                with self.subTest(distance=distance, vias=vias):
+                    self.assertEqual(room(PairCopper(vias=vias)), clear)
+
     def test_the_tracks_stay_side_by_side_up_to_the_vias(self):
         plane = self.box(20, 16, 10, 14, layers=("In1.Cu",))
         copper = self.across(plane, side=BACK, layers=(FRONT, BACK))
@@ -228,20 +252,26 @@ class PairLegTests(unittest.TestCase):
                     if mate.layer == part.layer
                 ):
                     loose += length / steps
-        self.assertLess(loose, 2 * PairLeg.APART)
+        self.assertLess(loose, 2 * PairLeg.LOOSE)
 
     def test_vias_keep_their_distance_to_the_other_track_and_to_other_nets(self):
         obstacles = [*self.protector(13.1375, 16)[0], *self.chip(layer=BACK)[0]]
         copper = self.across(side=BACK, layers=(FRONT, BACK))
         self.assertTrue(self.room(obstacles, (FRONT, BACK))(copper))
-        far = replace(self.RULES, vias=replace(self.VIAS, apart=mm(0.75)))
+        far = replace(self.RULES, vias=replace(self.VIAS, to_mate=mm(0.75)))
         self.assertFalse(self.room(obstacles, (FRONT, BACK), far)(copper))
-        # Copper on a layer that the leg does not use still blocks a through via.
-        plane = self.box(20, 16, 10, 14, layers=("In1.Cu",))
-        moved = self.across(plane, side=BACK, layers=(FRONT, BACK))
-        reach = self.VIAS.size / 2 + self.RULES.clearance
-        for via in (via for vias in moved.vias for via in vias):
-            self.assertGreaterEqual(abs(via.x - mm(20)), mm(5) + reach)
+        # Copper on a layer that the leg does not use still blocks a through via, the
+        # outer one of the two as well.
+        for via in (via for vias in copper.vias for via in vias):
+            for distance, clear in ((0.49, False), (0.51, True)):
+                x = via.x / 1e6 + distance + 0.1
+                near = self.box(x, via.y / 1e6, 0.2, 0.2, layers=("In1.Cu",))
+                room = self.room([*obstacles, near], (FRONT, BACK))
+                with self.subTest(via=via, distance=distance):
+                    self.assertEqual(room(copper), clear)
+        # The hole may ask for more room than the copper around it.
+        holes = replace(self.RULES, vias=replace(self.VIAS, clearance=mm(0.25)))
+        self.assertFalse(self.room([*obstacles, near], (FRONT, BACK), holes)(copper))
 
 
 if __name__ == "__main__":

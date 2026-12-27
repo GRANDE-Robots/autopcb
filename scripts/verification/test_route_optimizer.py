@@ -1882,6 +1882,17 @@ class RouteOptimizerTests(unittest.TestCase):
         board.Add(footprint)
         return board, pad
 
+    def test_a_pad_keeps_the_clearance_of_its_own_or_of_its_part(self):
+        import pcbnew
+        from pcb.route_native import _pad_obstacle
+
+        board, pad = self.surface_pad(pcbnew.PAD_SHAPE_RECT, 0)
+        self.assertEqual(_pad_obstacle(board, pad, ("F.Cu",)).gap(mm(0.2)), mm(0.2))
+        pad.GetParentFootprint().SetLocalClearance(mm(0.4))
+        self.assertEqual(_pad_obstacle(board, pad, ("F.Cu",)).gap(mm(0.2)), mm(0.4))
+        pad.SetLocalClearance(mm(0.6))
+        self.assertEqual(_pad_obstacle(board, pad, ("F.Cu",)).gap(mm(0.2)), mm(0.6))
+
     def test_pad_obstacles_follow_the_copper_of_every_shape(self):
         import pcbnew
         from pcb.route_native import _pad_obstacle

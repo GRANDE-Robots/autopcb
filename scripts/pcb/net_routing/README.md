@@ -36,7 +36,7 @@ The autoroute engine behind `autopcb route` and `placement-study`. The controlle
 | [`layer_rebase.py`](layer_rebase.py) | Safely retain a private preview across layer-label and soft-cost changes. | `controller`, `core/kicad_sexpr`, `pcb/route_optimizer` | `runner` |
 | [`lean_path.py`](lean_path.py) | Leave out the copper of a new path that joins nothing. | `geometry`, `model`, `topology`, `pcb/route_optimizer` | `joint_plan`, `verification/test_lean_path.py` |
 | [`mend.py`](mend.py) | Join the pieces of pours that a round's new tracks cut apart. | `checkpoint`, `core/kicad_campaign`, `core/kicad_sexpr`, `model`, `native`, `pcb/route_optimizer`, `workflow` | `batch`, `culprits`, `verification/test_mend.py` |
-| [`model.py`](model.py) | Small immutable search records and explicit resource budgets. | `pcb/route_optimizer` | 15 modules here, `pcb` (3) |
+| [`model.py`](model.py) | Small immutable search records and explicit resource budgets. | `pcb/route_optimizer` | 16 modules here, `pcb` (3) |
 | [`native.py`](native.py) | Stable native inputs, physical copper islands and guarded placement trials. | `core/compat`, `core/kicad_campaign`, `core/paths`, `core/pcb_io`, `core/project`, `geometry`, `model`, `pcb`, `pcb/footprint_pose`, `pcb/move_scope`, 6 more | 22 modules here, `autopcb` (1), `pcb` (6), `review` (1) |
 | [`net_parts.py`](net_parts.py) | Keep the parts of a net that its new connections have joined so far. | `geometry`, `model`, `topology`, `pcb/route_optimizer` | `joint_plan`, `workflow`, `verification/test_net_parts.py` |
 | [`negotiation.py`](negotiation.py) | Plan several nets together on a grid until no two are too close. | `congestion`, `steps`, `tree_growth` | `joint_plan`, `verification/test_negotiation.py` |

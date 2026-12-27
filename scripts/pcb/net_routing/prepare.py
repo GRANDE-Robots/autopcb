@@ -25,6 +25,8 @@ from pcb.net_routing.native import Snapshot, sha
 from pcb.move_scope import MoveScope
 from pcb.net_routing.protection import ProtectedState, unqualified_working_nets
 from pcb.net_routing.reference import high_speed_nets, reference_report
+from pcb.net_routing.rules import RoutingRules
+from pcb.net_routing.rules_check import check_rules
 from pcb.net_routing.scheduler import schedule, work_from_board
 from pcb.net_routing.style import audit_style
 from review.geometry_metrics import measure_board
@@ -343,6 +345,9 @@ class ProjectPreparation:
             board = pcbnew.LoadBoard(str(snapshot.board_path))
             if board is None:
                 raise RuntimeError("KiCad could not reopen the refilled snapshot")
+            rules_path = native_path(snapshot.directory, ".kicad_dru")
+            check_rules(board, rules_path)
+            routing_rules = RoutingRules.from_board(board, rules_path)
             drc = summarize_drc(
                 report,
                 segment_identities=_segment_identities(
@@ -403,6 +408,7 @@ class ProjectPreparation:
             rounds = schedule(work.items)
             pairs = coupled_pairs(
                 board,
+                routing_rules,
                 declared or (),
                 opened={item.name for item in work.items},
                 left_out={
@@ -474,6 +480,7 @@ class ProjectPreparation:
                 ),
                 "work": asdict(work),
                 "coupled_pairs": pairs,
+                "rules_left_to_kicad": list(routing_rules.unread),
                 "scheduled_rounds": [asdict(round_) for round_ in rounds],
                 "unassigned_pad_ids": list(inventory.unassigned_pad_ids),
                 "unverified_no_connect_pad_ids": list(

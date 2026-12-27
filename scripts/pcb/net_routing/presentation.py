@@ -389,6 +389,11 @@ class RunDisplay:
                 for leg in pair["legs"]
             ],
         )
+        self._list(
+            console,
+            "  Custom rule left to KiCad's check: ",
+            report.get("rules_left_to_kicad", []),
+        )
         last = report.get("last_result")
         if last:
             console.line("Last result: " + last["outcome"].replace("_", " "))

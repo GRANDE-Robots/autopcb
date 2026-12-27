@@ -8,8 +8,10 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import locale
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -33,6 +35,23 @@ class NativeCommand:
         "paging file is too small",
         "cannot allocate memory",
     )
+
+    @staticmethod
+    def environment(env: Mapping[str, str] | None) -> Mapping[str, str] | None:
+        """The environment for a tool, with a locale that exists on this computer.
+
+        On Linux, KiCad drops every line with a letter outside ASCII from the custom rules
+        when the user's locale is not installed.
+
+        Inputs:
+            env: Environment for the process, or None to inherit.
+        """
+        if sys.platform == "linux":
+            try:
+                locale.setlocale(locale.LC_CTYPE, "")
+            except locale.Error:
+                return {**(os.environ if env is None else env), "LC_ALL": "C.UTF-8"}
+        return env
 
     @staticmethod
     def exit_description(returncode: int) -> str:
@@ -93,7 +112,7 @@ class NativeCommand:
                 encoding="utf-8",
                 errors="replace",
                 timeout=timeout,
-                env=env,
+                env=self.environment(env),
                 check=False,
                 creationflags=0x08000000 if os.name == "nt" else 0,
             )

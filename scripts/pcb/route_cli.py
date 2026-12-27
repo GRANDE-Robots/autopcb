@@ -150,6 +150,7 @@ class ObstacleConfig:
                 "kind",
                 "centerline_mm",
                 "radius_mm",
+                "run_mm",
                 "min_track_clearance_mm",
                 "min_via_clearance_mm",
             },
@@ -182,6 +183,7 @@ class ObstacleConfig:
             data.get("kind", "copper"),
             centerline=centerline,
             copper_radius=radius,
+            run=tuple(Point.from_mm(point) for point in data.get("run_mm", ())) or None,
             min_track_clearance=mm(data.get("min_track_clearance_mm", 0)),
             min_via_clearance=mm(data.get("min_via_clearance_mm", 0)),
         )

@@ -287,7 +287,7 @@ class WorkPlan:
         for net in request["nets"]:
             mate = {
                 "net": mates[net["name"]],
-                "clearance_mm": pair["between_nm"] / 1e6,
+                "clearance_mm": pair["mate_nm"] / 1e6,
             }
             net.update(mate=mate, width_mm=width, step_mm=step, max_cells=most)
         missed = [name for part in pair["unreached"] for name in part.split(" and ")]

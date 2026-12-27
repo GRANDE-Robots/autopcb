@@ -713,9 +713,9 @@ class PreviewComparison:
             The geometry of the saved board (before) and of the preview (after) with its
             connections that are still ``open``, the parts that the preview moves, the
             pairs of nets that it draws side by side and those that it draws as ordinary
-            tracks, and what the run ``measured``: the number of its
-            ``open_connections`` and the search time so far in ``seconds``. Raises
-            ValueError when the run record is invalid.
+            tracks, the custom rules that the search left to KiCad's check, and what the
+            run ``measured``: the number of its ``open_connections`` and the search time so
+            far in ``seconds``. Raises ValueError when the run record is invalid.
         """
         from autopcb.layout import Layout
         from core.paths import asset_root, config_path, stored_result
@@ -762,6 +762,7 @@ class PreviewComparison:
                 pair["nets"] for pair in state.get("coupled_pairs", ()) if pair["legs"]
             ],
             "pairs_as_tracks": pairs,
+            "rules_left_to_kicad": state.get("rules_left_to_kicad", []),
             "measured": {
                 "open_connections": state["best_preview_opens"],
                 "seconds": state["elapsed_seconds"],
@@ -799,6 +800,28 @@ class PlacementLimits:
         }
 
 
+class UnreadRules:
+    """Tells whether KiCad can read the custom rules of a board."""
+
+    def __init__(self, board: Path):
+        """Remember the board file, which has its rules file beside it."""
+        self.board = board
+
+    def run(self) -> dict:
+        """The ``blocker``: why KiCad's check leaves out all rules, or None."""
+        import pcbnew
+
+        from pcb.net_routing.rules_check import check_rules
+
+        try:
+            check_rules(
+                pcbnew.LoadBoard(str(self.board)), self.board.with_suffix(".kicad_dru")
+            )
+        except ValueError as error:
+            return {"blocker": str(error)}
+        return {"blocker": None}
+
+
 class NativeWorker:
     """Run one native operation on files a product job selected."""
 
@@ -810,6 +833,7 @@ class NativeWorker:
         "apply",
         "pair-seed",
         "limits",
+        "rules",
     )
 
     def __init__(self, argv: list[str] | None = None):
@@ -844,6 +868,8 @@ class NativeWorker:
             )
         if args.operation == "limits":
             return PlacementLimits(args.board, args.argument).run()
+        if args.operation == "rules":
+            return UnreadRules(args.board).run()
         if args.operation == "compare":
             return PreviewComparison(args.board, args.argument).run()
         if args.operation == "apply":

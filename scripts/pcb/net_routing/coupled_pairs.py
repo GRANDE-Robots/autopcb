@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from core.pcb_io import net_classes
 from pcb.net_routing.class_dimensions import ClassDimensions
 from pcb.net_routing.protection import WorkingScope, working_connectivity_classes
+from pcb.net_routing.rules import RoutingRules
 from pcb.pair_tracks import PairTracks
 from pcb.route_native import native_zones
 
@@ -22,6 +23,10 @@ class CoupledPairs:
     """
 
     DRAWN = "it already has tracks or a pour; finish it in KiCad or remove them"
+    SIDES = (
+        "the custom rules give it another width or gap on the back than on the front, "
+        "which AutoPCB does not draw; route it by hand in KiCad"
+    )
     SUPPLY = (
         "its net class asks for wide tracks, as for a supply; "
         "declare it in autopcb.project.json, with high_speed_reviewed set to true, if "
@@ -31,6 +36,7 @@ class CoupledPairs:
     def __call__(
         self,
         board,
+        rules: RoutingRules,
         declared: tuple[tuple[str, str], ...],
         opened: set[str],
         left_out: set[str],
@@ -39,6 +45,7 @@ class CoupledPairs:
 
         Inputs:
             board: loaded board beside its project file and policy.
+            rules: its net classes and custom rules.
             declared: pairs of net names that the profile declares.
             opened: nets with an open connection.
             left_out: nets that the run may not route, and those of unplaced parts.
@@ -46,7 +53,8 @@ class CoupledPairs:
             A record for each pair with an open net, as the state of a run keeps it:
             its ``nets``, the positive one first when KiCad knows them; the ``width_nm``
             of its tracks and the ``gap_nm`` that is drawn between them; the clearance
-            ``between_nm`` its nets and the ``clearance_nm`` to other nets; the
+            ``between_nm`` its tracks, the ``mate_nm`` between its nets without a custom
+            rule and the ``clearance_nm`` to other nets, also without one; the
             dimensions ``vias_nm`` of ``PairVias``; the ``reason`` why it is left alone,
             or None; whether it is ``pending``; the time limit ``retry_above_s`` in s
             above which a resumed run tries it again, or None when that is of no use;
@@ -60,10 +68,12 @@ class CoupledPairs:
         for pair in (*declared, *filter(known.isdisjoint, self._outside_scope(board))):
             if opened.isdisjoint(pair) or not left_out.isdisjoint(pair):
                 continue
-            supply, dimensions = self._dimensions(board, pair)
+            supply, sides, dimensions = self._dimensions(board, rules, pair)
             reason = None
             if not drawn.isdisjoint(pair):
                 reason = self.DRAWN
+            elif len(sides) > 1:
+                reason = self.SIDES
             elif supply and known.isdisjoint(pair):
                 reason = self.SUPPLY
             records.append(
@@ -96,12 +106,15 @@ class CoupledPairs:
                 yield name, mate.GetNetname()
 
     @staticmethod
-    def _dimensions(board, pair: tuple[str, str]) -> tuple[bool, dict]:
-        """The dimensions that the net classes of a pair give it, in nm.
+    def _dimensions(
+        board, rules: RoutingRules, pair: tuple[str, str]
+    ) -> tuple[bool, set, dict]:
+        """The dimensions that the net classes and custom rules of a pair give it, in nm.
 
         Outputs:
-            Whether a class asks for tracks more than twice as wide as those of a pair,
-            and the dimensions as a record has them, raised to the board's minima.
+            Whether a class asks for tracks more than twice as wide as those of a pair;
+            the width and gap for each side of the board where they differ; and the
+            dimensions as a record has them.
         """
         limits, default = board.GetDesignSettings(), net_classes(board)["Default"]
         classes = [board.FindNet(name).GetNetClassSlow() for name in pair]
@@ -117,30 +130,43 @@ class CoupledPairs:
         if {*sizes} == {(default.GetDiffPairWidth(), default.GetDiffPairGap())}:
             width = max(width, chosen)
         # KiCad allows a gap below the clearance only between nets that it pairs itself.
-        mate = board.DpCoupledNet(board.FindNet(pair[0]))
-        if mate is None or mate.GetNetname() != pair[1]:
-            gap = max(gap, clearance)
-        between = min(gap, clearance)
+        mate = min(gap, clearance) if rules.mates.get(pair[0]) == pair[1] else clearance
+        sides = [
+            rules.pair_size(pair, side, width if width > 0 else track, gap, mate)
+            for side in ("F.Cu", "B.Cu")
+        ]
+        width, gap, between = map(max, zip(*sides))
         size, drill = map(max, zip(*(ClassDimensions.via(limits, c) for c in classes)))
         # A class without a gap between vias gives -1.
-        via_gap = max(clearance, *(c.GetDiffPairViaGap() for c in classes))
-        return supply, {
-            "width_nm": max(limits.m_TrackMinWidth, width if width > 0 else track),
-            "gap_nm": gap,
-            "between_nm": between,
-            "clearance_nm": clearance,
-            "vias_nm": {
-                "size": size,
-                "drill": drill,
-                "clearance": max(
-                    clearance, limits.m_HoleClearance - (size - drill) // 2
-                ),
-                "pitch": max(size + via_gap, drill + limits.m_HoleToHoleMin),
-                "to_mate": max(
-                    (size + 1) // 2 + between, (drill + 1) // 2 + limits.m_HoleClearance
-                ),
+        via_gap = max(
+            clearance,
+            rules.pair_clearance(pair, ("Via", "Via"), mate),
+            *(c.GetDiffPairViaGap() for c in classes),
+        )
+        return (
+            supply,
+            {side[:2] for side in sides},
+            {
+                "width_nm": width,
+                "gap_nm": gap,
+                "between_nm": between,
+                "mate_nm": mate,
+                "clearance_nm": clearance,
+                "vias_nm": {
+                    "size": size,
+                    "drill": drill,
+                    "clearance": max(
+                        clearance, limits.m_HoleClearance - (size - drill) // 2
+                    ),
+                    "pitch": max(size + via_gap, drill + limits.m_HoleToHoleMin),
+                    "to_mate": max(
+                        (size + 1) // 2
+                        + rules.pair_clearance(pair, ("Via", "Track"), mate),
+                        (drill + 1) // 2 + limits.m_HoleClearance,
+                    ),
+                },
             },
-        }
+        )
 
 
 class DrawnPairs:
@@ -160,4 +186,20 @@ class DrawnPairs:
         )
 
 
+class RemeasuredPair:
+    """Gives a pair that a run already worked on the dimensions of today's rules."""
+
+    def __call__(self, tried: dict, listed: dict) -> dict:
+        """Join two records of a pair.
+
+        Inputs:
+            tried: the record in the state of the run.
+            listed: the record that ``CoupledPairs`` makes of the board now, or an empty
+                one when the pair has no open net.
+        """
+        now = {name: value for name, value in listed.items() if name.endswith("_nm")}
+        return {**tried, **now}
+
+
 coupled_pairs, drawn_pairs = CoupledPairs(), DrawnPairs()
+remeasured_pair = RemeasuredPair()

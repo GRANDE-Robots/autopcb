@@ -6,7 +6,9 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 import contextlib
 import io
+import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -96,6 +98,20 @@ class NativeCommandTests(unittest.TestCase):
                     run_checked(["tool"], operation="Native check", output=output),
                     success,
                 )
+
+    @unittest.skipUnless(sys.platform == "linux", "the locales of Linux")
+    def test_a_locale_that_is_not_installed_is_replaced(self):
+        show = [sys.executable, "-c", "import os; print(os.environ.get('LC_ALL'))"]
+        for language, used in (("xx_XX.UTF-8", "C.UTF-8"), ("C.UTF-8", "None")):
+            environment = {**os.environ, "LANG": language}
+            for name in ("LC_ALL", "LC_CTYPE"):
+                environment.pop(name, None)
+            with (
+                self.subTest(language),
+                mock.patch.dict(os.environ, environment, clear=True),
+            ):
+                done = run_checked(show, operation="Native check")
+                self.assertEqual(done.stdout.strip(), used)
 
     def test_missing_executable_is_actionable(self):
         with mock.patch(

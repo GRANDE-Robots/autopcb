@@ -22,6 +22,8 @@ from pcb.net_routing.coupled_pairs import CoupledPairs, coupled_pairs, drawn_pai
 from pcb.net_routing.external import retain_candidate
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.prepare import prepare_project
+from pcb.net_routing.rules import RoutingRules
+from pcb.route_optimizer import mm
 from pcb.net_routing.runner import run_project
 from pcb.net_routing.working_save import save_working
 from verification import test_class_dimensions as class_fixtures
@@ -97,16 +99,84 @@ class PairBoardCase(unittest.TestCase):
 class CoupledPairsTests(PairBoardCase):
     """Tests of the pairs that are found on a board and of their dimensions."""
 
-    def found(self, *pairs, declared=(), **options):
+    def found(self, *pairs, declared=(), rules="", **options):
         """The records of a board that ``project`` builds, with every net open.
 
         Inputs:
             declared: pairs of net names that the project declares.
+            rules: custom rules of the board.
         """
-        board = pcbnew.LoadBoard(str(self.project(*pairs, **options)))
+        source = self.project(*pairs, **options)
+        if rules:
+            source.with_suffix(".kicad_dru").write_text(f"(version 1){rules}")
+        board = pcbnew.LoadBoard(str(source))
         return coupled_pairs(
-            board, declared, set(map(str, board.GetNetsByName())), set()
+            board,
+            self.rules(board),
+            declared,
+            set(map(str, board.GetNetsByName())),
+            set(),
         )
+
+    @staticmethod
+    def rules(board) -> RoutingRules:
+        """The net classes and custom rules of a loaded board."""
+        path = Path(board.GetFileName()).with_suffix(".kicad_dru")
+        return RoutingRules.from_board(board, path)
+
+    def test_custom_rules_give_a_pair_its_width_and_gap(self):
+        (pair,) = self.found(
+            rules="""(rule "pairs" (condition "A.inDiffPair('*')")
+              (constraint track_width (min 0.15mm) (opt 0.18mm) (max 0.2mm))
+              (constraint diff_pair_gap (min 0.16mm) (opt 0.17mm)))
+            (rule "clearance" (constraint clearance (min 0.22mm)))
+            (rule "between" (condition "AB.isCoupledDiffPair()")
+              (constraint clearance (min 0.12mm)))"""
+        )
+        self.assertEqual(
+            (pair["width_nm"], pair["gap_nm"], pair["between_nm"]),
+            (180_000, 170_000, 120_000),
+        )
+        self.assertIsNone(pair["reason"])
+
+    def test_a_custom_clearance_between_the_nets_widens_the_gap(self):
+        (pair,) = self.found(
+            rules='(rule "all" (constraint clearance (min 0.21mm)))',
+        )
+        self.assertEqual((pair["gap_nm"], pair["between_nm"]), (210_000, 210_000))
+
+    def test_a_pair_with_other_sizes_on_the_back_is_left_to_the_user(self):
+        (pair,) = self.found(
+            rules="""(rule "back" (layer B.Cu)
+              (constraint track_width (min 0.4mm)))"""
+        )
+        self.assertEqual(pair["reason"], CoupledPairs.SIDES)
+
+    def test_another_clearance_on_the_back_alone_does_not_stop_a_pair(self):
+        (pair,) = self.found(
+            rules='(rule "back" (layer B.Cu) (constraint clearance (min 0.12mm)))'
+        )
+        self.assertIsNone(pair["reason"])
+        self.assertEqual((pair["gap_nm"], pair["between_nm"]), (150_000, 150_000))
+
+    def test_rules_for_vias_and_tracks_are_told_apart(self):
+        for rule, between, to_mate, pitch in (
+            ("A.Type == 'Track' && B.Type == 'Track'", 0.3, 0.45, 0.8),
+            ("A.Type == 'Via' && B.Type == 'Track'", 0.15, 0.6, 0.8),
+            ("A.Type == 'Via' && B.Type == 'Via'", 0.15, 0.45, 0.9),
+        ):
+            with self.subTest(rule):
+                (pair,) = self.found(
+                    rules=f"""(rule "a" (condition "{rule}")
+                    (constraint clearance (min 0.3mm)))"""
+                )
+                self.assertEqual(
+                    [
+                        *(pair[f"{name}_nm"] for name in ("between", "mate")),
+                        *(pair["vias_nm"][name] for name in ("to_mate", "pitch")),
+                    ],
+                    [mm(value) for value in (between, 0.15, to_mate, pitch)],
+                )
 
     def test_a_pair_has_the_dimensions_of_its_class(self):
         self.assertEqual(
@@ -117,6 +187,7 @@ class CoupledPairsTests(PairBoardCase):
                     "width_nm": 300000,
                     "gap_nm": 150000,
                     "between_nm": 150000,
+                    "mate_nm": 150000,
                     "clearance_nm": 200000,
                     "vias_nm": {
                         "size": 600000,
@@ -269,7 +340,8 @@ class CoupledPairsTests(PairBoardCase):
             (set(PAIR), {"D-"}, 0),
         ):
             with self.subTest(opened=opened, left_out=left_out):
-                self.assertEqual(len(coupled_pairs(board, (), opened, left_out)), count)
+                found = coupled_pairs(board, self.rules(board), (), opened, left_out)
+                self.assertEqual(len(found), count)
 
     def test_a_pair_with_copper_of_its_own_stays_as_it_is(self):
         board = pcbnew.LoadBoard(str(self.project()))
@@ -279,7 +351,7 @@ class CoupledPairsTests(PairBoardCase):
                 item.SetLayer(pcbnew.F_Cu)
                 board.Add(item)
                 item.SetNetCode(board.FindNet("D-").GetNetCode())
-                (pair,) = coupled_pairs(board, (), set(PAIR), set())
+                (pair,) = coupled_pairs(board, self.rules(board), (), set(PAIR), set())
                 self.assertEqual(pair["reason"], CoupledPairs.DRAWN)
                 board.Remove(item)
 

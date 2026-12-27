@@ -231,7 +231,8 @@ class NativeChecks:
             save_zones: Also save the refilled zones to the board.
         Outputs:
             Whether nothing was found, every finding (an ignored check counts as a blocked
-            finding) and the number of open connections. Raises ValueError when the
+            finding, a rules file that KiCad cannot read as an error) and the number of
+            open connections. Raises ValueError when the
             schematic or board is not saved and RuntimeError for an invalid report.
         """
         if not paths.board.is_file() or not paths.schematic.is_file():
@@ -265,6 +266,20 @@ class NativeChecks:
                 }
                 for check in ignored
             )
+        if paths.rules.is_file():
+            record = output / "rules.json"
+            native.worker("rules", paths.board, record, output=record)
+            blocker = json.loads(record.read_text(encoding="utf-8"))["blocker"]
+            if blocker:
+                findings.append(
+                    {
+                        "check": "DRC",
+                        "type": "unread_rules",
+                        "description": blocker,
+                        "severity": "error",
+                        "positions_mm": [],
+                    }
+                )
         return {
             "passed": not findings,
             "findings": findings,

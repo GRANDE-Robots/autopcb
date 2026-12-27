@@ -669,6 +669,7 @@ class DrcCleanup:
         from pcb.net_routing.native import Snapshot
         from pcb.net_routing.protection import ProtectedState
         from pcb.net_routing.reference import project_high_speed_nets
+        from pcb.net_routing.rules_check import check_rules
         from pcb.net_routing.runner import (
             _exclusive,
             _save,
@@ -697,6 +698,10 @@ class DrcCleanup:
                     else "reported contacts and redundant vias"
                 )
                 print(f"Checking {label} on a private PCB", flush=True)
+                check_rules(
+                    pcbnew.LoadBoard(str(snapshot.board_path)),
+                    snapshot.board_path.with_suffix(".kicad_dru"),
+                )
                 before = _drc(
                     cli,
                     snapshot.board_path,

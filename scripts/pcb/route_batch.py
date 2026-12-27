@@ -111,6 +111,7 @@ class PreviousObstacles:
                             [self._number(bx), self._number(by)],
                         ],
                         "radius_mm": self._number(radius),
+                        "run_mm": [segment["from_mm"], segment["to_mm"]],
                     }
                 )
         for via in result["vias"]:

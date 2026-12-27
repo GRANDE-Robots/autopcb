@@ -310,6 +310,20 @@ class Settings:
             ):
                 raise ValueError(f"{key} must be an integer")
 
+    def via_gap(self, obstacle: Obstacle, *, own: bool) -> int:
+        """Distance in nm from the edge of a new via to an obstacle.
+
+        Inputs:
+            obstacle: the obstacle.
+            own: whether it is copper of the same net, which no custom rule concerns.
+        """
+        clearance = (
+            self.profile.via_clearance(obstacle, self.size, self.drill)
+            if self.profile and not own
+            else self.clearance
+        )
+        return obstacle.gap(clearance, via=True, own=own)
+
     def reusable(self, proposed_vias: Iterable[Point]) -> frozenset[Point] | None:
         """Positions of the net's new vias that it may reuse; None for all of them."""
         c = self.constraints
@@ -945,7 +959,7 @@ class NativeBackend:
                         and any(old.point == via.at for old in removed.vias)
                     ):
                         continue
-                    via_clearance = obstacle.gap(clearance, via=True, own=same_net)
+                    via_clearance = setting.via_gap(obstacle, own=same_net)
                     if not nearby(
                         via.at,
                         via.at,
@@ -1479,8 +1493,8 @@ class NativeBackend:
                 via=True
             ):
                 continue
-            margin = math.ceil(setting.size / 2) + obstacle.gap(
-                setting.clearance, via=True, own=same_net
+            margin = math.ceil(setting.size / 2) + setting.via_gap(
+                obstacle, own=same_net
             )
             # Avoid the more expensive exact check when even the expanded
             # bounding box cannot contain the candidate via.

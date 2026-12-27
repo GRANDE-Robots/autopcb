@@ -561,7 +561,7 @@ class TrackObstacles:
 
     @staticmethod
     def between(
-        start, end, width: int, layers: tuple[str, ...], net: str
+        start, end, width: int, layers: tuple[str, ...], net: str, kind: str = "copper"
     ) -> list[Obstacle]:
         """Cover a straight stroke between two native positions.
 
@@ -570,6 +570,7 @@ class TrackObstacles:
             width: stroke width in nanometres.
             layers: copper layers it is on.
             net: its net name.
+            kind: as for ``Obstacle``.
         """
         dx, dy = int(end.x - start.x), int(end.y - start.y)
         # Exact scanline rasterization makes 2 mm capsules economical while
@@ -589,9 +590,10 @@ class TrackObstacles:
                     Point(max(x1, x2) + radius, max(y1, y2) + radius),
                     layers,
                     net,
-                    "copper",
+                    kind,
                     centerline=(Point(x1, y1), Point(x2, y2)),
                     copper_radius=radius,
+                    run=(Point(start.x, start.y), Point(end.x, end.y)),
                 )
             )
         return result
@@ -619,13 +621,13 @@ class DrawingObstacles:
         import pcbnew
 
         if not isinstance(item, pcbnew.PCB_SHAPE):
-            return [_box(item, layers, "", "copper")]
+            return [_box(item, layers, "", "shape")]
         if item.IsAnyFill():
             copper = pcbnew.SHAPE_POLY_SET()
             item.TransformShapeToPolygon(
                 copper, item.GetLayer(), 0, pcbnew.FromMM(0.005), pcbnew.ERROR_OUTSIDE
             )
-            box = _box(item, layers, item.GetNetname(), "copper")
+            box = _box(item, layers, item.GetNetname(), "shape")
             hull = _polygon_hull(copper)
             return [_outlined(box, *hull) if hull[0] else box]
         width = item.GetWidth()
@@ -650,7 +652,7 @@ class DrawingObstacles:
             obstacle
             for start, end in zip(points, points[1:])
             for obstacle in _track_boxes.between(
-                start, end, width, layers, shape.GetNetname()
+                start, end, width, layers, shape.GetNetname(), "shape"
             )
         ]
 
@@ -1003,7 +1005,7 @@ class NativeObstacleReader:
                 else:
                     # The outline box is conservative: this may rule out feasible
                     # paths, but never pretends a foreign zone is empty.
-                    obstacles.append(_box(zone, layers, zone.GetNetname(), "copper"))
+                    obstacles.append(_box(zone, layers, zone.GetNetname(), "shape"))
             reference_status = "project_rules_missing"
             reference_count = 0
             reference_unmodeled = ()

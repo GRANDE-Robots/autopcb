@@ -296,6 +296,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                     "moved_parts": [],
                     "pairs_side_by_side": [],
                     "pairs_as_tracks": [],
+                    "rules_left_to_kicad": [],
                 }
                 code = f"print({json.dumps(report)!r})"
                 if action == "route" or options[0] in changed:
@@ -621,6 +622,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                         "moved_parts": moved,
                         "pairs_side_by_side": [["TX+", "TX-"]],
                         "pairs_as_tracks": [[f"D{n}+", f"D{n}-"] for n in range(5)],
+                        "rules_left_to_kicad": ["old bridge"],
                     }
                 )
                 self.assertTrue(window.apply_button.isEnabled())
@@ -638,6 +640,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                     self.assertIn(
                         "tracks: D0+ / D0-, D1+ / D1-, D2+ / D2- and 2 more.", text
                     )
+                    self.assertIn("left to KiCad's check: old bridge.", text)
                 report = {"saved_opens": 13, "preview_opens": 1}
                 start.call_args.args[1]({**report, "shown_in_kicad": None})
                 self.assertEqual(start.call_args.args[0], "inspect")

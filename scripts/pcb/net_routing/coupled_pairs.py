@@ -130,7 +130,7 @@ class CoupledPairs:
 
 
 class DrawnPairs:
-    """Names the nets of the pairs that a run drew."""
+    """Names the nets of the pairs that a run drew side by side."""
 
     def __call__(self, state: dict) -> frozenset[str]:
         """Collect the nets of the pairs with legs.

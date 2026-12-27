@@ -3778,12 +3778,9 @@ class PairRound(SearchRound):
 
     def announce(self) -> None:
         """Report the pair."""
-        names = " / ".join(self.names)
-        self.run.stage(
-            f"Joining the open pads of {names}"
-            if self.pair["legs"]
-            else f"Routing {names} side by side"
-        )
+        if self.run.progress:
+            step = "pads" if self.pair["legs"] else "pair"
+            self.run.progress(StepNews.record(step, nets=" / ".join(self.names)))
 
     def preview(self) -> None:
         """Draw the pair and check it. An error ends the turn of this pair only."""

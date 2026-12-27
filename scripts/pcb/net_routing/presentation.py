@@ -340,7 +340,7 @@ _attempts = AttemptDisplay()
 class RunDisplay:
     """Prints the summary of a routing preview run."""
 
-    # Open connections listed without the verbose option.
+    # Open connections, and tracks of pairs, listed without the verbose option.
     OPEN = 10
 
     def __call__(self, console: Console, report: dict) -> None:
@@ -348,9 +348,9 @@ class RunDisplay:
 
         Inputs:
             console: the output console.
-            report: the run report; its status, opens, last result, deferred nets and
-                blockers are listed, followed by the command that resumes or restarts
-                the preview when the run has an identifier.
+            report: the run report; its status, opens, coupled pairs, last result,
+                deferred nets and blockers are listed, followed by the command that
+                resumes or restarts the preview when the run has an identifier.
         """
         status = report["status"]
         heading = (
@@ -375,13 +375,20 @@ class RunDisplay:
         if report.get("failure"):
             console.line(report["failure"], prefix="  Failure: ")
         still_open = report.get("open_items", [])
-        shown = still_open if console.verbose else still_open[: self.OPEN]
-        for ends in shown:
-            console.line(
-                " to ".join(end["description"] for end in ends), prefix="  Open: "
-            )
-        if len(still_open) > len(shown):
-            console.line(f"{len(still_open) - len(shown)} more", prefix="  Open: ")
+        self._list(
+            console,
+            "  Open: ",
+            [" to ".join(end["description"] for end in ends) for ends in still_open],
+        )
+        self._list(
+            console,
+            "  Side by side: ",
+            [
+                self._leg(pair["nets"], leg)
+                for pair in report.get("coupled_pairs", [])
+                for leg in pair["legs"]
+            ],
+        )
         last = report.get("last_result")
         if last:
             console.line("Last result: " + last["outcome"].replace("_", " "))
@@ -437,6 +444,23 @@ class RunDisplay:
                 console.command(
                     f"python run.py pcb autoroute run --{action} {report['run_id']}{memory_option}"
                 )
+
+    def _list(self, console: Console, prefix: str, lines: list[str]) -> None:
+        """Print the first lines, or all with the verbose option, and count the rest."""
+        shown = lines if console.verbose else lines[: self.OPEN]
+        for line in shown:
+            console.line(line, prefix=prefix)
+        if len(lines) > len(shown):
+            console.line(f"{len(lines) - len(shown)} more", prefix=prefix)
+
+    @staticmethod
+    def _leg(nets: list[str], leg: dict) -> str:
+        """Tell where two tracks of a pair run, how long they are and with what vias."""
+        lengths = " and ".join(f"{length:.2f}" for length in leg["lengths_mm"])
+        vias = f", {leg['vias']} via(s) in each" if leg["vias"] else ""
+        return (
+            f"{' / '.join(nets)} from {leg['from']} to {leg['to']}, {lengths} mm{vias}"
+        )
 
 
 show_run = RunDisplay()

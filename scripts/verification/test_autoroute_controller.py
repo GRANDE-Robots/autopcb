@@ -2489,6 +2489,27 @@ class AutoControllerTests(unittest.TestCase):
                 self.assertEqual(text.count("Pad 1 of R"), named)
                 self.assertEqual("Open: 2 more" in text, not verbose)
 
+    def test_the_summary_tells_where_the_tracks_of_a_pair_run(self):
+        from io import StringIO
+        from core.console import Console
+        from pcb.net_routing.presentation import show_run
+
+        ends = {"from": "J1", "to": "U2", "lengths_mm": [14.0721, 14.575]}
+        report = {
+            "status": "paused",
+            "coupled_pairs": [
+                {"nets": ["D+", "D-"], "legs": [{**ends, "vias": 0}]},
+                {"nets": ["TX+", "TX-"], "legs": [{**ends, "vias": 1}]},
+                {"nets": ["RX+", "RX-"], "legs": []},
+            ],
+        }
+        output = StringIO()
+        show_run(Console(stream=output), report)
+        text = " ".join(output.getvalue().split())
+        self.assertIn("Side by side: D+ / D- from J1 to U2, 14.07 and 14.57 mm", text)
+        self.assertIn("TX- from J1 to U2, 14.07 and 14.57 mm, 1 via(s) in each", text)
+        self.assertNotIn("RX", text)
+
     def test_heartbeat_reports_during_a_long_search_and_stops(self):
         from queue import Queue
         from threading import current_thread

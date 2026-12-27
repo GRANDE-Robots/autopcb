@@ -712,8 +712,10 @@ class PreviewComparison:
         Outputs:
             The geometry of the saved board (before) and of the preview (after) with its
             connections that are still ``open``, the parts that the preview moves, the
-            pairs of nets that it draws as ordinary tracks, and what the run ``measured``: the number of its ``open_connections`` and the search
-            time so far in ``seconds``. Raises ValueError when the run record is invalid.
+            pairs of nets that it draws side by side and those that it draws as ordinary
+            tracks, and what the run ``measured``: the number of its
+            ``open_connections`` and the search time so far in ``seconds``. Raises
+            ValueError when the run record is invalid.
         """
         from autopcb.layout import Layout
         from core.paths import asset_root, config_path, stored_result
@@ -756,6 +758,9 @@ class PreviewComparison:
             "before": before,
             "after": after,
             "moved_parts": moved,
+            "pairs_side_by_side": [
+                pair["nets"] for pair in state.get("coupled_pairs", ()) if pair["legs"]
+            ],
             "pairs_as_tracks": pairs,
             "measured": {
                 "open_connections": state["best_preview_opens"],

@@ -294,6 +294,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                     "before": {},
                     "after": {},
                     "moved_parts": [],
+                    "pairs_side_by_side": [],
                     "pairs_as_tracks": [],
                 }
                 code = f"print({json.dumps(report)!r})"
@@ -618,6 +619,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                         "before": {},
                         "after": {},
                         "moved_parts": moved,
+                        "pairs_side_by_side": [["TX+", "TX-"]],
                         "pairs_as_tracks": [[f"D{n}+", f"D{n}-"] for n in range(5)],
                     }
                 )
@@ -626,6 +628,9 @@ class DesktopWorkflowTests(unittest.TestCase):
                     "Open connections: 13 before, 1 after", window.status.text()
                 )
                 self.assertIn(reason, window.status.text())
+                self.assertIn(
+                    "Pairs drawn side by side: TX+ / TX-.", window.status.text()
+                )
 
                 window.apply_preview()
                 for text in (window.status.text(), question.call_args.args[2]):

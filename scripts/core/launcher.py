@@ -797,9 +797,12 @@ class Launcher:
                     ).returncode
                 return run_test_suite(value)
 
-            # A run of the whole suite and shard 1 run the PDF tests; they check the
-            # document Python before the long suite starts.
-            pdf_tests = not args.modules and (not args.shard or args.shard.part == 1)
+            # A run of the whole suite, shard 1 and a run that names the PDF tests run
+            # them; they check the document Python before the long suite starts.
+            if args.modules:
+                pdf_tests = "test_pdf_builder" in args.modules
+            else:
+                pdf_tests = not args.shard or args.shard.part == 1
             try:
                 document_python = (
                     resolve_document_python(args.document_python) if pdf_tests else None

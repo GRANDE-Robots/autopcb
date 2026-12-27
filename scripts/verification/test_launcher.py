@@ -104,6 +104,14 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(command[4:-1], ["verification.test_serve"])
         self.assertEqual(suite.call_count, 1)
 
+    def test_naming_the_pdf_tests_runs_them_with_the_document_python(self):
+        with (
+            mock.patch.object(run, "run_test_suite", return_value=0) as suite,
+            mock.patch.object(run, "resolve_document_python", return_value="document"),
+        ):
+            run.main(["--kicad-python", sys.executable, "test", "test_pdf_builder"])
+        self.assertEqual(suite.call_args.args[0][0], "document")
+
     def test_a_shard_without_pdf_tests_needs_no_document_python(self):
         with (
             mock.patch.object(run, "run_test_suite", return_value=0) as suite,

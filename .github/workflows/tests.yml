@@ -22,7 +22,7 @@ env:
   MODULES: ${{ inputs.modules }}
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}
+  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ inputs.modules }}
   cancel-in-progress: true
 
 jobs:
@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/2", "2/2"]
+        shard: ${{ fromJSON(inputs.modules && '["1/1"]' || '["1/2", "2/2"]') }}
     steps:
       - uses: actions/checkout@v5
       - name: Install KiCad 10
@@ -53,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/2", "2/2"]
+        shard: ${{ fromJSON(inputs.modules && '["1/1"]' || '["1/2", "2/2"]') }}
     env:
       KICAD_CLI: /Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli
     steps:
@@ -75,7 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/2", "2/2"]
+        shard: ${{ fromJSON(inputs.modules && '["1/1"]' || '["1/2", "2/2"]') }}
     steps:
       - uses: actions/checkout@v5
       - name: Install KiCad 10
@@ -86,7 +86,7 @@ jobs:
         run: |
           $python = "C:\Program Files\KiCad\10.0\bin\python.exe"
           & $python -m pip install psutil markdown-it-py Pillow pypdfium2 ruff segno cryptography
-          [string[]]$selection = if ($env:MODULES) { $env:MODULES.Split() } else { "--shard", "${{ matrix.shard }}" }
+          [string[]]$selection = if ($env:MODULES) { -split $env:MODULES } else { "--shard", "${{ matrix.shard }}" }
           & $python scripts\run.py --project . --kicad-python $python test -v @selection
           $code = $LASTEXITCODE
           Write-Host "Test process exit code: $code"

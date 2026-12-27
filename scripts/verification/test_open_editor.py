@@ -3,6 +3,7 @@
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+import contextlib
 import json
 import os
 import subprocess
@@ -186,6 +187,8 @@ class LiveKiCad:
     """KiCad's real PCB editor with a board, its API on and settings of its own."""
 
     START_S = 120
+    # KiCad's number for drawing without OpenGL, which GitHub's machines lack.
+    CAIRO = 2
     # PowerShell that prints the texts of KiCad's windows, such as a question at start.
     SHOWN = """
         Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -212,6 +215,7 @@ class LiveKiCad:
                 {
                     "api": {"enable_server": True},
                     "do_not_show_again": dict.fromkeys(asked, True),
+                    "graphics": {"canvas_type": self.CAIRO},
                 }
             ),
             encoding="utf-8",
@@ -225,16 +229,17 @@ class LiveKiCad:
                 **os.environ,
                 "KICAD_CONFIG_HOME": str(settings.parent),
                 "KICAD_DOCUMENTS_HOME": str(folder / "documents"),
-                "KICAD_SOFTWARE_RENDERING": "1",
             },
         )
         end = time.monotonic() + self.START_S
-        while not self.boards(board):
-            if self.process.poll() is not None or time.monotonic() > end:
-                state = self.state()
-                self.close()
-                raise RuntimeError(f"KiCad did not open the board: {state}")
-            time.sleep(1)
+        try:
+            while not self.boards(board):
+                if self.process.poll() is not None or time.monotonic() > end:
+                    raise RuntimeError(f"KiCad did not open the board: {self.state()}")
+                time.sleep(1)
+        except BaseException:
+            self.close()
+            raise
 
     def state(self) -> str:
         """The exit code of the editor and how KiCad answers at each address."""
@@ -248,7 +253,7 @@ class LiveKiCad:
         state = f"exit code {self.process.poll()}, answers {answers}"
         if os.name == "nt":
             command = ["powershell", "-NoProfile", "-Command", self.SHOWN]
-            shown = subprocess.run(command, capture_output=True, text=True)
+            shown = subprocess.run(command, capture_output=True, text=True, timeout=60)
             state += f", windows:\n{shown.stdout}{shown.stderr}"
         return state
 
@@ -292,9 +297,10 @@ class LiveApplyTests(unittest.TestCase):
             source = SingleNetSearchTests().project(project)
             before = source.read_bytes()
             run_id = run_project(project, max_rounds=1, workers=2)["run_id"]
-            with patch.dict(os.environ, {CACHE_ENV: tempfile.gettempdir()}):
-                kicad = LiveKiCad(Path(temporary), source)
-                self.addCleanup(kicad.close)
+            with (
+                patch.dict(os.environ, {CACHE_ENV: tempfile.gettempdir()}),
+                contextlib.closing(LiveKiCad(Path(temporary), source)),
+            ):
                 source.write_bytes(before.replace(b"SIGNAL", b"SIGNALS"))
                 with self.assertRaisesRegex(UnsavedEdits, "not saved"):
                     run_project(project, max_rounds=1, workers=2)
@@ -309,4 +315,3 @@ class LiveApplyTests(unittest.TestCase):
                     window.text().count("(segment"),
                     source.read_text(encoding="utf-8").count("(segment"),
                 )
-                kicad.close()

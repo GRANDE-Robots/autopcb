@@ -201,6 +201,50 @@ class MendTests(PouredBoardCase):
             self.assertEqual(result["status"], "validated_preview", result)
             self.assertEqual(result["nets"], ["OTHER", "GND"])
 
+    def test_a_round_whose_pour_cannot_be_joined_keeps_the_other_nets(self):
+        error = ValueError("No access to an existing GND island")
+        with patch("pcb.net_routing.mend.plan_nets", side_effect=error):
+            result = self.replanned(
+                {"OTHER": self.LOOP, "SIGNAL": ((2, 2), (5, 5), (8, 5))}, error
+            )
+        self.assertEqual(result["status"], "validated_preview", result)
+        self.assertEqual(result["nets"], ["SIGNAL"])
+
+    def test_the_note_on_a_pour_that_other_tracks_join_does_not_call_it_left_out(self):
+        self.pads(("J9", (28, 1), "GND"))
+        self.search["shared"]["assume_zone_refill"] = True
+        over_a_pad = ((2, 2), (4, 4), (12, 4), (11, 5), (8, 5))
+        across_other = ((28, 1), (28, 3), (26, 5), (17, 5), (17, 4))
+        result = self.replanned(
+            {"SIGNAL": over_a_pad, "OTHER": self.LOOP},
+            {"SIGNAL": self.DIRECT, "OTHER": self.LOOP, "GND": across_other},
+            nets=[{"name": "GND"}],
+        )
+        self.assertEqual(result["nets"], ["SIGNAL", "OTHER", "GND"])
+        for attempt in result["attempts"]:
+            for rejected in attempt.get("rejected_candidates", []):
+                self.assertNotIn("GND", rejected["nets"])
+
+    def test_a_plan_that_cannot_beat_the_other_gives_up_without_a_check(self):
+        over_a_pad = ((2, 2), (4, 4), (12, 4), (11, 5), (8, 5))
+        with Snapshot(self.source) as snapshot:
+            copper = self.copper(snapshot, self.search, SIGNAL=over_a_pad)
+            found = copper.evidence(copper.everything)
+            with patch.object(copper, "evidence") as check:
+                share, evidence = copper.salvage(found, found["candidate_unconnected"])
+        self.assertEqual((share.names, evidence, check.call_count), ((), None, 0))
+
+    def test_the_same_copper_is_checked_once(self):
+        with Snapshot(self.source) as snapshot:
+            copper = self.copper(
+                snapshot, self.search, SIGNAL=self.DIRECT, OTHER=self.LOOP
+            )
+            with patch.object(copper, "_checked", wraps=copper._checked) as check:
+                first = copper.evidence(copper.everything)
+                self.assertEqual(copper.evidence(copper.everything), first)
+                copper.evidence(copper.nets(("SIGNAL",)))
+        self.assertEqual(check.call_count, 2)
+
     def test_a_faulty_net_goes_and_the_pour_is_joined_around_the_others(self):
         over_a_pad = ((2, 2), (4, 4), (12, 4), (11, 5), (8, 5))
         with Snapshot(self.source) as snapshot:

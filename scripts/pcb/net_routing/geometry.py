@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_right
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from functools import lru_cache
 from itertools import islice
 
@@ -267,6 +267,54 @@ class SegmentVertices:
 vertices = SegmentVertices()
 
 
+class ForkedDogleg:
+    """Finds the outer runs of a dogleg where other tracks fork off it.
+
+    A chain of tracks ends at a fork, so that the staircase check no longer sees the
+    straight runs that make its two diagonals a dogleg.
+    """
+
+    def __init__(
+        self,
+        segments: Iterable[Segment],
+        graph: dict[Site, set[int]],
+        anchored: Callable[[Site], bool],
+    ):
+        """Index the copper of one net.
+
+        Inputs:
+            segments: its tracks.
+            graph: their vertices with the headings that leave each.
+            anchored: whether a site is on pad or via copper, where a chain ends.
+        """
+        self._graph, self._anchored = graph, anchored
+        self._onward = {}
+        for segment in segments:
+            heading = GridRouter._direction(segment.start, segment.end)
+            start, end = (
+                Site(at, segment.layer) for at in (segment.start, segment.end)
+            )
+            self._onward[start, heading] = end
+            self._onward[end, (heading + 4) % 8] = start
+
+    def __call__(self, window: tuple[Segment, Segment, Segment]) -> bool:
+        """Whether a staircase window has the outer runs of a dogleg at both ends."""
+        first, middle, last = window
+        diagonal = GridRouter._direction(first.start, first.end)
+        outer = 2 * diagonal - GridRouter._direction(middle.start, middle.end)
+        return self._turns(
+            Site(first.start, first.layer), (diagonal + 4) % 8, (outer + 4) % 8
+        ) and self._turns(Site(last.end, last.layer), diagonal, outer % 8)
+
+    def _turns(self, site: Site | None, heading: int, outer: int) -> bool:
+        """Whether a track leaves for the outer heading at a site or straight behind."""
+        while site and not self._anchored(site):
+            if outer in self._graph[site]:
+                return True
+            site = self._onward.get((site, heading))
+        return False
+
+
 class ExistingLines:
     """Merged and indexed existing collinear copper, cached for recent copper sets."""
 
@@ -413,6 +461,7 @@ class RouteAggregator:
             for segment in checked:
                 ends[Site(segment.start, segment.layer)].append(segment)
                 ends[Site(segment.end, segment.layer)].append(segment)
+            forked = ForkedDogleg(checked, graph, anchored)
             visited: set[Segment] = set()
 
             def extend(
@@ -483,7 +532,7 @@ class RouteAggregator:
                                 )
                                 if witness not in witnesses:
                                     witnesses.append(witness)
-                    if touched:
+                    if touched and not forked(window):
                         turn = window[1].start
                         raise StaircaseGeometryError(
                             f"A combined route forms a staircase on {seed.layer} "

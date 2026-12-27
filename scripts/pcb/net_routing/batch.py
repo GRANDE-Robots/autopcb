@@ -147,6 +147,7 @@ class BatchCopper:
             raise RuntimeError("A candidate is missing its endpoint contracts")
         self._mend, self._cut = mend or {"nets": []}, cut
         self._searched, self._found = None, None
+        self._asked, self._answer = None, {}
         self.leave_cut()
 
     @staticmethod
@@ -239,9 +240,14 @@ class BatchCopper:
         changes = self.part(share)
         if self._searched != (changes, nets):
             self._searched = changes, nets
-            self._found = mend_pours(
-                self.snapshot, changes, {**self._mend, "nets": nets}
-            )
+            try:
+                self._found = mend_pours(
+                    self.snapshot, changes, {**self._mend, "nets": nets}
+                )
+            except (RuntimeError, ValueError):
+                # The pours may need layers or a grid that the round does not have.
+                self.snapshot.check()
+                self._found = None
         if not self._found:
             return False
         self.mended = self._found["unvalidated_campaign_changes"]
@@ -314,12 +320,16 @@ class BatchCopper:
 
         Raises CandidateRejected when the checks cannot tell what is wrong with it.
         """
-        try:
-            return self._checked(share)
-        except CandidateRejected as error:
-            if error.evidence is None:
-                raise
-            return error.evidence
+        asked = self.part(share), share.contracts, share.cut, self.mended_contracts
+        if self._asked != asked:
+            try:
+                self._answer = self._checked(share)
+            except CandidateRejected as error:
+                if error.evidence is None:
+                    raise
+                self._answer = error.evidence
+            self._asked = asked
+        return dict(self._answer)
 
     def _checked(self, share: Share) -> dict:
         """The evidence for a share; raises CandidateRejected for open connections."""
@@ -350,36 +360,43 @@ class BatchCopper:
         nets = {net for net, _ in self.changes}
         return tuple(name for name in self.everything.names if name in nets)
 
-    def salvage(self, evidence: dict | None) -> tuple[Share, dict | None]:
+    def salvage(
+        self, evidence: dict | None, opens: float = math.inf
+    ) -> tuple[Share, dict | None]:
         """Leave out copper of a failed round until the rest passes.
 
         Inputs:
             evidence: what the check of every net found; None when it found no more than
                 a reason to reject them.
+            opens: the open connections of another plan that passes. This one gives up
+                when it cannot have fewer or no finding points at its copper.
         Outputs:
             The copper that passes and the evidence for it; no nets and None without any.
         """
         if evidence and all(net for net, _ in self.changes):
             for mendable in (True, False):
-                answer = self._without_faults(evidence, mendable)
+                answer = self._without_faults(evidence, mendable, opens)
                 if answer:
                     return answer
                 if not self.mended:
                     break
                 self.leave_cut()
+        if opens < math.inf:
+            return self.nets(()), None
         names, evidence = passing_nets(
             self.changed, lambda names: self.passing(self.nets(names))
         )
         return self.nets(names), evidence
 
     def _without_faults(
-        self, evidence: dict, mendable: bool
+        self, evidence: dict, mendable: bool, opens: float
     ) -> tuple[Share, dict | None] | None:
         """Leave out the branches that the findings point at until the others pass.
 
         Inputs:
             evidence: what the check of every net found.
             mendable: whether tracks may join the pours that the other branches cut.
+            opens: as for ``salvage``.
         Outputs:
             As for ``salvage``, or None when the findings of a check point at no branch,
             nothing can stay beside the tracks that join the pours or the round replaces
@@ -395,6 +412,12 @@ class BatchCopper:
                 return None
             kept = culprits.branches
             while True:
+                # Only copper that parts a pour can go and leave fewer connections open.
+                if (
+                    not self._parted(evidence)
+                    and evidence["candidate_unconnected"] >= opens
+                ):
+                    return self.nets(()), None
                 faulty = culprits(
                     kept, {**evidence, "new_violations": self._beside_cuts(evidence)}
                 )
@@ -492,12 +515,16 @@ class CheckedPlan:
         """The connections that the share leaves open, infinite when nothing passes."""
         return self.evidence["candidate_unconnected"] if self.evidence else math.inf
 
-    def leave_out_faults(self) -> CheckedPlan:
-        """Leave out copper of a plan that fails until the rest passes."""
+    def leave_out_faults(self, opens: float = math.inf) -> None:
+        """Leave out copper of a plan that fails until the rest passes.
+
+        Inputs:
+            opens: the open connections of another plan that passes, which this one has
+                to beat.
+        """
         if self.rejection:
-            self.share, self.evidence = self.copper.salvage(self.findings)
+            self.share, self.evidence = self.copper.salvage(self.findings, opens)
             self.copper.snapshot.check()
-        return self
 
     def again(self, request: dict) -> tuple[CheckedPlan, dict] | None:
         """Plan the round once more when its tracks cut pours apart.
@@ -671,8 +698,13 @@ class PreviewRound:
             )
             if joint:
                 second = plan.again(requests[0])
-                plan.leave_out_faults()
-                if second and second[0].leave_out_faults().opens < plan.opens:
+                if second and second[0].evidence:
+                    plan.leave_out_faults(second[0].opens)
+                else:
+                    plan.leave_out_faults()
+                    if second:
+                        second[0].leave_out_faults(plan.opens)
+                if second and second[0].opens < plan.opens:
                     plan, results = second[0], [second[1]]
             snapshot.check()
             copper, evidence, rejection = plan.copper, plan.evidence, plan.rejection
@@ -682,7 +714,8 @@ class PreviewRound:
                     left_out = {
                         name: f"part of {name}" if name in share.cut else name
                         for name in copper.changed
-                        if name in share.cut or name not in share.names
+                        if name in share.cut
+                        or name not in (*share.names, *copper.mended_nets)
                     }
                     note = {
                         "reason": "Left out so that the rest passes the native "

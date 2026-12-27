@@ -659,6 +659,26 @@ class NetGeometryTests(unittest.TestCase):
         )
         self.assertTrue(result.segments)
 
+    def test_a_dogleg_that_starts_at_a_fork_of_existing_copper_is_no_staircase(self):
+        from pcb.net_routing.geometry import StaircaseGeometryError
+
+        entry, fork = segment((0, 0), (1, 0)), segment((1, 0), (1, -2))
+        added = route(
+            segment((1, 0), (2, 1)),
+            segment((2, 1), (2, 3)),
+            segment((2, 3), (3, 4)),
+            segment((3, 4), (4, 4)),
+        )
+        pads = frozenset((site(0, 0), site(1, -2), site(4, 4)))
+        result = combine(added, existing=(entry, fork), pad_sites=pads)
+        self.assertTrue(result.segments)
+        with self.assertRaises(StaircaseGeometryError):
+            combine(
+                added,
+                existing=(segment((0, -1), (1, 0)), fork),
+                pad_sites=pads | {site(0, -1)},
+            )
+
     def test_a_dogleg_whose_exit_lies_inside_pad_copper_is_a_staircase(self):
         from pcb.net_routing.geometry import StaircaseGeometryError
         from pcb.route_optimizer import PadCopper, PadShape

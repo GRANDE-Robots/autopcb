@@ -24,7 +24,8 @@ class CoupledPairs:
     DRAWN = "it already has tracks or a pour; finish it in KiCad or remove them"
     SUPPLY = (
         "its net class asks for wide tracks, as for a supply; "
-        "declare it in autopcb.project.json if it is a pair"
+        "declare it in autopcb.project.json, with high_speed_reviewed set to true, if "
+        "it is a pair"
     )
 
     def __call__(

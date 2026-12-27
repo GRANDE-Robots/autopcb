@@ -17,7 +17,8 @@ from pcb.net_routing.pair_leg import (
     PairRules,
     PairVias,
 )
-from pcb.route_optimizer import GridRouter, Obstacle, Point, mm
+from pcb.net_routing.pair_tree import pair_tree
+from pcb.route_optimizer import GridRouter, Obstacle, Point, Segment, mm
 
 FRONT, BACK = "F.Cu", "B.Cu"
 P, N = "D+", "D-"
@@ -225,6 +226,33 @@ class PairLegTests(unittest.TestCase):
         )
         self.assertIn((way_back - way_out) % 8, {3, 4, 5})
 
+    def test_a_bend_on_a_pad_of_the_net_does_not_complete_a_dogleg(self):
+        # The check of a saved board follows a track only from pad to pad.
+        corners = (10, 17), (10, 16.6), (10.6, 16), (12, 16), (13, 15), (13, 12)
+        track = tuple(
+            Segment(self.point(*start), self.point(*end), FRONT)
+            for start, end in zip(corners, corners[1:])
+        )
+        for size, clear in ((0.6, True), (1.2, False)):
+            pad = self.box(10, 17, size, size, P)
+            with self.subTest(size=size):
+                room = self.room([pad])
+                self.assertEqual(room(PairCopper((track, ()))), clear)
+
+    def test_a_leg_does_not_run_along_the_track_of_an_earlier_one(self):
+        def track(*ends):
+            """A level track of D+."""
+            start, end = (self.point(x, 16) for x in ends)
+            return Segment(start, end, FRONT)
+
+        first = pair_tree._obstacles(
+            self.RULES, PairCopper(((track(10, 14),), ())), (FRONT,)
+        )
+        for ends, clear in (((14, 18), True), ((13, 18), False)):
+            with self.subTest(ends=ends):
+                copper = PairCopper(((track(*ends),), ()))
+                self.assertEqual(self.room(first)(copper), clear)
+
     def test_all_vias_of_a_leg_keep_their_distance(self):
         # The vias of two layer changes can come as near as those of one.
         room = self.room([], (FRONT, BACK))
@@ -252,7 +280,7 @@ class PairLegTests(unittest.TestCase):
                     if mate.layer == part.layer
                 ):
                     loose += length / steps
-        self.assertLess(loose, 2 * PairLeg.LOOSE)
+        self.assertLess(loose, mm(2.6))
 
     def test_vias_keep_their_distance_to_the_other_track_and_to_other_nets(self):
         obstacles = [*self.protector(13.1375, 16)[0], *self.chip(layer=BACK)[0]]

@@ -288,9 +288,14 @@ class ReportedPairTests(PairBoardCase):
     """Tests of what a run says about its pairs."""
 
     WAITS = "differential pair D+ / D-: waits for its turn as a coupled pair"
+    MATE = (
+        "belongs to a differential pair; declare the pair in autopcb.project.json, "
+        "with high_speed_reviewed set to true, and let route use both nets"
+    )
 
-    def test_a_plan_names_the_pair_and_why_it_stays_open(self):
-        source = self.project(assigned=())
+    @staticmethod
+    def declare(source: Path) -> None:
+        """Declare D+ and D- in the profile beside a board."""
         (source.parent / PROFILE_NAME).write_text(
             json.dumps(
                 {
@@ -301,6 +306,10 @@ class ReportedPairTests(PairBoardCase):
             ),
             encoding="utf-8",
         )
+
+    def test_a_plan_names_the_pair_and_why_it_stays_open(self):
+        source = self.project(assigned=())
+        self.declare(source)
         prepared = run_native(prepare_project, source.parent)
         self.assertEqual(prepared["reference_copper"]["high_speed_nets"], [*PAIR])
         (pair,) = prepared["coupled_pairs"]
@@ -325,6 +334,25 @@ class ReportedPairTests(PairBoardCase):
                 policy = conflict_policy({}, prepared["drc"], [{**pair, **change}])
                 blocked = make_work_plan(prepared, policy)["blocked_nets"]
                 self.assertEqual(blocked, dict.fromkeys(PAIR, text))
+
+    def test_a_declared_pair_that_route_may_not_use_keeps_the_true_reason(self):
+        source = self.project()
+        self.declare(source)
+        excluded = "excluded by routing policy"
+        file = source.parent / "config" / "autopcb.json"
+        for nets, texts in (
+            (PAIR, dict.fromkeys(PAIR, excluded)),
+            (("D+",), {"D+": excluded, "D-": self.MATE}),
+        ):
+            with self.subTest(nets=nets):
+                policy = json.loads(file.read_text("utf-8"))
+                policy["exclude_nets"] = [*nets]
+                file.write_text(json.dumps(policy), encoding="utf-8")
+                prepared = run_native(prepare_project, source.parent)
+                self.assertEqual(prepared["coupled_pairs"], [])
+                self.assertEqual(
+                    make_work_plan(prepared, policy)["blocked_nets"], texts
+                )
 
     def test_single_tracks_leave_two_parts_alone_that_the_legs_miss_together(self):
         source = self.project()

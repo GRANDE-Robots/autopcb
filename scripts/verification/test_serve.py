@@ -760,6 +760,16 @@ place();
             self.page_output(tail), "why A · why B · why C · more reasons: 2"
         )
 
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_gives_the_reasons_of_other_nets_before_those_of_pairs(self):
+        pairs = {f"D{n}": f"differential pair {n}: no way" for n in range(4)}
+        report = {"blocked_nets": {**pairs, "A": "update the board"}}
+        tail = f"console.log(summary({{ report: {json.dumps(report)} }}));"
+        self.assertEqual(
+            self.page_output(tail).split(" · ")[:2],
+            ["update the board", "differential pair 0: no way"],
+        )
+
     @unittest.skipUnless(
         importlib.util.find_spec("cryptography"), "needs autopcb[phone]"
     )

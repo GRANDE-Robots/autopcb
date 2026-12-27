@@ -309,17 +309,18 @@ class WorkPlan:
                 "protected: its net class is not in the policy's working_scope",
             ),
             **dict.fromkeys(
+                preparation.get("reference_copper", {}).get("high_speed_nets", ()),
+                "belongs to a differential pair; declare the pair in "
+                "autopcb.project.json, with high_speed_reviewed set to true, and let "
+                "route use both nets",
+            ),
+            **dict.fromkeys(
                 policy.get("exclude_nets", ()), "excluded by routing policy"
             ),
             **dict.fromkeys(
                 policy.get("conflict_nets", ()),
                 "the schematic gives one of its pads another net; "
                 "update the board from the schematic first",
-            ),
-            **dict.fromkeys(
-                preparation.get("reference_copper", {}).get("high_speed_nets", ()),
-                "needs a coupled route; the ordinary router preserves differential "
-                "copper",
             ),
             **policy.get("open_pairs", {}),
         }

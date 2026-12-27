@@ -11,6 +11,7 @@ from heapq import heapify, heappop, heappush
 from itertools import chain, combinations, groupby, product
 import math
 
+from pcb.net_routing.geometry import _line
 from pcb.net_routing.pair_geometry import Lane, Launch, coupled_tracks, segments_near
 from pcb.route_optimizer import (
     DIRECTIONS,
@@ -256,9 +257,8 @@ class LegRoom:
                 )
                 for cell in self._track._spatial_cells(item.lower, item.upper, margin):
                     self._around_vias.setdefault(cell, []).append((item, margin))
-        self._mates = [
-            [item for item in obstacles if item.net == net]
-            for net in reversed(rules.nets)
+        self._own = [
+            [item for item in obstacles if item.net == net] for net in rules.nets
         ]
 
     def _router(self, width, obstacles, window, step, check_budget, **options):
@@ -298,7 +298,7 @@ class LegRoom:
                     mate,
                     half + max(rules.between, mate.min_track_clearance),
                 )
-                for track, mates in zip(tracks, self._mates)
+                for track, mates in zip(tracks, reversed(self._own))
                 for part in track
                 for mate in mates
             )
@@ -321,8 +321,46 @@ class LegRoom:
                 for first, second in combinations(chain(*copper.vias), 2)
             )
             and all(self._via_clear(via) for vias in copper.vias for via in vias)
-            and not any(GridRouter.staircase_count(list(track)) for track in tracks)
+            and not any(map(self._breaks_style, tracks, self._own, copper.vias))
         )
+
+    def _breaks_style(
+        self, track: tuple[Segment, ...], own: list[Obstacle], vias: tuple[Point, ...]
+    ) -> bool:
+        """Whether a track has a staircase or runs along a track of an earlier leg.
+
+        As in the check of a saved board, a bend on a pad or a via of the net ends a
+        chain of bends.
+
+        Inputs:
+            own: the copper of the net that is there already.
+            vias: the vias of the track.
+        """
+        bends, reach = [], self.rules.vias.size // 2
+        for part in track:
+            there = [item for item in own if part.layer in item.layers]
+            if any(self._along(part, item) for item in there if item.kind != "pad"):
+                return True
+            at = part.start
+            if any(
+                GridRouter._intersects_box(at, at, item, 0)
+                for item in there
+                if item.kind == "pad"
+            ) or any(math.dist((at.x, at.y), (via.x, via.y)) <= reach for via in vias):
+                if GridRouter.staircase_count(bends):
+                    return True
+                bends = []
+            bends.append(part)
+        return bool(GridRouter.staircase_count(bends))
+
+    @staticmethod
+    def _along(part: Segment, item: Obstacle) -> bool:
+        """Whether a piece of track and an earlier one overlap on one line."""
+        if item.centerline is None or item.centerline[0] == item.centerline[1]:
+            return False
+        line, first, last = _line(part)
+        other, start, end = _line(Segment(*item.centerline, part.layer))
+        return line == other and max(first, start) < min(last, end)
 
     def _via_clear(self, via: Point) -> bool:
         """Whether a via has room on every layer, also from the pads of the pair."""

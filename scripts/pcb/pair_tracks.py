@@ -14,9 +14,9 @@ from core.kicad_sexpr import Form, parse
 class PairTracks:
     """Lists the pairs of nets, by their names, that a routed board draws one by one.
 
-    A pair whose signals need a coupled route should then be drawn by hand. The names
-    cannot tell such a pair from other nets that differ in a sign, such as BAT+ and
-    BAT-.
+    A pair whose signals need a coupled route should then be declared in the project
+    profile, so that a new run draws it side by side. The names cannot tell such a pair
+    from other nets that differ in a sign, such as BAT+ and BAT-.
     """
 
     NAME = re.compile(r"(.*)([+Pp])([0-9_]*)", re.DOTALL)

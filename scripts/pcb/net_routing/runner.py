@@ -2680,7 +2680,11 @@ class RunSession:
         listed = {net for pair in verified["coupled_pairs"] for net in pair["nets"]}
         pairs = [
             *(
-                {**pair, "pending": not listed.isdisjoint(pair["nets"])}
+                {
+                    **pair,
+                    "pending": not listed.isdisjoint(pair["nets"]),
+                    "retry_above_s": None,
+                }
                 for pair in state.get("coupled_pairs", ())
                 if pair["legs"]
             ),
@@ -3802,10 +3806,20 @@ class PairRound(SearchRound):
         """Do nothing: this round has no queued request to compile."""
 
     def announce(self) -> None:
-        """Report the pair."""
-        if self.run.progress:
+        """Report the pair. Its round has no number."""
+        run = self.run
+        if run.progress:
+            run.progress(
+                {
+                    "event": "search",
+                    "run_id": run.run_id,
+                    "nets": self.names,
+                    "preview_opens": run.state["best_preview_opens"],
+                    "saved_opens": run.state["saved_board_opens"],
+                }
+            )
             step = "pads" if self.pair["legs"] else "pair"
-            self.run.progress(StepNews.record(step, nets=" / ".join(self.names)))
+            run.progress(StepNews.record(step, nets=" / ".join(self.names)))
 
     def preview(self) -> None:
         """Draw the pair and check it. An error ends the turn of this pair only."""
@@ -3858,6 +3872,8 @@ class PairRound(SearchRound):
 
     def _refusal(self) -> str:
         """What KiCad's checks found, with one finding of each kind."""
+        if "reason" in self.result:
+            return self.result["reason"]
         validation, found = self.result["validation"], {}
         for item in validation.get("new_violations", ()):
             found.setdefault(item["type"], item["description"])

@@ -855,7 +855,12 @@ class Desktop(QMainWindow):
             result.get("saved_board_opens"),
             result.get("best_preview_opens"),
         )
-        reasons = self.listed(sorted({*result.get("blocked_nets", {}).values()}), "; ")
+        # Each open pair has a reason of its own, which would hide those of other nets.
+        reasons = sorted(
+            {*result.get("blocked_nets", {}).values()},
+            key=lambda reason: (reason.startswith("differential pair "), reason),
+        )
+        reasons = self.listed(reasons, "; ")
         zero_open_preview = result["status"] == "preview_zero_opens"
         counted = isinstance(before, int) and isinstance(after, int)
         self.resume.setEnabled(not zero_open_preview)

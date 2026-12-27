@@ -61,6 +61,8 @@ class PairParts:
 
     SPREAD = 1.2
     TOGETHER = mm(3)
+    # KiCad does not count the outermost micrometres of a pad as its copper.
+    RIM = mm(0.01)
 
     def __call__(
         self, board, nets: tuple[str, str], layers: tuple[str, ...]
@@ -131,8 +133,8 @@ class PairParts:
             if couple.distance <= cls.SPREAD * couples[0].distance
         ]
 
-    @staticmethod
-    def _pads(board, footprint, net: str, layers) -> list[tuple]:
+    @classmethod
+    def _pads(cls, board, footprint, net: str, layers) -> list[tuple]:
         """The position, the layers and the room of each pad of a net on a part.
 
         A track may end anywhere within the room of the position. There is none on a pad
@@ -155,7 +157,8 @@ class PairParts:
             for layer in map(board.GetLayerID, own):
                 size, offset = pad.GetSize(layer), pad.GetOffset(layer)
                 centred = pad.GetShape(layer) in even and not (offset.x or offset.y)
-                rooms.append(min(size.x, size.y) // 2 if centred else 0)
+                room = min(size.x, size.y) // 2 - cls.RIM
+                rooms.append(max(0, room) if centred else 0)
             at = pad.GetPosition()
             found.append((Point(at.x, at.y), tuple(own), min(rooms)))
         return found
@@ -173,7 +176,7 @@ class PairTree:
     MARGIN = mm(5)
     STEP = mm(0.1)
     LATE = "no way was found within the time limit"
-    SINGLE = "no pad of the other net is within 3 mm on the same layer"
+    SINGLE = "it has a pad of only one of the two nets, 3 mm or more from its tracks"
 
     def __call__(
         self,
@@ -216,7 +219,8 @@ class PairTree:
             except SearchBudgetExceeded as error:
                 if not legs:
                     raise PairOutOfTime(
-                        f"{self.LATE}; resume the run with a longer one to try it again"
+                        f"{self.LATE}; to try it again, resume the run on the command "
+                        "line with more --seconds"
                     ) from error
                 break
             legs.append(PairLegCopper(couples[0][0].part, couples[1][0].part, copper))
@@ -261,7 +265,11 @@ class PairTree:
         """
         own = (error for ends, error in blocked if number in ends)
         first = min(own, key=lambda error: error.part not in (None, part), default=None)
-        return str(first or f"{self.LATE}; a new run with a longer one tries it again")
+        return str(
+            first
+            or f"{self.LATE}; a new run on the command line with more --seconds tries "
+            "it again"
+        )
 
     @classmethod
     def _near(cls, pads, drawn: list[Obstacle]) -> bool:

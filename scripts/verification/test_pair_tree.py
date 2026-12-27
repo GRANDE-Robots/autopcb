@@ -27,6 +27,7 @@ from pcb.net_routing.pair_leg import (
     Couple,
     LegRoom,
     PairBlocked,
+    PairCopper,
     PairRules,
     PairVias,
 )
@@ -225,7 +226,27 @@ class PairPartsTests(unittest.TestCase):
         )
         self.assertEqual(right.ends[0], Point(10137500, 10050000))
         (chip,) = parts["U2"]
-        self.assertEqual((chip.layers, chip.room), (("F.Cu",), mm(0.15)))
+        self.assertEqual((chip.layers, chip.room), (("F.Cu",), mm(0.14)))
+
+    def test_kicad_joins_a_track_to_a_pad_anywhere_within_its_room(self):
+        board = pcbnew.LoadBoard(str(self.source))
+        part = board.FindFootprintByReference("U2")
+        for number in "56":
+            part.FindPadByNumber(number).SetSize(pcbnew.VECTOR2I(mm(1.5), mm(1.5)))
+        for shape in (
+            pcbnew.PAD_SHAPE_RECT,
+            pcbnew.PAD_SHAPE_ROUNDRECT,
+            pcbnew.PAD_SHAPE_OVAL,
+            pcbnew.PAD_SHAPE_CIRCLE,
+        ):
+            for number in "56":
+                part.FindPadByNumber(number).SetShape(shape)
+            pad, (couple,) = part.FindPadByNumber("5"), self.found(board)["U2"]
+            self.assertGreater(couple.room, mm(0.7))
+            for x, y in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+                with self.subTest(shape=shape, x=x, y=y):
+                    end = pcbnew.VECTOR2I(couple.room * x, couple.room * y)
+                    self.assertTrue(pad.HitTest(pad.GetPosition() + end))
 
     def test_pads_on_no_layer_of_the_pair_make_no_part(self):
         self.assertEqual(self.found(layers=("B.Cu",)), {})
@@ -352,6 +373,17 @@ class PairTreeTests(unittest.TestCase):
                 for b in second.copper.tracks[other]:
                     self.assertGreaterEqual(self.gap(a, b), mm(0.35))
 
+    def test_a_later_leg_keeps_clear_of_the_vias_of_an_earlier_one(self):
+        places = Point(mm(3), 0), Point(mm(4), 0)
+        copper = PairCopper(vias=tuple((place,) for place in places))
+        layers = "F.Cu", "B.Cu"
+        vias = pair_tree._obstacles(self.RULES, copper, layers)
+        self.assertEqual([via.net for via in vias], [*PAIR])
+        for via, place in zip(vias, places):
+            self.assertEqual((via.layers, via.centerline), (layers, (place, place)))
+            self.assertEqual(via.min_track_clearance, mm(0.2))
+            self.assertEqual(via.min_via_clearance, mm(0.2))
+
     @staticmethod
     def gap(first, second) -> float:
         """The least distance in nm between points along two tracks."""
@@ -377,9 +409,9 @@ class PairTreeTests(unittest.TestCase):
         late = SearchBudgetExceeded("late")
         text = (
             "no way was found within the time limit; "
-            "a new run with a longer one tries it again"
+            "a new run on the command line with more --seconds tries it again"
         )
-        with self.assertRaisesRegex(PairOutOfTime, "time limit; resume the run"):
+        with self.assertRaisesRegex(PairOutOfTime, "resume the run on the command"):
             self.joined((0, 0), (5, 0), check_budget=Mock(side_effect=late))
         names, _, far = self.joined(
             (0, 0), (5, 0), (5, 12), check_budget=Mock(side_effect=[*[None] * 5, late])
@@ -657,7 +689,7 @@ class PairRunTests(unittest.TestCase):
         source = usb_board(self.folder)
         state = self.routed(source, stop_after=1, seconds_per_batch=0.01)
         (pair,) = state["coupled_pairs"]
-        self.assertRegex(pair["reason"], "within the time limit; .* longer one")
+        self.assertRegex(pair["reason"], "within the time limit; .* more --seconds")
         for seconds, legs in ((0.01, 0), (30, 2)):
             with self.subTest(seconds=seconds):
                 state = self.routed(
@@ -761,6 +793,35 @@ class PairRunTests(unittest.TestCase):
         self.assertLessEqual({"SIGNAL", "OTHER"}, {*state["last_result"]["nets"]})
         return state
 
+    def test_a_renewed_run_drops_the_time_limit_of_the_last_try(self):
+        source = usb_board(self.folder)
+        run_id = self.routed(source, stop_after=1)["run_id"]
+        record = source.parent / "results" / "autoroute" / f"{run_id}.json"
+        state = json.loads(record.read_text("utf-8"))
+        # As when the round for the open pads of the connector ran out of time.
+        state["coupled_pairs"][0].update(pending=False, retry_above_s=0.01)
+        record.write_text(json.dumps(state), encoding="utf-8")
+        renewed = self.routed(source, renew=run_id, max_rounds=0)
+        (pair,) = renewed["coupled_pairs"]
+        self.assertEqual((pair["pending"], pair["retry_above_s"]), (True, None))
+
+    def test_the_first_record_of_a_run_has_the_open_connections(self):
+        # The desktop draws them on the saved board while nothing is routed yet.
+        records = []
+
+        def progress(record: dict) -> None:
+            """Keep a record, and press Ctrl-C when the search of the pair begins."""
+            records.append(record)
+            if record.get("step") == "pair":
+                raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            run_project(usb_board(self.folder).parent, progress=progress)
+        search = next(record for record in records if "preview_opens" in record)
+        self.assertEqual((search["event"], search["nets"]), ("search", [*PAIR]))
+        self.assertEqual(search["preview_opens"], search["saved_opens"])
+        self.assertNotIn("round", search)
+
     def test_an_error_ends_the_turn_of_a_pair_until_the_run_is_resumed(self):
         source = usb_board(self.folder)
         state = self.routed_with(source, RuntimeError("Worker stopped"))
@@ -789,6 +850,16 @@ class PairRunTests(unittest.TestCase):
             state["coupled_pairs"][0]["reason"],
             f"KiCad's checks refuse its tracks: {clearance}; "
             "the net GND would come apart",
+        )
+
+    def test_a_pair_that_the_check_refuses_without_findings_leaves_the_others(self):
+        text = "A D- endpoint does not touch existing copper"
+        attempt = {"status": "complete", "reason": None}
+        refused = {"status": "rejected", "reason": text, "attempts": [attempt]}
+        state = self.routed_with(usb_board(self.folder), refused)
+        self.assertEqual(
+            state["coupled_pairs"][0]["reason"],
+            f"KiCad's checks refuse its tracks: {text}",
         )
 
     def test_a_round_of_a_pair_that_helps_nothing_is_not_built_on(self):

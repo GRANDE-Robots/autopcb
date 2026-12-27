@@ -453,7 +453,10 @@ function summary(job) {
   if (r.native) parts.push(local.text(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
   if (r.best_preview_opens !== undefined) parts.push(local.text("preview_open", { open: r.best_preview_opens }));
   if (r.step) parts.push(local.text("step_" + r.step.step, r.step));
-  const reasons = [...new Set(Object.values(r.blocked_nets || {}))];
+  // Each open pair has a reason of its own, which would hide those of other nets.
+  const ofPair = (reason) => reason.startsWith("differential pair ");
+  const reasons = [...new Set(Object.values(r.blocked_nets || {}))]
+    .sort((a, b) => ofPair(a) - ofPair(b));
   parts.push(...reasons.slice(0, 3));
   if (reasons.length > 3) parts.push(local.text("more_reasons", { count: reasons.length - 3 }));
   const drawn = (r.coupled_pairs || []).filter((pair) => pair.legs.length).map((pair) => pair.nets);

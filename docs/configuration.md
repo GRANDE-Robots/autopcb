@@ -63,7 +63,7 @@ A defaults file may hold any subset of the six dimensions. Keys it omits keep th
 }
 ```
 
-The policy leaves the track width, the clearance and the via to the board's net classes, so a change in KiCad's Board Setup applies to the next run. `working_scope.classes` lists every net class except those with a differential pair. `route` draws the two tracks of such a pair side by side and leaves the other nets of its class alone; list the nets of a pair in `exclude_nets` to keep `route` off it. KiCad knows a pair by net names that end in + and -, or in P and N. Declare a pair with other names, such as USB_DP and USB_DM, in `differential_pairs` of `autopcb.project.json`. `Default` is always listed. A class added in KiCad later must be added here by hand.
+The policy leaves the track width, the clearance and the via to the board's net classes, so a change in KiCad's Board Setup applies to the next run. `working_scope.classes` lists every net class except those with a differential pair. `route` draws the two tracks of such a pair side by side and leaves the other nets of its class alone; list the nets of a pair in `exclude_nets` to keep `route` off it. KiCad knows a pair by net names that end in + and -, or in P and N. Declare a pair with other names, such as USB_DP and USB_DM, in `differential_pairs` of `autopcb.project.json`, together with `"high_speed_reviewed": true`; without it the list is ignored. `Default` is always listed. A class added in KiCad later must be added here by hand.
 
 The command fails with "A routing policy already exists" when the target file exists. When only a legacy policy exists, the command copies that file's content unchanged and does not compile a new one.
 

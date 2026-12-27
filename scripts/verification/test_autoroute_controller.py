@@ -366,7 +366,9 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(
             plan["blocked_nets"],
             {
-                "USB_DP": "needs a coupled route; the ordinary router preserves differential copper",
+                "USB_DP": "belongs to a differential pair; declare the pair in "
+                "autopcb.project.json, with high_speed_reviewed set to true, and let "
+                "route use both nets",
             },
         )
         for round_ in plan["rounds"]:

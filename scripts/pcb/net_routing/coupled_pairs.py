@@ -45,7 +45,8 @@ class CoupledPairs:
             of its tracks and the ``gap_nm`` that is drawn between them; the clearance
             ``between_nm`` its nets and the ``clearance_nm`` to other nets; the
             dimensions ``vias_nm`` of ``PairVias``; the ``reason`` why it is left alone,
-            or None; whether it is ``pending``; and the ``legs`` that were drawn.
+            or None; whether it is ``pending``; the ``legs`` that were drawn; and the
+            reason for each part ``unreached`` by them.
         """
         drawn = {item.GetNetname() for item in board.GetTracks()}
         drawn |= {z.GetNetname() for z in native_zones(board) if not z.GetIsRuleArea()}
@@ -67,6 +68,7 @@ class CoupledPairs:
                     "reason": reason,
                     "pending": reason is None,
                     "legs": [],
+                    "unreached": {},
                 }
             )
         return records
@@ -98,9 +100,15 @@ class CoupledPairs:
         limits = board.GetDesignSettings()
         classes = [board.FindNet(name).GetNetClassSlow() for name in pair]
         track = max(one.GetTrackWidth() for one in classes)
-        # Like the gap, -1 without a value.
+        clearance = max(limits.m_MinClearance, *(c.GetClearance() for c in classes))
+        # A class without a value has that of Default, and -1 when that has none either.
         width = max(one.GetDiffPairWidth() for one in classes)
-        gap, clearance = ClassDimensions.pair_gap(board, pair)
+        gap = max(one.GetDiffPairGap() for one in classes)
+        gap = max(limits.m_MinClearance, gap if gap > 0 else clearance)
+        # KiCad allows a gap below the clearance only between nets that it pairs itself.
+        mate = board.DpCoupledNet(board.FindNet(pair[0]))
+        if mate is None or mate.GetNetname() != pair[1]:
+            gap = max(gap, clearance)
         between = min(gap, clearance)
         size, drill = map(max, zip(*(ClassDimensions.via(limits, c) for c in classes)))
         # A class without a gap between vias gives -1.

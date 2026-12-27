@@ -55,6 +55,7 @@ class UsbBoard:
         folder: Path,
         *,
         chip_below=False,
+        protected=True,
         walled=False,
         blind_pad=False,
         excluded=(),
@@ -64,8 +65,8 @@ class UsbBoard:
         Inputs:
             folder: folder that receives it.
             chip_below: whether the chip is on the back of the board.
-            walled: whether the board has no ESD part, and rule areas on both layers
-                shut the chip in.
+            protected: whether the board has the ESD part.
+            walled: whether rule areas on both layers shut the chip in.
             blind_pad: whether rule areas keep every track off the outer D+ pad of the
                 connector.
             excluded: nets that the policy leaves out.
@@ -110,7 +111,7 @@ class UsbBoard:
             for column, nets in columns
             for row, net in enumerate(nets)
         ]
-        if not walled:
+        if protected:
             self.part(board, "U1", pads, (1.325, 0.6))
         x, y = self.CHIP
         nets = {4: P, 5: N}
@@ -199,7 +200,7 @@ class PairPartsTests(unittest.TestCase):
 
     def test_a_part_offers_its_nearest_pads_of_both_nets(self):
         parts = self.found()
-        self.assertEqual({*parts}, {"J5", "U1", "U2"})
+        self.assertEqual([*parts], ["J5", "U1", "U2"])
         self.assertEqual({name: len(part) for name, part in parts.items()}["J5"], 3)
         left, right = parts["U1"]
         self.assertEqual(
@@ -240,7 +241,7 @@ class PairTreeTests(unittest.TestCase):
     RULES = PairRules(PAIR, mm(0.2), mm(0.15), mm(0.15), mm(0.2), VIAS)
 
     def joined(self, *places, walls=(), apart=(), check_budget=lambda: None):
-        """The names of the parts that each leg joins, and the legs.
+        """The names of the parts that each leg joins, the legs and what they miss.
 
         Inputs:
             places: middle of each part. Its pads lie 0.5 mm above and below.
@@ -256,8 +257,8 @@ class PairTreeTests(unittest.TestCase):
                 self.box(x, y + side, 0.6, 0.3, net)
                 for side, net in strict_zip((-0.5, 0.5), PAIR)
             ]
-        legs = pair_tree(self.RULES, parts, obstacles, ("F.Cu",), check_budget)
-        return [(leg.first, leg.last) for leg in legs], legs
+        legs, far = pair_tree(self.RULES, parts, obstacles, ("F.Cu",), check_budget)
+        return [(leg.first, leg.last) for leg in legs], legs, far
 
     @staticmethod
     def box(x, y, width, height, net) -> Obstacle:
@@ -271,11 +272,11 @@ class PairTreeTests(unittest.TestCase):
         )
 
     def test_the_nearest_parts_are_joined_first(self):
-        names, _ = self.joined((0, 0), (12, 0), (5, 0))
-        self.assertEqual(names, [("U0", "U2"), ("U1", "U2")])
+        names, _, far = self.joined((0, 0), (12, 0), (5, 0))
+        self.assertEqual((names, far), ([("U0", "U2"), ("U1", "U2")], {}))
 
     def test_two_single_pads_are_joined_after_the_parts_with_both_nets(self):
-        names, _ = self.joined((0, 0), (12, 0), (-5, 0), apart={2})
+        names, *_ = self.joined((0, 0), (12, 0), (-5, 0), apart={2})
         self.assertEqual(names, [("U0", "U1"), ("U0", "U2")])
 
     def test_a_part_without_a_way_leaves_the_others_joined(self):
@@ -284,12 +285,18 @@ class PairTreeTests(unittest.TestCase):
             for side in (-1, 1)
             for x, y, width, height in ((1, 0, 0.25, 3), (0, 1.5, 2.25, 0.25))
         ]
-        names, _ = self.joined((0, 0), (5, 0), (12, 0), walls=cage)
-        self.assertEqual(names, [("U1", "U2")])
+        shut_in = (
+            "two tracks of 0.2 mm with a gap of 0.15 mm do not fit between the pads "
+            "of U0"
+        )
+        for x, missed in ((5, {"U0": shut_in}), (3, {})):
+            with self.subTest(x=x):
+                names, _, far = self.joined((0, 0), (x, 0), (12, 0), walls=cage)
+                self.assertEqual((names, far), ([("U1", "U2")], missed))
 
     def test_a_later_leg_keeps_clear_of_an_earlier_one(self):
         # Seen from the last part the second one stands behind the first.
-        _, legs = self.joined((0, 0), (4, 0), (-8, 0))
+        _, legs, _ = self.joined((0, 0), (4, 0), (-8, 0))
         first, second = legs
         for own, other in ((0, 1), (1, 0)):
             for a in first.copper.tracks[own]:
@@ -418,6 +425,24 @@ class PairRunTests(unittest.TestCase):
         self.assertGreater(min(gaps), mm(0.15) - 1)
         return tracks, [item for item in items if not item[1]]
 
+    def assert_kept(self, before: Counter, after: Counter) -> None:
+        """Check that all copper is still there. A track that a new one meets is split."""
+        for old in before:
+            start, end = old[-2:]
+            pieces = [
+                new
+                for new in after
+                if new[:-2] == old[:-2]
+                and all(
+                    math.dist(start, at) + math.dist(at, end) - math.dist(start, end)
+                    < 1
+                    for at in new[-2:]
+                )
+            ]
+            self.assertTrue(pieces, old)
+            length = sum(math.dist(*new[-2:]) for new in pieces)
+            self.assertAlmostEqual(length, math.dist(start, end), delta=2, msg=old)
+
     def reached(self, path: Path, net: str, part: str) -> set[str]:
         """The pads that copper of a net joins to its pads on one part, as "J5.2"."""
         board = pcbnew.LoadBoard(str(path))
@@ -444,8 +469,8 @@ class PairRunTests(unittest.TestCase):
         (pair,) = first["coupled_pairs"]
         self.assertEqual((pair["reason"], pair["pending"]), (None, True))
         self.assertEqual(
-            {frozenset((leg["from"], leg["to"])) for leg in pair["legs"]},
-            {frozenset(("J5", "U1")), frozenset(("U1", "U2"))},
+            {(leg["from"], leg["to"]) for leg in pair["legs"]},
+            {("J5", "U1"), ("U1", "U2")},
         )
         self.assertEqual({leg["vias"] for leg in pair["legs"]}, {0})
         tracks, vias = self.measured(source, first)
@@ -472,7 +497,7 @@ class PairRunTests(unittest.TestCase):
         path = self.preview(source, joined)
         self.assertLessEqual({"J5.3", "J5.5"}, self.reached(path, P, "U2"))
         self.assertLessEqual({"J5.2", "J5.4"}, self.reached(path, N, "U2"))
-        self.assertLessEqual(legs, self.copper(path))
+        self.assert_kept(legs, self.copper(path))
 
         # The rounds that follow include one that takes new copper back.
         last = self.routed(source, resume=first["run_id"], max_rounds=5)
@@ -528,9 +553,27 @@ class PairRunTests(unittest.TestCase):
         path = self.preview(source, state)
         self.assertLessEqual({"J5.2", "J5.4"}, self.reached(path, N, "U2"))
         self.assertNotIn("J5.5", self.reached(path, P, "U2"))
-        self.assertLessEqual(
-            self.copper(self.preview(source, drawn)), self.copper(path)
+        self.assert_kept(self.copper(self.preview(source, drawn)), self.copper(path))
+
+    def test_a_part_that_the_tracks_do_not_reach_gets_no_single_tracks(self):
+        source = usb_board(self.folder, walled=True)
+        state = self.routed(source, max_rounds=4)
+        (pair,) = state["coupled_pairs"]
+        self.assertEqual(
+            {(leg["from"], leg["to"]) for leg in pair["legs"]}, {("J5", "U1")}
         )
+        self.assertFalse(pair["pending"])
+        text = (
+            "differential pair D+ / D-: its tracks do not reach U2: no way was found "
+            "for both tracks side by side on F.Cu and B.Cu"
+        )
+        self.assertEqual({state["blocked_nets"].get(name) for name in PAIR}, {text})
+        path = self.preview(source, state)
+        for net, pads in (
+            (P, {"J5.3", "J5.5", "U1.1", "U1.4"}),
+            (N, {"J5.2", "J5.4", "U1.3", "U1.6"}),
+        ):
+            self.assertEqual(self.reached(path, net, "J5"), pads)
 
     def test_the_tracks_of_every_pair_come_before_the_pads_they_leave_open(self):
         def pair(name: str, pending: bool, legs: int) -> dict:
@@ -545,7 +588,7 @@ class PairRunTests(unittest.TestCase):
         self.assertIsNone(PairRound.due({}))
 
     def test_a_pair_without_a_way_stays_open_with_its_reason(self):
-        source = usb_board(self.folder, walled=True)
+        source = usb_board(self.folder, protected=False, walled=True)
         text = (
             "differential pair D+ / D-: no way was found for both tracks side by side "
             "on F.Cu and B.Cu"

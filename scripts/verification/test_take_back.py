@@ -707,6 +707,7 @@ class TakeBackRoundTests(unittest.TestCase):
                 "reason": None,
                 "pending": False,
                 "legs": [{}],
+                "unreached": {},
             }
         ]
         self.path.write_text(json.dumps(state), encoding="utf-8")

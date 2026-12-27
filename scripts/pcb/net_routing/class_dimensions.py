@@ -84,26 +84,6 @@ class ClassDimensions:
         ring = drill + 2 * limits.m_ViasMinAnnularWidth
         return max(netclass.GetViaDiameter(), limits.m_ViasMinSize, ring), drill
 
-    @staticmethod
-    def pair_gap(board, pair: tuple[str, str]) -> tuple[int, int]:
-        """The gap between two tracks of a pair and the clearance of its nets, in nm.
-
-        Inputs:
-            board: loaded board.
-            pair: the names of the two nets.
-        """
-        least = board.GetDesignSettings().m_MinClearance
-        classes = [board.FindNet(name).GetNetClassSlow() for name in pair]
-        clearance = max(least, *(one.GetClearance() for one in classes))
-        # A class without a gap has that of Default, and -1 when that has none either.
-        gap = max(one.GetDiffPairGap() for one in classes)
-        gap = max(least, gap if gap > 0 else clearance)
-        # KiCad allows a gap below the clearance only between nets that it pairs itself.
-        mate = board.DpCoupledNet(board.FindNet(pair[0]))
-        if mate is None or mate.GetNetname() != pair[1]:
-            gap = max(gap, clearance)
-        return gap, clearance
-
 
 class_dimensions = ClassDimensions()
 

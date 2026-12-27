@@ -28,6 +28,7 @@ from pcb.net_routing.workflow import configurations
 from pcb.route_cli import campaign_changes
 from pcb.route_native import read_native_obstacles
 from pcb.route_optimizer import (
+    GridRouter,
     Obstacle,
     Point,
     Route,
@@ -60,7 +61,7 @@ class PairParts:
     def __call__(
         self, board, nets: tuple[str, str], layers: tuple[str, ...]
     ) -> list[list[Couple]]:
-        """List the couples of pads of each part.
+        """List the couples of pads of each part, in the order of their references.
 
         Two parts with one of the nets each count as one when they stand together, such
         as the series resistors or the coupling capacitors of a pair.
@@ -71,7 +72,9 @@ class PairParts:
             layers: copper layers that the pair may use.
         """
         parts, single = [], ([], [])
-        for footprint in board.GetFootprints():
+        for footprint in sorted(
+            board.GetFootprints(), key=lambda footprint: footprint.GetReference()
+        ):
             pads = [self._pads(board, footprint, net, layers) for net in nets]
             if all(pads):
                 parts.append(self._couples(footprint.GetReference(), *pads))
@@ -160,6 +163,8 @@ class PairTree:
     only branch off. A part that no leg reaches does not keep the others apart.
     """
 
+    # Pads this near to the legs may be joined by single tracks.
+    NEAR = mm(3)
     MARGIN = mm(5)
     STEP = mm(0.1)
     CELLS = 10**7
@@ -171,7 +176,7 @@ class PairTree:
         obstacles: list[Obstacle],
         layers: tuple[str, ...],
         check_budget: Callable[[], None],
-    ) -> list[PairLegCopper]:
+    ) -> tuple[list[PairLegCopper], dict[str, str]]:
         """Find the legs.
 
         Inputs:
@@ -181,10 +186,12 @@ class PairTree:
             check_budget: raises SearchBudgetExceeded when the time is up. The legs that
                 are there then stay.
         Outputs:
-            At least one leg. Raises PairBlocked with the first reason when there is
-            none.
+            At least one leg, and the reason why none reaches a part, by the name of
+            each part that is not near the largest group of joined parts. Raises
+            PairBlocked with the first reason when there is no leg.
         """
-        legs, reasons = [], []
+        late = "no way was found within the time limit"
+        legs, reasons = [], {}
         joined = [{number} for number in range(len(parts))]
         ends = combinations(range(len(parts)), 2)
         for first, last in sorted(ends, key=lambda two: self._order(parts, two)):
@@ -197,10 +204,11 @@ class PairTree:
                     LegRoom(rules, obstacles, layers, window, step, check_budget)
                 )(*couples)
             except PairBlocked as error:
-                reasons.append(str(error))
+                for number in (first, last):
+                    reasons.setdefault(number, str(error))
                 continue
             except SearchBudgetExceeded:
-                reasons.append("no way was found within the time limit")
+                reasons.setdefault(first, late)
                 break
             legs.append(PairLegCopper(couples[0][0].part, couples[1][0].part, copper))
             obstacles = [*obstacles, *self._obstacles(rules, copper, layers)]
@@ -209,11 +217,38 @@ class PairTree:
                 joined[number] = joined[first]
         if not legs:
             raise PairBlocked(
-                reasons[0]
+                next(iter(reasons.values()))
                 if reasons
                 else "no two parts have pads of both nets on one layer"
             )
-        return legs
+        group = max(joined, key=len)
+        names = {parts[number][0].part for number in group}
+        drawn = [
+            obstacle
+            for leg in legs
+            if leg.first in names
+            for obstacle in self._obstacles(rules, leg.copper, layers)
+        ]
+        return legs, {
+            couples[0].part: reasons.get(number, late)
+            for number, couples in enumerate(parts)
+            if number not in group and not self._near(rules.nets, couples, drawn)
+        }
+
+    @classmethod
+    def _near(cls, nets, couples: list[Couple], drawn: list[Obstacle]) -> bool:
+        """Whether drawn copper of both nets is near two pads of a part."""
+        return any(
+            all(
+                any(
+                    obstacle.net == net
+                    and GridRouter._intersects_box(end, end, obstacle, cls.NEAR)
+                    for obstacle in drawn
+                )
+                for net, end in zip(nets, couple.ends)
+            )
+            for couple in couples
+        )
 
     @staticmethod
     def _order(parts: list[list[Couple]], ends: tuple[int, int]) -> tuple[bool, float]:
@@ -296,7 +331,8 @@ class PairSearch:
         Outputs:
             A result like that of the net planner, with the ``legs`` as the state of a
             run keeps them: the parts that each joins, its number of vias per net and
-            the length of both tracks. Raises PairBlocked when there is none.
+            the length of both tracks. ``unreached`` has the reason for each part that
+            the legs miss by far. Raises PairBlocked when there is no leg.
         """
         import pcbnew
 
@@ -314,7 +350,7 @@ class PairSearch:
         budget = Budget(limits)
         board = pcbnew.LoadBoard(str(source))
         native = read_native_obstacles(source, rules.nets[0], assume_refill=True)
-        legs = pair_tree(
+        legs, unreached = pair_tree(
             rules,
             pair_parts(board, rules.nets, layers),
             self._with_class_clearances(board, native.obstacles, rules.nets),
@@ -370,6 +406,7 @@ class PairSearch:
                 }
                 for leg in legs
             ],
+            "unreached": unreached,
         }
 
     @staticmethod

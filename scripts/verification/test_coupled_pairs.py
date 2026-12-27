@@ -22,10 +22,8 @@ from pcb.net_routing.coupled_pairs import CoupledPairs, coupled_pairs, drawn_pai
 from pcb.net_routing.external import retain_candidate
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.prepare import prepare_project
-from pcb.net_routing.rules import RoutingRules
 from pcb.net_routing.runner import run_project
 from pcb.net_routing.working_save import save_working
-from pcb.route_optimizer import Obstacle, Point, Segment
 from verification import test_class_dimensions as class_fixtures
 from verification import test_net_routing as net_fixtures
 from verification.test_culprits import PouredBoardCase
@@ -129,6 +127,7 @@ class CoupledPairsTests(PairBoardCase):
                     "reason": None,
                     "pending": True,
                     "legs": [],
+                    "unreached": {},
                 }
             ],
         )
@@ -191,34 +190,6 @@ class CoupledPairsTests(PairBoardCase):
         (pair,) = self.found(names, declared=[names], assigned=(("USB*", "USB"),))
         self.assertEqual(pair["nets"], list(names))
         self.assertEqual((pair["gap_nm"], pair["between_nm"]), (200000, 200000))
-
-    def test_a_search_for_a_pair_uses_its_width_and_the_gap_that_kicad_allows(self):
-        track = Segment(Point(0, 0), Point(10**6, 0), "F.Cu")
-        for names, coupled, expected in (
-            (PAIR, True, (150000, 200000)),
-            (PAIR, False, (200000, 200000)),
-            (("USB_DP", "USB_DM"), True, (200000, 200000)),
-        ):
-            source = self.project(names, assigned=((f"{names[0][0]}*", "USB"),))
-            rules = RoutingRules.from_board(
-                pcbnew.LoadBoard(str(source)), source.with_suffix(".kicad_dru")
-            )
-            profile = rules.profile(names[0], 220000, 200000, coupled=coupled)
-            others = [
-                Obstacle(track.start, track.end, ("F.Cu",), net)
-                for net in (names[1], "SIGNAL")
-            ]
-            for clearance in (
-                lambda other: profile.clearance_at(track, other),
-                lambda other: profile.minimum_clearance_for("F.Cu", other),
-            ):
-                with self.subTest(names=names, coupled=coupled):
-                    self.assertEqual(tuple(map(clearance, others)), expected)
-            # The class asks for ordinary tracks of 0.25 mm.
-            width = 220000 if coupled else 250000
-            self.assertEqual(profile.width_at(track), width)
-            self.assertEqual(profile.minimum_width_for("F.Cu"), width)
-            self.assertEqual(profile.maximum_width, width)
 
     def test_only_names_that_kicad_knows_make_an_undeclared_pair(self):
         found = self.found(
@@ -319,6 +290,10 @@ class ReportedPairTests(PairBoardCase):
             (
                 {"legs": [{}]},
                 "differential pair D+ / D-: its tracks are drawn; a pad is still open",
+            ),
+            (
+                {"legs": [{}], "unreached": {"U2": "no way", "J3": "no room"}},
+                "differential pair D+ / D-: its tracks do not reach U2, J3: no way",
             ),
         ):
             with self.subTest(change=change):

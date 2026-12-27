@@ -133,6 +133,9 @@ class ConflictPolicy:
     @staticmethod
     def _state(pair: dict) -> str:
         """Why an open net of a pair is not routed now."""
+        if pair["unreached"]:
+            parts, reasons = zip(*pair["unreached"].items())
+            return f"its tracks do not reach {', '.join(parts)}: {reasons[0]}"
         if pair["legs"]:
             return "its tracks are drawn; a pad is still open"
         return pair["reason"] or "waits for its turn as a coupled pair"
@@ -258,7 +261,8 @@ class WorkPlan:
             pair: record of ``CoupledPairs``.
         Outputs:
             A request for both nets over the whole board. With legs it plans the nets
-            that are still open together, as wide as the pair and around their pads.
+            that are still open together, as wide as the pair and around their pads. It
+            leaves the parts open that the legs miss by far.
         """
         mend = self._mend(preparation, policy, self._reasons(preparation, policy))
         if not pair["legs"]:
@@ -275,9 +279,15 @@ class WorkPlan:
         width = pair["width_nm"] / 1e6
         pitch = width + pair["clearance_nm"] / 1e6
         step = bounded_step(window, self.PAIR_STEP_MM, len(layers), most, pitch)
+        mates = dict(zip(pair["nets"], reversed(pair["nets"])))
         for net in request["nets"]:
-            net.update(coupled=True, width_mm=width, step_mm=step, max_cells=most)
-        return {**request, "joint": True, **mend}
+            mate = {
+                "net": mates[net["name"]],
+                "clearance_mm": pair["between_nm"] / 1e6,
+            }
+            net.update(mate=mate, width_mm=width, step_mm=step, max_cells=most)
+        missed = [name for part in pair["unreached"] for name in part.split(" and ")]
+        return {**request, "joint": True, "leave_open": missed, **mend}
 
     @staticmethod
     def _reasons(preparation: dict, policy: dict) -> dict[str, str]:

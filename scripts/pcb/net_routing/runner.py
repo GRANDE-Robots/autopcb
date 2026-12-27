@@ -967,7 +967,8 @@ class NativePreview:
             critical_nets: High-speed nets.
             limits, seconds: As for ``SearchBudget``.
         Outputs:
-            A preview round, with the ``legs`` of the pair when it draws them.
+            A preview round, with the ``legs`` of the pair when it draws them and the
+            parts ``unreached`` by them.
         """
         request = make_work_plan.pair(
             NativePreview._preparation(directory, policy, reference), policy, pair
@@ -984,7 +985,7 @@ class NativePreview:
         result = NativePreview.preview_round(
             directory, [request], workers, critical_nets, precomputed=[drawn]
         )
-        return {**result, "legs": drawn["legs"]}
+        return {**result, **{key: drawn[key] for key in ("legs", "unreached")}}
 
     @staticmethod
     def no_pair(status: str, reason: str) -> dict:
@@ -3686,7 +3687,8 @@ class PairRound(SearchRound):
     def requeue_accepted(self) -> None:
         """Keep the legs and plan the other nets around them."""
         state = self.run.state
-        self.pair["legs"] = self.result.get("legs", self.pair["legs"])
+        for key in ("legs", "unreached"):
+            self.pair[key] = self.result.get(key, self.pair[key])
         self._explain()
         super().requeue_accepted()
         self.pair["pending"] = any(name in state["blocked_nets"] for name in self.names)

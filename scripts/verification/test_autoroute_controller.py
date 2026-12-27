@@ -2102,8 +2102,8 @@ class AutoControllerTests(unittest.TestCase):
         )
         for pending, status in ((True, "paused"), (False, "stalled")):
             pairs = [
-                {"pending": False, "legs": []},
-                {"pending": pending, "legs": []},
+                {"pending": False, "legs": [], "unreached": {}},
+                {"pending": pending, "legs": [], "unreached": {}},
             ]
             state = {"queue": [], "best_preview_opens": 2, "coupled_pairs": pairs}
             self.assertEqual(PreviewStatus.stopped(state), status)

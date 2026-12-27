@@ -19,7 +19,6 @@ from pathlib import Path
 
 from core.kicad_sexpr import parse
 from core.pcb_io import net_classes
-from pcb.net_routing.class_dimensions import class_dimensions
 from pcb.route_optimizer import (
     COPPER_LAYERS,
     Obstacle,
@@ -440,7 +439,6 @@ class RoutingRules:
         minimum_width,
         minimum_clearance,
         uncertain_courtyards=None,
-        mates=None,
     ):
         """Hold the saved rules, courtyards and net classes of a board.
 
@@ -453,10 +451,7 @@ class RoutingRules:
             minimum_clearance: board minimum clearance, in nm.
             uncertain_courtyards: selectors of footprints whose courtyards could not be
                 represented, by copper layer name.
-            mates: the other net of a net's differential pair and the gap in nm that
-                KiCad allows between them, by net name.
         """
-        self.mates = mates or {}
         self.rules, self.courtyards = tuple(rules), tuple(courtyards)
         self.rule_courtyards = frozenset(
             ref for rule in self.rules for ref in rule.courtyard_refs
@@ -510,14 +505,6 @@ class RoutingRules:
         for pad in board.GetPads():
             if pad.GetNetname():
                 assignments[pad.GetNetname()] = pad.GetNetClassName()
-        mates = {}
-        for name in assignments:
-            if mate := board.DpCoupledNet(board.FindNet(name)):
-                other = mate.GetNetname()
-                mates[name] = (
-                    other,
-                    min(class_dimensions.pair_gap(board, (name, other))),
-                )
         rules = read_rules(rules_path)
         courtyards = []
         uncertain_shapes = []
@@ -552,7 +539,6 @@ class RoutingRules:
             assignments,
             design.m_TrackMinWidth,
             design.m_MinClearance,
-            mates=mates,
         )
         uncertain_selectors = frozenset(
             selector
@@ -573,7 +559,7 @@ class RoutingRules:
         *,
         width_floor: int = 0,
         clearance_floor: int = 0,
-        coupled: bool = False,
+        mate: tuple[str, int] | None = None,
     ):
         """Build the dimension profile of one net.
 
@@ -583,8 +569,9 @@ class RoutingRules:
             clearance: default clearance in nm.
             width_floor: hard minimum track width in nm.
             clearance_floor: hard minimum clearance in nm.
-            coupled: the net is one of a pair of tracks side by side. They are as wide
-                as asked, and as near each other as KiCad allows.
+            mate: the other net of a coupled pair and the clearance in nm that KiCad
+                allows between them. The tracks of a pair are as wide as asked, also
+                when the net class has wider ones.
         Outputs:
             The RoutingProfile. Raises ValueError when the net's effective net class
             is not available.
@@ -595,13 +582,17 @@ class RoutingRules:
                 f"{net}: native effective net class {name!r} is not available"
             )
         return RoutingProfile(
-            self, net, name, width, clearance, width_floor, clearance_floor, coupled
+            self, net, name, width, clearance, width_floor, clearance_floor, mate
         )
 
 
 class RoutingProfile:
     """The track widths and clearances one net must use, from board defaults and saved
     rules."""
+
+    # The drawn tracks of a pair are exactly their clearance apart. A search takes copper
+    # for up to 3 nm larger, adds 1 nm to a clearance and counts equality as too near.
+    MATE_SLACK = 5
 
     def __init__(
         self,
@@ -612,7 +603,7 @@ class RoutingProfile:
         clearance,
         width_floor,
         clearance_floor,
-        coupled=False,
+        mate=None,
     ):
         """Resolve the widths and clearances of one net.
 
@@ -624,13 +615,11 @@ class RoutingProfile:
             clearance: default clearance in nm.
             width_floor: hard minimum track width in nm.
             clearance_floor: hard minimum clearance in nm.
-            coupled: as for ``RoutingRules.profile``.
+            mate: as for ``RoutingRules.profile``.
         """
         self.source, self.net, self.net_class = source, net, net_class
         self.width, self.clearance = width, clearance
-        self._mate, self._gap = (
-            source.mates.get(net, (None, 0)) if coupled else (None, 0)
-        )
+        self.mate = mate
         # KiCad uses Board Setup dimensions as defaults; a matching custom
         # rule can override them. Explicit caller floors (for example, a
         # qualified electrical limit) remain hard constraints everywhere.
@@ -639,7 +628,7 @@ class RoutingProfile:
         self.clearance_floor = max(0, clearance_floor)
         self._default_width = max(
             width,
-            0 if coupled else source.classes[net_class][0],
+            0 if mate else source.classes[net_class][0],
             self.width_floor,
             source.minimum_width,
         )
@@ -870,8 +859,8 @@ class RoutingProfile:
 
     def _default_clearance(self, other: str) -> int:
         """Clearance, in nm, to another net that no custom rule names."""
-        if self._mate and other == self._mate:
-            return max(self._gap, self.clearance_floor)
+        if self.mate and other == self.mate[0]:
+            return max(self.mate[1] - self.MATE_SLACK, self.clearance_floor)
         return max(
             self.clearance,
             self.source.classes[self.net_class][1],

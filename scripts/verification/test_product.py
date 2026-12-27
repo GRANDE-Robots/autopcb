@@ -634,6 +634,7 @@ class MachineBudgetTests(unittest.TestCase):
                 "print('A note', file=sys.stderr)\n"
                 "tell(event='stage', message='Planning')\n"
                 "tell(event='candidate', nets=3)\n"
+                "tell(event='step', step='check')\n"
                 "end = time.monotonic() + 60\n"
                 f"while not pathlib.Path({str(seen)!r}).exists():\n"
                 "    assert time.monotonic() < end\n"
@@ -655,6 +656,7 @@ class MachineBudgetTests(unittest.TestCase):
             records,
             [
                 {"event": "stage", "message": "Planning"},
+                {"event": "step", "step": "check"},
                 {"event": "round", "preview_opens": 4},
             ],
         )

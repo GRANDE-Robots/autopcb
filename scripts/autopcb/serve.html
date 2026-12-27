@@ -20,6 +20,10 @@ h2 { margin: 0 0 10px; font-size: 15px; color: var(--muted); font-weight: 600; t
 .project { display: block; width: 100%; text-align: left; padding: 12px; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 10px; background: none; color: inherit; font: inherit; }
 .project[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .board { width: 100%; min-height: 120px; border-radius: 8px; background: #101418; display: block; }
+img.board { cursor: zoom-in; }
+#viewer { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: #101418; touch-action: pinch-zoom; }
+#viewer img { width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; cursor: grab; user-select: none; }
+#viewer button { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 12px; padding: 0 18px; }
 .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
 button.act { min-height: 44px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; }
 button.act:disabled { opacity: .5; }
@@ -44,6 +48,7 @@ header h1 { margin: 0; font-size: 17px; }
   <section id="selected" aria-labelledby="name" hidden>
     <h2 id="name"></h2>
     <img id="board" class="board" alt="">
+    <div class="detail" data-text="enlarge"></div>
     <div class="actions" role="group">
       <button class="act" data-action="verify"></button>
       <button class="act" data-action="route"></button>
@@ -52,6 +57,7 @@ header h1 { margin: 0; font-size: 17px; }
   </section>
   <section aria-labelledby="jobs-title"><h2 id="jobs-title" data-text="jobs"></h2><div id="jobs" class="empty" role="status" aria-live="polite" data-text="no_jobs"></div></section>
 </main>
+<dialog id="viewer"><img alt="" draggable="false"><button class="act" data-text="close"></button></dialog>
 <!-- Every text the page shows. es, hi and zh-Hans are machine translations that no native speaker has reviewed. -->
 <script id="texts" type="application/json">
 {
@@ -69,8 +75,15 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "{open} open, checks pass",
   "native_blocked": "{open} open, checks blocked",
   "preview_open": "preview {open} open",
+  "step_plan": "Planning the nets together, pass {turn}: net {done} of {total}",
+  "step_draw": "Drawing tracks: net {done} of {total}",
+  "step_search": "Running {total} searches at the same time",
+  "step_again": "Trying open connections again: net {done} of {total}",
+  "step_check": "Checking the new tracks with KiCad",
   "pairs_as_tracks": "pairs drawn as ordinary tracks ({count}): {nets}",
   "board_alt": "Board preview of {name}",
+  "enlarge": "Tap the board to enlarge it.",
+  "close": "Close",
   "see_preview": "See the preview",
   "apply_preview": "Apply this preview",
   "revert_in_kicad": "Choose File > Revert in KiCad now: its window still shows the old board, and saving there would put it back.",
@@ -104,8 +117,15 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "Conexiones sin enrutar: {open}; comprobaciones superadas",
   "native_blocked": "Conexiones sin enrutar: {open}; comprobaciones bloqueadas",
   "preview_open": "Vista previa: {open} sin enrutar",
+  "step_plan": "Planificando las redes juntas, pasada {turn}: red {done} de {total}",
+  "step_draw": "Trazando pistas: red {done} de {total}",
+  "step_search": "Haciendo {total} búsquedas a la vez",
+  "step_again": "Reintentando las conexiones sin enrutar: red {done} de {total}",
+  "step_check": "Comprobando las pistas nuevas con KiCad",
   "pairs_as_tracks": "pares trazados como pistas normales ({count}): {nets}",
   "board_alt": "Vista previa de la placa de {name}",
+  "enlarge": "Toca la placa para ampliarla.",
+  "close": "Cerrar",
   "see_preview": "Ver la vista previa",
   "apply_preview": "Aplicar esta vista previa",
   "revert_in_kicad": "Elige ahora Archivo > Revertir en KiCad: su ventana aún muestra la placa anterior, y guardar allí la restauraría.",
@@ -139,8 +159,15 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "अनरूटेड कनेक्शन: {open}; जाँचें सफल",
   "native_blocked": "अनरूटेड कनेक्शन: {open}; जाँचें अवरुद्ध",
   "preview_open": "पूर्वावलोकन: {open} अनरूटेड",
+  "step_plan": "सभी नेट की एक साथ योजना, चरण {turn}: नेट {done} / {total}",
+  "step_draw": "ट्रैक बनाए जा रहे हैं: नेट {done} / {total}",
+  "step_search": "{total} खोजें एक साथ चल रही हैं",
+  "step_again": "अनरूटेड कनेक्शन फिर से आज़माए जा रहे हैं: नेट {done} / {total}",
+  "step_check": "नए ट्रैक की KiCad से जाँच हो रही है",
   "pairs_as_tracks": "साधारण ट्रैक के रूप में बनी जोड़ियाँ ({count}): {nets}",
   "board_alt": "{name} के बोर्ड का पूर्वावलोकन",
+  "enlarge": "बोर्ड को बड़ा करने के लिए उस पर टैप करें।",
+  "close": "बंद करें",
   "see_preview": "पूर्वावलोकन देखें",
   "apply_preview": "यह पूर्वावलोकन लागू करें",
   "revert_in_kicad": "अब KiCad में File > Revert चुनें: उसकी विंडो में अभी पुराना बोर्ड है, और वहाँ सेव करने से वही वापस आ जाएगा।",
@@ -174,8 +201,15 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "未布线连接：{open}；检查通过",
   "native_blocked": "未布线连接：{open}；检查未通过",
   "preview_open": "预览：{open} 未布线",
+  "step_plan": "正在统一规划网络，第 {turn} 轮：第 {done} 个，共 {total} 个",
+  "step_draw": "正在绘制走线：第 {done} 个网络，共 {total} 个",
+  "step_search": "正在同时进行 {total} 个搜索",
+  "step_again": "正在重试未布线的连接：第 {done} 个，共 {total} 个",
+  "step_check": "正在用 KiCad 检查新走线",
   "pairs_as_tracks": "按普通走线布线的差分对（{count}）：{nets}",
   "board_alt": "{name} 的电路板预览",
+  "enlarge": "点按电路板可放大。",
+  "close": "关闭",
   "see_preview": "查看预览",
   "apply_preview": "应用此预览",
   "revert_in_kicad": "请立即在 KiCad 中选择“文件 > 还原”（File > Revert）：其窗口仍显示旧电路板，在那里保存会恢复旧版本。",
@@ -236,6 +270,94 @@ class Localization {
     document.querySelector(".actions").setAttribute("aria-label", this.text("run_group"));
   }
 }
+/** Shows a board on the whole screen, to zoom with two fingers or the wheel and move with one. */
+class BoardViewer {
+  static MOST = 40;  // times the size that fits the screen
+  /** Inputs: dialog: the dialog with the picture and its close button. */
+  constructor(dialog) {
+    this.dialog = dialog;
+    this.picture = dialog.querySelector("img");
+    this.board = { width: 1, height: 1 };  // the size of its picture
+    this.fingers = new Map();  // where each pointer that is down was last seen
+    dialog.querySelector("button").onclick = () => dialog.close();
+    dialog.onpointerdown = (event) => this.fingers.set(event.pointerId, event);
+    dialog.onpointermove = (event) => this.follow(event);
+    dialog.onpointerup = dialog.onpointercancel = (event) => this.fingers.delete(event.pointerId);
+    // Else the browser takes a quick swipe for a scroll and drops a tap that soon follows it.
+    // On a page that is zoomed itself, two fingers must first be able to make it small again.
+    dialog.addEventListener("touchmove", (event) => { if (visualViewport.scale <= 1) event.preventDefault(); }, { passive: false });
+    // A key that is still held after it opened the view must not press the close button.
+    dialog.onkeydown = (event) => { if (event.repeat) event.preventDefault(); };
+    globalThis.onresize = () => { if (dialog.open) this.show(this.place); };
+    dialog.onwheel = (event) => {
+      event.preventDefault();
+      this.show(BoardViewer.zoomed(this.place, event, event, Math.exp(-event.deltaY / 400)));
+    };
+    dialog.ondblclick = () => this.show({ x: 0, y: 0, scale: 1 });
+  }
+  /** Open a board picture on a tap, the Enter key or the space bar. */
+  attach(picture) {
+    picture.setAttribute("role", "button");
+    picture.tabIndex = 0;
+    picture.onclick = () => this.open(picture);
+    picture.onkeydown = (event) => {
+      if (event.repeat || (event.key !== "Enter" && event.key !== " ")) return;
+      event.preventDefault();  // else the same key press also presses the close button
+      this.open(picture);
+    };
+  }
+  open(picture) {
+    if (!picture.naturalWidth) return;
+    this.board = { width: picture.naturalWidth, height: picture.naturalHeight };
+    this.picture.src = picture.src;
+    this.picture.alt = picture.alt;
+    this.fingers.clear();
+    this.dialog.showModal();
+    this.show({ x: 0, y: 0, scale: 1 });
+  }
+  /** Move and zoom the board with the fingers that are down. */
+  follow(event) {
+    // The release of a mouse button outside the window or over a menu is not told.
+    if (!event.buttons) this.fingers.delete(event.pointerId);
+    if (!this.fingers.has(event.pointerId)) return;
+    const before = BoardViewer.grip([...this.fingers.values()]);
+    this.fingers.set(event.pointerId, event);
+    const after = BoardViewer.grip([...this.fingers.values()]);
+    this.show(BoardViewer.zoomed(this.place, before, after, after.spread / before.spread || 1));
+  }
+  /**
+   * Draw the board at a place: the corner of its picture in pixels and its size against the screen's.
+   * It goes to the nearest place at which it fills the screen, or to the middle where it is too small to.
+   */
+  show({ x, y, scale }) {
+    const { clientWidth, clientHeight } = this.dialog, { width, height } = this.board;
+    const fit = Math.min(clientWidth / width, clientHeight / height);
+    const inside = (corner, screen, board) => {
+      const most = (board * fit - screen) / 2 * scale, least = screen * (1 - scale) - most;
+      return least < most ? Math.min(most, Math.max(corner, least)) : (least + most) / 2;
+    };
+    const place = this.place = { x: inside(x, clientWidth, width), y: inside(y, clientHeight, height), scale };
+    this.picture.style.transform = `translate(${place.x}px, ${place.y}px) scale(${place.scale})`;
+  }
+  /** The middle of up to two fingers and the distance between them in pixels. */
+  static grip(fingers) {
+    const [one, other = one] = fingers;
+    return {
+      clientX: (one.clientX + other.clientX) / 2,
+      clientY: (one.clientY + other.clientY) / 2,
+      spread: Math.hypot(one.clientX - other.clientX, one.clientY - other.clientY),
+    };
+  }
+  /** The place of a board that is zoomed by a factor while its point below from goes to to. */
+  static zoomed(place, from, to, factor) {
+    const scale = Math.min(Math.max(place.scale * factor, 1), this.MOST), ratio = scale / place.scale;
+    return {
+      x: to.clientX - (from.clientX - place.x) * ratio,
+      y: to.clientY - (from.clientY - place.y) * ratio,
+      scale,
+    };
+  }
+}
 const fragment = new URLSearchParams(location.hash.slice(1));
 const local = new Localization(
   JSON.parse(document.getElementById("texts").textContent),
@@ -250,6 +372,8 @@ if (linkToken) {
 }
 let token = linkToken || "";
 try { token = token || sessionStorage.getItem(tokenKey) || ""; } catch (error) { /* private mode */ }
+const viewer = new BoardViewer(document.getElementById("viewer"));
+viewer.attach(document.getElementById("board"));
 const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
 let selected = null;
 const names = {};  // of the projects, by path
@@ -281,6 +405,7 @@ async function review(project, name, runId) {
   loadJobs();
   const picture = document.createElement("img");
   picture.className = "board";
+  viewer.attach(picture);
   picture.alt = local.text("board_alt", { name });
   try {
     await draw(picture, { project, run_id: runId });
@@ -305,6 +430,7 @@ function summary(job) {
   const parts = [];
   if (r.native) parts.push(local.text(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
   if (r.best_preview_opens !== undefined) parts.push(local.text("preview_open", { open: r.best_preview_opens }));
+  if (r.step) parts.push(local.text("step_" + r.step.step, r.step));
   parts.push(...new Set(Object.values(r.blocked_nets || {})));
   const pairs = (r.pairs_as_tracks || []).map((pair) => pair.join(" / "));
   const nets = pairs.slice(0, 3).join(", ") + (pairs.length > 3 ? ", …" : "");

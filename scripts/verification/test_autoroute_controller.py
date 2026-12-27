@@ -1462,7 +1462,7 @@ class AutoControllerTests(unittest.TestCase):
                     return {"status": "no_complete_candidate_found", "search": {}}
                 return original_search(args)
 
-            def local_preview(function, *args, **kwargs):
+            def local_preview(function, *args, progress=None, **kwargs):
                 """Run preview rounds in this process.
 
                 Stand-in for run_native in the resumed run; every other operation goes
@@ -1470,7 +1470,7 @@ class AutoControllerTests(unittest.TestCase):
                 """
                 if function is runner.NativePreview.preview_round:
                     return function(*args, **kwargs)
-                return original_native(function, *args, **kwargs)
+                return original_native(function, *args, progress=progress, **kwargs)
 
             with (
                 patch.object(runner, "run_native", side_effect=local_preview),

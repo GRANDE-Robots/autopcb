@@ -128,7 +128,8 @@ class JobRunner:
     def _progress(job: Job, line: str) -> bool:
         """Whether a line of a command's error output tells its progress.
 
-        The open connections of a routing preview go in the report of the running job.
+        The open connections of a routing preview and the step that a round is at go in
+        the report of the running job.
         """
         try:
             record = json.loads(line)
@@ -138,6 +139,8 @@ class JobRunner:
             return False
         if "preview_opens" in record:
             job.report = {"best_preview_opens": record["preview_opens"]}
+        elif record["event"] == "step":
+            job.report = {**(job.report or {}), "step": record}
         return True
 
     def _run(self, job: Job, run_id: str | None) -> None:

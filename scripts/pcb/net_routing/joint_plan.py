@@ -22,6 +22,7 @@ from pcb.net_routing.model import Budget, BudgetExhausted, Net, NetPlan, Site
 from pcb.net_routing.negotiation import NegotiatedPlan, Negotiation
 from pcb.net_routing.net_parts import NetParts
 from pcb.net_routing.schedule import BoardPlan
+from pcb.net_routing.steps import tell_step
 from pcb.net_routing.topology import EMPTY_ROUTE
 from pcb.net_routing.tree_growth import Connection, PlanningNet, TreeGrowth
 from pcb.route_optimizer import (
@@ -368,6 +369,7 @@ class PlannedTreeSearch:
         plans = {plan.net: plan for plan in board.plans}
         waiting = [n for n in nets if n.name not in plans or plans[n.name].left_open]
         for index, net in enumerate(waiting):
+            tell_step("again", done=index + 1, total=len(waiting))
             plan = plans.get(net.name)
             beside = tuple(other for other in plans.values() if other is not plan)
             before = NetParts.planned(net, plan) if plan else NetParts.apart(net)

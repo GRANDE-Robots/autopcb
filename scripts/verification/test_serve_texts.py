@@ -20,6 +20,7 @@ from unittest import mock
 
 from autopcb.serve import PAGE, Job, JobRunner, ServeApp, Server, TokenLockout
 from autopcb.workspace import Workspace
+from pcb.net_routing.steps import StepNews
 from utils.build_pdf import RenderTools
 
 
@@ -64,11 +65,17 @@ class ServeTextTests(unittest.TestCase):
                     (language, key),
                 )
 
+    def test_the_page_tells_a_step_like_the_router_does(self):
+        for step, text in StepNews.TEXTS.items():
+            self.assertEqual(self.english[f"step_{step}"], text)
+
     def test_every_text_the_page_asks_for_exists_and_none_is_unused(self):
         asked = set(re.findall(r'\b(?:local|this)\.text\("(\w+)"', self.texts.source))
         asked |= set(re.findall(r'data-text="(\w+)"', self.texts.source))
         asked |= set(re.findall(r'\? "(\w+)" : "(\w+)"', self.texts.source)[0])
         asked |= set(JobRunner.ACTIONS)
+        asked.remove("step_")
+        asked |= {f"step_{step}" for step in StepNews.TEXTS}
         coded = {key for key in self.english if key.startswith(("status_", "error_"))}
         self.assertEqual(asked | coded, set(self.english))
         self.assertIn('textOr("status_" + job.status, job.status)', self.texts.source)

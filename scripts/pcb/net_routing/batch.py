@@ -30,6 +30,7 @@ from pcb.move_scope import MoveScope
 from pcb.net_routing.protection import ProtectedState
 from pcb.net_routing.recovery import search_key
 from pcb.net_routing.scheduler import SearchWindow
+from pcb.net_routing.steps import tell_step
 from pcb.net_routing.workflow import configurations, plan_nets
 from pcb.route_validation import CandidateRejected, RouteContract, validate_routes
 from pcb.route_optimizer import Point
@@ -333,6 +334,7 @@ class BatchCopper:
 
     def _checked(self, share: Share) -> dict:
         """The evidence for a share; raises CandidateRejected for open connections."""
+        tell_step("check")
         return validate_routes(
             self.snapshot.board_path,
             sha(self.snapshot.board_path),
@@ -665,6 +667,7 @@ class PreviewRound:
             elif executor is not None:
                 results = list(executor.map(_search, arguments))
             else:
+                tell_step("search", total=len(arguments))
                 context = multiprocessing.get_context("spawn")
                 with concurrent.futures.ProcessPoolExecutor(
                     max_workers=min(workers, len(arguments)),

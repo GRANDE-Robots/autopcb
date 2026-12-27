@@ -16,10 +16,10 @@ import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.Button
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.OnBackPressedCallback
 
 /** Shows the paired AutoPCB page, or an overlay when the server cannot be used. */
-class MainActivity : AppCompatActivity() {
+class MainActivity : LocalizedActivity() {
 
     private val message = StatusMessage()
     private val infoClient = InfoClient()
@@ -62,6 +62,18 @@ class MainActivity : AppCompatActivity() {
         }
         webView.webViewClient = OriginLockedClient(link.origin, link.pin, ::recreate) {
             showOverlay(message(it), it == ServerStatus.UNREACHABLE)
+        }
+        onBackPressedDispatcher.addCallback(this, back)
+    }
+
+    /** Back closes the enlarged board of the page, and leaves the app when there is none. */
+    private val back = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() = webView.evaluateJavascript(CLOSE_BOARD) { closed ->
+            if (closed != "true") {
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
+            }
         }
     }
 
@@ -120,5 +132,11 @@ class MainActivity : AppCompatActivity() {
     private fun pairAgain() {
         startActivity(Intent(this, PairActivity::class.java))
         finish()
+    }
+
+    private companion object {
+        /** Closes the page's open dialog and tells whether there was one. */
+        const val CLOSE_BOARD =
+            "(() => { const open = document.querySelector('dialog[open]'); open?.close(); return Boolean(open); })()"
     }
 }

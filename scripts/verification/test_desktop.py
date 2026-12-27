@@ -237,9 +237,10 @@ class DesktopWorkflowTests(unittest.TestCase):
                     code = f"print({json.dumps(next(boards))!r})"
                     process.start(sys.executable, ["-I", "-c", code])
 
-            def report(record):
-                """Report one record as the job does and wait for the board it brings."""
-                output = self.qt.QByteArray(json.dumps(record).encode() + b"\n")
+            def report(*records):
+                """Report records as the job does and wait for the board they bring."""
+                lines = "".join(json.dumps(record) + "\n" for record in records)
+                output = self.qt.QByteArray(lines.encode())
                 with patch.object(
                     window.process, "readAllStandardError", return_value=output
                 ):
@@ -256,15 +257,24 @@ class DesktopWorkflowTests(unittest.TestCase):
                 report(progress[0])
                 self.assertIn("Reading the board", window.status.text())
                 report(progress[1])
+                report({"event": "step", "message": "Drawing tracks: net 2 of 9"})
+                self.assertIn(
+                    "Routing round 1 · Drawing tracks: net 2 of 9", window.status.text()
+                )
                 # This was the board of an earlier run.
                 after.assert_not_called()
                 self.assertEqual(window.after_title.text(), "Preview")
                 window.shown_opens = None
                 report(progress[1])
                 before.assert_called_once_with(saved)
-                report(progress[2])
+                report(progress[2], {"event": "step", "message": "Running 2 searches"})
                 after.assert_called_with(routed)
-            self.assertIn("Routing round 2", window.status.text())
+                self.assertIn(
+                    "Routing round 2 · Running 2 searches", window.status.text()
+                )
+                report({"run_id": "run", "preview_opens": 1, "saved_opens": 2})
+                report({"event": "step", "message": "Drawing tracks: net 1 of 5"})
+            self.assertTrue(window.status.text().startswith("Drawing tracks: net 1"))
             self.assertEqual(
                 window.after_title.text(), "Preview · 1 open connection of 2 so far"
             )
@@ -542,6 +552,40 @@ class DesktopWorkflowTests(unittest.TestCase):
                 ("raise SystemExit(3)", "Job stopped with exit code 3."),
             ):
                 self.assertEqual(self._ended(window, code).status.text(), text)
+
+    def test_a_called_window_loads_the_board_unless_a_preview_or_dialog_waits(self):
+        from autopcb import desktop
+        from autopcb.desktop import Desktop
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
+            window = Desktop(Path(folder), None, None)
+            self.addCleanup(window.close)
+            window.showMinimized()
+            with patch.object(window, "start") as start:
+                window.called()
+                start.assert_called_once_with("inspect", window.show_saved)
+                window.reviewed = ("run", 3, 0)
+                window.called()
+                window.reviewed = None
+                with patch.object(
+                    desktop.QApplication, "activeModalWidget", return_value=window
+                ):
+                    window.called()
+                start.assert_called_once()
+            self.assertFalse(window.isMinimized())
+
+    def test_the_button_in_kicad_opens_no_second_window_for_a_board(self):
+        from autopcb import desktop
+
+        board = Path("shown.kicad_pcb")
+        with (
+            patch.object(desktop.open_boards, "beside_button", return_value=board),
+            patch.object(desktop.BoardClaim, "show_other", return_value=True) as other,
+            patch.object(desktop, "Desktop") as window,
+        ):
+            self.assertEqual(desktop.main(Path("."), None, None, from_kicad=True), 0)
+        other.assert_called_once_with(board)
+        window.assert_not_called()
 
     def test_the_window_says_what_stays_open_and_that_the_routing_was_saved(self):
         from autopcb.desktop import Desktop

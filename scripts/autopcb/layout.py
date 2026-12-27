@@ -62,7 +62,7 @@ class MachineBudget:
 class RouterLog:
     """Passes on what a running router reports in its error output."""
 
-    EVENTS = ("stage", "search", "round")
+    EVENTS = ("stage", "search", "step", "round")
 
     def __init__(self, path: Path, watch):
         """Follow a log from its start.

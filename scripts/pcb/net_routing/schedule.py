@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from pcb.net_routing.model import Budget, BudgetExhausted, Net, NetPlan
+from pcb.net_routing.steps import tell_step
 
 
 @dataclass(frozen=True)
@@ -169,6 +170,7 @@ class OrderSearch:
             with budget.order_slice(reserve_alternative=order_index + 1 < len(orders)):
                 try:
                     for position, name in enumerate(order):
+                        tell_step("draw", done=position + 1, total=len(order))
                         proposed: dict[tuple, BoardPlan] = {}
                         for board in frontier:
                             budget.check()

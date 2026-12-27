@@ -11,12 +11,11 @@ import android.os.Bundle
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
 /** Pairs the app with an `autopcb serve` instance. */
-class PairActivity : AppCompatActivity() {
+class PairActivity : LocalizedActivity() {
 
     private val parse = PairingLinkParser()
     private val message = StatusMessage()

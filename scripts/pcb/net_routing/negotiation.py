@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 import math
 
 from pcb.net_routing.congestion import Claims, GridShape, Prices
+from pcb.net_routing.steps import tell_step
 from pcb.net_routing.tree_growth import Connection, PlanningNet, TreeGrowth
 
 
@@ -94,7 +95,11 @@ class NegotiatedPlan:
             )
         waiting, late = {net.name for net in nets}, False
         while waiting and not late:
-            for net in (net for net in nets if net.name in waiting):
+            turn = [net for net in nets if net.name in waiting]
+            for done, net in enumerate(turn, 1):
+                tell_step(
+                    "plan", turn=len(shared_states) + 1, done=done, total=len(turn)
+                )
                 claims.release(net.name)
                 tree = self.grow(
                     net, claims, prices, expired, given_up[net.name], leave_out

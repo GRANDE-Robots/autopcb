@@ -312,7 +312,7 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(job.status, "paused")
         self.assertEqual(job.report, {"status": "paused", "best_preview_opens": 2})
 
-    def test_a_running_preview_tells_how_many_connections_are_open_so_far(self):
+    def test_a_running_preview_tells_how_far_it_is(self):
         seen = []
 
         class WatchedJob(Job):
@@ -328,10 +328,15 @@ class ServeTests(unittest.TestCase):
             "import sys\n"
             """print('{"event": "stage", "message": "Planning"}', file=sys.stderr)\n"""
             """print('{"event": "round", "preview_opens": 7}', file=sys.stderr)\n"""
+            """print('{"event": "step", "step": "check"}', file=sys.stderr)\n"""
             """print('No board')\n""",
             WatchedJob,
         )
-        self.assertEqual(seen[0], {"best_preview_opens": 7})
+        step = {"event": "step", "step": "check"}
+        self.assertEqual(
+            seen[:2],
+            [{"best_preview_opens": 7}, {"best_preview_opens": 7, "step": step}],
+        )
         self.assertEqual(job.status, "failed")
 
     def test_a_command_without_a_report_leaves_its_last_words(self):
@@ -525,7 +530,7 @@ class ServeTests(unittest.TestCase):
             self.assertEqual(self.refused("--new-token"), "read-only")
 
     BROWSER = """
-const box = () => ({ textContent: process.argv.at(-2), replaceChildren() {}, append() {}, setAttribute() {} });
+const box = () => ({ textContent: process.argv.at(-2), replaceChildren() {}, append() {}, setAttribute() {}, addEventListener() {}, querySelector: box });
 globalThis.document = {
   documentElement: {}, getElementById: box, createElement: box, querySelector: box, querySelectorAll: () => [],
 };
@@ -650,6 +655,89 @@ Promise.all(drawn).then(() => console.log(picture.src));
         report = {"best_preview_opens": 2, "blocked_nets": {"A": "why", "B": "why"}}
         tail = f"console.log(summary({{ report: {json.dumps(report)} }}));"
         self.assertEqual(self.page_output(tail).split(" · ")[1:], ["why"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_two_fingers_zoom_the_board_around_the_place_between_them(self):
+        tail = """
+const at = (clientX, clientY) => ({ clientX, clientY });
+const before = BoardViewer.grip([at(100, 100), at(200, 100)]);
+const after = BoardViewer.grip([at(90, 120), at(290, 120)]);
+const place = BoardViewer.zoomed({ x: 0, y: 0, scale: 1 }, before, after, after.spread / before.spread);
+console.log(JSON.stringify(place));
+console.log(BoardViewer.zoomed(place, before, before, 1000).scale, BoardViewer.zoomed(place, before, before, 0.01).scale);
+"""
+        place, limits = self.page_output(tail).splitlines()
+        # The board's point 150, 100 is now below the fingers' middle at 190, 120.
+        self.assertEqual(json.loads(place), {"x": -110, "y": -80, "scale": 2})
+        self.assertEqual(limits, "40 1")
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_key_that_enlarges_a_board_does_not_also_close_it(self):
+        tail = """
+const picture = box(), done = [];
+viewer.open = () => done.push("open");
+viewer.attach(picture);
+const press = (target, key, repeat) => target.onkeydown({ key, repeat, preventDefault: () => done.push("kept") });
+for (const key of ["Enter", " ", "Tab"]) press(picture, key, false);
+press(picture, "Enter", true);
+done.push("held");
+press(viewer.dialog, "Enter", true);
+press(viewer.dialog, "Enter", false);
+console.log(done.join(" "));
+"""
+        self.assertEqual(self.page_output(tail), "kept open kept open held kept")
+
+    VIEW = """
+viewer.dialog.clientWidth = 400;
+viewer.dialog.clientHeight = 800;
+viewer.picture = { style: {} };
+viewer.board = { width: 200, height: 100 };
+const place = () => console.log(viewer.place.x, viewer.place.y);
+"""
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_an_enlarged_board_cannot_leave_the_screen(self):
+        tail = """
+viewer.show({ x: 900, y: 900, scale: 2 });
+place();
+viewer.show({ x: 9000, y: 9000, scale: 8 });
+place();
+viewer.show({ x: -9000, y: -9000, scale: 8 });
+place();
+viewer.dialog.open = true;
+[viewer.dialog.clientWidth, viewer.dialog.clientHeight] = [800, 400];
+onresize();
+place();
+"""
+        self.assertEqual(
+            self.page_output(self.VIEW + tail).splitlines(),
+            # At twice the size it is 400 pixels high, less than the screen.
+            ["0 -400", "0 -2400", "-2800 -3200", "-2800 -2800"],
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_an_enlarged_board_follows_the_mouse_only_while_a_button_is_down(self):
+        tail = """
+const at = (clientX, buttons) => ({ pointerId: 1, clientX, clientY: 0, buttons });
+viewer.show({ x: -400, y: -2800, scale: 8 });
+viewer.dialog.onpointerdown(at(100, 1));
+viewer.dialog.onpointermove(at(150, 1));
+place();
+viewer.dialog.onpointermove(at(300, 0));
+place();
+"""
+        self.assertEqual(
+            self.page_output(self.VIEW + tail).splitlines(), ["-350 -2800"] * 2
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_tells_the_step_of_a_running_preview(self):
+        step = {"event": "step", "step": "draw", "message": "", "done": 3, "total": 8}
+        report = {"best_preview_opens": 2, "step": step}
+        tail = f"console.log(summary({{ report: {json.dumps(report)} }}));"
+        self.assertEqual(
+            self.page_output(tail), "preview 2 open · Drawing tracks: net 3 of 8"
+        )
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_counts_the_pairs_drawn_as_ordinary_tracks(self):

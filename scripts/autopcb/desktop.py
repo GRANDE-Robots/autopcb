@@ -855,7 +855,7 @@ class Desktop(QMainWindow):
             result.get("saved_board_opens"),
             result.get("best_preview_opens"),
         )
-        reasons = "; ".join(sorted(set(result.get("blocked_nets", {}).values())))
+        reasons = self.listed(sorted({*result.get("blocked_nets", {}).values()}), "; ")
         zero_open_preview = result["status"] == "preview_zero_opens"
         counted = isinstance(before, int) and isinstance(after, int)
         self.resume.setEnabled(not zero_open_preview)
@@ -900,7 +900,8 @@ class Desktop(QMainWindow):
         """
         self.reviewed = preview
         self.show_counts(*preview[1:])
-        outcome = f"{self.open_connections(*preview[1:])} {note}".strip()
+        drawn = self.pairs("Pairs drawn side by side", result["pairs_side_by_side"])
+        outcome = f"{self.open_connections(*preview[1:])} {drawn} {note}".strip()
         self.before.show_board({**result["before"], "open": self.unrouted})
         self.after.show_board(result["after"])
         self.apply_button.setEnabled(True)
@@ -909,7 +910,9 @@ class Desktop(QMainWindow):
                 None,
                 (
                     self.moved_parts(result["moved_parts"]),
-                    self.pairs_as_tracks(result["pairs_as_tracks"]),
+                    self.pairs(
+                        "Pairs drawn as ordinary tracks", result["pairs_as_tracks"]
+                    ),
                 ),
             )
         )
@@ -932,16 +935,26 @@ class Desktop(QMainWindow):
         return f"Parts moved: {names}." if parts else ""
 
     @staticmethod
-    def pairs_as_tracks(pairs: list) -> str:
-        """A sentence that counts the pairs of nets that a preview draws one by one and
-        names the first three, or nothing without any.
+    def listed(items: list[str], between: str) -> str:
+        """The first three items and the number of the others.
 
         Inputs:
-            pairs: ``pairs_as_tracks`` of a comparison report.
+            items: What to name.
+            between: Text between two items.
         """
-        names = ", ".join(" / ".join(pair) for pair in pairs[:3])
-        more = f" and {len(pairs) - 3} more" if len(pairs) > 3 else ""
-        return f"Pairs drawn as ordinary tracks: {names}{more}." if pairs else ""
+        more = f" and {len(items) - 3} more" if len(items) > 3 else ""
+        return between.join(items[:3]) + more
+
+    @classmethod
+    def pairs(cls, title: str, pairs: list) -> str:
+        """A sentence that names pairs of nets, or nothing without any.
+
+        Inputs:
+            title: What a preview does with them.
+            pairs: The two nets of each, from a comparison report.
+        """
+        names = cls.listed([" / ".join(pair) for pair in pairs], ", ")
+        return f"{title}: {names}." if pairs else ""
 
     def apply_preview(self):
         """After confirmation, save the previewed routing and reload the saved board."""

@@ -20,7 +20,14 @@ from pcb.net_routing.rules import Courtyard, RoutingRules, read_rules
 from pcb.net_routing.runner import RoundQueue
 from pcb.net_routing.schedule import search_orders
 from pcb.route_cli import campaign_changes
-from pcb.route_optimizer import GridRouter, Obstacle, Point, Segment, mm
+from pcb.route_optimizer import (
+    GridRouter,
+    NoGridRoute,
+    Obstacle,
+    Point,
+    Segment,
+    mm,
+)
 from verification import test_net_routing as fixtures
 from verification import test_autoroute_recovery as recovery_fixture
 from core.toolchain import kicad_cli
@@ -885,6 +892,57 @@ class RuleConsistencyTests(unittest.TestCase):
                     + expression
                     + '") (constraint track_width (min .1mm)))'
                 )
+
+    def test_a_track_of_a_pair_is_as_wide_as_asked_and_near_only_to_its_mate(self):
+        track = Segment(Point(0, 0), Point.from_mm((1, 0)), "F.Cu")
+        rules = compiler("(version 1)")
+        for mate, width, near in (
+            (("M", mm(0.15)), mm(0.14), mm(0.15) - 5),
+            (None, mm(0.25), mm(0.2)),
+        ):
+            profile = rules.profile("S", mm(0.14), mm(0.2), mate=mate)
+            with self.subTest(mate=mate):
+                self.assertEqual(profile.width_at(track), width)
+                self.assertEqual(profile.minimum_width_for("F.Cu"), width)
+                self.assertEqual(profile.maximum_width, width)
+                for net, clearance in (("M", near), ("P", mm(0.2)), ("", mm(0.2))):
+                    other = Obstacle(track.start, track.end, ("F.Cu",), net)
+                    self.assertEqual(profile.clearance_at(track, other), clearance)
+                    self.assertEqual(
+                        profile.minimum_clearance_for("F.Cu", other), clearance
+                    )
+
+    def test_a_search_can_leave_a_track_that_runs_beside_its_mate(self):
+        # A search reads copper from a board 2 nm larger than it is.
+        ends, radius = [Point.from_mm((x, -0.29)) for x in (1, 19)], mm(0.07) + 2
+        beside = Obstacle(
+            Point(ends[0].x - radius, ends[0].y - radius),
+            Point(ends[1].x + radius, ends[1].y + radius),
+            ("F.Cu",),
+            "M",
+            centerline=tuple(ends),
+            copper_radius=radius,
+        )
+        for mate, ways in ((("M", mm(0.15)), 1), (None, 0)):
+            router = GridRouter(
+                Point.from_mm((0, -5)),
+                Point.from_mm((20, 5)),
+                mm(0.1),
+                ("F.Cu",),
+                "S",
+                *map(mm, (0.14, 0.2, 0.6, 0.3)),
+                (beside,),
+                profile=compiler("(version 1)").profile(
+                    "S", mm(0.14), mm(0.2), mate=mate
+                ),
+            )
+            ends = Point.from_mm((9.95, 0)), "F.Cu", Point.from_mm((10.02, 3)), "F.Cu"
+            with self.subTest(mate=mate):
+                try:
+                    found = [router.route(*ends)]
+                except NoGridRoute:
+                    found = []
+                self.assertEqual(len(found), ways)
 
     def test_last_rule_wins_and_comments_inside_strings_are_not_removed(self):
         profile = compiler(

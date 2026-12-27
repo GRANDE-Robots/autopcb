@@ -194,22 +194,24 @@ class DraftedCopper:
 
     WHOLE_BOARD_MM = 1000
 
-    def __init__(self, saved: Path, draft: Path):
+    def __init__(self, saved: Path, draft: Path, fixed: Collection[str]):
         """Load both boards.
 
         Inputs:
             saved: the saved board, beside its project file.
             draft: the board with the drafted copper, in a project folder of its own.
+            fixed: names of nets whose drafted copper stays.
         """
         self.draft, self.text = draft, saved.read_bytes()
         self.copper = Culprits(saved, draft, cut=True)
+        self.branches = [b for b in self.copper.branches if b.net not in fixed]
 
     def known(self) -> bool:
-        """Whether there is drafted copper, and the board without it is known: the
+        """Whether there is copper to take back, and the board without it is known: the
         draft moved no part and replaced no saved copper."""
         return bool(
             self.copper.splits
-            and self.copper.branches
+            and self.branches
             and not moved_parts(self.text, self.draft.read_bytes())
         )
 
@@ -290,11 +292,14 @@ class DraftedCopper:
         return plan.after, tuple(sorted(nets))
 
     def _reaching(self, box) -> set[Branch]:
-        """The branches with a track or via that reaches into a box, or all for None."""
+        """The branches with a track or via that reaches into a box, or all for None.
+
+        Those of the fixed nets are left out.
+        """
         copper = self.copper.copper
         return {
             branch
-            for branch in self.copper.branches
+            for branch in self.branches
             if box is None
             or any(copper[uuid].HitTest(box, False) for uuid in branch.items)
         }
@@ -311,12 +316,13 @@ class TakeBack:
         tries: dict[str, int],
         seen: Collection[str],
         blocked: Collection[str],
+        fixed: Collection[str],
         most: int,
     ) -> tuple[TrimmedDraft, ...]:
         """Take back what no round took back from this draft before.
 
         Inputs:
-            saved, draft: as for DraftedCopper.
+            saved, draft, fixed: as for DraftedCopper.
             open_items, tries, blocked: as for NextConnection.
             seen: digests of the trims of this draft that rounds have tried. The same
                 copper may go again for a connection whose net was not planned then.
@@ -324,7 +330,7 @@ class TakeBack:
         Outputs:
             Fewer trims when there is no more to take back.
         """
-        copper = DraftedCopper(saved, draft)
+        copper = DraftedCopper(saved, draft, fixed)
         if not copper.known():
             return ()
         board = copper.copper.source

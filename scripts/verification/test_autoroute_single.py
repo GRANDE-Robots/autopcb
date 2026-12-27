@@ -189,7 +189,14 @@ class SingleNetSearchTests(unittest.TestCase):
             result = PreviewComparison(entry, run_id).run()
             self.assertEqual(
                 set(result),
-                {"before", "after", "moved_parts", "pairs_as_tracks", "measured"},
+                {
+                    "before",
+                    "after",
+                    "moved_parts",
+                    "pairs_side_by_side",
+                    "pairs_as_tracks",
+                    "measured",
+                },
             )
             missing = result["after"]["open"]
             opens = state["best_preview_opens"]

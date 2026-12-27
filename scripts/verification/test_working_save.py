@@ -92,6 +92,7 @@ class WorkingSaveTests(unittest.TestCase):
                 ]
             },
             "unqualified_nets": [],
+            "coupled_pairs": [],
             "reference_copper": {"high_speed_nets": []},
         }
         policy = {"max_pins": 3, "route": {"layers": ["F.Cu", "B.Cu"]}}
@@ -131,6 +132,7 @@ class WorkingSaveTests(unittest.TestCase):
             "drc": {"open_connections": 0},
             "work": {"items": []},
             "unqualified_nets": [],
+            "coupled_pairs": [],
             "reference_copper": {},
         }
         with patch.object(
@@ -364,6 +366,10 @@ class WorkingSaveTests(unittest.TestCase):
             WorkingQualification.verify_working_net_copper(
                 board, [], [signal], ("SIGNAL_A",)
             )
+        supply = Trace("SUPPLY", "B.Cu", 200_000, (0, 0), (1_000_000, 0))
+        WorkingQualification.verify_working_net_copper(
+            board, [], [supply], (), pairs=frozenset({"SUPPLY"})
+        )
 
     def test_unqualified_footprint_geometry_cannot_change(self):
         board, part, pad = MagicMock(), MagicMock(), MagicMock()

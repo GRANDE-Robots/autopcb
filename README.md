@@ -172,6 +172,8 @@ A preview with zero measured opens and no queued work has the status `preview_ze
 
 The board can stay open in KiCad's PCB editor when Preferences > Plugins > Enable KiCad API is on there. Apply then saves the file only while the editor holds the same board as the file, without changes that are not saved, and lets the editor load the new board. KiCad's undo list starts anew, as after File > Revert. Without the API, close the board before Apply. Close KiCad's dialogs before Apply, and do not edit there until Apply has finished. Unsaved changes in Board Setup are not seen; save them first. KiCad stores a newly chosen drawing sheet, layer presets and viewports only when its editor closes, so close and open the board once before Apply to keep them. On Windows only the KiCad that was started first has the API; open the board in a single one. Routing does not start while KiCad shows changes that the file lacks, because no preview of that file could be applied.
 
+The desktop shows the saved board and the preview side by side. Zoom or drag one, and the other follows; a double-click or the Home key shows the whole board again.
+
 In the desktop, Tools > "Show an AutoPCB button in KiCad" adds a button to the toolbar of the PCB editor. It opens the board of that window in AutoPCB, and needs the same KiCad API setting. The button starts the AutoPCB and the workspace that added it, so switch the entry off and on again after moving either.
 
 Checked manufacturing export also requires a source-bound electrical review.

@@ -880,14 +880,21 @@ class Desktop(QMainWindow):
         """Reload the saved board and say what the save changed.
 
         Inputs:
-            result: Apply report with the open connections before and after.
+            result: Apply report with the open connections before and after, and whether a
+                KiCad window that has the board open shows it.
         """
         outcome = self.open_connections(result["saved_opens"], result["preview_opens"])
+        window = {
+            None: "",
+            True: " KiCad shows it.",
+            False: " Choose File > Revert in KiCad now: its window still shows the old "
+            "board, and saving there would put it back.",
+        }[result["shown_in_kicad"]]
 
         def loaded(inspected):
             """Show the reloaded board and the outcome of the save."""
             self.show_saved(inspected)
-            self.status.setText(f"Saved to the KiCad board. {outcome}")
+            self.status.setText(f"Saved to the KiCad board.{window} {outcome}")
 
         self.select_project(self.location, loaded)
 

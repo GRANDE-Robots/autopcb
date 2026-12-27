@@ -427,6 +427,7 @@ class WorkingSaveTests(unittest.TestCase):
                 patch(
                     "pcb.net_routing.working_save.BoardSaveGuard", return_value=guard
                 ),
+                patch("pcb.open_editor.open_boards", return_value=[]),
                 patch("pcb.net_routing.working_save.run_native") as native,
             ):
                 exclusive.return_value.__enter__.return_value = None

@@ -69,6 +69,7 @@ header h1 { margin: 0; font-size: 17px; }
   "preview_open": "preview {open} open",
   "board_alt": "Board preview of {name}",
   "apply_preview": "Apply this preview",
+  "revert_in_kicad": "Choose File > Revert in KiCad now: its window still shows the old board, and saving there would put it back.",
   "status_running": "Running",
   "status_failed": "Failed",
   "status_native_passed": "Checks passed",
@@ -101,6 +102,7 @@ header h1 { margin: 0; font-size: 17px; }
   "preview_open": "Vista previa: {open} sin enrutar",
   "board_alt": "Vista previa de la placa de {name}",
   "apply_preview": "Aplicar esta vista previa",
+  "revert_in_kicad": "Elige ahora Archivo > Revertir en KiCad: su ventana aún muestra la placa anterior, y guardar allí la restauraría.",
   "status_running": "En curso",
   "status_failed": "Falló",
   "status_native_passed": "Comprobaciones superadas",
@@ -133,6 +135,7 @@ header h1 { margin: 0; font-size: 17px; }
   "preview_open": "पूर्वावलोकन: {open} अनरूटेड",
   "board_alt": "{name} के बोर्ड का पूर्वावलोकन",
   "apply_preview": "यह पूर्वावलोकन लागू करें",
+  "revert_in_kicad": "अब KiCad में File > Revert चुनें: उसकी विंडो में अभी पुराना बोर्ड है, और वहाँ सेव करने से वही वापस आ जाएगा।",
   "status_running": "चल रहा है",
   "status_failed": "विफल",
   "status_native_passed": "जाँचें सफल",
@@ -165,6 +168,7 @@ header h1 { margin: 0; font-size: 17px; }
   "preview_open": "预览：{open} 未布线",
   "board_alt": "{name} 的电路板预览",
   "apply_preview": "应用此预览",
+  "revert_in_kicad": "请立即在 KiCad 中选择“文件 > 还原”（File > Revert）：其窗口仍显示旧电路板，在那里保存会恢复旧版本。",
   "status_running": "运行中",
   "status_failed": "失败",
   "status_native_passed": "检查通过",
@@ -272,6 +276,7 @@ function summary(job) {
   if (r.native) parts.push(local.text(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
   if (r.best_preview_opens !== undefined) parts.push(local.text("preview_open", { open: r.best_preview_opens }));
   parts.push(...new Set(Object.values(r.blocked_nets || {})));
+  if (r.shown_in_kicad === false) parts.push(local.text("revert_in_kicad"));
   if (r.package) parts.push(r.package);
   return parts.join(" · ");
 }

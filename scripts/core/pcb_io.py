@@ -229,6 +229,7 @@ class BoardSaveGuard:
 
     source: Path
     fingerprints: tuple[tuple[Path, str], ...]
+    verify_open_editor: Callable[[], None] | None = None
 
     @classmethod
     def capture(
@@ -269,7 +270,14 @@ class BoardSaveGuard:
                 raise RuntimeError(f"PCB-edit input changed; refusing to save: {path}")
 
     def verify_editor_unlocked(self) -> None:
-        """Refuse in-place writes while KiCad has the board open."""
+        """Refuse in-place writes while KiCad has the board open.
+
+        ``verify_open_editor`` takes the place of KiCad's lock file when the caller lets
+        the window load the new file. It raises RuntimeError while that would lose edits.
+        """
+        if self.verify_open_editor is not None:
+            self.verify_open_editor()
+            return
         lock = self.source.with_name(f"~{self.source.name}.lck")
         if lock.exists():
             raise RuntimeError(

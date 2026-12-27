@@ -464,7 +464,8 @@ class DesktopWorkflowTests(unittest.TestCase):
                 window.apply_preview()
                 for text in (window.status.text(), question.call_args.args[2]):
                     self.assertIn("Parts moved: C3, J2 (locked in KiCad).", text)
-                start.call_args.args[1]({"saved_opens": 13, "preview_opens": 1})
+                report = {"saved_opens": 13, "preview_opens": 1}
+                start.call_args.args[1]({**report, "shown_in_kicad": None})
                 self.assertEqual(start.call_args.args[0], "inspect")
                 start.call_args.args[1]({"geometry": {}})
                 self.assertIn("Saved to the KiCad board", window.status.text())

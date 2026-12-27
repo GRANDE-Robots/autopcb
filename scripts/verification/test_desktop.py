@@ -255,6 +255,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 report(progress[1])
                 # This was the board of an earlier run.
                 after.assert_not_called()
+                self.assertEqual(window.after_title.text(), "Preview")
                 window.shown_opens = None
                 report(progress[1])
                 before.assert_called_once_with(saved)
@@ -496,7 +497,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
             window = Desktop(Path(folder), None, None)
             self.addCleanup(window.close)
-            answer = self.widgets.QMessageBox.StandardButton.Yes
+            answer = self.widgets.QMessageBox.StandardButton.Save
             with (
                 patch.object(window, "start") as start,
                 patch.object(window.before, "show_board"),
@@ -513,6 +514,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                         "blocked_nets": {"GRID": reason},
                     }
                 )
+                self.assertEqual(window.after_title.text(), "Preview")
                 moved = [{"ref": "C3", "locked": False}, {"ref": "J2", "locked": True}]
                 start.call_args.args[1](
                     {"before": {}, "after": {}, "moved_parts": moved}
@@ -594,7 +596,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 with patch.object(
                     self.widgets.QMessageBox,
                     "question",
-                    side_effect=(answers.No, answers.Yes),
+                    side_effect=(answers.Cancel, answers.Save),
                 ):
                     self._click(window, "Apply preview")
                     original.verify_unchanged()

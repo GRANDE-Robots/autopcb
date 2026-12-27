@@ -492,15 +492,14 @@ class Desktop(QMainWindow):
         self.show_activity()
 
     def routed(self, record: dict) -> None:
-        """Show how far a running routing preview is, and its board when it got better.
+        """Note how far a running routing preview is, and draw its board when it got better.
 
         Inputs:
             record: ``search`` or ``round`` record of the router.
         """
-        opens, saved = record["preview_opens"], record["saved_opens"]
+        opens = record["preview_opens"]
         if "round" in record:
             self.activity = f"Routing round {record['round']}"
-        self.after_title.setText(f"Preview · {self.count(opens)} of {saved} so far")
         idle = self.viewer.state() == QProcess.ProcessState.NotRunning
         if opens != self.shown_opens and idle:
             self.shown_opens = opens
@@ -526,6 +525,10 @@ class Desktop(QMainWindow):
             self.unrouted = after["open"]
             self.before.show_board({**before, "open": self.unrouted})
         self.after.show_board(after)
+        self.after_title.setText(
+            f"Preview · {self.count(self.shown_opens)} of {self.latest['saved_opens']} "
+            "so far"
+        )
         self.routed(self.latest)
 
     @staticmethod
@@ -662,15 +665,18 @@ class Desktop(QMainWindow):
         self.requirements.selectAll()
         self.requirements.insertPlainText(self.EXAMPLE)
 
+    def _may_save(self, title: str, text: str) -> bool:
+        """Ask before a file is replaced, with buttons that name what they do."""
+        button = QMessageBox.StandardButton
+        choice = QMessageBox.question(self, title, text, button.Save | button.Cancel)
+        return choice == button.Save
+
     def save_requirements(self):
         """Save the requirements text to the workspace, asking before it replaces a file."""
         target = self.workspace.requirements
-        if target.exists():
-            choice = QMessageBox.question(
-                self, "Replace saved requirements?", str(target)
-            )
-            if choice != QMessageBox.StandardButton.Yes:
-                return
+        question = "Replace saved requirements?"
+        if target.exists() and not self._may_save(question, str(target)):
+            return
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(
@@ -823,12 +829,14 @@ class Desktop(QMainWindow):
         )
         reasons = "; ".join(sorted(set(result.get("blocked_nets", {}).values())))
         zero_open_preview = result["status"] == "preview_zero_opens"
-        if isinstance(before, int) and isinstance(after, int):
-            self.show_counts(before, after)
+        counted = isinstance(before, int) and isinstance(after, int)
         self.resume.setEnabled(not zero_open_preview)
-        if isinstance(before, int) and isinstance(after, int) and after < before:
+        if counted and after < before:
             self.review((self.run_id, before, after), reasons)
-        elif zero_open_preview:
+            return
+        if counted:
+            self.show_counts(before, after)
+        if zero_open_preview:
             self.status.setText(
                 "The preview has zero open connections. Verify checks the saved board."
             )
@@ -891,12 +899,8 @@ class Desktop(QMainWindow):
         """After confirmation, save the previewed routing and reload the saved board."""
         if not self.reviewed:
             return
-        choice = QMessageBox.question(
-            self,
-            "Apply routing preview",
-            f"Save the checked routing to the KiCad board? {self.moves}".strip(),
-        )
-        if choice == QMessageBox.StandardButton.Yes:
+        question = f"Save the checked routing to the KiCad board? {self.moves}".strip()
+        if self._may_save("Apply routing preview", question):
             self.start("apply", self.preview_saved, self.reviewed[0])
 
     def preview_saved(self, result):

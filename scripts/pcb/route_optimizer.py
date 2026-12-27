@@ -918,7 +918,6 @@ class GridRouter:
         forbid_staircase: bool = False,
         min_segment_length: int = 0,
         gentle_turns: bool = False,
-        straight_vias: bool = False,
         initial_directions: frozenset[int] | None = None,
         final_directions: frozenset[int] | None = None,
         enforce_endpoint_spacing: bool = False,
@@ -929,6 +928,7 @@ class GridRouter:
         first_feasible: bool = False,
         pad_copper: PadCopper = PadCopper(),
         coverage: Coverage | None = None,
+        straight_vias: bool = False,
     ) -> None:
         """Build the grid and mark the cells the obstacles block.
 
@@ -954,7 +954,6 @@ class GridRouter:
             min_segment_length: Shortest segment between bends in nanometres.
             gentle_turns: Also refuse 135-degree turns outside pad copper; 90-degree
                 turns and reversals are always refused there.
-            straight_vias: Go on in the same heading behind a new via.
             initial_directions, final_directions: Headings (indices into DIRECTIONS)
                 allowed for the first and last segment, or None for any.
             enforce_endpoint_spacing: Apply min_segment_length to the first and last
@@ -970,6 +969,7 @@ class GridRouter:
                 and without cost refinement off the grid, over the cheapest one.
             pad_copper: Same-net pad copper boxes.
             coverage: Cells found by earlier routers with the same bounds and step.
+            straight_vias: Go on in the same heading behind a new via.
         Outputs:
             Raises ValueError for an invalid dimension, option, layer or bounds, or a
             grid larger than max_cells.

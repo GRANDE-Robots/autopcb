@@ -86,7 +86,7 @@ jobs:
         run: |
           $python = "C:\Program Files\KiCad\10.0\bin\python.exe"
           & $python -m pip install psutil markdown-it-py Pillow pypdfium2 ruff segno cryptography
-          $selection = if ($env:MODULES) { $env:MODULES.Split() } else { "--shard", "${{ matrix.shard }}" }
+          [string[]]$selection = if ($env:MODULES) { $env:MODULES.Split() } else { "--shard", "${{ matrix.shard }}" }
           & $python scripts\run.py --project . --kicad-python $python test -v @selection
           $code = $LASTEXITCODE
           Write-Host "Test process exit code: $code"

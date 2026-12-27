@@ -11,7 +11,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QGraphicsScene, QGraphicsView
 
-from autopcb.board_picture import BoardColors
+from autopcb.board_picture import BoardColors, BoardFrame
 
 
 class BoardView(QGraphicsView):
@@ -91,26 +91,22 @@ class BoardView(QGraphicsView):
 
         Inputs:
             board: Geometry from the inspect job, in mm, or the preview of the compare
-                job with its open connections. An empty record, or one without positive
-                bounds, clears the view.
+                job with its open connections. An empty record, or a board without an
+                edge, pads and tracks, clears the view.
         """
         scene = self.scene()
         scene.clear()
         self.highlight = None
-        if not board:
+        frame = BoardFrame()
+        box = frame(board) if board else None
+        if not box:
             scene.setSceneRect(QRectF())
             return
-        (x0, y0), (x1, y1) = board["bounds"]
-        if not (x1 > x0 and y1 > y0):
-            scene.setSceneRect(QRectF())
-            return
+        x0, y0, x1, y1 = box
         edge = QPen(QColor(BoardColors.EDGE), 0.10)
         surface, gold = QColor(BoardColors.SURFACE), QColor(BoardColors.PAD)
         no_pen = QPen(Qt.PenStyle.NoPen)
-        if "outline" in board:
-            scene.addPath(BoardView.contour_path(board["outline"]), edge, surface)
-        else:
-            scene.addRect(QRectF(x0, y0, x1 - x0, y1 - y0), edge, surface)
+        scene.addPath(BoardView.contour_path(frame.surface(board)), edge, surface)
         for track in board["tracks"]:
             self.add_track(track)
         for fp in board["footprints"]:

@@ -1,7 +1,7 @@
 """board_picture.py: draw one board as a picture for the phone page.
 
 Positions and sizes are in mm, from the inspect and compare jobs. The desktop's
-board view takes its colors from here, so that both draw a board alike.
+board view takes its colors and its frame from here, so that both draw a board alike.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -26,6 +26,49 @@ class BoardColors:
     def copper(layer: str) -> str:
         """The color of the tracks on a layer; the inner layers share one."""
         return {"F.Cu": "#f08a68", "B.Cu": "#67c5df"}.get(layer, "#b7a1d8")
+
+
+class BoardFrame:
+    """Finds the part of the plane that a drawing of a board has to show."""
+
+    @staticmethod
+    def surface(board: dict) -> list:
+        """The rings of the board's surface in mm.
+
+        Outputs:
+            The outline, or the box around the edge when the edge is not closed. Empty
+            for a board without an edge.
+        """
+        (x0, y0), (x1, y1) = board["bounds"]
+        if not (x1 > x0 and y1 > y0):
+            return []
+        return board.get("outline") or [[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]]
+
+    def __call__(self, board: dict) -> tuple[float, float, float, float] | None:
+        """The left, top, right and bottom in mm of what there is to see.
+
+        Inputs:
+            board: Geometry from the inspect or compare job.
+        Outputs:
+            The box around the edge, or around the pads and tracks of a board that has
+            no edge yet. None for a board without any of them.
+        """
+        if self.surface(board):
+            points = board["bounds"]
+        else:
+            points = [
+                point
+                for part in board["footprints"]
+                for pad in part["pads"]
+                for ring in pad.get("contours", [[pad["at"]]])
+                for point in ring
+            ]
+            for track in board["tracks"]:
+                points += track["start"], track["end"]
+        if not points:
+            return None
+        xs, ys = zip(*points)
+        return min(xs), min(ys), max(xs), max(ys)
 
 
 class BoardPicture:
@@ -86,10 +129,15 @@ class BoardPicture:
         )
 
     def missing(self, connection: dict) -> str:
-        """An open connection, two pixels wide at every zoom."""
-        line = self.line(
-            connection["start"], connection["end"], 2, BoardColors.OPEN
-        ).removesuffix("/>")
+        """An open connection, as wide on screen at every zoom.
+
+        Outputs:
+            A line of 2 pixels, or a dot of 8 pixels when the ends coincide, as they do
+            for a connection to a copper area.
+        """
+        start, end = connection["start"], connection["end"]
+        width = 8 if start == end else 2
+        line = self.line(start, end, width, BoardColors.OPEN).removesuffix("/>")
         return f'{line} vector-effect="non-scaling-stroke"/>'
 
     def drills(self, board: dict) -> list[str]:
@@ -114,11 +162,11 @@ class BoardPicture:
             board: Geometry from the inspect job, in mm, or a board of the compare job
                 with its open connections.
         Outputs:
-            The SVG document. It shows the board's bounds and a margin around them.
+            The SVG document. It shows the board's frame and a margin around it.
         """
-        (x0, y0), (x1, y1) = board["bounds"]
-        corners = [[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]]
-        surface = self.area(board.get("outline", corners), BoardColors.SURFACE)
+        frame = BoardFrame()
+        x0, y0, x1, y1 = frame(board) or (0, 0, 0, 0)
+        surface = self.area(frame.surface(board), BoardColors.SURFACE)
         heights = {"B.Cu": 0, "F.Cu": 2}
         tracks = sorted(
             board["tracks"],

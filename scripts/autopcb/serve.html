@@ -248,6 +248,7 @@ let token = linkToken || "";
 try { token = token || sessionStorage.getItem(tokenKey) || ""; } catch (error) { /* private mode */ }
 const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
 let selected = null;
+const names = {};  // of the projects, by path
 let preview = {};  // the run whose board is shown among the jobs, and its picture once it is drawn
 let poll = null;
 
@@ -261,10 +262,13 @@ async function api(path, options = {}) {
 
 /** Load a board into an img element: the project's saved one, or that of a routing run. */
 async function draw(picture, board) {
+  const asked = picture.asked = {};
   const response = await fetch("/api/board.svg?" + new URLSearchParams({ ...board, t: Date.now() }), { headers });
-  if (!response.ok) throw new Error(local.explain((await response.json()).error || response.statusText));
+  const answer = await (response.ok ? response.blob() : response.json());
+  if (picture.asked !== asked) return;  // another board was chosen meanwhile
+  if (!response.ok) throw new Error(local.explain(answer.error || response.statusText));
   URL.revokeObjectURL(picture.src);
-  picture.src = URL.createObjectURL(await response.blob());
+  picture.src = URL.createObjectURL(answer);
 }
 
 /** Show the board of a finished routing run among the jobs, where it can then be applied. */
@@ -278,7 +282,7 @@ async function review(project, name, runId) {
     await draw(picture, { project, run_id: runId });
     opened.picture = picture;
   } catch (error) {
-    preview = {};
+    if (preview === opened) preview = {};
     alert(error.message);
   }
   loadJobs();
@@ -310,6 +314,7 @@ async function loadProjects() {
     box.replaceChildren();
     if (!projects.length) box.append(text("div", local.text("no_projects"), "empty"));
     for (const project of projects) {
+      names[project.path] = project.name;
       const button = text("button", project.name, "project");
       button.setAttribute("aria-pressed", "false");
       button.onclick = () => choose(project, button);
@@ -323,7 +328,10 @@ function choose(project, button) {
   document.querySelectorAll(".project").forEach((node) => node.setAttribute("aria-pressed", String(node === button)));
   document.getElementById("selected").hidden = false;
   document.getElementById("name").textContent = project.name;
-  document.getElementById("board").alt = local.text("board_alt", { name: project.name });
+  const picture = document.getElementById("board");
+  picture.asked = null;  // the answer for the board shown before comes too late
+  picture.removeAttribute("src");
+  picture.alt = local.text("board_alt", { name: project.name });
   loadJobs();
 }
 
@@ -352,7 +360,7 @@ async function loadJobs() {
       item.className = "job";
       const row = document.createElement("div");
       row.className = "row";
-      const name = job.project.split(/[\\/]/).pop().replace(/\.kicad_pro$/, "");
+      const name = names[job.project] || "";
       row.append(text("strong", `${local.textOr(job.action, job.action)} · ${name}`));
       const ok = ["native_passed", "preview_zero_opens", "created", "draft", "saved_work_in_progress", "measured"].includes(job.status);
       row.append(text("span", local.textOr("status_" + job.status, job.status), "pill " + (["running", "paused"].includes(job.status) ? "" : ok ? "ok" : "bad")));
@@ -361,7 +369,7 @@ async function loadJobs() {
       const improved = !saved.has(job.project) && report.best_preview_opens < report.saved_board_opens;
       if (job.action === "route" && runId && improved && job.finished) {
         const { picture } = preview.runId === runId ? preview : {};
-        const next = text("button", local.text(picture ? "apply_preview" : "see_preview"), "act");
+        const next = text("button", picture ? local.text("apply_preview") : local.text("see_preview"), "act");
         next.disabled = preview.runId === runId && !picture;
         next.onclick = () => picture ? start("apply", { run_id: runId }, job.project) : review(job.project, name, runId);
         item.append(...[picture, next].filter(Boolean));
@@ -375,8 +383,7 @@ document.querySelectorAll(".actions .act").forEach((button) => {
   button.textContent = local.text(button.dataset.action);
   button.onclick = () => start(button.dataset.action);
 });
-loadProjects();
-loadJobs();
+loadProjects().then(loadJobs);
 poll = setInterval(loadJobs, 3000);
 </script>
 </body>

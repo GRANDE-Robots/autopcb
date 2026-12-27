@@ -8,7 +8,7 @@ from __future__ import annotations
 import unittest
 import xml.etree.ElementTree as ElementTree
 
-from autopcb.board_picture import BoardColors, BoardPicture
+from autopcb.board_picture import BoardColors, BoardFrame, BoardPicture
 
 
 class BoardPictureTests(unittest.TestCase):
@@ -78,6 +78,31 @@ class BoardPictureTests(unittest.TestCase):
         missing = {"start": [12, 22], "end": [20, 30], "label": "GND: R1.1 to R2.1"}
         shapes = self.shapes({**self.BOARD, "open": [missing]})
         self.assertEqual(shapes[-1], ("path", BoardColors.OPEN))
+
+    def test_an_open_connection_to_a_copper_area_is_a_dot_that_can_be_seen(self):
+        widths = [
+            ElementTree.fromstring(
+                BoardPicture().missing({"start": [12, 22], "end": end})
+            ).get("stroke-width")
+            for end in ([20, 30], [12, 22])
+        ]
+        self.assertEqual(widths, ["2.000", "8.000"])
+
+    def test_a_board_whose_edge_is_not_closed_shows_the_box_around_it(self):
+        image = ElementTree.fromstring(BoardPicture()({**self.BOARD, "outline": []}))
+        self.assertEqual(image.get("viewBox"), "7.000 17.000 26.000 26.000")
+        self.assertIn("30.000,40.000", image[0].get("d"))
+
+    def test_a_board_without_an_edge_shows_its_parts_and_tracks(self):
+        board = {**self.BOARD, "bounds": [[0, 0], [0, 0]], "outline": []}
+        image = ElementTree.fromstring(BoardPicture()(board))
+        self.assertEqual(image.get("viewBox"), "9.000 19.000 12.000 14.000")
+        self.assertEqual(image[0].get("d"), "")
+
+    def test_an_empty_board_has_no_frame(self):
+        board = {"bounds": [[0, 0], [0, 0]], "tracks": [], "footprints": []}
+        self.assertIsNone(BoardFrame()(board))
+        ElementTree.fromstring(BoardPicture()(board))
 
     def test_the_picture_holds_the_whole_board_and_the_name_of_each_part(self):
         image = ElementTree.fromstring(BoardPicture()(self.BOARD))

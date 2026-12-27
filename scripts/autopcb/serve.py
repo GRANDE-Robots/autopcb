@@ -290,11 +290,21 @@ class ServeApp:
         found = self.workspace.entries()
         if self.chosen is None:
             return found
-        return (self.chosen, *(entry for entry in found if entry != self.chosen))
+        project = self.chosen.with_suffix("")  # chosen by its board or schematic, too
+        others = (entry for entry in found if entry.with_suffix("") != project)
+        return (self.chosen, *others)
 
     def projects(self) -> list[dict]:
-        """The served projects as name and path."""
-        return [{"name": entry.stem, "path": str(entry)} for entry in self.entries()]
+        """The served projects as name and path; equal names are told apart by the path."""
+        entries = self.entries()
+        stems = [entry.stem for entry in entries]
+        return [
+            {
+                "name": entry.stem if stems.count(entry.stem) == 1 else str(entry),
+                "path": str(entry),
+            }
+            for entry in entries
+        ]
 
     def project(self, path: str) -> Path:
         """Resolve a path to one of the served project entries.

@@ -626,6 +626,9 @@ class AutoPcbCommand:
         )
 
         workspace = Workspace(DefaultWorkspace.select(args.workspace))
+        chosen = workspace.project(args.project).entry if args.project else None
+        if chosen and not chosen.is_file():
+            raise ValueError(f"There is no KiCad project at {args.project}")
         extra = tuple(
             item
             for flag, value in (
@@ -643,7 +646,7 @@ class AutoPcbCommand:
             workspace,
             kept.make(),
             JobRunner(workspace, extra),
-            workspace.project(args.project).entry if args.project else None,
+            chosen,
         )
         server = Server(app, args.host, args.port, certificate if secure else None)
         lifetime = "The link stops working when this server stops."

@@ -132,6 +132,18 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/jobs", request)[0], 202)
         self.assertEqual(self.runner.last[0].project, str(chosen))
 
+    def test_a_workspace_project_named_by_its_board_is_listed_once(self):
+        chosen = Path(self.entry).with_suffix(".kicad_pcb")
+        app = ServeApp(self.runner.workspace, "secret", self.runner, chosen=chosen)
+        self.assertEqual(app.projects(), [{"name": "Board", "path": str(chosen)}])
+
+    def test_projects_of_the_same_name_are_told_apart_by_their_paths(self):
+        chosen = Path(self.folder.name).resolve() / "Board.kicad_pro"
+        app = ServeApp(self.runner.workspace, "secret", self.runner, chosen=chosen)
+        self.assertEqual(
+            [item["name"] for item in app.projects()], [str(chosen), self.entry]
+        )
+
     def test_ten_wrong_tokens_quiet_an_address_but_the_right_token_still_works(self):
         now = [0.0]
         self.app.lockout = TokenLockout(clock=lambda: now[0])
@@ -428,7 +440,7 @@ class ServeTests(unittest.TestCase):
         self.assertEqual((status, report["status"]), (2, "blocked"))
         return report["error"]
 
-    def start(self, *arguments, workspace=True, encoding="utf-8"):
+    def start(self, *arguments, before=(), workspace=True, encoding="utf-8"):
         """Run ``serve`` once and return its exit status and what it printed.
 
         The per-user folder is ``user`` in the temporary folder and the socket is
@@ -436,6 +448,7 @@ class ServeTests(unittest.TestCase):
 
         Inputs:
             arguments: Extra command-line arguments.
+            before: Arguments that stand before ``serve``.
             workspace: Whether the command names the temporary folder as workspace.
             encoding: Encoding of the output.
         """
@@ -448,7 +461,7 @@ class ServeTests(unittest.TestCase):
             mock.patch("signal.signal"),
             contextlib.redirect_stdout(printed),
         ):
-            status = cli.main([*chosen, "serve", "--port", "0", *arguments])
+            status = cli.main([*chosen, *before, "serve", "--port", "0", *arguments])
         printed.flush()
         return status, printed.buffer.getvalue().decode(encoding)
 
@@ -470,6 +483,11 @@ class ServeTests(unittest.TestCase):
             self.assertNotEqual(exposed, kept)
             self.assertNotEqual(self.serve("--host", "0.0.0.0", "--new-token"), exposed)
         self.assertEqual(self.serve(), kept)
+
+    def test_serve_refuses_a_project_that_does_not_exist(self):
+        status, printed = self.start(before=("--project", "missing.kicad_pro"))
+        self.assertEqual(status, 2)
+        self.assertIn("no KiCad project at missing.kicad_pro", printed)
 
     def test_serve_says_when_only_this_computer_can_open_the_link(self):
         self.assertIn("A phone needs --host", self.start()[1])
@@ -608,6 +626,24 @@ setTimeout(async () => {
             jobs = [{**job, "project": name, "report": report} for name, job in jobs]
             with self.subTest(jobs=jobs):
                 self.assertEqual(self.apply_buttons(jobs), buttons)
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_drops_the_picture_of_a_board_that_is_no_longer_chosen(self):
+        tail = """
+const answers = {};
+globalThis.fetch = (url) => new Promise((done) => {
+  const project = new URL(url, "http://phone").searchParams.get("project");
+  answers[project] = () => done({ ok: true, blob: async () => project });
+});
+URL.createObjectURL = (blob) => blob;
+URL.revokeObjectURL = () => {};
+const picture = {};
+const drawn = [draw(picture, { project: "slow" }), draw(picture, { project: "quick" })];
+answers.quick();
+answers.slow();
+Promise.all(drawn).then(() => console.log(picture.src));
+"""
+        self.assertEqual(self.page_output(tail).splitlines()[-1], "quick")
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_says_once_why_nets_stay_open(self):

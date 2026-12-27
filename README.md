@@ -32,7 +32,7 @@ The first four were routed three times each, and every run ended at 0; interf_u 
 
 ### What it does not do
 
-- It does not route differential pairs as pairs on an existing board. Draw them yourself and lock them, or give them a net class of their own, which AutoPCB leaves alone. In the Default class it routes the two nets as ordinary tracks.
+- It does not route differential pairs as pairs on an existing board. Draw them yourself and lock them, or give the two nets a net class of their own. AutoPCB leaves that class alone when the names of the nets end in + and -, or in P and N, by which KiCad knows a pair. For other names, such as USB_DM or CANL, take the class out of `working_scope.classes` in the [policy](docs/configuration.md). In the Default class it routes the two nets as ordinary tracks.
 - It does not finish every crowded board: on interf_u, 13 connections were still open after the ten rounds of a default run. AutoPCB marks the connections that stay open, and you can apply what it has or resume the search.
 - It does not know your analog, power or antenna layout rules. Draw such tracks yourself and lock them.
 - No board routed with it has been built and measured yet. Review the result as you would review your own.
@@ -71,7 +71,7 @@ With an installer you need only KiCad 10. From the source tree:
 
 ## Installation
 
-Install KiCad 10. Then take the file for your system from the [releases](https://github.com/GRANDE-Robots/autopcb/releases):
+Install KiCad 10. Then take the file for your system from the [releases](https://github.com/GRANDE-Robots/autopcb/releases). If none is listed there yet, install from the source tree as described below.
 
 - Windows: run the `.exe`. It is not signed; if Windows shows "Windows protected your PC", choose More info, then Run anyway. Start AutoPCB from the Start menu.
 - macOS: open the `arm64` disk image on Apple silicon or the `x86_64` one on Intel, and drag AutoPCB to Applications. It is not notarized, so macOS blocks the first start; allow it under System Settings > Privacy & Security > Open Anyway.
@@ -158,7 +158,7 @@ autopcb --project "path/to/board.kicad_pro" verify
 autopcb --project "path/to/board.kicad_pro" export --draft
 ```
 
-The first `route` of a project without a routing policy writes one to `config/projects/<project>/autopcb.json`, and the report names it in `created_policy`. An older policy beside the KiCad files is used where it is. Use `configure-layout` to write the policy, or to copy the older one, without routing, for example to review it first. A new policy leaves track widths, clearances and vias to the board's KiCad net classes and lists the classes that routing may change. It leaves out a class with a differential pair, which needs a coupled route. Use `autopcb campaign new --name "Layout review"` to start an edit campaign. Use `--resume RUN_ID` for matching sources or `--renew RUN_ID` to recheck after tool changes. Preview runs against a private copy. Apply checks the files, protected geometry, and editor state before saving a validated improvement. For runs that allow placement, Apply checks each moved footprint against the rigid translation and rotation produced by KiCad and the project’s placement policy.
+The first `route` of a project without a routing policy writes one to `config/projects/<project>/autopcb.json`, and the report names it in `created_policy`. An older policy beside the KiCad files is used where it is. Use `configure-layout` to write the policy, or to copy the older one, without routing, for example to review it first. A new policy leaves track widths, clearances and vias to the board's KiCad net classes and lists the classes that routing may change. It leaves out a class with a differential pair, which needs a coupled route; KiCad knows a pair by names that end in + and -, or in P and N. Use `autopcb campaign new --name "Layout review"` to start an edit campaign. Use `--resume RUN_ID` for matching sources or `--renew RUN_ID` to recheck after tool changes. Preview runs against a private copy. Apply checks the files, protected geometry, and editor state before saving a validated improvement. For runs that allow placement, Apply checks each moved footprint against the rigid translation and rotation produced by KiCad and the project’s placement policy.
 
 `route` takes any KiCad project with a saved schematic and board, including boards with renamed copper layers. Place the parts first: a net with a part outside the board's outline is listed under `blocked_nets` and waits. So is a net on which the board contradicts the schematic: update the board from the schematic in KiCad first. The desktop window and the phone page show the reason. Open and save a board of an older KiCad once in the PCB editor first. `kicad-cli pcb upgrade` converts it too, but does not repair items that share an ID.
 
@@ -182,7 +182,7 @@ While Preview routing runs, the desktop counts the open connections and draws th
 
 ### Use AutoPCB from a phone
 
-KiCad runs on Windows, macOS and Linux, so phones drive a computer that has it. On that computer run `autopcb serve --host ADDRESS`, using its LAN or Tailscale address. With the `phone` extra installed (`python -m pip install ".[phone]"`) it serves HTTPS, prints a pairing link `https://ADDRESS:8765/#token=...&pin=...` and draws the same link as a QR code. Scan the QR code or open the link on an Android phone or iPhone. The page lists the workspace's projects, shows each board, runs verify, route preview, apply and draft export, and shows every job's result and how many connections a running preview still has open. A finished preview is drawn like the board, with its open connections, before it can be applied. Without `--host` the page is reachable only from the same computer.
+KiCad runs on Windows, macOS and Linux, so phones drive a computer that has it. On that computer run `autopcb serve --host ADDRESS`, using its LAN or Tailscale address. With the `phone` extra installed (`python -m pip install ".[phone]"`) it serves HTTPS, prints a pairing link `https://ADDRESS:8765/#token=...&pin=...` and draws the same link as a QR code. Scan the QR code or open the link on an Android phone or iPhone. The page lists the workspace's projects, shows each board, runs verify, route preview, apply and draft export, and shows every job's result and how many connections a running preview still has open. A finished preview is drawn like the board, with its open connections, before it can be applied. The pictures leave out copper fills, as the desktop does. Without `--host` the page is reachable only from the same computer.
 
 `serve` shows the projects of one workspace: the folder given with `--workspace` before `serve`, else the per-user workspace of an installed AutoPCB, or the current folder in a source tree. Copy a project folder into the workspace's `results/projects/`, or name one board where it is: `autopcb --project PATH/board.kicad_pro serve --host ADDRESS`.
 

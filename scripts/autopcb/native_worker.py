@@ -105,6 +105,7 @@ class BoardGeometry:
         item.TransformShapeToPolygon(
             shape, layer, 0, pcb.FromMM(0.01), pcb.ERROR_INSIDE
         )
+        shape.Simplify()  # The sides of an unfilled rectangle overlap at its corners.
         return self.contours(shape)
 
     def track(self, track) -> dict:

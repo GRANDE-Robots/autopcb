@@ -134,6 +134,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         (net 0 "") (net 1 "S")
         (footprint "Local:Test" (layer "F.Cu") (at 10 10)
           (property "Reference" "J1" (at 0 -3 0) (layer "F.SilkS"))
+          (fp_rect (start -3 -2) (end 3 2) (stroke (width 0.12) (type default)) (fill none) (layer "F.SilkS"))
           (pad "1" thru_hole oval (at 0 0 90) (size 4 2) (drill oval 2.4 1)
                (layers "*.Cu" "*.Mask") (net 1 "S")))
         (gr_rect (start 2 2) (end 24 20) (stroke (width 0.05) (type default)) (fill none) (layer "Edge.Cuts"))
@@ -148,6 +149,8 @@ class DesktopWorkflowTests(unittest.TestCase):
             board.write_text(source, encoding="utf-8")
             self.native.worker("inspect", board, report, output=report)
             geometry = json.loads(report.read_text(encoding="utf-8"))
+        (rectangle,) = geometry["footprints"][0]["front_silk"]
+        self.assertEqual(len(rectangle), 2, "one line around and the space inside it")
         view = BoardView("No board")
         missing = {"start": [10, 10], "end": [16, 10], "label": "J1.1 to a via"}
         view.show_board({**geometry, "open": [missing]})

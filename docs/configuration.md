@@ -63,7 +63,7 @@ A defaults file may hold any subset of the six dimensions. Keys it omits keep th
 }
 ```
 
-The policy leaves the track width, the clearance and the via to the board's net classes, so a change in KiCad's Board Setup applies to the next run. `working_scope.classes` lists every net class except those with a differential pair, whose nets need a coupled route. `Default` is always listed. A class added in KiCad later must be added here by hand.
+The policy leaves the track width, the clearance and the via to the board's net classes, so a change in KiCad's Board Setup applies to the next run. `working_scope.classes` lists every net class except those with a differential pair, whose nets need a coupled route. KiCad knows a pair by net names that end in + and -, or in P and N; take the class of a pair with other names, such as USB_DP and USB_DM, out of the list by hand. `Default` is always listed. A class added in KiCad later must be added here by hand.
 
 The command fails with "A routing policy already exists" when the target file exists. When only a legacy policy exists, the command copies that file's content unchanged and does not compile a new one.
 

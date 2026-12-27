@@ -82,7 +82,7 @@ class ReportPublisher:
                 staged = Path(handle.name)
                 json.dump(record, handle, indent=2, ensure_ascii=False, allow_nan=False)
                 handle.write("\n")
-            replace_file(staged, target)
+            replace_file(staged, target, patient=True)
         finally:
             if staged is not None:
                 staged.unlink(missing_ok=True)

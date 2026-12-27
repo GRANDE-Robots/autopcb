@@ -1,8 +1,9 @@
 """cli.py: the installed AutoPCB command and its machine-readable job interface.
 
-Every action prints one JSON report on standard output. The process exits with 0
-for a finished action, 2 for a blocked, stalled, interrupted, failed or incomplete
-one, and 130 for a cancelled one.
+Every action prints one JSON report on standard output. While ``route`` runs, it also
+prints the router's progress on standard error, one JSON record per line. The process
+exits with 0 for a finished action, 2 for a blocked, stalled, interrupted, failed or
+incomplete one, and 130 for a cancelled one.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -25,6 +26,19 @@ from autopcb.native import Native
 from autopcb.version import installed_version
 from autopcb.workspace import UserData, Workspace
 from core.project import ProjectPaths
+
+
+class ProgressOutput:
+    """Prints the progress of a job where the caller may read it."""
+
+    def __call__(self, record: dict) -> None:
+        """Print a progress record as one line of JSON on standard error.
+
+        A caller that closed its end does not stop the job.
+        """
+        if sys.stderr:
+            with contextlib.suppress(OSError):
+                print(json.dumps(record), file=sys.stderr, flush=True)
 
 
 class DefaultWorkspace:
@@ -163,7 +177,9 @@ class CommandParser:
             "attach records the finished report's SHA-256 in the project profile",
         )
         commands.add_parser(
-            "configure-layout", help="write a starter routing policy for review"
+            "configure-layout",
+            help="write the starter routing policy that route would write, to review "
+            "it first",
         )
         route = commands.add_parser("route", help="run a bounded layout preview")
         self._budget(route, rounds=10, seconds=30)
@@ -449,6 +465,8 @@ class ActionRunner:
                 renew=args.renew,
                 allow_placement=args.allow_placement,
                 machine=MachineBudget(args.budget),
+                defaults=defaults,
+                watch=ProgressOutput(),
             )
         if args.action == "compare":
             return Layout(native, project, storage).compare(args.run_id)
@@ -467,7 +485,7 @@ class ActionRunner:
             from autopcb.placement_study import PlacementStudy
 
             budget = Budget(args.rounds, args.seconds, args.memory_gib)
-            report = PlacementStudy(native, project, budget, storage).run()
+            report = PlacementStudy(native, project, budget, storage, defaults).run()
             if args.output:
                 jobs.write_json(args.output, report)
             return report
@@ -689,18 +707,19 @@ class AutoPcbCommand:
                 "schema_version": 1,
                 "kind": args.action,
                 "status": "cancelled",
-                **self._resumable(args.action, error),
+                **self._left(args.action, error),
             }
         return self._print(report)
 
     @staticmethod
-    def _resumable(action: str, error: BaseException) -> dict:
-        """The report field naming the routing run that ``error`` left to resume, if any.
+    def _left(action: str, error: BaseException) -> dict:
+        """The report fields naming what a route that ended with ``error`` left behind.
 
-        Other actions route private copies, which are gone when they end.
+        They are the run to resume and a new routing policy, if any. Other actions route
+        private copies, which are gone when they end.
         """
-        run_id = getattr(error, "resume_run_id", None)
-        return {"resume_run_id": run_id} if run_id and action == "route" else {}
+        fields = ("resume_run_id", "created_policy") if action == "route" else ()
+        return {name: left for name in fields if (left := getattr(error, name, None))}
 
     @classmethod
     def _blocked(cls, action: str, error: Exception) -> dict:
@@ -710,7 +729,7 @@ class AutoPcbCommand:
             "kind": action,
             "status": "blocked",
             "error": str(error),
-            **cls._resumable(action, error),
+            **cls._left(action, error),
         }
 
     def _print(self, report: dict) -> int:

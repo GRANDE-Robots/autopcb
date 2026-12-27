@@ -6,6 +6,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 """
 
 from hashlib import sha256
+import io
 import json
 import math
 import os
@@ -394,6 +395,20 @@ assert os.environ["QML2_IMPORT_PATH"] == sys.argv[2]
             with self.assertRaisesRegex(ValueError, "directory separators"):
                 workspace.project_output("../other")
 
+    def test_a_later_package_gets_a_folder_of_its_own(self):
+        with tempfile.TemporaryDirectory() as folder:
+            workspace = Workspace(Path(folder))
+            project = mock.Mock(entry=Path(folder) / "board.kicad_pro")
+            names = []
+            for draft in (True, True, True, False):
+                package = workspace.export_output(project, draft)
+                package.mkdir()
+                names.append(package.name)
+        first = names[0]
+        self.assertTrue(first.endswith("-draft"))
+        self.assertEqual(names[1:3], [f"{first}-2", f"{first}-3"])
+        self.assertTrue(names[3].endswith("-checked"))
+
     def test_managed_families_isolate_roles_and_keep_old_runs_readable(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -553,6 +568,101 @@ class MachineBudgetTests(unittest.TestCase):
                 ):
                     layout.preview(rounds=1, seconds=1, resume=resumed)
                 self.assertEqual(raised.exception.resume_run_id, named)
+                self.assertIsNone(raised.exception.created_policy)
+
+    def test_the_first_preview_of_a_project_writes_its_routing_policy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            storage = mock.Mock(results=Path(folder))
+            storage.config_file.return_value = Path(folder) / "autopcb.json"
+            layout = Layout(mock.Mock(), mock.Mock(), storage)
+            answer = {"run_id": "0" * 32}
+            with (
+                mock.patch.object(Layout, "_invoke", return_value=answer),
+                mock.patch.object(
+                    Layout, "policy", return_value={"policy": "new.json"}
+                ) as policy,
+            ):
+                first = layout.preview(rounds=1, seconds=1, defaults=Path("own.json"))
+                storage.config_file.return_value.write_text("{}", encoding="utf-8")
+                second = layout.preview(rounds=1, seconds=1)
+        policy.assert_called_once_with(defaults=Path("own.json"))
+        self.assertEqual(first["created_policy"], "new.json")
+        self.assertNotIn("created_policy", second)
+
+    def test_a_failed_first_preview_names_the_policy_and_the_run_it_left(self):
+        with tempfile.TemporaryDirectory() as folder:
+            storage = mock.Mock(results=Path(folder))
+            storage.config_file.return_value = Path(folder) / "autopcb.json"
+            layout = Layout(mock.Mock(), mock.Mock(), storage)
+            policy = {"policy": "new.json"}
+            with (
+                mock.patch.object(Layout, "_invoke", side_effect=RuntimeError("No")),
+                mock.patch.object(Layout, "policy", return_value=policy) as written,
+            ):
+                with self.assertRaises(ValueError):
+                    layout.preview(rounds=1, seconds=1, resume="not an ID")
+                written.assert_not_called()
+                with self.assertRaises(RuntimeError) as raised:
+                    layout.preview(rounds=1, seconds=1)
+        error = raised.exception
+        self.assertEqual(error.created_policy, "new.json")
+        self.assertEqual(
+            cli.AutoPcbCommand._blocked("route", error),
+            {
+                "schema_version": 1,
+                "kind": "route",
+                "status": "blocked",
+                "error": "No",
+                "created_policy": "new.json",
+            },
+        )
+        self.assertNotIn(
+            "created_policy", cli.AutoPcbCommand._blocked("benchmark", error)
+        )
+
+    def test_the_progress_of_the_router_is_passed_on_while_it_runs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seen = Path(folder) / "seen"
+            (Path(folder) / "router.py").write_text(
+                "import json, pathlib, sys, time\n"
+                "def tell(**record):\n"
+                "    print(json.dumps(record), file=sys.stderr, flush=True)\n"
+                "print('A note', file=sys.stderr)\n"
+                "tell(event='stage', message='Planning')\n"
+                "tell(event='candidate', nets=3)\n"
+                "end = time.monotonic() + 60\n"
+                f"while not pathlib.Path({str(seen)!r}).exists():\n"
+                "    assert time.monotonic() < end\n"
+                "    time.sleep(0.02)\n"
+                "tell(event='round', preview_opens=4)\n"
+                "print({})\n",
+                encoding="utf-8",
+            )
+            records = []
+
+            def watch(record):
+                """Keep a record and let the router end."""
+                records.append(record)
+                seen.touch()
+
+            with mock.patch("autopcb.layout.engine_path", return_value=Path(folder)):
+                self.layout(folder)._invoke("router", [], watch)
+        self.assertEqual(
+            records,
+            [
+                {"event": "stage", "message": "Planning"},
+                {"event": "round", "preview_opens": 4},
+            ],
+        )
+
+    def test_progress_goes_to_the_error_output_and_never_stops_the_job(self):
+        with mock.patch("sys.stderr", io.StringIO()) as stderr:
+            cli.ProgressOutput()({"event": "stage"})
+        self.assertEqual(stderr.getvalue(), '{"event": "stage"}\n')
+        closed = mock.Mock(write=mock.Mock(side_effect=BrokenPipeError))
+        for stderr in (closed, None):
+            with mock.patch("sys.stderr", stderr):
+                cli.ProgressOutput()({"event": "stage"})
 
     def test_the_router_leaves_no_temporary_files(self):
         with tempfile.TemporaryDirectory() as folder:

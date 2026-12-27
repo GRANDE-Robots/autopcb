@@ -73,6 +73,14 @@ class ServeTests(unittest.TestCase):
         self.app = ServeApp(workspace, "secret", self.runner)
         self.auth = {"Authorization": "Bearer secret"}
 
+    def run_command(self, code: str, kind=Job) -> Job:
+        """The job that a command of some Python code leaves when it has ended."""
+        job = kind("route", self.entry)
+        command = [sys.executable, "-I", "-c", code]
+        with mock.patch.object(self.runner, "command", return_value=command):
+            JobRunner._run(self.runner, job, None)
+        return job
+
     def call(self, method, url, body=None, headers=None):
         """Send one request to the app.
 
@@ -235,11 +243,40 @@ class ServeTests(unittest.TestCase):
 
     def test_a_job_s_report_leaves_out_the_list_of_open_connections(self):
         report = {"status": "paused", "best_preview_opens": 2, "open_items": [[], []]}
-        done = subprocess.CompletedProcess([], 0, json.dumps(report), "")
-        with mock.patch("autopcb.serve.subprocess.run", return_value=done):
-            JobRunner._run(self.runner, job := Job("route", self.entry), None)
+        job = self.run_command(f"print({json.dumps(report)!r})")
         self.assertEqual(job.status, "paused")
         self.assertEqual(job.report, {"status": "paused", "best_preview_opens": 2})
+
+    def test_a_running_preview_tells_how_many_connections_are_open_so_far(self):
+        seen = []
+
+        class WatchedJob(Job):
+            """A job that keeps every report it gets."""
+
+            def __setattr__(self, name, value):
+                """Note a report before it is kept."""
+                if name == "report" and value:
+                    seen.append(value)
+                super().__setattr__(name, value)
+
+        job = self.run_command(
+            "import sys\n"
+            """print('{"event": "stage", "message": "Planning"}', file=sys.stderr)\n"""
+            """print('{"event": "round", "preview_opens": 7}', file=sys.stderr)\n"""
+            """print('No board')\n""",
+            WatchedJob,
+        )
+        self.assertEqual(seen[0], {"best_preview_opens": 7})
+        self.assertEqual(job.status, "failed")
+
+    def test_a_command_without_a_report_leaves_its_last_words(self):
+        job = self.run_command(
+            "import sys\n"
+            """print('{"event": "round", "preview_opens": 7}', file=sys.stderr)\n"""
+            "sys.exit('The board is gone')"
+        )
+        self.assertEqual(job.status, "failed")
+        self.assertEqual(job.report, {"error": "The board is gone\n"})
 
     def test_server_answers_over_http_with_the_token(self):
         server = Server(self.app, "127.0.0.1", 0)

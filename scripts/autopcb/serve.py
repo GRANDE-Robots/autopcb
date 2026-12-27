@@ -112,13 +112,30 @@ class JobRunner:
             *arguments,
         ]
 
+    @staticmethod
+    def _progress(job: Job, line: str) -> bool:
+        """Whether a line of a command's error output tells its progress.
+
+        The open connections of a routing preview go in the report of the running job.
+        """
+        try:
+            record = json.loads(line)
+        except ValueError:
+            return False
+        if not isinstance(record, dict) or "event" not in record:
+            return False
+        if "preview_opens" in record:
+            job.report = {"best_preview_opens": record["preview_opens"]}
+        return True
+
     def _run(self, job: Job, run_id: str | None) -> None:
         """Run a job's command to completion and store its report.
 
         Outputs:
             None. The report is the JSON the command printed, or the last 2000 characters
-            of its error output when it printed none. The status comes from the report and
-            is ``failed`` when it has none or the command cannot run.
+            of its error output, without progress records, when it printed none. The
+            status comes from the report and is ``failed`` when it has none or the command
+            cannot run.
         """
         env = {
             **os.environ,
@@ -127,17 +144,27 @@ class JobRunner:
             ),
         }
         try:
-            done = subprocess.run(
-                self.command(job, run_id),
-                capture_output=True,
-                text=True,
-                env=env,
-                check=False,
-            )
+            with (
+                tempfile.TemporaryFile("w+", errors="replace") as output,
+                subprocess.Popen(
+                    self.command(job, run_id),
+                    stdout=output,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    errors="replace",
+                    env=env,
+                ) as process,
+            ):
+                notes = [
+                    line for line in process.stderr if not self._progress(job, line)
+                ]
+                process.wait()
+                output.seek(0)
+                printed = output.read()
             job.report = (
-                json.loads(done.stdout)
-                if done.stdout.strip()
-                else {"error": done.stderr[-2000:]}
+                json.loads(printed)
+                if printed.strip()
+                else {"error": "".join(notes)[-2000:]}
             )
             # The page asks for every report again and again, and shows only the count.
             job.report.pop("open_items", None)

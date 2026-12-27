@@ -38,6 +38,27 @@ class ReplaceFileTests(unittest.TestCase):
             replace_file(self.staged, self.target)
         self.assertEqual(self.target.read_text(encoding="utf-8"), "new")
 
+    def test_windows_tries_a_file_of_autopcb_again_while_another_program_reads_it(self):
+        waits = len(replace_file.WAITS_S)
+        for patient, refusals, tries in (
+            (True, 2, 3),
+            (True, 9, waits + 1),
+            (False, 2, 1),
+        ):
+            answers = [PermissionError] * refusals + [None]
+            with (
+                self.subTest(patient=patient, refusals=refusals),
+                mock.patch("os.name", "nt"),
+                mock.patch("os.replace", side_effect=answers) as move,
+                mock.patch("time.sleep"),
+            ):
+                if refusals >= tries:
+                    with self.assertRaises(PermissionError):
+                        replace_file(self.staged, self.target, patient=patient)
+                else:
+                    replace_file(self.staged, self.target, patient=patient)
+                self.assertEqual(move.call_count, tries)
+
     def test_a_missing_file_is_created(self):
         replace_file(self.staged, self.target)
         self.assertEqual(self.target.read_text(encoding="utf-8"), "new")

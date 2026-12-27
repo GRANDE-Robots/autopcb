@@ -148,7 +148,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             board.write_text(source, encoding="utf-8")
             self.native.worker("inspect", board, report, output=report)
             geometry = json.loads(report.read_text(encoding="utf-8"))
-        view = BoardView()
+        view = BoardView("No board")
         missing = {"start": [10, 10], "end": [16, 10], "label": "J1.1 to a via"}
         view.show_board({**geometry, "open": [missing]})
         point = self.qt.QPointF
@@ -197,6 +197,217 @@ class DesktopWorkflowTests(unittest.TestCase):
                 window.open()
                 self.assertFalse(window.isMaximized())
 
+    def _ended(self, window, code):
+        """The window after a routing job that runs some Python code has ended."""
+
+        def launch(process, *_):
+            """Run the code in place of the job."""
+            process.start(sys.executable, ["-I", "-c", code])
+
+        with patch.object(window, "_launch", launch):
+            window.start("route", window.route_ready)
+            self._wait_for_job(window)
+        return window
+
+    def test_a_running_preview_tells_its_progress_and_draws_its_best_board(self):
+        from autopcb.desktop import Desktop
+
+        saved = {"tracks": [], "open": [{"label": "A"}, {"label": "B"}]}
+        routed = {"tracks": [{"net": "A"}], "open": [{"label": "B"}]}
+        progress = [
+            {"event": "stage", "message": "Reading the board"},
+            {"run_id": "run", "round": 1, "preview_opens": 2, "saved_opens": 2},
+            {"run_id": "run", "round": 2, "preview_opens": 1, "saved_opens": 2},
+        ]
+        with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
+            window = Desktop(Path(folder), None, None)
+            self.addCleanup(window.close)
+            boards = iter(
+                {"run_id": run, "before": saved, "after": after}
+                for run, after in (("old", routed), ("run", saved), ("run", routed))
+            )
+
+            def launch(process, action, *options):
+                """Give the next board for a compare job; no other job is started."""
+                if action == "compare":
+                    self.assertEqual(options, ("run",))
+                    code = f"print({json.dumps(next(boards))!r})"
+                    process.start(sys.executable, ["-I", "-c", code])
+
+            def report(record):
+                """Report one record as the job does and wait for the board it brings."""
+                output = self.qt.QByteArray(json.dumps(record).encode() + b"\n")
+                with patch.object(
+                    window.process, "readAllStandardError", return_value=output
+                ):
+                    window.engine_message()
+                window.viewer.waitForFinished(30_000)
+                self.qtest.qWait(20)
+
+            with (
+                patch.object(window, "_launch", launch),
+                patch.object(window.before, "show_board") as before,
+                patch.object(window.after, "show_board") as after,
+            ):
+                window.start("route", window.route_ready)
+                report(progress[0])
+                self.assertIn("Reading the board", window.status.text())
+                report(progress[1])
+                # This was the board of an earlier run.
+                after.assert_not_called()
+                window.shown_opens = None
+                report(progress[1])
+                before.assert_called_once_with(saved)
+                report(progress[2])
+                after.assert_called_with(routed)
+            self.assertIn("Routing round 2", window.status.text())
+            self.assertEqual(
+                window.after_title.text(), "Preview · 1 open connection of 2 so far"
+            )
+
+    def test_a_stopped_preview_leaves_its_best_board_for_review(self):
+        from autopcb.desktop import Desktop
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
+            window = Desktop(Path(folder), None, None)
+            self.addCleanup(window.close)
+            jobs = []
+
+            def launch(process, action, *options):
+                """Note the job; a compare job reports two boards."""
+                jobs.append((action, *options))
+                report = {"before": {}, "after": {}, "moved_parts": []}
+                code = {
+                    "compare": f"print({json.dumps(report)!r})",
+                    "route": "raise SystemExit('Out of memory')",
+                }[action]
+                process.start(sys.executable, ["-I", "-c", code])
+
+            with (
+                patch.object(window, "_launch", launch),
+                patch.object(window.before, "show_board"),
+                patch.object(window.after, "show_board"),
+            ):
+                for run, opens, shown in (("a", 5, "a"), ("b", 7, "a"), ("c", 2, "c")):
+                    with self.subTest(run=run):
+                        window.preview_route()
+                        self.assertFalse(window.apply_button.isEnabled())
+                        window.latest = {
+                            "run_id": run,
+                            "saved_opens": 9,
+                            "preview_opens": opens,
+                        }
+                        self._wait_for_job(window)
+                        self.assertEqual(jobs[-1], ("compare", shown))
+                        self.assertEqual(window.run_id, shown)
+                        self.assertTrue(window.apply_button.isEnabled())
+                        self.assertTrue(window.resume.isEnabled())
+                        self.assertIn("Out of memory", window.status.text())
+
+                window.run_id = window.reviewed = None
+                window.preview_route()
+                window.latest = {"run_id": "d", "saved_opens": 9, "preview_opens": 9}
+                self._wait_for_job(window)
+            self.assertEqual(jobs[-1], ("route",))
+            self.assertEqual(window.run_id, "d")
+            self.assertFalse(window.apply_button.isEnabled())
+
+    def test_a_message_stays_while_a_job_reports_its_time(self):
+        from autopcb.desktop import Desktop
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
+            window = Desktop(Path(folder), None, None)
+            self.addCleanup(window.close)
+
+            def launch(process, *_):
+                """Run a job that waits for its end."""
+                process.start(
+                    sys.executable, ["-I", "-c", "import time; time.sleep(60)"]
+                )
+
+            with patch.object(window, "_launch", launch):
+                self.assertTrue(window.start("verify"))
+                self.assertFalse(window.start("inspect"))
+                window.show_activity()
+                self.assertEqual(
+                    window.status.text(), "The current job is still running."
+                )
+                window.NOTICE_MS = 0
+                self.qtest.qWait(20)
+                window.show_activity()
+                self.assertIn("Running verify…", window.status.text())
+                window.cancel()
+                self._wait_for_job(window)
+
+    def test_an_opened_project_starts_without_the_results_of_the_last_one(self):
+        from autopcb.desktop import Desktop
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
+            window = Desktop(Path(folder), None, None)
+            self.addCleanup(window.close)
+            window.verdict.setText("KiCad's checks pass")
+            window.before_title.setText("Saved · 9 open connections")
+            window.unrouted = [{"label": "A"}]
+            with (
+                patch.object(window, "start") as start,
+                patch.object(window.before, "show_board"),
+            ):
+                window.select_project(Path(folder) / "other.kicad_pro")
+                start.call_args.args[1]({"geometry": {}})
+            self.assertEqual(window.verdict.text(), window.CHECKS)
+            self.assertEqual(window.before_title.text(), "Saved")
+            self.assertEqual(window.unrouted, [])
+
+    def test_undo_brings_back_the_requirements_that_the_example_replaced(self):
+        from autopcb.desktop import Desktop
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
+            window = Desktop(Path(folder), None, None)
+            self.addCleanup(window.close)
+            window.requirements.setPlainText("My own board")
+            window.fill_in_example()
+            self.assertEqual(window.requirements.toPlainText(), window.EXAMPLE)
+            window.requirements.undo()
+            self.assertEqual(window.requirements.toPlainText(), "My own board")
+
+    def test_a_proposal_with_open_questions_says_how_to_go_on(self):
+        from autopcb.desktop import Desktop
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
+            window = Desktop(Path(folder), None, None)
+            self.addCleanup(window.close)
+            window.proposal_ready({"status": "needs_input", "unresolved": ["Which?"]})
+            self.assertIn("open questions", window.status.text())
+            self.assertIn("Which?", window.proposal.toPlainText())
+            self.assertFalse(window.create_button.isEnabled())
+
+    def test_the_home_key_shows_the_whole_board_again(self):
+        from autopcb.board_view import BoardView
+
+        view = BoardView("Empty")
+        self.addCleanup(view.close)
+        view.resize(400, 300)
+        view.scene().addRect(0, 0, 100, 50)
+        view.fit()
+        whole = view.transform()
+        view.scale(3, 3)
+        self.assertNotEqual(view.transform(), whole)
+        self.qtest.keyClick(view, self.qt.Qt.Key.Key_Home)
+        self.assertEqual(view.transform(), whole)
+
+    def test_a_job_without_a_report_leaves_its_last_words(self):
+        from autopcb.desktop import Desktop
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
+            window = Desktop(Path(folder), None, None)
+            self.addCleanup(window.close)
+            for code, text in (
+                ("import sys; sys.exit('No KiCad found')", "No KiCad found"),
+                ("import sys; sys.stderr.write('12')", "12"),
+                ("raise SystemExit(3)", "Job stopped with exit code 3."),
+            ):
+                self.assertEqual(self._ended(window, code).status.text(), text)
+
     def test_the_window_says_what_stays_open_and_that_the_routing_was_saved(self):
         from autopcb.desktop import Desktop
 
@@ -207,6 +418,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             answer = self.widgets.QMessageBox.StandardButton.Yes
             with (
                 patch.object(window, "start") as start,
+                patch.object(window.before, "show_board"),
                 patch.object(
                     self.widgets.QMessageBox, "question", return_value=answer
                 ) as question,
@@ -343,8 +555,13 @@ class DesktopWorkflowTests(unittest.TestCase):
 
                 window.tabs.setCurrentIndex(4)
                 self._click(window, "Export draft package")
-                manifest = json.loads(window.exports.toPlainText())
-                draft = window.workspace.export_output(project, draft=True)
+                draft = Path(window.package)
+                self.assertEqual(draft.parent, workspace / "results" / "exports")
+                self.assertIn(str(draft), window.exports.toPlainText())
+                self.assertTrue(window.package_button.isEnabled())
+                manifest = json.loads(
+                    (draft / "manifest.json").read_text(encoding="utf-8")
+                )
                 ExportArtifacts.check(draft, manifest)
                 self.assertEqual(manifest["inputs"], saved.hashes)
                 self.assertEqual(manifest["status"], "draft")

@@ -8,15 +8,17 @@ The product: the installed `autopcb` command, the Qt desktop app, and a small se
 | --- | --- | --- | --- |
 | [`__init__.py`](__init__.py) | The AutoPCB package, shared desktop and command-line workflows. | None | 7 modules here, `core` (1), `pcb` (1), `pcb/net_routing` (1) |
 | [`__main__.py`](__main__.py) | Run the AutoPCB command with ``python -m autopcb``. | `cli` | None |
-| [`autopcb.svg`](autopcb.svg) | The application icon: a gold octilinear trace with three pads on a green board. | None | `desktop`, `packaging/build_desktop.py` |
+| [`autopcb.svg`](autopcb.svg) | The application icon: a gold octilinear trace with three pads on a green board. | None | `desktop`, `demo` (1), `packaging/build_desktop.py` |
 | [`benchmark.py`](benchmark.py) | Measure routing arms on isolated copies of one design. | `core/paths`, `core/project`, `layout`, `native`, `pcb/net_routing/autoroute_cli`, `private_copy`, `run`, `psutil` | `cli` |
+| [`board_view.py`](board_view.py) | A zoomable drawing of a board for the desktop window. | `PySide6` | `desktop`, `demo` (2), `verification/test_desktop.py` |
 | [`catalog.json`](catalog.json) | The offline engineering component catalog that `design.py` reads when a workspace has no `data/catalog.json`. | None | `design` |
 | [`cli.py`](cli.py) | The installed AutoPCB command and its machine-readable job interface. | `__init__`, `benchmark`, `core/launcher`, `core/project`, `design`, `desktop`, `jobs`, `layout`, `native`, `placement_study`, 4 more | `__main__` |
 | [`design.py`](design.py) | Turn requirements and a local engineering catalog into a reviewable proposal. | `__init__`, `core/compat`, `core/kicad_sexpr` | `cli`, `jobs`, `qualification` |
-| [`desktop.py`](desktop.py) | Local desktop surface for the jobs that the AutoPCB command runs. | `__init__`, `core/paths`, `native`, `workspace`, `PySide6` | `cli`, `verification/test_desktop.py` |
-| [`jobs.py`](jobs.py) | Source-bound jobs shared by the desktop app and the terminal. | `__init__`, `core/compat`, `core/export_helpers`, `core/kicad_sexpr`, `core/paths`, `core/project`, `core/replace_file`, `design`, `native`, `pcb`, `policy`, 1 more | 6 modules here |
-| [`layout.py`](layout.py) | Preview, compare and apply routing for one native project. | `core/paths`, `core/project`, `jobs`, `native`, `pcb/net_routing/autoroute_cli`, `policy`, `run` | `benchmark`, `cli`, `native_worker`, `placement_study`, `qualification` |
-| [`native.py`](native.py) | Capability-checked, process-isolated adapter to KiCad. | `core/native_command`, `core/paths`, `core/toolchain` | 8 modules here |
+| [`desktop.py`](desktop.py) | Local desktop surface for the jobs that the AutoPCB command runs. | `__init__`, `board_view`, `core/paths`, `findings`, `native`, `workspace`, `PySide6` | `cli`, `demo` (2), `verification/test_desktop.py` |
+| [`findings.py`](findings.py) | Turn a verification report into the rows that the desktop lists. | None | `desktop`, `demo` (1), `verification/test_findings.py` |
+| [`jobs.py`](jobs.py) | Source-bound jobs shared by the desktop app and the terminal. | `__init__`, `core/compat`, `core/export_helpers`, `core/kicad_sexpr`, `core/paths`, `core/project`, `core/replace_file`, `design`, `native`, `pcb`, `policy`, 1 more | 6 modules here, `demo` (1) |
+| [`layout.py`](layout.py) | Preview, compare and apply routing for one native project. | `core/paths`, `core/project`, `jobs`, `native`, `pcb/net_routing/autoroute_cli`, `policy`, `run` | `benchmark`, `cli`, `native_worker`, `placement_study`, `qualification`, `demo` (1) |
+| [`native.py`](native.py) | Capability-checked, process-isolated adapter to KiCad. | `core/native_command`, `core/paths`, `core/toolchain` | 8 modules here, `demo` (2) |
 | [`native_worker.py`](native_worker.py) | Run one native KiCad operation on files a product job selected. | `core/compat`, `core/kicad_sexpr`, `core/paths`, `core/pcb_io`, `core/project`, `layout`, `pair_seed`, `pcb/board_cuts`, `pcb/checkpoints`, `pcb/move_scope`, 8 more | Command line |
 | [`pair_seed.py`](pair_seed.py) | Seed a short, unbranched differential pair while creating a catalog design. | `core/compat`, `core/project`, `native`, `pcb`, `pcb/freeroute_delta`, `pcb/net_routing/protection`, `pcb/net_routing/reference`, `pcb/net_routing/style`, `pcb/route_native`, `pcb/route_optimizer`, 1 more | `native_worker` |
 | [`placement.py`](placement.py) | Fit a rectangular outline around placed parts. | `core/compat` | `native_worker`, `verification/test_placement_outline.py` |
@@ -27,5 +29,5 @@ The product: the installed `autopcb` command, the Qt desktop app, and a small se
 | [`research.py`](research.py) | Fetch source documents only through an explicit local job. | `jobs` | `cli` |
 | [`serve.html`](serve.html) | The page that `serve.py` serves to a phone or browser, with its texts in English, Spanish, Hindi and Simplified Chinese. | None | `serve` |
 | [`serve.py`](serve.py) | Serve AutoPCB to a phone or any browser that can reach this computer, over TLS with a kept self-signed certificate beyond this computer, and with an access token kept between runs. | `__init__`, `core/toolchain`, `native`, `pcb`, `workspace`, optional `cryptography` and `segno` | `cli`, `verification/test_serve.py` |
-| [`version.py`](version.py) | The version of the installed AutoPCB package. | None | `cli`, `serve`, `verification/test_serve.py` |
-| [`workspace.py`](workspace.py) | Standard locations for AutoPCB inputs, policy and generated projects, and the per-user AutoPCB folder. | `core/paths`, `core/project` | `cli`, `desktop`, `qualification`, `serve` |
+| [`version.py`](version.py) | The version of the installed AutoPCB package. | None | `cli`, `serve`, `demo` (1), `verification/test_serve.py` |
+| [`workspace.py`](workspace.py) | Standard locations for AutoPCB inputs, policy and generated projects, and the per-user AutoPCB folder. | `core/paths`, `core/project` | `cli`, `desktop`, `qualification`, `serve`, `demo` (1) |

@@ -29,6 +29,7 @@ from pathlib import Path
 import pcbnew
 
 from core.kicad_campaign import CampaignPlanner
+from core.replace_file import replace_file
 from core.paths import asset_root, config_path, data_path, results_path, stored_result
 from pcb.checkpoints import read_config
 from pcb.net_routing.batch import _search, preview_round
@@ -282,7 +283,7 @@ class RunState:
                 temp.unlink(missing_ok=True)
                 raise
         try:
-            os.replace(temp, path)
+            replace_file(temp, path, patient=True)
         finally:
             temp.unlink(missing_ok=True)
 

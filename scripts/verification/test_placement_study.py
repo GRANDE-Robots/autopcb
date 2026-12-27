@@ -228,7 +228,11 @@ class ArmTests(unittest.TestCase):
         ):
             results = [
                 study.StudyArm(
-                    None, copy, study.Budget(7, 11, 2.5), allow_placement=allow
+                    None,
+                    copy,
+                    study.Budget(7, 11, 2.5),
+                    allow_placement=allow,
+                    defaults=Path("own.json"),
                 )(original)
                 for allow in (False, True)
             ]
@@ -241,6 +245,7 @@ class ArmTests(unittest.TestCase):
             [(7, 11, 2.5)] * 2,
         )
         self.assertEqual([c["allow_placement"] for c in calls], [False, True])
+        self.assertEqual([c["defaults"] for c in calls], [Path("own.json")] * 2)
         self.assertEqual([arm.moved_parts for arm in results], [[], [{"ref": "R1"}]])
 
     def test_failed_apply_is_recorded_and_unverified(self):

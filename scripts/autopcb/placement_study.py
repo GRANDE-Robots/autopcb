@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from autopcb import jobs
 from autopcb.layout import Budget, Layout
@@ -177,11 +178,13 @@ class StudyArm:
         budget: Budget,
         *,
         allow_placement: bool,
+        defaults: Path | None = None,
     ):
         """Inputs:
         native: KiCad toolchain.
         copy: Private copy of the project to route.
         budget: Search budget.
+        defaults: Routing defaults file for a project without a routing policy.
         allow_placement: Let the router move parts. The arm is named ``moves`` then,
             and ``fixed`` otherwise.
         """
@@ -191,6 +194,7 @@ class StudyArm:
             budget,
             allow_placement,
         )
+        self.defaults = defaults
         self.name = "moves" if allow_placement else "fixed"
 
     def measure(self, working: ProjectPaths) -> BoardMetrics:
@@ -216,6 +220,7 @@ class StudyArm:
                 seconds=self.budget.seconds,
                 memory_gib=self.budget.memory_gib,
                 allow_placement=self.allow_placement,
+                defaults=self.defaults,
             )
             applied = (
                 isinstance(preview.get("run_id"), str)
@@ -254,15 +259,18 @@ class PlacementStudy:
         project: ProjectPaths,
         budget: Budget,
         storage: ProjectStorage | None = None,
+        defaults: Path | None = None,
     ):
         """Inputs:
         native: KiCad toolchain.
         project: Project to study.
         budget: Search budget shared by both arms.
         storage: Storage holding the reviewed inputs; the project's own when None.
+        defaults: Routing defaults file for a project without a routing policy.
         """
         self.native, self.project, self.budget = native, project, budget
         self.storage = storage or ProjectStorage(project.root)
+        self.defaults = defaults
 
     def limits(self, copy: PrivateCopy) -> dict:
         """Prove which nets no route can complete while every part stays put.
@@ -295,7 +303,13 @@ class PlacementStudy:
             jobs.inspect(self.native, self.project)["geometry"]
         )
         fixed, moves = (
-            StudyArm(self.native, copy, self.budget, allow_placement=allow)(original)
+            StudyArm(
+                self.native,
+                copy,
+                self.budget,
+                allow_placement=allow,
+                defaults=self.defaults,
+            )(original)
             for allow in (False, True)
         )
         return {

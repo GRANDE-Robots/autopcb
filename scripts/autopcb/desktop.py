@@ -312,6 +312,7 @@ class Desktop(QMainWindow):
             "result here while it runs. The saved board stays as it is until you apply "
             "the preview."
         )
+        self.before.link(self.after)
         a.addWidget(self.before, 1)
         b.addWidget(self.after, 1)
         split.addWidget(original)

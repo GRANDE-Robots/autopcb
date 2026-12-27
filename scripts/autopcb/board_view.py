@@ -18,7 +18,8 @@ class BoardView(QGraphicsView):
     """A zoomable drawing of one board's outline, tracks, vias, pads and front silkscreen.
 
     It shows the whole board, also after the window changes its size, until the user
-    zooms or a point is located. A double-click or the Home key shows it again.
+    zooms or a point is located. A double-click or the Home key shows it again. Linked
+    views show the same place of their boards.
     """
 
     # With more open connections than this, only their lines are drawn.
@@ -75,7 +76,7 @@ class BoardView(QGraphicsView):
             hint: What to do to see a board here, shown while there is none.
         """
         super().__init__()
-        self.hint, self.fitted = hint, True
+        self.hint, self.fitted, self.linked = hint, True, None
         self.setScene(QGraphicsScene(self))
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setBackgroundBrush(self.HOLE)
@@ -86,8 +87,25 @@ class BoardView(QGraphicsView):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.highlight = None
 
+    def link(self, other: BoardView) -> None:
+        """Let this view and another one show the same place from now on."""
+        self.linked, other.linked = other, self
+
+    def share(self) -> None:
+        """Let the linked view show the place that this one shows, if it has a board."""
+        other = self.linked
+        if other is None or not other.scene().items():
+            return
+        other.fitted = self.fitted
+        if self.fitted:
+            other.fit()
+        else:
+            other.setTransform(self.transform())
+            other.centerOn(self.mapToScene(self.viewport().rect().center()))
+
     def show_board(self, board: dict) -> None:
-        """Draw a board. A view that the user zoomed stays on a board of the same size.
+        """Draw a board. A view that the user zoomed stays on a board of the same size,
+        and a view linked to such a one shows the same place.
 
         Inputs:
             board: Geometry from the inspect job, in mm, or the preview of the compare
@@ -153,7 +171,10 @@ class BoardView(QGraphicsView):
         region = QRectF(x0, y0, x1 - x0, y1 - y0).adjusted(-3, -3, 3, 3)
         moved = region != scene.sceneRect()
         scene.setSceneRect(region)
-        if moved or self.fitted:
+        other = self.linked
+        if other and not other.fitted and other.sceneRect() == region:
+            other.share()
+        elif moved or self.fitted:
             self.fit()
 
     def add_track(self, track: dict) -> list:
@@ -225,14 +246,22 @@ class BoardView(QGraphicsView):
     def mouseDoubleClickEvent(self, event):
         """Show the whole board again."""
         self.fit()
+        self.share()
         event.accept()
 
+    def mouseMoveEvent(self, event):
+        """Move the board, and the linked one with it, while it is dragged."""
+        super().mouseMoveEvent(event)
+        if event.buttons():
+            self.share()
+
     def keyPressEvent(self, event):
-        """Show the whole board again on the Home key."""
+        """Show the whole board again on the Home key, and move it on the arrow keys."""
         if event.key() == Qt.Key.Key_Home:
             self.fit()
         else:
             super().keyPressEvent(event)
+        self.share()
 
     def drawForeground(self, painter, rect):
         """Write the hint in the middle of an empty view."""
@@ -267,6 +296,7 @@ class BoardView(QGraphicsView):
                 QRectF(x - 7, y - 7, 14, 14), Qt.AspectRatioMode.KeepAspectRatio
             )
         self.centerOn(QPointF(x, y))
+        self.share()
 
     def wheelEvent(self, event):
         """Zoom by 15 percent per wheel step about the cursor."""
@@ -274,4 +304,5 @@ class BoardView(QGraphicsView):
         zoom = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.scale(zoom, zoom)
+        self.share()
         event.accept()

@@ -186,6 +186,21 @@ class LiveKiCad:
     """KiCad's real PCB editor with a board, its API on and settings of its own."""
 
     START_S = 120
+    # PowerShell that prints the texts of KiCad's windows, such as a question at start.
+    SHOWN = """
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        $ui = [System.Windows.Automation.AutomationElement]
+        $all = [System.Windows.Automation.Condition]::TrueCondition
+        foreach ($p in Get-Process pcbnew) {
+          foreach ($w in $ui::RootElement.FindAll('Children', $all)) {
+            if ($w.Current.ProcessId -eq $p.Id) {
+              $w.Current.Name
+              $w.FindAll('Descendants', $all) | Select-Object -First 40 |
+                ForEach-Object { '  ' + $_.Current.Name }
+            }
+          }
+        }
+    """
 
     def __init__(self, folder: Path, board: Path) -> None:
         """Start the editor and wait until it reports the board as open."""
@@ -232,9 +247,9 @@ class LiveKiCad:
                 answers[address] = repr(error)
         state = f"exit code {self.process.poll()}, answers {answers}"
         if os.name == "nt":
-            shown = "Get-Process pcbnew | Format-List CPU, Responding, MainWindowTitle"
-            command = ["powershell", "-NoProfile", "-Command", shown]
-            state += subprocess.run(command, capture_output=True, text=True).stdout
+            command = ["powershell", "-NoProfile", "-Command", self.SHOWN]
+            shown = subprocess.run(command, capture_output=True, text=True)
+            state += f", windows:\n{shown.stdout}{shown.stderr}"
         return state
 
     @staticmethod

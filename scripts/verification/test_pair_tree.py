@@ -4,6 +4,8 @@ side, from the pads on the board to the applied preview.
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+from __future__ import annotations
+
 import json
 import math
 import tempfile

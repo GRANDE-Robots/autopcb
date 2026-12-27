@@ -346,16 +346,20 @@ assert os.environ["QML2_IMPORT_PATH"] == sys.argv[2]
                 self.assertEqual(cli.main(["desktop"]), 0)
                 default = user_data / "AutoPCB" / "Workspace"
                 self.assertTrue(default.is_dir())
-                launch.assert_called_once_with(default, None, None, workspace=default)
+                launch.assert_called_once_with(
+                    default, None, None, workspace=default, from_kicad=False
+                )
                 launch.reset_mock()
                 self.assertEqual(cli.main(["--workspace", str(selected), "desktop"]), 0)
-                launch.assert_called_once_with(selected, None, None, workspace=selected)
+                launch.assert_called_once_with(
+                    selected, None, None, workspace=selected, from_kicad=False
+                )
                 self.assertFalse(selected.exists())
                 launch.reset_mock()
                 with mock.patch.object(cli.sys, "frozen", False):
                     self.assertEqual(cli.main(["desktop"]), 0)
                 launch.assert_called_once_with(
-                    Path("."), None, None, workspace=Path(".")
+                    Path("."), None, None, workspace=Path("."), from_kicad=False
                 )
 
     def test_proposal_defaults_and_native_project_selection(self):

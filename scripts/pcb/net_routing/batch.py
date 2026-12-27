@@ -667,6 +667,7 @@ class PreviewRound:
             elif executor is not None:
                 results = list(executor.map(_search, arguments))
             else:
+                tell_step("search", total=len(arguments))
                 context = multiprocessing.get_context("spawn")
                 with concurrent.futures.ProcessPoolExecutor(
                     max_workers=min(workers, len(arguments)),

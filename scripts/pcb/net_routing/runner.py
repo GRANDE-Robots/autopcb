@@ -60,6 +60,7 @@ from pcb.net_routing.recovery import (
 )
 from pcb.net_routing.reroute import compile_reroutes
 from pcb.net_routing.scheduler import SearchWindow, work_from_board
+from pcb.net_routing.steps import tell_step
 from pcb.net_routing.style import audit_style, normalize_segment_identities
 from pcb.net_routing.take_back import TakeBackTurns, take_back
 from pcb.pair_tracks import pair_tracks
@@ -1008,6 +1009,8 @@ class NativePreview:
         arguments = [(str(directory), request) for request in requests]
         if len(arguments) == 1:
             return [_search(arguments[0])]
+        # Two searches would tell unrelated numbers in turn, so this process tells.
+        tell_step("search", total=len(arguments))
         # One fresh process per search: KiCad's SWIG board wrappers can retain
         # native allocations between loads.
         context = multiprocessing.get_context("spawn")

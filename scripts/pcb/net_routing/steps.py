@@ -19,6 +19,7 @@ class StepNews:
     TEXTS = {
         "plan": "Planning the nets together, pass {turn}: net {done} of {total}",
         "draw": "Drawing tracks: net {done} of {total}",
+        "search": "Running {total} searches at the same time",
         "again": "Trying open connections again: net {done} of {total}",
         "check": "Checking the new tracks with KiCad",
     }

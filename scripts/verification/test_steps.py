@@ -6,9 +6,11 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest.mock import patch
 
-from pcb.net_routing import steps
+from pcb.net_routing import runner, steps
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.steps import StepNews, tell_step
 
@@ -72,6 +74,24 @@ class StepNewsTests(unittest.TestCase):
         told = []
         self.assertEqual(run_native(NestedSteps.outer, progress=told.append), "checked")
         self.assertEqual([record["step"] for record in told], ["draw", "check"])
+
+    def test_searches_at_the_same_time_are_told_as_one_step(self):
+        told = []
+        with (
+            patch.object(tell_step, "listener", told.append),
+            patch.object(runner, "_search", return_value={}),
+            patch.object(
+                runner.concurrent.futures,
+                "ProcessPoolExecutor",
+                lambda max_workers, **_options: ThreadPoolExecutor(max_workers),
+            ),
+        ):
+            for requests in ([{}], [{}, {}]):
+                runner.NativePreview.search_alternatives(Path(), requests, 2)
+        self.assertEqual(
+            [record["message"] for record in told],
+            ["Running 2 searches at the same time"],
+        )
 
 
 if __name__ == "__main__":

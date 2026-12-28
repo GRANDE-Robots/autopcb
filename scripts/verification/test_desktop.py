@@ -220,7 +220,13 @@ class DesktopWorkflowTests(unittest.TestCase):
         progress = [
             {"event": "stage", "message": "Reading the board"},
             {"run_id": "run", "round": 1, "preview_opens": 2, "saved_opens": 2},
-            {"run_id": "run", "round": 2, "preview_opens": 1, "saved_opens": 2},
+            {
+                "run_id": "run",
+                "round": 12,
+                "last_round": 20,
+                "preview_opens": 1,
+                "saved_opens": 2,
+            },
         ]
         with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
             window = Desktop(Path(folder), None, None)
@@ -270,8 +276,10 @@ class DesktopWorkflowTests(unittest.TestCase):
                 report(progress[2], {"event": "step", "message": "Running 2 searches"})
                 after.assert_called_with(routed)
                 self.assertIn(
-                    "Routing round 2 · Running 2 searches", window.status.text()
+                    "Routing round 12 of at most 20 · Running 2 searches",
+                    window.status.text(),
                 )
+                self.assertIn("Cancel keeps the best board", window.status.text())
                 report({"run_id": "run", "preview_opens": 1, "saved_opens": 2})
                 report({"event": "step", "message": "Drawing tracks: net 1 of 5"})
             self.assertTrue(window.status.text().startswith("Drawing tracks: net 1"))
@@ -297,6 +305,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                     "pairs_side_by_side": [],
                     "pairs_as_tracks": [],
                     "rules_left_to_kicad": [],
+                    "measured": {},
                 }
                 code = f"print({json.dumps(report)!r})"
                 if action == "route" or options[0] in changed:
@@ -393,8 +402,8 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.assertEqual(window.before_title.text(), "Saved")
                 window.show_counts(9, 5)
                 window.unrouted = [{"label": "A"}]
-                start.call_args.args[1]({"geometry": {}})
-            self.assertEqual(window.before_title.text(), "Saved")
+                start.call_args.args[1](self.inspected())
+            self.assertEqual(window.before_title.text(), "Saved · 0 open connections")
             self.assertEqual(window.unrouted, [])
 
     def test_undo_brings_back_the_requirements_that_the_example_replaced(self):
@@ -623,12 +632,20 @@ class DesktopWorkflowTests(unittest.TestCase):
                         "pairs_side_by_side": [["TX+", "TX-"]],
                         "pairs_as_tracks": [[f"D{n}+", f"D{n}-"] for n in range(5)],
                         "rules_left_to_kicad": ["old bridge"],
+                        "measured": {"errors": [1, 0], "warnings": [2, 2]},
                     }
                 )
                 self.assertTrue(window.apply_button.isEnabled())
                 self.assertIn(
-                    "Open connections: 13 before, 1 after", window.status.text()
+                    "1 of 13 open connections remains, drawn in pink",
+                    window.status.text(),
                 )
+                self.assertIn(
+                    "1 errors before, 0 after; 2 warnings before, 2 after.",
+                    window.status.text(),
+                )
+                self.assertTrue(window.apply_button.property("primary"))
+                self.assertFalse(window.preview_button.property("primary"))
                 self.assertIn(reason, window.status.text())
                 self.assertIn(
                     "Pairs drawn side by side: TX+ / TX-.", window.status.text()
@@ -641,16 +658,131 @@ class DesktopWorkflowTests(unittest.TestCase):
                         "tracks: D0+ / D0-, D1+ / D1-, D2+ / D2- and 2 more.", text
                     )
                     self.assertIn("left to KiCad's check: old bridge.", text)
-                report = {"saved_opens": 13, "preview_opens": 1}
+                self.assertIn("keeps a copy of the board", question.call_args.args[2])
+                copy = Path(folder) / "preimages" / "before.kicad_pcb"
+                report = {
+                    "saved_opens": 13,
+                    "preview_opens": 1,
+                    "preimage": str(copy),
+                }
                 start.call_args.args[1]({**report, "shown_in_kicad": None})
                 self.assertEqual(start.call_args.args[0], "inspect")
-                start.call_args.args[1]({"geometry": {}})
+                start.call_args.args[1](self.inspected())
                 self.assertIn("Saved to the KiCad board", window.status.text())
+                self.assertIn(
+                    f"kept as before.kicad_pcb in {copy.parent}.", window.status.text()
+                )
+                self.assertFalse(window.apply_button.isEnabled())
+                self.assertTrue(window.preview_button.property("primary"))
                 self.assertIn(
                     "Open connections: 13 before, 1 after", window.status.text()
                 )
                 window.preview_saved({**report, "shown_in_kicad": False})
                 self.assertIn("Choose File > Revert in KiCad", window.status.text())
+
+    def test_a_window_without_a_project_asks_for_one(self):
+        from autopcb.desktop import Desktop
+
+        folder = tempfile.TemporaryDirectory(prefix="autopcb-window-")
+        self.addCleanup(folder.cleanup)
+        window = Desktop(Path(folder.name), None, None)
+        self.addCleanup(window.close)
+        self.assertEqual(window.tabs.tabText(window.tabs.currentIndex()), "Layout")
+        self.assertIn("Open a KiCad project", window.project_label.text())
+        self.assertTrue(window.open_button.property("primary"))
+        with patch.object(window, "start"):
+            window.select_project(Path(folder.name) / "board.kicad_pro")
+        self.assertFalse(window.open_button.property("primary"))
+
+    def test_routing_a_board_that_a_silent_kicad_has_open_needs_a_yes(self):
+        from autopcb import desktop
+
+        with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
+            window = desktop.Desktop(Path(folder), None, None)
+            self.addCleanup(window.close)
+            window.location = Path(folder) / "board.kicad_pro"
+            lock = Path(folder) / "~board.kicad_pcb.lck"
+            for locked, windows, answer, asked, started in (
+                (False, [], None, False, True),
+                (True, ["window"], None, False, True),
+                (True, [], "Route anyway", True, True),
+                (True, [], "Cancel", True, False),
+            ):
+                with self.subTest(locked=locked, windows=windows, answer=answer):
+                    lock.write_text("") if locked else lock.unlink(missing_ok=True)
+                    questions = []
+
+                    def choose(box):
+                        """Press the button with the given name."""
+                        questions.append(box.text() + box.informativeText())
+                        for button in box.buttons():
+                            if button.text().replace("&", "") == answer:
+                                button.click()
+
+                    with (
+                        patch.object(
+                            desktop.OpenBoards, "__call__", return_value=windows
+                        ),
+                        patch.object(self.widgets.QMessageBox, "exec", choose),
+                        patch.object(window, "start", return_value=True) as start,
+                    ):
+                        window.preview_route()
+                    self.assertEqual(len(questions), asked)
+                    self.assertEqual(start.called, started)
+                    if asked:
+                        self.assertIn("save your changes in KiCad", questions[0])
+                        self.assertIn(str(lock), questions[0])
+
+    def test_resuming_says_that_it_keeps_the_parts_in_place(self):
+        from autopcb.desktop import Desktop
+
+        folder = tempfile.TemporaryDirectory(prefix="autopcb-window-")
+        self.addCleanup(folder.cleanup)
+        window = Desktop(Path(folder.name), None, None)
+        self.addCleanup(window.close)
+        said = "Resume keeps the parts in place"
+        for first, then, expected in (
+            (False, False, False),
+            (False, True, True),
+            (True, True, False),
+        ):
+            with self.subTest(first=first, then=then):
+                with patch.object(window, "start", return_value=True):
+                    window.status.clear()
+                    window.move_parts.setChecked(first)
+                    window.preview_route()
+                    window.run_id = "run"
+                    window.move_parts.setChecked(then)
+                    window.resume_preview()
+                self.assertEqual(said in window.status.text(), expected)
+                self.assertEqual(window.parts_fixed, not first)
+
+    @staticmethod
+    def inspected(opens=0, *, older=False, schematic=True) -> dict:
+        """An inspect report of a board with some open connections."""
+        geometry = {"open_connections": opens, "older_format": older}
+        return {"geometry": geometry, "schematic": schematic}
+
+    def test_a_loaded_board_tells_whether_it_can_be_routed(self):
+        from autopcb.desktop import Desktop
+
+        folder = tempfile.TemporaryDirectory(prefix="autopcb-window-")
+        self.addCleanup(folder.cleanup)
+        window = Desktop(Path(folder.name), None, None)
+        self.addCleanup(window.close)
+        self.assertFalse(window.preview_button.isEnabled())
+        window.location = Path(folder.name) / "amp.kicad_pro"
+        for report, told, routable in (
+            (self.inspected(164), "It has 164 open connections.", True),
+            (self.inspected(1), "It has 1 open connection.", True),
+            (self.inspected(5, older=True), "An older KiCad saved this board", True),
+            (self.inspected(5, schematic=False), "no schematic amp.kicad_sch", False),
+        ):
+            with self.subTest(told=told), patch.object(window.before, "show_board"):
+                window.show_saved(report)
+                self.assertIn(told, window.status.text())
+                self.assertEqual(window.preview_button.isEnabled(), routable)
+                self.assertIn("open connection", window.before_title.text())
 
     def test_the_reasons_of_other_nets_come_before_those_of_pairs(self):
         from autopcb.desktop import Desktop
@@ -688,6 +820,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             window.show()
             try:
                 window.requirements.setPlainText(requirements)
+                window.tabs.setCurrentIndex(0)
                 self._click(window, "Save requirements")
                 self.assertEqual(
                     window.workspace.requirements.read_text(encoding="utf-8").strip(),

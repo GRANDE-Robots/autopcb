@@ -336,8 +336,8 @@ class ProjectPreparation:
                 ):
                     raise RuntimeError(
                         "An older KiCad saved this board, and routing cannot tell the new "
-                        "file format from a change. Save the board once with the installed "
-                        f"KiCad, or run: kicad-cli pcb upgrade {source.name}"
+                        "file format from a change. Open the board in KiCad's PCB editor, "
+                        "save it once, and route again."
                     )
                 raise RuntimeError(
                     f"Native refill changed protected items: {', '.join(differences)}"

@@ -209,7 +209,7 @@ try {
         $report.step = 'desktop'
         Assert-Check (-not (Test-Path -LiteralPath $workspace)) 'The default desktop workspace must be fresh.'
         Start-Process -FilePath $shortcut
-        Write-Host 'In Requirements, enter "Four-layer full-speed Type-B USB breakout at 5 V".'
+        Write-Host 'On the New board tab, enter "Four-layer full-speed Type-B USB breakout at 5 V".'
         Write-Host 'Save requirements, propose the design, and approve creation as USB Desktop QA.'
         [void] (Read-Host 'Press Enter once AutoPCB shows the new board in Layout')
         $projectDir = Join-Path $workspace 'results\projects\USB Desktop QA'

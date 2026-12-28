@@ -1140,6 +1140,57 @@ class NativeProductTests(unittest.TestCase):
                 f"Matched native toolchain unavailable: {error}"
             ) from error
 
+    def test_a_board_that_kicad_cannot_read_is_refused_in_the_words_of_kicad(self):
+        board = (
+            '(kicad_pcb (version {}) (generator "pcbnew") (layers (0 "F.Cu" signal)))'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, text, told in (
+                ("empty", "", "Unexpected .*in 'empty.kicad_pcb', line 1"),
+                ("newer", board.format(20991231), "created with a more recent version"),
+            ):
+                with self.subTest(name=name):
+                    project = root / name
+                    project.mkdir()
+                    (project / f"{name}.kicad_pro").write_text("{}")
+                    (project / f"{name}.kicad_pcb").write_text(text)
+                    with self.assertRaisesRegex(
+                        RuntimeError, f"^KiCad cannot read {name}.kicad_pcb: .*{told}"
+                    ) as caught:
+                        jobs.inspect(self.native, ProjectPaths(project))
+                    self.assertNotIn(tempfile.gettempdir(), str(caught.exception))
+                    self.assertEqual(len(list(project.iterdir())), 2)
+
+    def test_inspecting_tells_whether_a_board_can_be_routed(self):
+        pad = (
+            '(footprint "lib:one" (layer "F.Cu") (at {0} 5) (pad "1" smd rect (at 0 0) '
+            '(size 1 1) (layers "F.Cu") (net {1})))'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            project = ProjectPaths(Path(directory) / "two.kicad_pro")
+            project.entry.write_text("{}")
+            for version, net, schematic in (
+                (20241229, "1", False),
+                (20260206, "", True),
+            ):
+                with self.subTest(version=version):
+                    pads = "".join(pad.format(x, f'{net} "A"'.strip()) for x in (5, 15))
+                    nets = '(net 0 "") (net 1 "A")' if net else ""
+                    project.board.write_text(
+                        f'(kicad_pcb (version {version}) (generator "pcbnew") '
+                        f'(layers (0 "F.Cu" signal) (2 "B.Cu" signal)) {nets} {pads})'
+                    )
+                    if schematic:
+                        project.schematic.write_text(
+                            '(kicad_sch (version 20250114) (generator "eeschema") '
+                            '(paper "A4") (lib_symbols))'
+                        )
+                    result = jobs.inspect(self.native, project)
+                    self.assertEqual(result["geometry"]["open_connections"], 1)
+                    self.assertEqual(result["geometry"]["older_format"], not schematic)
+                    self.assertEqual(result["schematic"], schematic)
+
     def test_native_compaction_moves_a_catalog_group_together_and_keeps_the_header_fixed(
         self,
     ):

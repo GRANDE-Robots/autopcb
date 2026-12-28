@@ -497,6 +497,22 @@ encode_checkpoint = CheckpointEncoder()
 class CheckpointDecoder:
     """Unpacks a saved checkpoint after checking its input identity and hash."""
 
+    CHANGED = "changed since this preview was made. Route the board again."
+
+    @classmethod
+    def changed_files(cls, before: dict[str, str], after: dict[str, str]) -> str:
+        """Name up to three files whose hash differs, and count the others.
+
+        Inputs:
+            before, after: SHA-256 of each input file by its name.
+        """
+        names = sorted(
+            name for name in {*before, *after} if before.get(name) != after.get(name)
+        )
+        more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+        verb = "has" if len(names) == 1 else "have"
+        return f"{', '.join(names[:3])}{more} {verb} {cls.CHANGED}"
+
     def __call__(
         self,
         checkpoint: dict,
@@ -511,10 +527,10 @@ class CheckpointDecoder:
         Source and policy changes always reject reuse. Only explicit renewal may
         cross a code revision; callers must revalidate and build a new work queue.
         """
-        if checkpoint.get("inputs") != inputs or checkpoint.get("policy") != policy:
-            raise RuntimeError(
-                "Routing inputs or policy changed; start a new run from the saved board"
-            )
+        if (before := checkpoint.get("inputs") or {}) != inputs:
+            raise RuntimeError(self.changed_files(before, inputs))
+        if checkpoint.get("policy") != policy:
+            raise RuntimeError(f"The routing settings have {self.CHANGED}")
         if checkpoint.get("tools") != tools and not allow_tool_changes:
             raise RuntimeError(
                 "Routing tools changed; use run --renew RUN_ID to revalidate the preview with current code"

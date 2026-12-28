@@ -15,6 +15,7 @@ import argparse
 from collections import Counter
 from datetime import datetime, timezone
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -322,10 +323,12 @@ class WorkingSave:
         try:
             BoardSaveGuard(board, ()).verify_editor_unlocked()
         except RuntimeError as error:
+            only = f" {ONE_KICAD}" if os.name == "nt" else ""
             raise RuntimeError(
-                f"{error}. Close the board in KiCad, or turn on Preferences > Plugins > "
-                "Enable KiCad API there so that AutoPCB can reload it. Answer any question "
-                f"KiCad shows, and apply again. {ONE_KICAD}"
+                "KiCad has this board open and does not answer AutoPCB. Answer any "
+                "question KiCad shows and close the PCB editor, or turn on Preferences > "
+                "Plugins > Enable KiCad API there, and apply again. If KiCad is not "
+                f"running, delete ~{board.name}.lck.{only}"
             ) from error
         return None
 

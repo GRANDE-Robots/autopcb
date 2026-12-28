@@ -6,12 +6,14 @@ Copyright: GRANDE Robots and Aaron John Sabu
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from core.kicad_editor import EditorBusy, EditorError, KiCadApi, open_boards
@@ -19,8 +21,9 @@ from core.kicad_ipc import IpcLink
 from core.paths import CACHE_ENV
 from core.toolchain import kicad_cli
 from pcb import open_editor
+from pcb.net_routing import working_save
 from pcb.net_routing.runner import run_project
-from pcb.net_routing.working_save import save_working
+from pcb.net_routing.working_save import WorkingSave, save_working
 from pcb.open_editor import OpenEditor, UnsavedEdits, board_content
 from verification.test_autoroute_single import SingleNetSearchTests
 
@@ -181,6 +184,23 @@ class OpenEditorTests(unittest.TestCase):
                 check()
         self.opened.return_value = []
         self.assertIsNone(OpenEditor.holding(self.file))
+
+    def test_a_silent_kicad_that_holds_the_board_stops_the_save(self):
+        self.opened.return_value = []
+        open_editor_of = WorkingSave._open_editor
+        self.assertIsNone(open_editor_of(self.file, self.file))
+        lock = self.file.with_name(f"~{self.file.name}.lck")
+        lock.write_text("", encoding="utf-8")
+        for system, hint in (("nt", True), ("posix", False)):
+            with (
+                self.subTest(system=system),
+                patch.object(working_save, "os", SimpleNamespace(name=system)),
+                self.assertRaisesRegex(
+                    RuntimeError, f"does not answer.*delete {re.escape(lock.name)}"
+                ) as caught,
+            ):
+                open_editor_of(self.file, self.file)
+            self.assertEqual("On Windows only" in str(caught.exception), hint)
 
 
 class LiveKiCad:

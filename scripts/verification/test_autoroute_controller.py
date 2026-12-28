@@ -631,12 +631,19 @@ class AutoControllerTests(unittest.TestCase):
             ),
             board,
         )
-        for source, tools, policy in (
-            ({"source": "edited"}, {"router": "original"}, "policy"),
-            ({"source": "first"}, {"router": "edited"}, "policy"),
-            ({"source": "first"}, {"router": "original"}, "changed"),
+        first, more = {"source": "first"}, dict.fromkeys("abcd", "new")
+        for source, tools, policy, told in (
+            ({"source": "edited"}, {"router": "original"}, "policy", "source has ch"),
+            ({**first, "a": "1"}, {"router": "original"}, "policy", "^a has changed"),
+            ({}, {"router": "original"}, "policy", "^source has changed"),
+            (more, {"router": "original"}, "policy", "a, b, c and 2 more have changed"),
+            (first, {"router": "edited"}, "policy", "tools changed"),
+            (first, {"router": "original"}, "other", "routing settings have changed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "changed"):
+            with (
+                self.subTest(told=told),
+                self.assertRaisesRegex(RuntimeError, told),
+            ):
                 decode_checkpoint(checkpoint, source, tools, policy)
         checkpoint["candidate_sha256"] = hashlib.sha256(b"tampered").hexdigest()
         with self.assertRaisesRegex(RuntimeError, "candidate"):

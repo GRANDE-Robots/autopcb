@@ -344,7 +344,7 @@ An invalid policy stops the command before any search. The command prints a JSON
 
 `read_config` does not check the numeric values of `route`, `net_overrides` or `zone_stitch` entries. Those fail later, when a net's settings are built, with the message of the check that failed, again as a `blocked` result.
 
-The policy's SHA-256 is bound into every run record. After a change to the policy, `route --resume` fails with a message that begins "Routing inputs or policy changed" and tells you to start a new run from the saved board. `apply` also refuses a preview made under a different policy.
+The policy's SHA-256 is bound into every run record. After a change to the policy, `route --resume` fails with a message that names the policy file, or the routing settings, as changed since the preview was made. Route the board again then. `apply` also refuses a preview made under a different policy.
 
 ## Examples
 

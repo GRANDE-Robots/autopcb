@@ -3086,6 +3086,8 @@ class SearchRound:
                         request.get("recovery_stage", 0) for request in self.requests
                     ),
                     "round": state["attempted_rounds"] + 1,
+                    "last_round": run.max_rounds
+                    and state["attempted_rounds"] - run.rounds + run.max_rounds,
                     "alternative_count": len(self.requests)
                     if self.parallel_repair or self.parallel_ordinary
                     else 0,

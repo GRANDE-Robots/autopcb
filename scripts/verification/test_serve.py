@@ -740,6 +740,18 @@ place();
         )
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_tells_what_a_finished_preview_reached(self):
+        for opens, told in (
+            (0, "all open connections are routed"),
+            (2, "2 of 9 open connections remain; you can apply"),
+            (9, "no connection was closed; the saved board is unchanged"),
+        ):
+            with self.subTest(opens=opens):
+                report = {"best_preview_opens": opens, "saved_board_opens": 9}
+                tail = f"console.log(summary({{ report: {json.dumps(report)} }}));"
+                self.assertTrue(self.page_output(tail).startswith(told))
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_counts_the_pairs_that_a_preview_draws(self):
         pairs = [[f"D{n}+", f"D{n}-"] for n in range(5)]
         legs = [[], [{}], [], [], [{}, {}]]

@@ -64,7 +64,7 @@ header h1 { margin: 0; font-size: 17px; }
  "en": {
   "projects": "Projects",
   "loading": "Loading…",
-  "no_projects": "No KiCad projects in this workspace.",
+  "no_projects": "No KiCad projects in this workspace. To show a board, start this on the computer: autopcb --project board.kicad_pro serve --host ADDRESS",
   "run_group": "Run on this project",
   "verify": "Verify",
   "route": "Route",
@@ -75,6 +75,9 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "{open} open, checks pass",
   "native_blocked": "{open} open, checks blocked",
   "preview_open": "preview {open} open",
+  "all_routed": "all open connections are routed",
+  "some_open": "{open} of {saved} open connections remain; you can apply this preview and draw the rest in KiCad",
+  "none_closed": "no connection was closed; the saved board is unchanged",
   "step_plan": "Planning the nets together, pass {turn}: net {done} of {total}",
   "step_draw": "Drawing tracks: net {done} of {total}",
   "step_search": "Running {total} searches at the same time",
@@ -96,9 +99,9 @@ header h1 { margin: 0; font-size: 17px; }
   "status_failed": "Failed",
   "status_native_passed": "Checks passed",
   "status_blocked": "Blocked",
-  "status_paused": "Paused",
+  "status_paused": "Search ended",
   "status_preview_zero_opens": "Preview: 0 open",
-  "status_stalled": "Stalled",
+  "status_stalled": "Search ended",
   "status_interrupted": "Interrupted",
   "status_cancelled": "Cancelled",
   "status_saved_work_in_progress": "Saved, work in progress",
@@ -111,7 +114,7 @@ header h1 { margin: 0; font-size: 17px; }
  "es": {
   "projects": "Proyectos",
   "loading": "Cargando…",
-  "no_projects": "No hay proyectos de KiCad en este espacio de trabajo.",
+  "no_projects": "No hay proyectos de KiCad en este espacio de trabajo. Para mostrar una placa, ejecuta esto en el ordenador: autopcb --project board.kicad_pro serve --host ADDRESS",
   "run_group": "Ejecutar en este proyecto",
   "verify": "Verificar",
   "route": "Enrutar",
@@ -122,6 +125,9 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "Conexiones sin enrutar: {open}; comprobaciones superadas",
   "native_blocked": "Conexiones sin enrutar: {open}; comprobaciones bloqueadas",
   "preview_open": "Vista previa: {open} sin enrutar",
+  "all_routed": "todas las conexiones pendientes están enrutadas",
+  "some_open": "quedan sin enrutar {open} de {saved} conexiones; puedes aplicar esta vista previa y dibujar el resto en KiCad",
+  "none_closed": "no se enrutó ninguna conexión; la placa guardada no cambió",
   "step_plan": "Planificando las redes juntas, pasada {turn}: red {done} de {total}",
   "step_draw": "Trazando pistas: red {done} de {total}",
   "step_search": "Haciendo {total} búsquedas a la vez",
@@ -143,9 +149,9 @@ header h1 { margin: 0; font-size: 17px; }
   "status_failed": "Falló",
   "status_native_passed": "Comprobaciones superadas",
   "status_blocked": "Bloqueado",
-  "status_paused": "En pausa",
+  "status_paused": "Búsqueda terminada",
   "status_preview_zero_opens": "Vista previa: 0 sin enrutar",
-  "status_stalled": "Sin avance",
+  "status_stalled": "Búsqueda terminada",
   "status_interrupted": "Interrumpido",
   "status_cancelled": "Cancelado",
   "status_saved_work_in_progress": "Guardado, trabajo en curso",
@@ -158,7 +164,7 @@ header h1 { margin: 0; font-size: 17px; }
  "hi": {
   "projects": "प्रोजेक्ट",
   "loading": "लोड हो रहा है…",
-  "no_projects": "इस कार्यक्षेत्र में कोई KiCad प्रोजेक्ट नहीं है।",
+  "no_projects": "इस कार्यक्षेत्र में कोई KiCad प्रोजेक्ट नहीं है। बोर्ड दिखाने के लिए कंप्यूटर पर यह चलाएँ: autopcb --project board.kicad_pro serve --host ADDRESS",
   "run_group": "इस प्रोजेक्ट पर चलाएँ",
   "verify": "जाँचें",
   "route": "रूट करें",
@@ -169,6 +175,9 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "अनरूटेड कनेक्शन: {open}; जाँचें सफल",
   "native_blocked": "अनरूटेड कनेक्शन: {open}; जाँचें अवरुद्ध",
   "preview_open": "पूर्वावलोकन: {open} अनरूटेड",
+  "all_routed": "सभी खुले कनेक्शन रूट हो गए हैं",
+  "some_open": "{saved} में से {open} कनेक्शन अनरूटेड हैं; आप यह पूर्वावलोकन लागू करके बाकी KiCad में बना सकते हैं",
+  "none_closed": "कोई कनेक्शन रूट नहीं हुआ; सहेजा गया बोर्ड नहीं बदला",
   "step_plan": "सभी नेट की एक साथ योजना, चरण {turn}: नेट {done} / {total}",
   "step_draw": "ट्रैक बनाए जा रहे हैं: नेट {done} / {total}",
   "step_search": "{total} खोजें एक साथ चल रही हैं",
@@ -190,9 +199,9 @@ header h1 { margin: 0; font-size: 17px; }
   "status_failed": "विफल",
   "status_native_passed": "जाँचें सफल",
   "status_blocked": "अवरुद्ध",
-  "status_paused": "रुका हुआ",
+  "status_paused": "खोज समाप्त",
   "status_preview_zero_opens": "पूर्वावलोकन: 0 अनरूटेड",
-  "status_stalled": "प्रगति रुकी",
+  "status_stalled": "खोज समाप्त",
   "status_interrupted": "बाधित",
   "status_cancelled": "रद्द किया गया",
   "status_saved_work_in_progress": "सहेजा गया, काम जारी",
@@ -205,7 +214,7 @@ header h1 { margin: 0; font-size: 17px; }
  "zh-Hans": {
   "projects": "工程",
   "loading": "加载中…",
-  "no_projects": "此工作区中没有 KiCad 工程。",
+  "no_projects": "此工作区中没有 KiCad 工程。要显示电路板，请在计算机上运行：autopcb --project board.kicad_pro serve --host ADDRESS",
   "run_group": "在此工程上运行",
   "verify": "验证",
   "route": "布线",
@@ -216,6 +225,9 @@ header h1 { margin: 0; font-size: 17px; }
   "native_pass": "未布线连接：{open}；检查通过",
   "native_blocked": "未布线连接：{open}；检查未通过",
   "preview_open": "预览：{open} 未布线",
+  "all_routed": "所有未布线的连接都已布线",
+  "some_open": "{saved} 个连接中还有 {open} 个未布线；您可以应用此预览，其余的在 KiCad 中绘制",
+  "none_closed": "没有完成任何连接；已保存的电路板未更改",
   "step_plan": "正在统一规划网络，第 {turn} 轮：第 {done} 个，共 {total} 个",
   "step_draw": "正在绘制走线：第 {done} 个网络，共 {total} 个",
   "step_search": "正在同时进行 {total} 个搜索",
@@ -237,9 +249,9 @@ header h1 { margin: 0; font-size: 17px; }
   "status_failed": "失败",
   "status_native_passed": "检查通过",
   "status_blocked": "受阻",
-  "status_paused": "已暂停",
+  "status_paused": "搜索结束",
   "status_preview_zero_opens": "预览：0 未布线",
-  "status_stalled": "无进展",
+  "status_stalled": "搜索结束",
   "status_interrupted": "已中断",
   "status_cancelled": "已取消",
   "status_saved_work_in_progress": "已保存，仍在进行",
@@ -454,12 +466,20 @@ function named(pairs) {
   return { count: pairs.length, nets: firstOf(pairs.map((pair) => pair.join(" / "))) };
 }
 
+// A running search tells only the open connections of its best preview.
+function reached(open, saved) {
+  if (saved === undefined) return local.text("preview_open", { open });
+  if (!open) return local.text("all_routed");
+  if (open < saved) return local.text("some_open", { open, saved });
+  return local.text("none_closed");
+}
+
 function summary(job) {
   const r = job.report || {};
   if (r.error) return r.error;
   const parts = [];
   if (r.native) parts.push(local.text(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
-  if (r.best_preview_opens !== undefined) parts.push(local.text("preview_open", { open: r.best_preview_opens }));
+  if (r.best_preview_opens !== undefined) parts.push(reached(r.best_preview_opens, r.saved_board_opens));
   if (r.step) parts.push(local.text("step_" + r.step.step, r.step));
   // Each open pair has a reason of its own, which would hide those of other nets.
   const ofPair = (reason) => reason.startsWith("differential pair ");

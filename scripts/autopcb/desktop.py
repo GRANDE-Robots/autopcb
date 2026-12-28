@@ -57,8 +57,9 @@ from autopcb.board_view import BoardView
 from autopcb.findings import VerificationFindings
 from autopcb.kicad_button import KiCadButton
 from autopcb.native import Native, own_command
+from autopcb.run_outcome import RunOutcome
 from autopcb.workspace import Workspace
-from core.kicad_editor import EditorError, open_boards
+from core.kicad_editor import EditorError, OpenBoards, open_boards
 from core.paths import CACHE_ENV
 
 
@@ -73,8 +74,9 @@ class Desktop(QMainWindow):
     CHECKS = "KiCad's own checks on the saved board"
     # A message stays this long before a running job shows its progress again.
     NOTICE_MS = 5000
+    # A KiCad that can answer does so at once, unless a dialog is open there.
+    EDITOR_ANSWERS_S = 2
     STATUS = {
-        "inspected": "The saved board is loaded.",
         "proposed": "The proposal is ready. Check the parts, then approve it.",
         "blocked": "The saved board is not ready for production yet.",
         "draft": "The draft package is ready.",
@@ -111,6 +113,7 @@ class Desktop(QMainWindow):
         )
         self.cli, self.python = cli, python
         self.run_id = self.reviewed = None
+        self.parts_fixed = True
         self.cautions = self.ended = ""
         self.unrouted, self.offers = [], []
         self.package = None
@@ -144,10 +147,17 @@ class Desktop(QMainWindow):
         logo = QLabel("AutoPCB")
         logo.setObjectName("title")
         header.addWidget(logo)
-        self.project_label = QLabel("Select a KiCad project or start from requirements")
+        self.project_label = QLabel(
+            "Open a KiCad project, or describe a board on the New board tab"
+        )
         self.project_label.setObjectName("projectLabel")
         header.addWidget(self.project_label, 1)
-        self.open_button = self.button("Open KiCad project", self.open_project, header)
+        self.open_button = self.button(
+            "Open KiCad project",
+            self.open_project,
+            header,
+            primary=not self.location.is_file(),
+        )
         self.cancel_button = self.button("Cancel job", self.cancel, header)
         self.cancel_button.setEnabled(False)
         structure.addLayout(header)
@@ -181,6 +191,7 @@ class Desktop(QMainWindow):
         self.in_kicad.setCheckable(True)
         self.in_kicad.setChecked(self.kicad_button.shown)
         self.in_kicad.triggered.connect(self.show_in_kicad)
+        self.tabs.setCurrentIndex(2)
         if self.location.is_file():
             self.select_project(self.location)
 
@@ -258,8 +269,25 @@ class Desktop(QMainWindow):
         layout.addWidget(button)
         return button
 
+    @staticmethod
+    def stand_out(button: QPushButton, primary: bool) -> None:
+        """Mark a button as the next step, or no longer."""
+        button.setProperty("primary", primary)
+        button.style().unpolish(button)
+        button.style().polish(button)
+
+    def offer_apply(self, ready: bool) -> None:
+        """Allow applying a preview, and make that or a new preview the next step.
+
+        Inputs:
+            ready: Whether a preview is on screen that can be applied.
+        """
+        self.apply_button.setEnabled(ready)
+        self.stand_out(self.apply_button, ready)
+        self.stand_out(self.preview_button, not ready)
+
     def _requirements(self):
-        """Build the Requirements tab: a text editor and its three buttons."""
+        """Build the New board tab: the requirements text and its three buttons."""
         page, box = self._panel("What should the board do?", self)
         self.requirements = QPlainTextEdit()
         self.requirements.setPlaceholderText(
@@ -282,7 +310,7 @@ class Desktop(QMainWindow):
         self.button("Save requirements", self.save_requirements, buttons)
         self.button("Propose design", self.propose, buttons, primary=True)
         box.addLayout(buttons)
-        self.tabs.addTab(page, "Requirements")
+        self.tabs.addTab(page, "New board")
 
     def _design(self):
         """Build the Design tab: the proposal text and the draft and create buttons."""
@@ -317,11 +345,12 @@ class Desktop(QMainWindow):
         )
         bar.addWidget(self.move_parts)
         bar.addStretch()
-        self.button("Preview routing", self.preview_route, bar, primary=True)
+        self.preview_button = self.button("Preview routing", self.preview_route, bar)
         self.resume = self.button("Resume preview", self.resume_preview, bar)
         self.apply_button = self.button("Apply preview", self.apply_preview, bar)
         self.resume.setEnabled(False)
-        self.apply_button.setEnabled(False)
+        self.offer_apply(False)
+        self.preview_button.setEnabled(False)
         box.addLayout(bar)
         split = QSplitter()
         original, a = self._panel("Saved", self)
@@ -475,7 +504,10 @@ class Desktop(QMainWindow):
         if self.noticed.isValid() and not self.noticed.hasExpired(self.NOTICE_MS):
             return
         minutes, seconds = divmod(self.running_time.elapsed() // 1000, 60)
-        self.status.setText(f"{self.activity}   {minutes}:{seconds:02d}")
+        text = f"{self.activity}   {minutes}:{seconds:02d}"
+        if self.action == "route":
+            text += "   Cancel keeps the best board so far."
+        self.status.setText(text)
 
     def _idle(self) -> None:
         """Show that no job runs."""
@@ -510,8 +542,10 @@ class Desktop(QMainWindow):
                 record = {"message": text}
             if "preview_opens" in record:
                 # A record without a number ends its round; what follows may be another.
-                number = record.get("round")
+                number, last = record.get("round"), record.get("last_round")
                 self.round = f"Routing round {number}" if number else ""
+                if last:
+                    self.round += f" of at most {last}"
                 self.activity = self.round or self.activity
                 self.routed(record)
             elif message := record.get("message"):
@@ -637,7 +671,10 @@ class Desktop(QMainWindow):
             why = self.ended
         self.status.setText(why)
         if self.offers and self.action in ("route", "compare"):
-            self.review(self.offers.pop(0), self.ended)
+            offer = self.offers.pop(0)
+            more_to_try = True if offer[0] == self.run_id else None
+            outcome = RunOutcome(*offer[1:], more_to_try, self.parts_fixed)()
+            self.review(offer, f"{self.ended} {outcome}")
 
     def open_project(self):
         """Ask for a KiCad project, board or schematic and select it."""
@@ -658,9 +695,11 @@ class Desktop(QMainWindow):
             loaded: Called with the inspect report instead of ``show_saved``.
         """
         self.location = target.resolve()
+        self.stand_out(self.open_button, False)
+        self.preview_button.setEnabled(False)
         self.project_label.setText(self.location.name)
         self.run_id = self.reviewed = None
-        self.apply_button.setEnabled(False)
+        self.offer_apply(False)
         self.resume.setEnabled(False)
         self.findings.clear()
         self.verdict.setText(self.CHECKS)
@@ -674,14 +713,31 @@ class Desktop(QMainWindow):
         self.selected.emit(self.location)
 
     def show_saved(self, result):
-        """Show the saved board in the left view.
+        """Show the saved board in the left view and say whether it can be routed.
 
         Inputs:
-            result: Inspect report, which does not count the open connections.
+            result: Inspect report.
         """
+        geometry = result["geometry"]
         self.unrouted = []
-        self.before_title.setText("Saved")
-        self.before.show_board(result["geometry"])
+        opens = self.count(geometry["open_connections"])
+        self.before_title.setText(f"Saved · {opens}")
+        self.before.show_board(geometry)
+        self.preview_button.setEnabled(result["schematic"])
+        if not result["schematic"]:
+            name = self.location.with_suffix(".kicad_sch").name
+            text = (
+                f"This project has no schematic {name}, which routing needs. Save it in "
+                "KiCad under the name of the board, then load the board again."
+            )
+        elif geometry["older_format"]:
+            text = (
+                "An older KiCad saved this board. Open it in KiCad's PCB editor, save it "
+                "once, then load it again."
+            )
+        else:
+            text = f"The saved board is loaded. It has {opens}."
+        self.status.setText(text)
 
     @staticmethod
     def open_connections(before: int, after: int) -> str:
@@ -698,6 +754,31 @@ class Desktop(QMainWindow):
         button = QMessageBox.StandardButton
         choice = QMessageBox.question(self, title, text, button.Save | button.Cancel)
         return choice == button.Save
+
+    def _may_route(self) -> bool:
+        """Ask before routing a board that is open in a KiCad which does not answer.
+
+        AutoPCB cannot see what is not saved there, and Apply will refuse the preview.
+        """
+        board = self.location.with_suffix(".kicad_pcb")
+        lock = board.with_name(f"~{board.name}.lck")
+        if not lock.exists() or OpenBoards(self.EDITOR_ANSWERS_S)(board):
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle("The board is open in KiCad")
+        box.setText(
+            "KiCad has this board open and does not answer AutoPCB. AutoPCB routes the "
+            "saved file, so save your changes in KiCad first."
+        )
+        box.setInformativeText(
+            "Saving the board again after that makes the preview unusable. To apply the "
+            "preview, close the PCB editor, or turn on Preferences > Plugins > Enable "
+            f"KiCad API there. If KiCad is not running, delete {lock}."
+        )
+        go_on = box.addButton("Route anyway", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        return box.clickedButton() is go_on
 
     def save_requirements(self):
         """Save the requirements text to the workspace, asking before it replaces a file."""
@@ -789,7 +870,7 @@ class Desktop(QMainWindow):
         if result["status"] != "proposed":
             self.status.setText(
                 "The requirements leave open questions, listed at the end. Answer them "
-                "in the Requirements tab and propose again."
+                "on the New board tab and propose again."
             )
         self.tabs.setCurrentIndex(1)
 
@@ -826,27 +907,44 @@ class Desktop(QMainWindow):
         self.route()
 
     def resume_preview(self):
-        """Resume the last routing preview."""
-        if self.run_id:
-            self.route("--resume", self.run_id)
+        """Resume the last routing preview, which keeps its parts where they are if it did."""
+        if not self.run_id:
+            return
+        fixed = self.parts_fixed
+        started = self.route("--resume", self.run_id)
+        if started and fixed and self.move_parts.isChecked():
+            self.parts_fixed = True
+            self.notice(
+                "Resume keeps the parts in place. To let them move, press Preview routing."
+            )
 
-    def route(self, *options) -> None:
+    def route(self, *options) -> bool:
         """Run a routing job, letting it move parts when that box is ticked.
 
         Its boards replace the preview on screen, so that one can no longer be applied.
+
+        Inputs:
+            options: Further arguments of the job.
+        Outputs:
+            Whether the job started.
         """
+        if not self._may_route():
+            return False
         if self.move_parts.isChecked():
             options = (*options, "--allow-placement")
-        if self.start("route", self.route_ready, *options):
-            self.apply_button.setEnabled(False)
+        started = self.start("route", self.route_ready, *options)
+        if started:
+            self.offer_apply(False)
             self.shown_opens = None
+            self.parts_fixed = not self.move_parts.isChecked()
+        return started
 
     def route_ready(self, result):
         """Handle a routing preview report.
 
         Inputs:
             result: Report of the preview. A preview with fewer opens than the saved board
-                is compared with it. Otherwise the status explains why not.
+                is compared with it. The status says how the run ended.
         """
         self.run_id = result["run_id"]
         self.cautions = self.ended = ""
@@ -861,21 +959,18 @@ class Desktop(QMainWindow):
             key=lambda reason: (reason.startswith("differential pair "), reason),
         )
         reasons = self.listed(reasons, "; ")
-        zero_open_preview = result["status"] == "preview_zero_opens"
-        counted = isinstance(before, int) and isinstance(after, int)
-        self.resume.setEnabled(not zero_open_preview)
-        if counted and after < before:
-            self.review((self.run_id, before, after), reasons)
+        self.resume.setEnabled(result["status"] != "preview_zero_opens")
+        note = result.get("failure") or reasons
+        if not isinstance(before, int) or not isinstance(after, int):
+            self.status.setText(note or "The board could not be read.")
             return
-        if counted:
-            self.show_counts(before, after)
-        if zero_open_preview:
-            self.status.setText(
-                "The preview has zero open connections. Verify checks the saved board."
-            )
-        else:
-            details = result.get("failure") or reasons or result["status"]
-            self.status.setText(f"{after} preview opens. {details}")
+        more_to_try = {"paused": True, "stalled": False}.get(result["status"])
+        outcome = RunOutcome(before, after, more_to_try, self.parts_fixed)()
+        if after < before:
+            self.review((self.run_id, before, after), f"{outcome} {note}".strip())
+            return
+        self.show_counts(before, after)
+        self.status.setText(f"{outcome} {note}".strip())
 
     def show_counts(self, before: int, after: int) -> None:
         """Name the open connections of the saved board and the preview above them."""
@@ -888,7 +983,7 @@ class Desktop(QMainWindow):
         Inputs:
             preview: ID of its routing run and the open connections of the saved board
                 and the preview.
-            note: Why connections stay open or the run ended, or an empty text.
+            note: How the run ended and why connections stay open.
         """
         self.start(
             "compare",
@@ -906,10 +1001,9 @@ class Desktop(QMainWindow):
         self.reviewed = preview
         self.show_counts(*preview[1:])
         drawn = self.pairs("Pairs drawn side by side", result["pairs_side_by_side"])
-        outcome = f"{self.open_connections(*preview[1:])} {drawn} {note}".strip()
         self.before.show_board({**result["before"], "open": self.unrouted})
         self.after.show_board(result["after"])
-        self.apply_button.setEnabled(True)
+        self.offer_apply(True)
         self.cautions = " ".join(
             filter(
                 None,
@@ -922,10 +1016,27 @@ class Desktop(QMainWindow):
                 ),
             )
         )
+        checked = self.board_check(result["measured"])
         self.status.setText(
-            "Preview ready for review. Apply saves the checked changes to KiCad. "
-            f"{outcome} {self.cautions}".strip()
+            " ".join(filter(None, (note, checked, drawn, self.cautions)))
         )
+
+    @staticmethod
+    def board_check(measured: dict) -> str:
+        """What KiCad's board check found before and after routing, or an empty text.
+
+        Inputs:
+            measured: ``measured`` of a comparison report. It has no findings while the
+                first round of the run goes on.
+        """
+        if "errors" not in measured:
+            return ""
+        counts = "; ".join(
+            f"{before} {name} before, {after} after"
+            for name in ("errors", "warnings")
+            for before, after in [measured[name]]
+        )
+        return f"KiCad's board check, apart from open connections: {counts}."
 
     @staticmethod
     def moved_parts(parts: list) -> str:
@@ -977,8 +1088,9 @@ class Desktop(QMainWindow):
         if not self.reviewed:
             return
         question = (
-            f"Save the checked routing to the KiCad board? {self.cautions}".strip()
-        )
+            "Save the checked routing to the KiCad board? AutoPCB keeps a copy of the "
+            f"board as it is now. {self.cautions}"
+        ).strip()
         if self._may_save("Apply routing preview", question):
             self.start("apply", self.preview_saved, self.reviewed[0])
 
@@ -986,9 +1098,11 @@ class Desktop(QMainWindow):
         """Reload the saved board and say what the save changed.
 
         Inputs:
-            result: Apply report with the open connections before and after, and whether a
-                KiCad window that has the board open shows it.
+            result: Apply report with the open connections before and after, the copy of
+                the board before, and whether a KiCad window that has the board open
+                shows it.
         """
+        copy = Path(result["preimage"])
         outcome = self.open_connections(result["saved_opens"], result["preview_opens"])
         window = {
             None: "",
@@ -1000,7 +1114,10 @@ class Desktop(QMainWindow):
         def loaded(inspected):
             """Show the reloaded board and the outcome of the save."""
             self.show_saved(inspected)
-            self.status.setText(f"Saved to the KiCad board.{window} {outcome}")
+            self.status.setText(
+                f"Saved to the KiCad board.{window} {outcome} The board before is kept "
+                f"as {copy.name} in {copy.parent}."
+            )
 
         self.select_project(self.location, loaded)
         if window:

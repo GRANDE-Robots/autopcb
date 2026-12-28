@@ -76,7 +76,7 @@ class ApplyExercise:
         with lock.open("x", encoding="utf-8") as handle:
             handle.write("AutoPCB qualification editor lock")
         try:
-            cls.refuse(native, project, storage, run_id, "KiCad board lock present")
+            cls.refuse(native, project, storage, run_id, "KiCad has this board open")
             original.verify_unchanged()
         finally:
             lock.unlink()
@@ -87,7 +87,11 @@ class ApplyExercise:
                 original_rules + b"\n# Qualification stale input probe\n"
             )
             cls.refuse(
-                native, project, storage, run_id, "Routing inputs or policy changed"
+                native,
+                project,
+                storage,
+                run_id,
+                f"{project.rules.name} has changed since this preview was made",
             )
         finally:
             project.rules.write_bytes(original_rules)

@@ -165,6 +165,21 @@ class BoardGeometry:
         names = {str(name) for name in self.board.GetAllNetClasses()}
         return sorted(names - pairs | {"Default"})
 
+    def saved(self) -> dict:
+        """The geometry, with what decides whether the board can be routed.
+
+        Outputs:
+            ``as_dict`` with ``open_connections``, KiCad's count with the stored copper
+            fills, and ``older_format``: whether this KiCad writes a newer file format.
+        """
+        connections = self.board.GetConnectivity()
+        written = self.board.GetFileFormatVersionAtLoad()
+        return {
+            **self.as_dict(),
+            "open_connections": connections.GetUnconnectedCount(False),
+            "older_format": written < pcb.SEXPR_BOARD_FILE_VERSION,
+        }
+
     def as_dict(self) -> dict:
         """The board's geometry for comparison and display.
 
@@ -714,8 +729,10 @@ class PreviewComparison:
             connections that are still ``open``, the parts that the preview moves, the
             pairs of nets that it draws side by side and those that it draws as ordinary
             tracks, the custom rules that the search left to KiCad's check, and what the
-            run ``measured``: the number of its ``open_connections`` and the search time so
-            far in ``seconds``. Raises ValueError when the run record is invalid.
+            run ``measured``: the number of its ``open_connections``, the search time so
+            far in ``seconds`` and, once a round has ended, the ``errors`` and
+            ``warnings`` that KiCad's board check found before and after, apart from
+            open connections. Raises ValueError when the run record is invalid.
         """
         from autopcb.layout import Layout
         from core.paths import asset_root, config_path, stored_result
@@ -754,6 +771,13 @@ class PreviewComparison:
             boards = baseline.original, candidate
             moved = moved_parts(*boards)
             pairs = pair_tracks(*boards, drawn_pairs(state))
+        measured = {
+            "open_connections": state["best_preview_opens"],
+            "seconds": state["elapsed_seconds"],
+        }
+        if samples := state.get("progress_samples"):
+            for name in ("errors", "warnings"):
+                measured[name] = [samples[index][f"other_{name}"] for index in (0, -1)]
         return {
             "before": before,
             "after": after,
@@ -763,10 +787,7 @@ class PreviewComparison:
             ],
             "pairs_as_tracks": pairs,
             "rules_left_to_kicad": state.get("rules_left_to_kicad", []),
-            "measured": {
-                "open_connections": state["best_preview_opens"],
-                "seconds": state["elapsed_seconds"],
-            },
+            "measured": measured,
         }
 
 
@@ -857,7 +878,7 @@ class NativeWorker:
         """
         args = self.args
         if args.operation == "inspect":
-            return BoardGeometry(args.board).as_dict()
+            return BoardGeometry(args.board).saved()
         if args.operation == "reference":
             return ReferenceScreen(args.board).run()
         if args.operation == "pair-seed":
@@ -895,19 +916,26 @@ class NativeWorker:
 
         Outputs:
             Exit status 0, or 1 with the reason on standard error when the operation
-            refused. The record file is written when the operation returned one.
+            refused. The record file is written when the operation returned one, and with
+            the ``error`` of a refusal, except for ``generate``, which reads it.
         """
         try:
             with quiet_duplicate_image_handlers():
                 result = self._result()
         except (OSError, RuntimeError, ValueError) as error:
             print(error, file=sys.stderr)
+            if self.args.operation != "generate":
+                self._write({"error": str(error)})
             return 1
         if result is not None:
-            self.args.record.write_text(
-                json.dumps(result, allow_nan=False), encoding="utf-8"
-            )
+            self._write(result)
         return 0
+
+    def _write(self, record: dict) -> None:
+        """Write the record file."""
+        self.args.record.write_text(
+            json.dumps(record, allow_nan=False), encoding="utf-8"
+        )
 
 
 if __name__ == "__main__":

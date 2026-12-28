@@ -317,11 +317,13 @@ class Settings:
             obstacle: the obstacle.
             own: whether it is copper of the same net, which no custom rule concerns.
         """
-        clearance = (
-            self.profile.via_clearance(obstacle, self.size, self.drill)
-            if self.profile and not own
-            else self.clearance
-        )
+        clearance = self.clearance
+        if not own:
+            clearance = (
+                self.profile.via_clearance(obstacle, self.size, self.drill)
+                if self.profile
+                else obstacle.clearance(self.clearance)
+            )
         return obstacle.gap(clearance, via=True, own=own)
 
     def reusable(self, proposed_vias: Iterable[Point]) -> frozenset[Point] | None:
@@ -938,7 +940,7 @@ class NativeBackend:
                         gap = obstacle.gap(
                             setting.profile.clearance_at(piece, obstacle, width=width)
                             if setting.profile
-                            else clearance,
+                            else obstacle.clearance(clearance),
                         )
                         if GridRouter._intersects_box(
                             part.start, part.end, obstacle, math.ceil(width / 2) + gap

@@ -117,6 +117,20 @@ class JointPlanTests(unittest.TestCase):
         self.assertEqual(sorted(request.route()), ["A", "B"])
         self.assertEqual(request.budget.calls, 2)
 
+    def test_a_plan_packs_tracks_as_tightly_as_the_clearance_allows(self):
+        # The gap holds three tracks of 0.2 mm just 0.2 mm apart, two grid steps each.
+        step = {"step_mm": 0.2}
+        request = PlannedRequest(
+            {name: [(0, y), (10, y)] for name, y in (("A", 3), ("B", 5), ("C", 7))},
+            self.wall((4.3, 5.7)),
+            alone=True,
+            A=step,
+            B=step,
+            C=step,
+        )
+        self.assertEqual(request.plan.report["status"], "converged")
+        self.assertEqual({p.parts for p in request.route().values()}, {()})
+
     def test_a_plan_goes_around_a_thin_rule_area_between_the_grid_lines(self):
         # No grid point is near enough to the area to be blocked by it.
         area = Obstacle(
@@ -426,8 +440,8 @@ class JointPlanTests(unittest.TestCase):
         nets = {"A": [(5, 2), (1, 5), (7, 6)], "B": [(6, 4), (0, 1)]}
         pads = [
             Obstacle(
-                site(x - 0.2, y - 0.2).point,
-                site(x + 0.2, y + 0.2).point,
+                site(x - 0.25, y - 0.25).point,
+                site(x + 0.25, y + 0.25).point,
                 ("F.Cu",),
                 name,
                 "pad",
@@ -546,7 +560,7 @@ class JointPlanBoardTests(unittest.TestCase):
 
     def test_a_request_for_the_plan_alone_ends_when_the_plan_fails(self):
         with tempfile.TemporaryDirectory() as folder:
-            result = self.request(folder, (3.2, 4.8), joint=True)
+            result = self.request(folder, (3.21, 4.79), joint=True)
         self.assertEqual(result["status"], "no_complete_candidate_found")
         (trial,) = result["trials"]
         plan = trial["joint_plan"]

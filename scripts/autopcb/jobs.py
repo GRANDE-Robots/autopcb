@@ -415,6 +415,25 @@ class DraftPlacement:
 class GeometryInspection:
     """Reads a project's board geometry through the native worker."""
 
+    @staticmethod
+    def unreadable(native: Native, board: Path) -> str:
+        """Why KiCad cannot load a board, which only its command line tells.
+
+        Inputs:
+            native: KiCad toolchain.
+            board: A copy of the board; KiCad may write files beside it.
+        Outputs:
+            The first line of KiCad's reason, or an empty text when it gives none.
+        """
+        try:
+            native.report(("pcb", "drc"), board, board.with_name("autopcb-drc.json"))
+        except RuntimeError as error:
+            reason = re.search(r"Failed to load board: (.+)", str(error))
+            if reason:
+                told = reason[1].replace(str(board), board.name)
+                return f"KiCad cannot read {board.name}: {told}"
+        return ""
+
     def __call__(self, native: Native, paths: ProjectPaths) -> dict:
         """Read a project's board geometry in an isolated copy.
 
@@ -422,16 +441,21 @@ class GeometryInspection:
             native: KiCad toolchain.
             paths: Project to inspect.
         Outputs:
-            An inspect report with the source hashes, the geometry in mm and the
-            toolchain. Raises ValueError when no board is saved and RuntimeError when the
-            saved sources change during the job.
+            An inspect report with the source hashes, the geometry in mm, whether the
+            project has a ``schematic``, which routing needs, and the toolchain. Raises
+            ValueError when no board is saved and RuntimeError when KiCad cannot read it
+            or the saved sources change during the job.
         """
         if not paths.board.is_file():
             raise ValueError(f"The project has no saved board: {paths.board.name}")
         snapshot = SourceSnapshot.capture(paths)
         with IsolatedCopy.open(paths, snapshot) as working:
             output = working.root / "autopcb-geometry.json"
-            native.worker("inspect", working.board, output, output=output)
+            try:
+                native.worker("inspect", working.board, output, output=output)
+            except RuntimeError as error:
+                reason = self.unreadable(native, working.board)
+                raise RuntimeError(reason or str(error)) from error
             geometry = json.loads(output.read_text(encoding="utf-8"))
         return {
             "schema_version": 1,
@@ -440,6 +464,7 @@ class GeometryInspection:
             "entry": str(paths.entry),
             "inputs": snapshot.hashes,
             "geometry": geometry,
+            "schematic": paths.schematic.is_file(),
             "toolchain": native.status(),
         }
 
@@ -449,6 +474,8 @@ inspect = GeometryInspection()
 
 class ElectricalReview:
     """Checks the electrical review report that a project names."""
+
+    MISSING = "A source-bound electrical review report is required."
 
     @staticmethod
     def evidence(
@@ -471,7 +498,7 @@ class ElectricalReview:
         profile = ProjectProfile.read(paths.root)
         review = profile.pop("electrical_review", None)
         if not isinstance(review, dict) or not isinstance(review.get("file"), str):
-            return None, "A source-bound electrical review report is required."
+            return None, ElectricalReview.MISSING
         relative = Path(review["file"])
         if relative.is_absolute() or ".." in relative.parts:
             return None, "Use a relative electrical review file in project data."

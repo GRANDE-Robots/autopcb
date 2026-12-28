@@ -1,6 +1,6 @@
 # AutoPCB results layout
 
-This page lists the folders and files AutoPCB writes under a workspace's `results/` directory, which command writes each, and where the output folders you choose end up. File names were observed by running the commands in a throwaway workspace with KiCad 10.0.8 on Linux. The exception is `lookup-sources`, whose files are checked by `scripts/verification/test_research.py` with the downloads answered from memory. The page describes where software output goes. It makes no claim about hardware or manufacturing.
+This page lists the folders and files AutoPCB writes under a workspace's `results/` directory, which command writes each, and where the output folders you choose end up.
 
 ## Workspace
 
@@ -43,7 +43,9 @@ results/
 
 `serve` and `desktop` run these same commands, so their output lands in the same places. The desktop's Save requirements button also writes `data/requirements.txt`. `campaign` writes edit campaigns to `config/campaigns/<key>/`, outside `results/`.
 
-Every command prints one JSON report to standard output. While `route` runs, it also prints its progress to standard error, one JSON record per line: a `stage` with a message, a `search` or `round` with the open connections of the saved board and of the best preview so far, and a `step` when the round begins another part of its work: `plan`, `draw`, `search` (a `total` of searches at the same time), `again` (open connections once more) or `check`. `plan`, `draw` and `again` are repeated from net to net, at most once a second: `done` is the number of the net that is worked on, out of `total`, and `turn` is the pass of `plan`. It exits with 0 for a finished action, 2 for a blocked, stalled, interrupted, failed or incomplete one, and 130 for a cancelled one ([`cli.py`](../scripts/autopcb/cli.py)). When a `route` that had started a run record is cancelled or fails, its report names the record in `resume_run_id`.
+Every command prints one JSON report to standard output. While `route` runs, it also prints its progress to standard error, one JSON record per line: a `stage` with a message, a `search` or `round` with the open connections of the saved board and of the best preview so far, and a `step` when the round begins another part of its work: `plan`, `draw`, `search` (a `total` of searches at the same time), `again` (open connections once more) or `check`, and `pair` and `pads` for a differential pair. A `search` record has the number of its round in `round` and the highest number that this run can reach in `last_round`; that of a differential pair has neither. `plan`, `draw` and `again` are repeated from net to net, at most once a second: `done` is the number of the net that is worked on, out of `total`, and `turn` is the pass of `plan`. It exits with 0 for a finished action, 2 for a blocked, stalled, interrupted, failed or incomplete one, and 130 for a cancelled one ([`cli.py`](../scripts/autopcb/cli.py)). When a `route` that had started a run record is cancelled or fails, its report names the record in `resume_run_id`.
+
+The report of `inspect` tells in `schematic` whether the project has a saved schematic, which `route` needs. Its `geometry` has the number of `open_connections`, counted with the copper fills as saved, and `older_format`, which is `true` when an older KiCad saved the board.
 
 ## results/proposals/
 
@@ -100,7 +102,7 @@ This folder holds the records of jobs run on one project. It is `ProjectStorage.
 
 #### Run record
 
-The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, `status`, `publication_enabled` (always `false`), `keep_placement`, `saved_board_opens`, `best_preview_opens`, `open_items`, `accepted_preview_batches`, `attempted_rounds`, `blocked_nets`, `baseline_blockers`, `queue`, `last_result`, `reference`, `elapsed_seconds`, `checkpoint`, `moved_parts`, `coupled_pairs`, `pairs_as_tracks`, `rules_left_to_kicad`, `resource_limits`, `search_limits`, `progress_samples`, `target_attempts` and `take_back`. `status` is one of:
+The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, `status`, `keep_placement`, `saved_board_opens`, `best_preview_opens`, `open_items`, `accepted_preview_batches`, `attempted_rounds`, `blocked_nets`, `baseline_blockers`, `queue`, `last_result`, `reference`, `elapsed_seconds`, `checkpoint`, `moved_parts`, `coupled_pairs`, `pairs_as_tracks`, `rules_left_to_kicad`, `policy_notes`, `resource_limits`, `search_limits`, `progress_samples`, `target_attempts` and `take_back`. `status` is one of:
 
 | Status | Meaning |
 | --- | --- |
@@ -112,7 +114,7 @@ The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, 
 | `resource_blocked` | A step ran out of memory. The last saved checkpoint is kept. |
 | `failed` | An error ended the run. The last saved checkpoint is kept. |
 
-`open_items` lists what the best preview still leaves open. Each entry has the two ends that a missing connection would join, with the `uuid`, the `description` and the position `pos` in mm that KiCad reports for each. The report of `compare` gives them under `after.open` as lines with `start`, `end` and `label`. A connection between two zones, or between two pieces of one zone, has no place of its own and no line there. `measured` in that report has the number of `open_connections` of the preview and the search time of the run so far in `seconds`, also while the run goes on.
+`open_items` lists what the best preview still leaves open. Each entry has the two ends that a missing connection would join, with the `uuid`, the `description` and the position `pos` in mm that KiCad reports for each. The report of `compare` gives them under `after.open` as lines with `start`, `end` and `label`. A connection between two zones, or between two pieces of one zone, has no place of its own and no line there. `measured` in that report has the number of `open_connections` of the preview and the search time of the run so far in `seconds`, also while the run goes on. Once a round has ended it also has the `errors` and `warnings` of KiCad's board check, apart from open connections, each as the number before and after.
 
 `moved_parts` lists the parts whose place in the best preview differs from the saved board. A run writes it when it ends, so the record of a stopped run can lack it. Each has its `ref`, the distance `shift_mm` in mm, the turn `turn_deg` in degrees and `locked`, which tells whether it is locked in KiCad. The reports of `compare`, `apply` and `placement-study` use the same list.
 
@@ -120,7 +122,9 @@ The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, 
 
 `pairs_as_tracks` lists the pairs of nets, by their names, that the run drew as ordinary tracks, each as its two names. The names of a pair differ only in + and -, P and N, or P and M near their end, such as `USB_D+` and `USB_D-`. To have such a pair drawn side by side, declare it in `autopcb.project.json`, together with `"high_speed_reviewed": true`, and start a new run. For names in + and -, or in upper-case P and N, a net class of its own is enough. The names cannot tell a pair from nets like `BAT+` and `BAT-`. The report of `compare` has the same list, and in `pairs_side_by_side` the two nets of each pair with `legs`.
 
-`rules_left_to_kicad` lists the names of the custom rules for track width, clearance and pair gap that ask what a search cannot know. KiCad's check applies them, so a run can lose connections to them. The report of `compare` has the same list.
+`rules_left_to_kicad` lists the names of the custom rules for track width, clearance, hole clearance and pair gap that ask what a search cannot know. KiCad's check applies them, so a run can lose connections to them. The report of `compare` has the same list.
+
+`policy_notes` lists, in plain words, the keys of the routing policy that this run ignores.
 
 `last_result` holds the last round's `nets`, `outcome` and `attempts`. In an attempt, `joint_plan` reports the plan made for all nets of the request together ([`joint_plan.py`](../scripts/pcb/net_routing/joint_plan.py)): its `status` (`converged`, `partial`, `not_converged` or `skipped`), the net `order`, the `left_out` nets of a partial plan and the `left_open` nets that it joins in part, `routed_all_nets`, which tells whether the detailed search connected all of them, and the contested nets and area when it did not settle. It is null when no plan was made. The first rounds after those of the pairs plan the whole board of a new or renewed run this way, on a coarse grid and then on a finer one, and keep the connections that fit. Each is repeated until it no longer helps. Rounds follow that take new copper back around an open connection and plan it again, in turn with ordinary ones. For these, `nets` lists the nets that lost copper. `take_back` in the record is null when the run has no such rounds. Otherwise `next` tells whether such a round has the turn, `tries` counts the tries of each connection by the `uuid` of its two ends, without one that would have helped but gave way to a better one of the same round, `seen` lists digests of the copper left by the tries on the present preview, and `failed` counts the failures in a row, or is 3 when nothing new can be taken back. The first rounds are left out when one net or fewer can be scheduled, when even one grid step per track over the whole board exceeds both `route.max_cells` and `recovery.max_cells`, and with `--single-net-search`. When native checks reject the tracks of such a round, the tracks that pass together are kept and the last entry of `rejected_candidates` lists the `nets` left out in whole or in part. `cut_off` names the nets a first search failed on that parts, keepouts and their own copper leave no way through; they go straight to repairs.
 
@@ -146,6 +150,7 @@ Observed contents:
 | `placements.csv` | Part positions in mm, without parts marked DNP. |
 | `schematic.pdf`, `assembly.pdf` | The schematic and an assembly drawing. |
 | `evidence/erc.json`, `evidence/drc.json`, `evidence/reference.json` | The native check reports and the reference screen. |
+| `evidence/rules.json` | Present when the project has custom rules. Its `blocker` says why KiCad cannot read them, or is `null`. |
 | `evidence/electrical.json` | Present only when the project's electrical review report is accepted. |
 | `manifest.json` | The manifest. |
 
@@ -166,10 +171,9 @@ FOLDER/
   results/jobs/<name>/initial-verification.json, verification.json
   results/jobs/<name>/autoroute/        run records, lock, preimages
   results/exports/<name>-draft/         as above
-  results/exports/<name>-checked/       only when the checked export is not blocked
 ```
 
-`qualification.json` is written when the run starts with `status` `running` and replaced after every stage. The final `status` is `reference_checks_passed`, `qualification_incomplete`, `blocked` or `cancelled`. It records the host, the toolchain, the search budget, each case and its outcome. `hardware_validation` is `pending` and `production_approved` is `false`. The command exits with 2 for `qualification_incomplete` and `blocked`, and 130 for `cancelled`.
+`qualification.json` is written when the run starts with `status` `running` and replaced after every stage. The final `status` is `reference_checks_passed`, `qualification_incomplete`, `blocked` or `cancelled`. It records the host, the toolchain, the search budget, each case and its outcome. `hardware_validation` is `pending` and `production_approved` is `false`. A case passes when its saved board has no open connection, KiCad's checks find nothing and only the electrical review is missing, which a person has to make. The command exits with 0 when every case passed, with 2 for `qualification_incomplete` and `blocked`, and 130 for `cancelled`.
 
 ### placement-study
 
@@ -182,7 +186,7 @@ The study routes private copies of the board in a temporary folder and removes t
 | `routability` | Grid step in mm, the nets with no path as placed, and for each such net its groups of reachable pads and the blockers. |
 | `cuts` | The bottlenecks too narrow for the nets that must cross them, described below. |
 
-`cuts` has the grid `step_mm` and track `pitch_mm` in mm and the judged `nets`. `certificate` is the rectangle with the largest bound, or null: its `region` in grid cells (left, top, right, bottom), the `crossing` nets, the `capacity` in tracks and `unroutable_at_least`, the number of nets that cannot all be routed. `region_mm` is the same rectangle in board mm and `verified` says the recount from the region alone agreed. `family` holds the `regions` whose bounds add up, the union of their `crossing` nets, the summed `capacity` and its own `unroutable_at_least`, never below the single certificate's; `family_verified` says every region recounted. `weighted`, or null, appears when weighting overlapping regions proves more than the family: the `regions`, their `weights` as exact fractions such as "1/2", the `crossing` nets, the weighted `capacity`, the exact `value` before rounding up and `unroutable_at_least`; `weighted_verified` says the recount and the exact recomputation agreed. `relief` lists the `parts` (one reference or a pair) whose absence lowers the single bound, with the recounted `unroutable_at_least`. A board whose masks would exceed the cell limit is searched on a coarser grid: `step_mm` is that grid and `coarsened_from_mm` the step asked for. `explanation` restates the result in plain sentences: any coarser grid, the crowded area in mm, the nets that cannot all fit, the family and weighted totals when larger, and the parts to move.
+`cuts` has the grid `step_mm` and track `pitch_mm` in mm and the judged `nets`. `certificate` is the rectangle with the largest bound, or null: its `region` in grid cells (left, top, right, bottom), the `crossing` nets, the `capacity` in tracks and `unroutable_at_least`, the number of nets that cannot all be routed. `region_mm` is the same rectangle in board mm and `verified` says the recount from the region alone agreed. `family` holds the `regions` whose bounds add up, the union of their `crossing` nets, the summed `capacity` and its own `unroutable_at_least`, never below the single certificate's; `family_verified` says every region recounted. `relief` lists the `parts` (one reference or a pair) whose absence lowers the single bound, with the recounted `unroutable_at_least`. A board whose masks would exceed the cell limit is searched on a coarser grid: `step_mm` is that grid and `coarsened_from_mm` the step asked for. `explanation` restates the result in plain sentences: any coarser grid, the crowded area in mm, the nets that cannot all fit, the family's total when larger, and the parts to move.
 
 No certificate does not mean a board is routable.
 

@@ -491,7 +491,6 @@ class RecoveryTests(unittest.TestCase):
     def test_repair_alternatives_are_interleaved_with_other_pending_nets(self):
         from pcb.net_routing import runner
 
-        self.assertTrue(hasattr(runner.RoundQueue, "defer_alternatives"))
         queue = [[{"pending": index}] for index in range(6)]
         candidates = [
             {**request(), "candidate": index, "recovery_stage": 4} for index in range(3)
@@ -559,7 +558,6 @@ class RecoveryTests(unittest.TestCase):
     def test_board_change_recompiles_pending_repairs_without_old_geometry(self):
         from pcb.net_routing import runner
 
-        self.assertTrue(hasattr(runner.RoundQueue, "invalidate_compiled"))
         first = {
             **copy.deepcopy(request()),
             "recovery_stage": 4,

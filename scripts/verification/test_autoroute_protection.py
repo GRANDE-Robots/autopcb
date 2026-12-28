@@ -6,7 +6,6 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-import importlib.util
 import unittest
 
 
@@ -35,7 +34,6 @@ class ProtectedBoardTests(unittest.TestCase):
         Outputs:
             The protected state from ``ProtectedState.capture``.
         """
-        self.assertIsNotNone(importlib.util.find_spec("pcb.net_routing.protection"))
         from pcb.net_routing.protection import ProtectedState
 
         return ProtectedState.capture(board.encode(), schematic, movable=movable)

@@ -139,6 +139,23 @@ class CoupledPairsTests(PairBoardCase):
         )
         self.assertIsNone(pair["reason"])
 
+    def test_a_rule_that_may_concern_a_pair_counts_where_it_asks_for_more(self):
+        """The numbers of the nets decide it, and only KiCad knows them."""
+        for limit, dimensions in (
+            ("(constraint clearance (min 0.23mm))", (0.3, 0.23, 0.23)),
+            ("(constraint clearance (min 0.12mm))", (0.3, 0.15, 0.15)),
+            ("(constraint diff_pair_gap (min 0.24mm))", (0.3, 0.24, 0.15)),
+            ("(constraint track_width (max 0.2mm))", (0.2, 0.15, 0.15)),
+        ):
+            with self.subTest(limit):
+                (pair,) = self.found(
+                    rules=f"""(rule "a" (condition "A.Net != 7") {limit})"""
+                )
+                self.assertEqual(
+                    [pair[f"{name}_nm"] for name in ("width", "gap", "between")],
+                    [mm(value) for value in dimensions],
+                )
+
     def test_a_custom_clearance_between_the_nets_widens_the_gap(self):
         (pair,) = self.found(
             rules='(rule "all" (constraint clearance (min 0.21mm)))',

@@ -34,8 +34,8 @@ class GridModel:
     ``footprints`` maps a footprint UUID to a detached copy at another pose,
     or to None to leave its pads out. ``policy`` is the routing policy: its
     layers are the ones routed, and its widths and clearances apply on top
-    of the net classes. The search ignores bends and route order, and
-    clearances are eased by one grid step so no legal path can fall between
+    of the net classes. The search ignores bends and route order, and every
+    distance is eased by one grid step so no legal path can fall between
     grid points: it reaches every place the detailed router can. With
     ``saved_copper``, the board's tracks and vias count as obstacles too.
     """
@@ -166,7 +166,7 @@ class GridModel:
             skip: Footprint UUIDs whose pads are left out of the obstacles.
         """
         # The router keeps a clearance from its bounds; the board needs its copper-to-edge rule.
-        inset = max(0, self.edge - clearance)
+        inset = self.edge - clearance
         x0, y0, x1, y1 = (
             value + sign * inset for value, sign in zip(self.outline, (1, 1, -1, -1))
         )
@@ -196,11 +196,13 @@ class GridModel:
             self.layers,
             net,
             width,
-            max(0, clearance - self.step),
+            clearance,
             via_size,
             via_drill,
             shapes,
-            max_cells=self.MAX_CELLS,
+            # The outermost cells come on top of those that the step was chosen for.
+            max_cells=2 * self.MAX_CELLS,
+            slack=self.step,
         )
 
     def terminal(self, router: GridRouter, pad) -> Terminal:

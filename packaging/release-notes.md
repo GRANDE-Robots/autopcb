@@ -9,11 +9,17 @@ Installers for Windows, Linux and macOS, and a debug-signed Android APK. `SHA256
 
 AutoPCB is free software under the GNU General Public License, version 3 or later, and the source code of this version is attached. Every installer has a `licenses` folder, and the APK a `licenses.txt`, with the licenses of the software in it.
 
+**Routing**
+
+- The two tracks of a differential pair are drawn side by side, with the pair width and gap of their net class or custom rule. AutoPCB does not calculate their impedance or make them equally long. The [README](https://github.com/GRANDE-Robots/autopcb#what-it-does-not-do) says which pairs it knows.
+- The search follows KiCad's custom rules for track width, clearance, pair gap and the clearance of unplated holes. The other kinds are applied by KiCad's check, so connections near them can stay open.
+- A gap that is exactly as wide as the clearance is enough, so tracks reach rows of pads at 0.4 mm pitch where the board's rules leave room for them.
+
 **What was checked**
 
 - Software: the full test suite, the code-rules audit, `ruff format` and `ruff check` pass in CI on Linux, macOS and Windows.
 - Windows installer, Linux package and both macOS disk images: each was installed on a CI machine with KiCad 10, where the desktop window opened and both reference designs were routed with no open connection and passed KiCad's electrical and design rule checks. Their checked export stays blocked, as it should, because it needs a person's electrical review. On Windows and Linux the program was then removed.
-- Desktop app: its tests ran in CI on Linux, Windows and both kinds of Mac. Before the release a script also clicked through a design in the installed app on Windows and both kinds of Mac, from the requirements to the draft export.
+- Desktop app: its tests ran in CI on Linux, Windows and both kinds of Mac.
 - Android: unit tests, and pairing over HTTP and HTTPS and the choice of language on an emulator in CI.
 - iOS: unit tests, and pairing over HTTPS and the choice of language on a simulator, pass in CI. No iOS build is attached, because installing on an iPhone needs an Apple Developer account.
 

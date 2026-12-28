@@ -6,7 +6,6 @@ Copyright: GRANDE Robots and Aaron John Sabu
 """
 
 import unittest
-import inspect
 import math
 import random
 from array import array
@@ -414,7 +413,6 @@ class TopologyBoundTests(unittest.TestCase):
         self.assertGreaterEqual(compared, 5)
 
     def test_partial_bound_stops_after_reaching_start_and_stays_optimistic(self):
-        self.assertIn("stop_at", inspect.signature(relaxed_costs).parameters)
         router = GridFixtures.model()
         gx, gy = router._index(GridFixtures.point(8, 5))
         sx, sy = router._index(GridFixtures.point(8.25, 5))
@@ -437,7 +435,6 @@ class TopologyBoundTests(unittest.TestCase):
         )
 
     def test_partial_bound_never_calls_unexplored_cells_unreachable(self):
-        self.assertIn("stop_at", inspect.signature(relaxed_costs).parameters)
         wall = Obstacle(
             GridFixtures.point(4.5, 0),
             GridFixtures.point(5.5, 10),

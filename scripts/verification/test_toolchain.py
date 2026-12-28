@@ -177,6 +177,10 @@ class RouterCacheTests(unittest.TestCase):
             self.assertEqual(
                 toolchain.RouterCache.freerouting().name, "freerouting-2.5.0.jar"
             )
+            report = toolchain.inspect_toolchain(cli=Path(home) / "kicad-cli")
+            self.assertEqual(
+                report["freerouting"]["jar"], str(toolchain.RouterCache.freerouting())
+            )
 
 
 class NativeDiscoveryTests(unittest.TestCase):

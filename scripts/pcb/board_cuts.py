@@ -21,13 +21,7 @@ from pathlib import Path
 
 from core.paths import CACHE_ENV
 from core.pcb_io import net_classes
-from pcb.cut_certificate import (
-    Box,
-    CutCertificate,
-    CutFamily,
-    CutProblem,
-    CutWeights,
-)
+from pcb.cut_certificate import Box, CutCertificate, CutFamily, CutProblem
 from pcb.route_optimizer import Point, mm
 from pcb.routability import GridModel
 
@@ -360,8 +354,7 @@ class BoardCuts:
             The grid step and track spacing in millimetres, the judged nets, the
             best certificate or None, its region in board millimetres, whether the
             recount confirmed it, the family of regions whose bounds add up and its
-            recount, the fractionally weighted regions when they prove more than the
-            family and their recount, the parts whose absence would lower the single bound, and an
+            recount, the parts whose absence would lower the single bound, and an
             ``explanation`` of all this in plain sentences.
             No certificate does not show the board is routable. A board whose rule
             sets times grid cells exceed MAX_MASK_CELLS is searched on the finest
@@ -379,8 +372,6 @@ class BoardCuts:
         positive = search.positive()
         found, family = search.best(positive), CutFamily(search)
         combined = family.best(positive)
-        weights = CutWeights(search)
-        weighted = weights.best(positive, combined)
         left, top = self.model.outline[:2]
         report = {
             "step_mm": problem.step_nm / 1e6,
@@ -395,8 +386,6 @@ class BoardCuts:
             "verified": bool(found) and search.verify(found),
             "family": combined,
             "family_verified": bool(combined) and family.verify(combined),
-            "weighted": weighted,
-            "weighted_verified": bool(weighted) and weights.verify(weighted),
             "relief": self.relief(found) if found else [],
         }
         report["explanation"] = CutExplanation()(report)
@@ -475,9 +464,8 @@ class CutExplanation:
 
         Outputs:
             Sentences naming the crowded area in board millimetres, the nets that
-            cannot all fit, the family and weighted totals when they prove more, and
-            the parts whose
-            move would help, or that no tested move did.
+            cannot all fit, the family's total when it proves more, and the parts
+            whose move would help, or that no tested move did.
         """
         lines = []
         if report.get("coarsened_from_mm"):
@@ -504,13 +492,6 @@ class CutExplanation:
             lines.append(
                 f"Counting {len(family['regions'])} crowded areas together, at least "
                 f"{family['unroutable_at_least']} nets cannot be routed as placed."
-            )
-        weighted = report.get("weighted")
-        if weighted:
-            lines.append(
-                f"Weighting {len(weighted['regions'])} crowded areas that share nets, "
-                f"at least {weighted['unroutable_at_least']} nets cannot be routed as "
-                "placed."
             )
         if report.get("relief"):
             best = report["relief"][0]
@@ -540,10 +521,11 @@ class CutRelief:
     def key(self, board, policy) -> str:
         """A digest of everything the certificate depends on.
 
-        The parts' poses, every pad's net, net class, place and size, the net
-        classes' track widths and clearances, the outline, the policy, the grid
-        step and cell limit that choose the grid, and the kind of search, so
-        files from an older search are not read.
+        The parts' poses, every pad's net, net class, place, size, hole and own
+        clearance, the net classes' track widths and clearances, the board's
+        minima, the outline, the policy, the grid step and cell limit that choose
+        the grid, and the kind of search, so files from an older search are not
+        read.
         Tracks are left out: they do not change the certificate. The
         router runs each recovery in a fresh process, so the digest names a file
         that later processes can reuse.
@@ -559,6 +541,9 @@ class CutRelief:
                 pad.GetSize().x,
                 pad.GetSize().y,
                 pad.GetDrillSize().x,
+                pad.GetDrillSize().y,
+                pad.GetAttribute(),
+                pad.GetClearanceOverrides(None),
                 pad.GetOrientationDegrees(),
                 pad.GetLayerSet().FmtHex(),
             )
@@ -572,6 +557,7 @@ class CutRelief:
                 "outline": [box.GetX(), box.GetY(), box.GetRight(), box.GetBottom()],
                 "edge": settings.m_CopperEdgeClearance,
                 "hole": settings.m_HoleClearance,
+                "minimum": settings.m_MinClearance,
                 "classes": {
                     name: (item.GetTrackWidth(), item.GetClearance())
                     for name, item in net_classes(board).items()
@@ -579,7 +565,7 @@ class CutRelief:
                 "policy": policy or {},
                 "step": self.STEP,
                 "limit": self.MAX_MASK_CELLS,
-                "kind": "family, crossing-net pitch, fitted grid",
+                "kind": "family, crossing-net pitch, fitted grid, eased distances",
             },
             sort_keys=True,
             default=str,

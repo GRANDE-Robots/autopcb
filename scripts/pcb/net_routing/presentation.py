@@ -156,15 +156,7 @@ class PreparationDisplay:
                 ),
                 ("Vias", geometry.get("via_count")),
                 ("Track joints", geometry.get("degree_two_joints")),
-                (
-                    "Review PNGs / PDFs",
-                    "Current" if report.get("views_current") else "Refresh needed",
-                ),
                 ("Source checks", "Passed; saved files were stable during inspection"),
-                (
-                    "Board publication",
-                    "Disabled; routing and verification remain incomplete",
-                ),
             ]
         )
         counts = Counter((item[0], item[1]) for item in drc.get("violation_keys", []))
@@ -208,7 +200,7 @@ class PreparationDisplay:
             ConsoleFormat.names(
                 console, "USB / Ethernet nets", reference.get("high_speed_nets", [])
             )
-        console.line("Next: preview routing, or refresh review files if marked above.")
+        console.line("Next: preview routing.")
 
 
 show_preparation = PreparationDisplay()
@@ -349,8 +341,9 @@ class RunDisplay:
         Inputs:
             console: the output console.
             report: the run report; its status, opens, coupled pairs, last result,
-                deferred nets and blockers are listed, followed by the command that
-                resumes or restarts the preview when the run has an identifier.
+                deferred nets, policy notes and blockers are listed, followed by the
+                command that resumes or restarts the preview when the run has an
+                identifier.
         """
         status = report["status"]
         heading = (
@@ -406,6 +399,8 @@ class RunDisplay:
             console.line(f"{len(names)} deferred nets: {reason}", prefix="  - ")
             if console.verbose:
                 ConsoleFormat.names(console, "Nets", names)
+        for note in report.get("policy_notes", []):
+            console.line(note, prefix="  - ")
         repair_blockers = report.get("reference_repair_blockers", [])
         if repair_blockers:
             console.line(

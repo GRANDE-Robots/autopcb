@@ -11,13 +11,11 @@ from __future__ import annotations
 from core.project import native_path
 
 import argparse
-import hashlib
 import json
 import math
 import sys
 import tempfile
 import time
-from collections import Counter
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -37,7 +35,6 @@ from pcb.freeroute_delta import (
     shortcut_clearance_checker,
 )
 from pcb.net_routing.controller import decode_checkpoint
-from pcb.net_routing.electrical import Branch, Evidence, Quantity, Scenario, assess_tree
 from pcb.net_routing.external import retain_candidate
 from pcb.net_routing.fast import record_unimproved_batch
 from pcb.net_routing.inventory import inventory_board
@@ -83,28 +80,15 @@ class StitchDimensions:
 
 
 @dataclass(frozen=True)
-class StitchProof:
-    """A source-bound calculation for an entire disconnected ground island."""
-
-    pad_id: str
-    dimensions: StitchDimensions
-    max_length: int
-    branches: tuple[Branch, ...]
-    scenarios: tuple[Scenario, ...]
-    island_items: tuple[str, ...] = ()
-    board_sha256: str = ""
-
-
-@dataclass(frozen=True)
 class StitchAllowance:
-    """Maximum stitch length and the exact island covered by its load model."""
+    """Maximum stitch length and the exact island that it covers."""
 
     max_length: int
     island_items: frozenset[str]
 
 
 class StitchAllowances:
-    """Binds ground-stitch length allowances to exact copper islands and their evidence."""
+    """Binds ground-stitch length allowances to exact copper islands."""
 
     @staticmethod
     def working_stitch_allowances(
@@ -154,158 +138,6 @@ class StitchAllowances:
             isinstance(allowance, StitchAllowance)
             and frozenset(actual) == allowance.island_items
         )
-
-    @staticmethod
-    def verified_pad_limits(
-        project: Path,
-        proofs: tuple[StitchProof, ...],
-        dimensions: StitchDimensions,
-        *,
-        board_sha256: str,
-    ) -> dict[str, StitchAllowance]:
-        """Require a matching board, complete island identity and assessed scenarios.
-
-        Inputs:
-            project: Project directory used for the electrical assessment.
-            proofs: Candidate branch evidence, one per ground pad.
-            dimensions: The board's stitch dimensions the proofs must match.
-            board_sha256: SHA-256 of the board the proofs were made for.
-        Outputs:
-            For each pad whose proof is unique, matches the board and dimensions, has the
-            pad-trace-via-plane topology with normal, transient and fault scenarios and
-            passes the assessment, an allowance with its maximum length and island items.
-            Other proofs are skipped.
-        """
-        result = {}
-        counts = Counter(
-            proof.pad_id
-            for proof in proofs
-            if isinstance(proof, StitchProof)
-            and isinstance(proof.pad_id, str)
-            and proof.pad_id
-        )
-        for proof in proofs:
-            if (
-                not isinstance(proof, StitchProof)
-                or not isinstance(proof.pad_id, str)
-                or not proof.pad_id
-                or counts[proof.pad_id] != 1
-                or proof.dimensions != dimensions
-                or isinstance(proof.max_length, bool)
-                or not isinstance(proof.max_length, int)
-                or proof.max_length <= 0
-                or not isinstance(board_sha256, str)
-                or len(board_sha256) != 64
-                or any(char not in "0123456789abcdef" for char in board_sha256)
-                or proof.board_sha256 != board_sha256
-                or not isinstance(proof.island_items, tuple)
-                or not proof.island_items
-                or any(
-                    not isinstance(uid, str) or not uid for uid in proof.island_items
-                )
-                or len(set(proof.island_items)) != len(proof.island_items)
-                or proof.pad_id not in proof.island_items
-            ):
-                continue
-            topology = {
-                (item.identifier, item.parent, item.child, item.kind)
-                for item in proof.branches
-            }
-            if topology != {
-                ("track", "pad", "via", "track"),
-                ("via", "via", "plane", "via"),
-            }:
-                continue
-            if not {"normal", "transient", "fault"} <= {
-                item.name for item in proof.scenarios
-            }:
-                continue
-            # Loads placed at the root would bypass the proposed trace and via and
-            # falsely report zero current through both branches.
-            if any(
-                len(item.loads) != 1 or item.loads[0][0] != "plane"
-                for item in proof.scenarios
-            ):
-                continue
-            try:
-                assessment = assess_tree(
-                    project, "pad", proof.branches, proof.scenarios
-                )
-            except ValueError:
-                continue
-            # Input arithmetic is not a verification of the cited ratings or of
-            # their applicability to these specific track and via dimensions.
-            # The assessor does not yet provide such verification, so fail closed.
-            if (
-                assessment.status == "within_input_limits"
-                and assessment.electrically_verified
-            ):
-                result[proof.pad_id] = StitchAllowance(
-                    proof.max_length, frozenset(proof.island_items)
-                )
-        return result
-
-    @staticmethod
-    def proofs_from_policy(policy: dict) -> tuple[StitchProof, ...]:
-        """Decode optional assessed branches from the source-bound routing policy.
-
-        Inputs:
-            policy: The routing policy dictionary; its zone_stitch proofs are decoded.
-        Outputs:
-            The decoded proofs. Raises ValueError for an invalid evidence policy or
-            malformed branch evidence.
-        """
-        settings = policy.get("zone_stitch", {})
-        if not isinstance(settings, dict) or not isinstance(
-            settings.get("proofs", []), list
-        ):
-            raise ValueError("Invalid zone-stitch evidence policy")
-
-        def quantity(value):
-            """Decode a value, unit and evidence record into a Quantity."""
-            return Quantity(
-                value["value"], value["unit"], Evidence(**value["evidence"])
-            )
-
-        try:
-            result = []
-            for item in settings.get("proofs", []):
-                branches = tuple(
-                    Branch(
-                        branch["identifier"],
-                        branch["parent"],
-                        branch["child"],
-                        branch["kind"],
-                        quantity(branch["capacity"]),
-                        quantity(branch["resistance"]),
-                    )
-                    for branch in item["branches"]
-                )
-                scenarios = tuple(
-                    Scenario(
-                        scenario["name"],
-                        tuple(
-                            (load["node"], quantity(load["quantity"]))
-                            for load in scenario["loads"]
-                        ),
-                        quantity(scenario["max_drop"]),
-                    )
-                    for scenario in item["scenarios"]
-                )
-                result.append(
-                    StitchProof(
-                        item["pad_id"],
-                        StitchDimensions(**item["dimensions"]),
-                        item["max_length"],
-                        branches,
-                        scenarios,
-                        tuple(item.get("island_items", ())),
-                        item.get("board_sha256", ""),
-                    )
-                )
-            return tuple(result)
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError(f"Invalid zone-stitch branch evidence: {error}") from error
 
 
 class StitchGeometry:
@@ -1119,7 +951,7 @@ class ZoneStitchRun:
             progress: Callable that receives status messages.
         Outputs:
             The retained preview record with the stitch counts, or a record with status
-            blocked_missing_electrical_evidence or no_candidate when nothing was proposed.
+            ground_outside_working_scope or no_candidate when nothing was proposed.
             Raises ValueError for an invalid source preview or board and RuntimeError when
             protected items or the source preview change.
         """
@@ -1127,7 +959,7 @@ class ZoneStitchRun:
         project = project.resolve()
         run_id = _run_id(run_id)
         assets = asset_root(project)
-        policy, policy_hash = read_config(config_path(project, "autopcb.json"))
+        _, policy_hash = read_config(config_path(project, "autopcb.json"))
         state_path = results_path(project, "autoroute") / f"{run_id}.json"
         state_bytes = state_path.read_bytes()
         state = json.loads(state_bytes)
@@ -1166,23 +998,15 @@ class ZoneStitchRun:
                 net = board.FindNet("GND")
                 if net is None:
                     raise ValueError("Board has no ground net")
-                eligible = StitchAllowances.verified_pad_limits(
-                    project,
-                    StitchAllowances.proofs_from_policy(policy),
-                    StitchBoard.dimensions(board, net),
-                    board_sha256=hashlib.sha256(preview).hexdigest(),
-                )
                 working_classes = working_connectivity_classes(board)
-                for uid, allowance in StitchAllowances.working_stitch_allowances(
-                    board, working_classes
-                ).items():
-                    eligible.setdefault(uid, allowance)
                 result = ZoneStitchSearch.propose(
                     board,
                     report,
                     native_path(snapshot.directory, ".kicad_pro"),
                     rules,
-                    eligible=eligible,
+                    eligible=StitchAllowances.working_stitch_allowances(
+                        board, working_classes
+                    ),
                     compact_vias=working_classes is not None,
                     progress=progress,
                 )
@@ -1190,11 +1014,11 @@ class ZoneStitchRun:
                 result["working_connectivity"] = working_classes is not None
                 progress(
                     f"Screened {result['open_pads']} ground pads associated with open connections; "
-                    f"proposed {result['proposed_stitches']} stitches; "
+                    f"proposed {result['proposed_stitches']} stitches, whose current capacity is not checked"
                     + (
-                        f"{result['unassessed_pads']} without a working allowance; electrical qualification remains open"
-                        if working_classes is not None
-                        else f"{result['unassessed_pads']} lack current-board island electrical evidence"
+                        f"; skipped {result['unassessed_pads']} because the GND net class is not in working_scope"
+                        if result["unassessed_pads"]
+                        else ""
                     )
                 )
                 if result["proposed_stitches"]:
@@ -1210,7 +1034,7 @@ class ZoneStitchRun:
             if not result["proposed_stitches"]:
                 record_unimproved_batch(project, run_id, time.monotonic() - started)
                 status = (
-                    "blocked_missing_electrical_evidence"
+                    "ground_outside_working_scope"
                     if result["unassessed_pads"]
                     else "no_candidate"
                 )

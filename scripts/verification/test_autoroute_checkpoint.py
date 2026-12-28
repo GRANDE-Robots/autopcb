@@ -104,7 +104,7 @@ class CheckpointRoutingTests(unittest.TestCase):
             pitch=0.5,
         )
         self.assertEqual(window, (6.0, 6.0, 16.0, 14.0))
-        self.assertEqual(step, 0.100001)
+        self.assertEqual(step, 0.1)
         self.assertLess((window[2] - window[0]) * (window[3] - window[1]), 100 * 100)
 
     def test_checkpoint_window_reserves_room_for_physical_access(self):

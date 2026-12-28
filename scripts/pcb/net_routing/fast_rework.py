@@ -1116,21 +1116,17 @@ class BottomPlacement:
         board,
         allowed: set[str],
         excluded: set[str],
-        *,
-        allow_ground_anchor: bool = False,
-        allow_protected_anchor: bool = False,
     ) -> tuple[str, ...]:
-        """Find signal resistors and optional private anchored-pose hypotheses.
+        """Find the resistors that a bottom-side repair may move.
 
         Inputs:
             board: The loaded board.
             allowed: Router classes that may be repaired.
             excluded: Protected net names.
-            allow_ground_anchor: Accept a resistor anchored on a protected ground net.
-            allow_protected_anchor: Accept a resistor anchored on another protected net.
         Outputs:
             The sorted references of unlocked bottom-side surface-mount resistors whose
-            signal nets are all in allowed classes.
+            signal nets are all in allowed classes. A resistor with a pad on a protected
+            net counts when it can turn around that pad.
         """
         import pcbnew
         from pcb.net_routing.relocation import (
@@ -1166,11 +1162,9 @@ class BottomPlacement:
             if not names:
                 continue
             if names & excluded:
-                pose = (
-                    ground_anchor_pose(part, excluded) if allow_ground_anchor else None
+                pose = ground_anchor_pose(part, excluded) or protected_anchor_pose(
+                    part, excluded
                 )
-                if pose is None and allow_protected_anchor:
-                    pose = protected_anchor_pose(part, excluded)
                 if pose is None or names != {pose.signal_net, pose.anchor_net}:
                     continue
                 if part.GetParentGroup() is not None:
@@ -1193,9 +1187,6 @@ class BottomPlacement:
         candidate: dict,
         allowed: set[str],
         excluded: set[str],
-        *,
-        allow_ground_anchor: bool = False,
-        allow_protected_anchor: bool = False,
     ) -> tuple | None:
         """Accept only explicit poses whose protected pads remain unchanged.
 
@@ -1204,8 +1195,6 @@ class BottomPlacement:
             candidate: A reroute candidate with movable parts and nets.
             allowed: Router classes that may be repaired.
             excluded: Protected net names.
-            allow_ground_anchor: Accept a resistor anchored on a protected ground net.
-            allow_protected_anchor: Accept a resistor anchored on another protected net.
         Outputs:
             Tuples (reference, x_mm, y_mm, rotation_deg) in mm and degrees, or None when a
             pose is malformed, moves a protected pad or leaves the allowed classes.
@@ -1276,11 +1265,9 @@ class BottomPlacement:
             if not pad_nets:
                 return None
             if pad_nets & excluded:
-                pose = (
-                    ground_anchor_pose(part, excluded) if allow_ground_anchor else None
+                pose = ground_anchor_pose(part, excluded) or protected_anchor_pose(
+                    part, excluded
                 )
-                if pose is None and allow_protected_anchor:
-                    pose = protected_anchor_pose(part, excluded)
                 if (
                     pose is None
                     or pad_nets != {pose.signal_net, pose.anchor_net}
@@ -1424,11 +1411,7 @@ class CandidateCompiler:
         deferred = set(RouterNames.net_names(defer_affected))
         if bottom_placement:
             if not BottomPlacement.eligible_signal_resistors(
-                board,
-                allowed_set,
-                excluded,
-                allow_ground_anchor=True,
-                allow_protected_anchor=True,
+                board, allowed_set, excluded
             ):
                 return {"status": "no_eligible_bottom_resistors"}
         tracks = {item.m_Uuid.AsString(): item for item in board.GetTracks()}
@@ -1478,12 +1461,7 @@ class CandidateCompiler:
                 repair = candidate.get("rip_up", {})
                 poses = (
                     BottomPlacement.placement_poses(
-                        board,
-                        candidate,
-                        allowed_set,
-                        excluded,
-                        allow_ground_anchor=True,
-                        allow_protected_anchor=True,
+                        board, candidate, allowed_set, excluded
                     )
                     if bottom_placement
                     else ()

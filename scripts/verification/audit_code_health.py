@@ -29,6 +29,7 @@ class RuleFindings:
     """
 
     COPYRIGHT = "Copyright: GRANDE Robots and Aaron John Sabu"
+    SOURCES = ("scripts", "packaging", "apps")
     FOLDERS = (
         "packaging",
         "config",
@@ -62,10 +63,10 @@ class RuleFindings:
         self.support = support
 
     def sources(self) -> list[Path]:
-        """List the maintained Python files under ``scripts/`` and ``packaging/``."""
+        """List the maintained Python files under the SOURCES folders."""
         return sorted(
             path
-            for folder in ("scripts", "packaging")
+            for folder in self.SOURCES
             for path in (self.support / folder).rglob("*.py")
             if "__pycache__" not in path.parts
         )
@@ -221,7 +222,8 @@ class RuleFindings:
         found["missing_header"] = sorted(
             {*found["missing_header"], *self.headerless_sources()}
         )
-        folders = {path.parent for path in sources}
+        apps = self.support / "apps"
+        folders = {path.parent for path in sources if not path.is_relative_to(apps)}
         folders |= {self.support / folder for folder in ("scripts", *self.FOLDERS)}
         found["missing_readme"] = sorted(
             folder.relative_to(self.support).as_posix()
@@ -293,9 +295,9 @@ class CodeHealth:
         Outputs: None. Raises ValueError when there is no script folder.
         """
         self.support = asset_root(project)
-        self.scripts = self.support / "scripts"
-        if not self.scripts.is_dir():
-            raise ValueError(f"Script directory not found: {self.scripts}")
+        scripts = self.support / "scripts"
+        if not scripts.is_dir():
+            raise ValueError(f"Script directory not found: {scripts}")
 
     def syntax_errors(self, files: list[Path]) -> list[dict]:
         """Parse each file and return the ones that fail, with the error text."""
@@ -306,17 +308,21 @@ class CodeHealth:
             except (OSError, SyntaxError, UnicodeError) as error:
                 errors.append(
                     {
-                        "file": path.relative_to(self.scripts).as_posix(),
+                        "file": path.relative_to(self.support).as_posix(),
                         "error": str(error),
                     }
                 )
         return errors
 
     def ruff(self, arguments: tuple[str, ...]) -> dict:
-        """Run one Ruff command on the script folder and report its outcome."""
+        """Run one Ruff command on the source folders and report its outcome."""
+        folders = [self.support / name for name in RuleFindings.SOURCES]
         try:
             result = subprocess.run(
-                [sys.executable, "-m", "ruff", *arguments, str(self.scripts)],
+                [
+                    *(sys.executable, "-m", "ruff", *arguments),
+                    *(str(folder) for folder in folders if folder.is_dir()),
+                ],
                 cwd=self.support,
                 capture_output=True,
                 text=True,
@@ -341,15 +347,14 @@ class CodeHealth:
         Outputs:
             A report whose ``status`` is ``ok``, ``failed`` or ``unavailable``.
             A missing formatter is never counted as a pass. Raises ValueError
-            when the script folder holds no Python file.
+            when the source folders hold no Python file.
         """
-        files = sorted(
-            p for p in self.scripts.rglob("*.py") if "__pycache__" not in p.parts
-        )
+        findings = RuleFindings(self.support)
+        files = findings.sources()
         if not files:
-            raise ValueError(f"No Python files found in {self.scripts}")
+            raise ValueError(f"No Python files found in {self.support}")
         errors = self.syntax_errors(files)
-        found = RuleFindings(self.support).collect()
+        found = findings.collect()
         baseline = RulesBaseline.beside(self.support)
         if shrink_baseline:
             baseline.shrink(found)

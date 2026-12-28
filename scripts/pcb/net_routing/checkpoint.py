@@ -164,22 +164,6 @@ class CheckpointChooser:
         return tuple(island for members in split_groups for island in members)
 
     @staticmethod
-    def choose_repair(
-        original_board, net: Net, *, maximum: int = 3, offset: int = 0
-    ) -> CheckpointSelection:
-        """Select every surviving fragment of an original island split by rip-up."""
-        fragments = CheckpointChooser.repair_fragments(original_board, net)
-        if not fragments:
-            raise ValueError("Rip-up did not split an original surviving copper island")
-        if len(fragments) > maximum:
-            raise UnsupportedRoutingRequest(
-                "Rip-up needs more coordinated island fragments than the checkpoint limit"
-            )
-        return choose_checkpoint(
-            replace(net, islands=fragments), maximum=maximum, offset=offset
-        )
-
-    @staticmethod
     def choose_transaction(
         original_board,
         net: Net,

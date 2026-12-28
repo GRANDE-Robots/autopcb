@@ -184,7 +184,18 @@ class SingleNetSearchTests(unittest.TestCase):
             entry = next(project.glob("*.kicad_pro"))
             # A run has no progress samples until its first round ends.
             state = json.loads(path.read_text())
-            state.pop("progress_samples")
+            samples = state.pop("progress_samples")
+            measured = {
+                "open_connections": state["best_preview_opens"],
+                "seconds": state["elapsed_seconds"],
+            }
+            first = {**samples[0], "other_errors": 2, "other_warnings": 5}
+            last = {**samples[0], "other_errors": 1, "other_warnings": 5}
+            path.write_text(json.dumps({**state, "progress_samples": [first, last]}))
+            result = PreviewComparison(entry, run_id).run()
+            self.assertEqual(
+                result["measured"], {**measured, "errors": [2, 1], "warnings": [5, 5]}
+            )
             path.write_text(json.dumps(state))
             result = PreviewComparison(entry, run_id).run()
             self.assertEqual(
@@ -200,12 +211,8 @@ class SingleNetSearchTests(unittest.TestCase):
                 },
             )
             missing = result["after"]["open"]
-            opens = state["best_preview_opens"]
-            self.assertEqual(len(missing), opens)
-            self.assertEqual(
-                result["measured"],
-                {"open_connections": opens, "seconds": state["elapsed_seconds"]},
-            )
+            self.assertEqual(len(missing), state["best_preview_opens"])
+            self.assertEqual(result["measured"], measured)
             self.assertNotEqual(missing[0]["start"], missing[0]["end"])
             self.assertIn(" to ", missing[0]["label"])
             self.assertNotIn("open", result["before"])

@@ -34,7 +34,7 @@ class VerificationFindings:
         "unconnected_items": "Open connection",
         "schematic_parity": "Board and schematic",
     }
-    RANKS = {"error": 0, "review": 1, "blocked": 2, "warning": 3}
+    RANKS = {"error": 0, "blocked": 1, "warning": 2, "review": 3}
     REFERENCE = {
         "sampled_reference_gap": "Gap in sampled reference copper",
         "via_transition": "Layer transition needs return-path review",
@@ -123,6 +123,7 @@ class VerificationFindings:
             if row.check != self.CHECKS["unconnected_items"]:
                 count[row.severity] += len(row.places)
         opens = self.report["native"]["open_connections"]
+        passed = self.report["native"]["passed"]
         error = "other error" if opens else "error"
         parts = [
             f"{number} {one if number == 1 else many}"
@@ -133,8 +134,6 @@ class VerificationFindings:
                 (count["blocked"], "check switched off", "checks switched off"),
                 (count["review"], "point to review", "points to review"),
             )
-            if number > 0
+            if number > 0 or (not passed and one in ("open connection", error))
         ]
-        if self.report["native"]["passed"]:
-            return " · ".join(["KiCad's checks pass", *parts])
-        return " · ".join(parts)
+        return " · ".join((["KiCad's checks pass"] if passed else []) + parts)

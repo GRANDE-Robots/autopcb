@@ -71,8 +71,7 @@ class RoutingProgressTests(unittest.TestCase):
             ),
             ProgressPoints.make("2026-11-04T09:01:00-08:00", 139, "c"),
         ]
-        helper = getattr(progress.ProgressChart, "series_runs", None)
-        self.assertTrue(callable(helper), "scope-aware plot segmentation is missing")
+        helper = progress.ProgressChart.series_runs
         self.assertEqual(
             progress.ProgressPace.latest_scope_change(points, 2),
             (1, "Imported v4.2 baseline"),
@@ -162,45 +161,34 @@ class RoutingProgressTests(unittest.TestCase):
                     root, {"v4.1.kicad_pcb": digest}, "test", [asdict(preview)]
                 )
 
-    def test_record_publishes_source_bound_run_metrics_and_rejects_stale_ones(self):
-        self.assertTrue(hasattr(progress, "RunMetrics"))
+    def test_table_and_samples_with_the_old_symmetry_score_still_load(self):
+        saved = progress.replace(
+            ProgressPoints.make("2026-10-29T09:00:00-07:00", 285, "a", "b"),
+            routing_run_seconds=120.0,
+            optimization_evidence="run evidence",
+        )
+        preview = ProgressPoints.make("2026-10-29T10:00:00-07:00", 281, "c")
+        columns = [*progress.PREVIOUS_FIELDS, "symmetry_score"]
+        columns += progress.FIELDS[len(progress.PREVIOUS_FIELDS) :]
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)
             review = project / "deliverables" / "review"
             review.mkdir(parents=True)
-            current = ProgressPoints.make("2026-10-28T13:12:00-07:00", 381, "a", "b")
-            metrics = progress.RunMetrics(
-                "a" * 64, "b" * 64, 1.5, 120.0, "run evidence"
-            )
-            with (
-                mock.patch.object(
-                    progress, "check_saved_board", return_value=(current, {})
-                ),
-                mock.patch.object(
-                    progress, "_fingerprint", return_value=([], {}, "ignored")
-                ),
-            ):
-                result = progress.ProgressRecorder.record(
-                    project, review, Path("kicad-python"), "Check", run_metrics=metrics
-                )
-                self.assertEqual(result["status"], "recorded")
-                last = progress.read_history(review / progress.CSV_NAME)[-1]
-                self.assertEqual(
-                    (last.symmetry_score, last.routing_run_seconds), (1.5, 120.0)
-                )
-                before = (review / progress.CSV_NAME).read_bytes()
-                stale = progress.RunMetrics(
-                    "c" * 64, "b" * 64, 1.5, 120.0, "run evidence"
-                )
-                with self.assertRaisesRegex(ValueError, "source"):
-                    progress.ProgressRecorder.record(
-                        project,
-                        review,
-                        Path("kicad-python"),
-                        "Check",
-                        run_metrics=stale,
-                    )
-                self.assertEqual((review / progress.CSV_NAME).read_bytes(), before)
+            board = project / "board.kicad_pcb"
+            board.write_bytes(b"saved board")
+            digest = hashlib.sha256(board.read_bytes()).hexdigest()
+            saved = progress.replace(saved, pcb_sha256=digest)
+            table = review / progress.CSV_NAME
+            with table.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=columns)
+                writer.writeheader()
+                writer.writerow({**saved.as_row(), "symmetry_score": "1.5"})
+            history = progress.read_history(table)
+            self.assertEqual(history, [saved])
+            sample = {**asdict(preview), "symmetry_score": None}
+            progress.publish_preview(project, {board.name: digest}, "test", [sample])
+            points, first = progress.PreviewSeries.review_points(history, review)
+        self.assertEqual((points, first), ([saved, preview], 1))
 
     def test_report_counts_and_rejects_incomplete_checks(self):
         report = {

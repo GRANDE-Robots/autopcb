@@ -253,7 +253,7 @@ class LegRoom:
         for item in obstacles:
             if item.stops(via=True):
                 margin = (rules.vias.size + 1) // 2 + item.gap(
-                    rules.vias.clearance, via=True
+                    item.clearance(rules.vias.clearance), via=True
                 )
                 for cell in self._track._spatial_cells(item.lower, item.upper, margin):
                     self._around_vias.setdefault(cell, []).append((item, margin))
@@ -296,7 +296,7 @@ class LegRoom:
                     part.start,
                     part.end,
                     mate,
-                    half + max(rules.between, mate.min_track_clearance),
+                    half + mate.gap(rules.between),
                 )
                 for track, mates in zip(tracks, reversed(self._own))
                 for part in track

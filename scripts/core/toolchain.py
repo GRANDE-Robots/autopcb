@@ -196,7 +196,7 @@ class ToolchainInspector:
         jar = (
             freerouting_jar.resolve()
             if freerouting_jar is not None
-            else RouterCache.root() / "freerouting.jar"
+            else RouterCache.freerouting()
         )
         java = shutil.which("java")
         return {

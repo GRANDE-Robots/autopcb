@@ -194,7 +194,7 @@ try {
         $report.reference_qualification = Join-Path $qualification 'qualification.json'
         $result = Read-Json $report.reference_qualification
         $names = @($result.cases.name | Sort-Object)
-        Assert-Check ($run.ExitCode -eq 2 -and $result.status -eq 'qualification_incomplete' -and
+        Assert-Check ($run.ExitCode -eq 0 -and $result.status -eq 'reference_checks_passed' -and
                       ($names -join '|') -eq 'Temperature Sensor|USB Breakout') 'Unexpected reference qualification outcome.'
         foreach ($case in $result.cases) {
             Assert-Check ($case.stage -eq 'done' -and $case.native_passed -and $case.saved_opens -eq 0 -and
@@ -209,7 +209,7 @@ try {
         $report.step = 'desktop'
         Assert-Check (-not (Test-Path -LiteralPath $workspace)) 'The default desktop workspace must be fresh.'
         Start-Process -FilePath $shortcut
-        Write-Host 'In Requirements, enter "Four-layer full-speed Type-B USB breakout at 5 V".'
+        Write-Host 'On the New board tab, enter "Four-layer full-speed Type-B USB breakout at 5 V".'
         Write-Host 'Save requirements, propose the design, and approve creation as USB Desktop QA.'
         [void] (Read-Host 'Press Enter once AutoPCB shows the new board in Layout')
         $projectDir = Join-Path $workspace 'results\projects\USB Desktop QA'

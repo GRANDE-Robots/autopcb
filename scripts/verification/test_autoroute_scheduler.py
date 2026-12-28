@@ -6,7 +6,6 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,8 +20,7 @@ class SchedulerTests(unittest.TestCase):
     """Checks batch formation and conflict handling in the net scheduler."""
 
     def api(self):
-        """Return the net scheduler module after checking that it exists."""
-        self.assertIsNotNone(importlib.util.find_spec("pcb.net_routing.scheduler"))
+        """Return the net scheduler module."""
         from pcb.net_routing import scheduler
 
         return scheduler
@@ -86,7 +84,6 @@ class SchedulerTests(unittest.TestCase):
 
     def test_whole_board_work_includes_an_orphan_track_island(self):
         api = self.api()
-        self.assertTrue(hasattr(api, "work_from_board"))
         from pcb.net_routing.inventory import inventory_board
 
         with tempfile.TemporaryDirectory() as tmp:

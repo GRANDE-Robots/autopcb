@@ -106,17 +106,32 @@ class NetClasses:
         return classes
 
 
+class JoinedNetClasses:
+    """Lists the net classes that give a net its values."""
+
+    def __call__(self, net: Any) -> frozenset[str]:
+        """The names of the net's classes, and Default when they leave a value to it.
+
+        KiCad joins several names with commas, and a name can have commas of its own.
+        """
+        joined = str(net.GetNetClassName())
+        if "," not in joined:
+            return frozenset({joined})
+        effective = net.GetNetClassSlow()
+        return frozenset(
+            str(name)
+            for name in net.GetBoard().GetAllNetClasses()
+            if effective.ContainsNetclassWithName(name)
+        )
+
+
 class AssignedNetClasses:
     """Lists the net classes a net is assigned to."""
 
     def __call__(self, net: Any) -> frozenset[str]:
-        """The names of a net's classes.
-
-        KiCad joins the names of several classes with commas and appends Default when
-        they leave a value to it. That Default is not an assignment and is left out.
-        """
-        names = str(net.GetNetClassName()).split(",")
-        return frozenset(names) - ({"Default"} if len(names) > 1 else set())
+        """The names of a net's classes, without a Default that only fills in values."""
+        names = joined_net_classes(net)
+        return names - {"Default"} if len(names) > 1 else names
 
 
 class EnabledCopperLayers:
@@ -381,6 +396,7 @@ class BoardSaveGuard:
 copper_width = CopperWidth()
 copper_boundary = CopperBoundary()
 net_classes = NetClasses()
+joined_net_classes = JoinedNetClasses()
 assigned_net_classes = AssignedNetClasses()
 enabled_copper_layers = EnabledCopperLayers()
 quiet_duplicate_image_handlers = DuplicateImageHandlerFilter()

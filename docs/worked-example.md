@@ -75,7 +75,7 @@ autopcb --project "$P" verify
 
 `review attach` records the report's file name and SHA-256 in `autopcb.project.json`. When the report was attached unfilled, Verify blocked it with "The electrical report lacks passing measurements for these exact sources and policy." Any later change to the board, schematic, rules or policy invalidates the review in the same way, and a change to the report after `attach` is refused because its SHA-256 no longer matches.
 
-On a copy of an earlier run's workspace, with KiCad 10.0.8, a report filled with placeholder values took Verify to `design_checks_passed: true` with no blockers. That check only confirms that the files fit together. A placeholder is not a review, and no review of this board has been done.
+Verify only confirms that the files fit together; it cannot judge the review. No review of this board has been done.
 
 ## 5. Export
 
@@ -85,12 +85,3 @@ autopcb --project "$P" export
 ```
 
 The draft package is allowed with blockers and lists them. The checked package runs the same checks as Verify and refuses while any blocker remains. Neither approves production: hardware validation stays `pending` until the bench bring-up in the [temperature sensor review](temperature-sensor-review.md) has been run and recorded.
-
-## What this example shows
-
-| Kind | Result |
-| --- | --- |
-| Software checks | Proposal, creation, one route run, one apply, two verifications and a draft export ran without error. |
-| KiCad verification | 13 open connections at creation and 0 after one run, with no DRC, ERC or parity findings. |
-| Electrical review | Not done. The tooling binds a review to the verified sources and refuses an unfilled one. |
-| Hardware evidence | None. Bring-up is pending. |

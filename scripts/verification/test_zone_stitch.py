@@ -3,9 +3,6 @@
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
-import hashlib
-import json
-import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,13 +10,9 @@ from unittest import mock
 
 import pcbnew
 
-from pcb.checkpoints import read_config
-from pcb.net_routing.electrical import Branch, Evidence, Quantity, Scenario
-from pcb.net_routing.runner import _source_hashes
 from pcb.net_routing import zone_stitch
 from pcb.net_routing.zone_stitch import (
     StitchDimensions,
-    StitchProof,
     StitchGeometry,
     StitchAllowance,
     StitchAllowances,
@@ -27,7 +20,7 @@ from pcb.net_routing.zone_stitch import (
 
 
 class ZoneStitchGeometryTests(unittest.TestCase):
-    """Checks zone stitch geometry, clearance and electrical evidence."""
+    """Checks zone stitch geometry and clearance."""
 
     def test_native_shapes_accept_exact_clearance_without_changing_the_rules(self):
         from pcb.freeroute_delta import (
@@ -60,9 +53,8 @@ class ZoneStitchGeometryTests(unittest.TestCase):
         )
         trace = Trace("GND", "F.Cu", mm(0.5), (mm(10), mm(10)), (mm(10), mm(11)))
         via = Via("GND", (mm(10), mm(10)), mm(0.5), mm(0.3))
-        # Integer bounding envelopes include a safety inflation. The actual
-        # native shapes have exactly the required 0.2 mm physical gap.
-        self.assertFalse(
+        # The gap is exactly the required 0.2 mm.
+        self.assertTrue(
             shortcut_clearance_checker(
                 native_shortcut_obstacles(board), profile_for=lambda _: profile
             )((trace,))
@@ -322,110 +314,6 @@ class ZoneStitchGeometryTests(unittest.TestCase):
         ):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 StitchDimensions(*values)
-
-    def test_pad_access_requires_current_voltage_and_fault_evidence(self):
-        dimensions = StitchDimensions(500_000, 200_000, 800_000, 400_000, 250_000)
-        with tempfile.TemporaryDirectory() as temporary:
-            project = Path(temporary)
-            data = b"reviewed capacity and load evidence"
-            (project / "evidence.txt").write_bytes(data)
-            evidence = Evidence(
-                "evidence.txt",
-                hashlib.sha256(data).hexdigest(),
-                "section 2",
-                "verified",
-            )
-            capacity = Quantity(1, "A", evidence)
-            resistance = Quantity(0.01, "ohm", evidence)
-            load = Quantity(0.1, "A", evidence)
-            drop = Quantity(0.1, "V", evidence)
-            branches = (
-                Branch("track", "pad", "via", "track", capacity, resistance),
-                Branch("via", "via", "plane", "via", capacity, resistance),
-            )
-            scenarios = tuple(
-                Scenario(name, (("plane", load),), drop)
-                for name in ("normal", "transient", "fault")
-            )
-            board_hash = hashlib.sha256(b"board source").hexdigest()
-            island = ("pad-id", "other-pad-id", "track-id")
-            proof = StitchProof(
-                "pad-id", dimensions, 4_000_000, branches, scenarios, island, board_hash
-            )
-
-            def assess(proofs, source=board_hash):
-                """Verify the pad limits that proofs claim for the fixture board.
-
-                Inputs:
-                    proofs: The stitch proofs to verify.
-                    source: SHA-256 of the board the proofs are checked against; the
-                        fixture board's hash by default.
-                Outputs:
-                    The verified allowances, keyed by pad.
-                """
-                return StitchAllowances.verified_pad_limits(
-                    project, proofs, dimensions, board_sha256=source
-                )
-
-            self.assertEqual(assess(()), {})
-            # A source label and a matching hash do not verify the numbers or
-            # show that the cited values apply to the proposed copper.
-            self.assertEqual(assess((proof,)), {})
-            self.assertEqual(assess((proof, proof)), {})
-            self.assertEqual(
-                assess((proof,), hashlib.sha256(b"changed board").hexdigest()), {}
-            )
-            self.assertEqual(
-                assess(
-                    (StitchProof("pad-id", dimensions, 4_000_000, branches, scenarios),)
-                ),
-                {},
-            )
-            bypass = tuple(
-                Scenario(name, (("pad", load),), drop)
-                for name in ("normal", "transient", "fault")
-            )
-            bypass_proof = StitchProof(
-                "pad-id", dimensions, 4_000_000, branches, bypass, island, board_hash
-            )
-            self.assertEqual(assess((bypass_proof,)), {})
-            (project / "evidence.txt").write_text("changed")
-            self.assertEqual(assess((proof,)), {})
-            incomplete = StitchProof(
-                "pad-id",
-                dimensions,
-                4_000_000,
-                branches,
-                scenarios[:1],
-                island,
-                board_hash,
-            )
-            self.assertEqual(assess((incomplete,)), {})
-
-    def test_policy_accepts_zone_evidence_and_fingerprints_its_sources(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            project = Path(temporary)
-            assets = project / "autopcb"
-            (assets / "config").mkdir(parents=True)
-            source = project / "evidence.txt"
-            source.write_text("first")
-            policy = {
-                "schema": 1,
-                "max_pins": 3,
-                "zone_stitch": {
-                    "proofs": [{"capacity": {"evidence": {"source": "evidence.txt"}}}]
-                },
-            }
-            (assets / "config" / "autopcb.json").write_text(json.dumps(policy))
-            self.assertIn(
-                "zone_stitch", read_config(assets / "config" / "autopcb.json")[0]
-            )
-            snapshot = SimpleNamespace(fingerprints={})
-            before = _source_hashes(snapshot, project, assets)
-            source.write_text("changed")
-            after = _source_hashes(snapshot, project, assets)
-            self.assertIn("evidence.txt", before)
-            self.assertNotEqual(before["evidence.txt"], after["evidence.txt"])
 
 
 if __name__ == "__main__":

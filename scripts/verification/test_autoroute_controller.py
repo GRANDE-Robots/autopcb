@@ -132,8 +132,7 @@ class AutoControllerTests(unittest.TestCase):
     def test_parallel_repair_alternatives_include_distinct_kinds(self):
         from pcb.net_routing import runner
 
-        choose = getattr(runner.PreviewJudge, "repair_alternatives", None)
-        self.assertTrue(callable(choose), "Repair alternatives should use both workers")
+        choose = runner.PreviewJudge.repair_alternatives
         copper1 = {"nets": [{"name": "A"}], "rip_up": {"A": [{"uuid": "one"}]}}
         copper2 = {"nets": [{"name": "A"}], "rip_up": {"A": [{"uuid": "two"}]}}
         placement = {"nets": [{"name": "A"}], "movable": [{"reference": "R1"}]}
@@ -145,10 +144,7 @@ class AutoControllerTests(unittest.TestCase):
     def test_parallel_repair_selection_prefers_the_best_validated_improvement(self):
         from pcb.net_routing import runner
 
-        select = getattr(runner.PreviewJudge, "select_alternative", None)
-        self.assertTrue(
-            callable(select), "Independent repair previews need a coordinator"
-        )
+        select = runner.PreviewJudge.select_alternative
 
         def candidate(opens, style=()):
             """Return a validated preview result.
@@ -194,10 +190,6 @@ class AutoControllerTests(unittest.TestCase):
         from pathlib import Path
         from pcb.net_routing import runner
 
-        search = getattr(runner.NativePreview, "search_alternatives", None)
-        self.assertTrue(
-            callable(search), "Search and native validation need separate phases"
-        )
         calls = []
         requests = [{"nets": [{"name": "A"}]}, {"nets": [{"name": "B"}]}]
         searches = [
@@ -234,8 +226,7 @@ class AutoControllerTests(unittest.TestCase):
     def test_single_net_retries_can_share_workers_on_isolated_boards(self):
         from pcb.net_routing import runner
 
-        take = getattr(runner.RoundQueue, "pair_ordinary", None)
-        self.assertTrue(callable(take), "Independent retries should use both workers")
+        take = runner.RoundQueue.pair_ordinary
         primary = [{"nets": [{"name": "A"}], "recovery_stage": 1}]
         duplicate = [{"nets": [{"name": "A"}], "recovery_stage": 2}]
         repair = [{"nets": [{"name": "B"}], "recovery_stage": 4}]
@@ -251,10 +242,7 @@ class AutoControllerTests(unittest.TestCase):
     def test_untried_targets_get_a_turn_before_repeated_repairs(self):
         from pcb.net_routing import runner
 
-        selector = getattr(runner.RoundQueue, "pop_fair", None)
-        self.assertTrue(
-            callable(selector), "The running queue needs a fair target selector"
-        )
+        selector = runner.RoundQueue.pop_fair
         camera = [
             {
                 "nets": [{"name": "CAMERA"}, {"name": "GND"}],
@@ -446,14 +434,14 @@ class AutoControllerTests(unittest.TestCase):
             return [request["nets"][0]["step_mm"] for (request,) in plan]
 
         # A 0.4 mm track pitch: half of it before a quarter, then the cell limit.
-        self.assertEqual(steps(250000), [0.200002, 0.100001])
-        self.assertEqual(steps(250000, finest=0.2), [0.200002])
-        self.assertEqual(steps(120000), [0.200002, 0.133335])
-        self.assertEqual(steps(20000), [0.400003])
+        self.assertEqual(steps(250000), [0.2, 0.1])
+        self.assertEqual(steps(250000, finest=0.2), [0.2])
+        self.assertEqual(steps(120000), [0.2, 0.133334])
+        self.assertEqual(steps(20000), [0.4])
         self.assertEqual(steps(9999), [])
         # A board too large for that gets one round with the limit of larger searches.
-        self.assertEqual(steps(9999, larger=250000), [0.200002])
-        self.assertEqual(steps(9999, larger=20000), [0.400003])
+        self.assertEqual(steps(9999, larger=250000), [0.2])
+        self.assertEqual(steps(9999, larger=20000), [0.4])
         ((request,),) = rounds(9999, larger=20000)
         self.assertEqual([net["max_cells"] for net in request["nets"]], [20000] * 2)
         ((request,),) = rounds(20000)
@@ -502,7 +490,7 @@ class AutoControllerTests(unittest.TestCase):
             mend = request["mend"]
             self.assertEqual([net["name"] for net in mend["nets"]], ["GND", "VCC"])
             self.assertEqual(mend["shared"]["bounds_mm"], [0.0, 0.0, 50.0, 40.0])
-            self.assertEqual({net["step_mm"] for net in mend["nets"]}, {0.133335})
+            self.assertEqual({net["step_mm"] for net in mend["nets"]}, {0.133334})
             self.assertTrue(mend["joint"])
         preparation["work"]["poured_nets"] = ["SHIELD"]
         self.assertFalse(any("mend" in request for request in requests()))
@@ -521,13 +509,13 @@ class AutoControllerTests(unittest.TestCase):
             """The step chosen for one layer of a 10 mm square."""
             return bounded_step((0.0, 0.0, 10.0, 10.0), step, 1, cells, pitch)
 
-        self.assertEqual(fitted(0.15), 0.166668)
-        self.assertEqual(fitted(0.25), 0.250002)
-        self.assertEqual(fitted(0.166668), 0.166668)
+        self.assertEqual(fitted(0.15), 0.166667)
+        self.assertEqual(fitted(0.25), 0.25)
+        self.assertEqual(fitted(0.166667), 0.166667)
         # Halving a fitted step gives half the fraction, not the next coarser one.
         self.assertEqual(fitted(0.083334), 0.083334)
         # The cell limit moves the step to the next coarser fraction.
-        self.assertEqual(fitted(0.15, cells=2000), 0.250002)
+        self.assertEqual(fitted(0.15, cells=2000), 0.25)
         self.assertEqual(fitted(1.0), 1.0)
 
     def test_tracks_a_whole_number_of_fitted_steps_apart_are_legal(self):
@@ -631,12 +619,19 @@ class AutoControllerTests(unittest.TestCase):
             ),
             board,
         )
-        for source, tools, policy in (
-            ({"source": "edited"}, {"router": "original"}, "policy"),
-            ({"source": "first"}, {"router": "edited"}, "policy"),
-            ({"source": "first"}, {"router": "original"}, "changed"),
+        first, more = {"source": "first"}, dict.fromkeys("abcd", "new")
+        for source, tools, policy, told in (
+            ({"source": "edited"}, {"router": "original"}, "policy", "source has ch"),
+            ({**first, "a": "1"}, {"router": "original"}, "policy", "^a has changed"),
+            ({}, {"router": "original"}, "policy", "^source has changed"),
+            (more, {"router": "original"}, "policy", "a, b, c and 2 more have changed"),
+            (first, {"router": "edited"}, "policy", "tools changed"),
+            (first, {"router": "original"}, "other", "routing settings have changed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "changed"):
+            with (
+                self.subTest(told=told),
+                self.assertRaisesRegex(RuntimeError, told),
+            ):
                 decode_checkpoint(checkpoint, source, tools, policy)
         checkpoint["candidate_sha256"] = hashlib.sha256(b"tampered").hexdigest()
         with self.assertRaisesRegex(RuntimeError, "candidate"):
@@ -677,7 +672,6 @@ class AutoControllerTests(unittest.TestCase):
             before = source.read_bytes()
             initialized = run_project(project, max_rounds=0, workers=1)
             self.assertEqual(initialized["attempted_rounds"], 0)
-            self.assertFalse(initialized["publication_enabled"])
             self.assertEqual(source.read_bytes(), before)
             result = run_project(project, max_rounds=1, workers=1)
             self.assertIn(
@@ -689,7 +683,6 @@ class AutoControllerTests(unittest.TestCase):
                     else "stalled",
                 },
             )
-            self.assertFalse(result["publication_enabled"])
             self.assertEqual(source.read_bytes(), before)
             self.assertTrue(
                 (
@@ -714,6 +707,44 @@ class AutoControllerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "changed"):
                 run_project(project, resume=result["run_id"], max_rounds=1, workers=1)
             self.assertEqual(source.read_bytes(), before)
+
+    def test_a_run_tells_that_include_nets_has_no_effect(self):
+        import json
+        import tempfile
+        from io import StringIO
+        from pathlib import Path
+
+        from core.console import Console
+        from pcb.net_routing.presentation import show_run
+        from pcb.net_routing.runner import run_project
+        from verification.test_autoroute_batch import CombinedBatchTests
+        from verification.test_net_routing import NativeNetRoutingTests
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            CombinedBatchTests().project(project)
+            (project / "v4.1.kicad_sch").write_text(
+                '(kicad_sch (version 20250114) (generator "eeschema") '
+                '(uuid "6b6b7707-0425-4195-9c79-1824e2f1a24e") (paper "A4") '
+                '(lib_symbols) (sheet_instances (path "/" (page "1"))) (embedded_fonts no))'
+            )
+            config = NativeNetRoutingTests.config()
+            (project / "config").mkdir()
+            for names in (["SIGNAL"], []):
+                policy = {
+                    "schema": 1,
+                    "max_pins": 3,
+                    "route": config["shared"],
+                    "search": config["search"],
+                    "include_nets": names,
+                }
+                (project / "config" / "autopcb.json").write_text(json.dumps(policy))
+                result = run_project(project, max_rounds=0, workers=1)
+                output = StringIO()
+                show_run(Console(stream=output), result)
+                with self.subTest(names=names):
+                    told = "include_nets in the routing policy is ignored"
+                    self.assertEqual(output.getvalue().count(told), len(names))
 
     def test_resume_uses_saved_target_attempts_to_avoid_retry_starvation(self):
         import json
@@ -1012,9 +1043,7 @@ class AutoControllerTests(unittest.TestCase):
                         "candidates": [],
                         "blockers": [],
                     }
-                if function is getattr(
-                    runner.NativePreview, "preview_alternatives", None
-                ):
+                if function is runner.NativePreview.preview_alternatives:
                     dispatched.extend(args[1])
                     return [
                         {"status": "no_candidate_found", "attempts": []}
@@ -1525,9 +1554,7 @@ class AutoControllerTests(unittest.TestCase):
             "island_counts": {"REPAIR": 2},
             "blockers": [],
         }
-        insert_reference_repairs(
-            plan, repairs, {"priorities": {"TIMING": 0, "DRIVER": 2}}
-        )
+        insert_reference_repairs(plan, repairs)
         self.assertEqual(
             [r[0]["nets"][0]["name"] for r in plan["rounds"]],
             ["TIMING", "DRIVER", "OTHER", "REPAIR"],
@@ -1725,8 +1752,7 @@ class AutoControllerTests(unittest.TestCase):
     def test_unchanged_net_evidence_requires_all_copper_and_pads_to_match(self):
         from pcb import route_validation
 
-        helper = getattr(route_validation, "stable_connection_items", None)
-        self.assertTrue(callable(helper), "stable copper identity is missing")
+        helper = route_validation.stable_connection_items
         board = (
             '(kicad_pcb (footprint "x" (layer "B.Cu") (uuid "fp") (at 1 2) '
             '(pad "1" smd rect (net "P") (uuid "pad"))) '
@@ -1744,13 +1770,8 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(helper(board, zone_added), {})
 
     def test_warning_anchor_can_change_only_when_the_net_is_proven_unchanged(self):
-        import inspect
         from pcb.net_routing.runner import verify_resume_reports
 
-        self.assertIn(
-            "stable_connection_items",
-            inspect.signature(verify_resume_reports).parameters,
-        )
         baseline = {
             "open_connections": 2,
             "ignored_checks": [],
@@ -1840,12 +1861,8 @@ class AutoControllerTests(unittest.TestCase):
             )
 
     def test_identical_source_reports_allow_only_equivalent_warning_anchors(self):
-        import inspect
         from pcb.net_routing.runner import verify_resume_reports
 
-        self.assertIn(
-            "identical_inputs", inspect.signature(verify_resume_reports).parameters
-        )
         baseline = {
             "open_connections": 2,
             "errors": 0,
@@ -1888,8 +1905,7 @@ class AutoControllerTests(unittest.TestCase):
         from types import SimpleNamespace
         from pcb.net_routing import runner
 
-        helper = getattr(runner, "_same_snapshot_inputs", None)
-        self.assertTrue(callable(helper), "snapshot identity check is missing")
+        helper = runner._same_snapshot_inputs
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "source"
@@ -2125,7 +2141,6 @@ class AutoControllerTests(unittest.TestCase):
                         "run_id": record.stem,
                         "status": "stalled",
                         "queue": [],
-                        "publication_enabled": False,
                         "best_preview_opens": opens,
                     }
                     original = json.dumps(state).encode()
@@ -2133,7 +2148,6 @@ class AutoControllerTests(unittest.TestCase):
                     report = read_status(root, record.stem)
                     self.assertEqual(PreviewStatus.stopped(state), expected)
                     self.assertEqual(report["status"], expected)
-                    self.assertFalse(report["publication_enabled"])
                     self.assertEqual(record.read_bytes(), original)
 
     def test_stalled_checkpoint_can_be_resumed_with_a_new_plan(self):
@@ -2552,16 +2566,6 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(
             run.call_args.kwargs["resource_limits"]["job_commit_limit_bytes"], 1234
         )
-
-    def test_publication_stays_disabled_until_electrical_checks_exist(self):
-        import contextlib
-        import io
-        from pcb.net_routing.autoroute_cli import main
-
-        error = io.StringIO()
-        with contextlib.redirect_stderr(error), self.assertRaisesRegex(SystemExit, "2"):
-            main(["--project", ".", "run", "--apply"])
-        self.assertIn("publication is disabled", error.getvalue())
 
     def test_an_explicit_exclusion_remains_visible_as_a_blocker(self):
         from pcb.net_routing.controller import make_work_plan

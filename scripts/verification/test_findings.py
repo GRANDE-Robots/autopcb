@@ -53,7 +53,19 @@ class VerificationFindingsTests(unittest.TestCase):
 
     def test_only_open_connections_make_the_errors_other_ones(self):
         report = self.report(self.finding("erc", "Pin not driven", "error", (5, 6)))
-        self.assertEqual(VerificationFindings(report).summary(), "1 error")
+        self.assertEqual(
+            VerificationFindings(report).summary(), "0 open connections · 1 error"
+        )
+        report = self.report(
+            self.finding("violations", "Text too small", "warning", (1, 2)),
+            electrical_review_blocker="No review",
+        )
+        found = VerificationFindings(report)
+        self.assertEqual(
+            found.summary(),
+            "0 open connections · 0 errors · 1 warning · 1 point to review",
+        )
+        self.assertEqual([row.severity for row in found.rows()], ["warning", "review"])
 
     def test_a_board_that_passes_may_still_need_a_review(self):
         screen = {

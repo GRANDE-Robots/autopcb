@@ -118,11 +118,6 @@ class CommandParser:
             help="new folder for cases and evidence",
         )
         self._budget(qualification, rounds=20, seconds=10)
-        qualification.add_argument(
-            "--fixed-outlines",
-            action="store_true",
-            help="qualify the nominal catalog sizes as a control for compact placement",
-        )
         commands.add_parser("discover", help="list native project entries")
         propose = commands.add_parser(
             "propose", help="design from a requirements text file"
@@ -163,7 +158,11 @@ class CommandParser:
             "--output", type=Path, help="new project folder outside results/projects"
         )
         destination.add_argument("--name", help="project name under results/projects")
-        commands.add_parser("inspect", help="read board layout geometry")
+        commands.add_parser(
+            "inspect",
+            help="print the geometry of the saved board as JSON, for programs that "
+            "draw it",
+        )
         commands.add_parser(
             "verify", help="independent verification without changing the saved design"
         )
@@ -208,7 +207,11 @@ class CommandParser:
             "for machines with 2 cores; with 4 GB of memory also give --memory-gib 2",
         )
         for name, description in (
-            ("compare", "inspect the saved and previewed board"),
+            (
+                "compare",
+                "print the geometry of the saved and the previewed board as JSON, for "
+                "programs that draw them",
+            ),
             ("apply", "explicitly save a validated routing improvement"),
         ):
             commands.add_parser(name, help=description).add_argument(
@@ -276,13 +279,19 @@ class CommandParser:
             "campaign", help="run a campaign in the workspace"
         )
         campaign.add_argument(
-            "args", nargs=argparse.REMAINDER, help="campaign action and its arguments"
+            "args",
+            nargs=argparse.REMAINDER,
+            help="new, show, add-move, add-grid, add-property, add-expression, preview "
+            "or apply; add --help after one for its options",
         )
         legacy = commands.add_parser(
             "legacy", help="delegate to the existing run.py actions"
         )
         legacy.add_argument(
-            "args", nargs=argparse.REMAINDER, help="run.py group, action and arguments"
+            "args",
+            nargs=argparse.REMAINDER,
+            help="run.py group, action and arguments; run it without arguments to list "
+            "the groups",
         )
         return root
 
@@ -355,7 +364,6 @@ class ActionRunner:
                 rounds=args.rounds,
                 seconds=args.seconds,
                 memory_gib=args.memory_gib,
-                fixed_outlines=args.fixed_outlines,
             )
         if args.action == "discover":
             entries = (

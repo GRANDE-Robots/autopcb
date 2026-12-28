@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import importlib.util
 import io
 import json
 import tempfile
@@ -137,8 +136,7 @@ class GroupingTests(unittest.TestCase):
     def test_local_search_window_fits_cell_budget_without_changing_grid_or_endpoints(
         self,
     ):
-        fit = getattr(checkpoints.PlanGeometry, "fit_local_bounds", None)
-        self.assertIsNotNone(fit, "Search windows must respect the cell budget")
+        fit = checkpoints.PlanGeometry.fit_local_bounds
         terminals = [
             {"position_mm": [24.26, 99.88]},
             {"position_mm": [26.675, 45.2]},
@@ -696,8 +694,6 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual(self.board.read_bytes(), self.before)
 
     def test_sequential_preview_carries_routes_forward_without_editing_sources(self):
-        spec = importlib.util.find_spec("pcb.net_routing.sequence")
-        self.assertIsNotNone(spec, "Sequential preview routing is unavailable")
         from pcb.net_routing.sequence import preview_sequence
 
         self.add_second_signal()

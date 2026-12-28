@@ -20,14 +20,13 @@ import pcbnew
 from core.paths import config_path, data_path
 from pcb.net_routing.completion import VerificationEvidence, completion_issues
 from pcb.net_routing.coupled_pairs import coupled_pairs
-from pcb.net_routing.inventory import inventory_board
+from pcb.net_routing.inventory import inventory_board, schematic_no_connects
 from pcb.net_routing.native import Snapshot, sha
-from pcb.move_scope import MoveScope
 from pcb.net_routing.protection import ProtectedState, unqualified_working_nets
 from pcb.net_routing.reference import high_speed_nets, reference_report
 from pcb.net_routing.rules import RoutingRules
 from pcb.net_routing.rules_check import check_rules
-from pcb.net_routing.scheduler import schedule, work_from_board
+from pcb.net_routing.scheduler import work_from_board
 from pcb.net_routing.style import audit_style
 from review.geometry_metrics import measure_board
 
@@ -243,45 +242,6 @@ class ProjectPreparation:
         match = re.search(rb"\(version (\d+)\)", board)
         return match and match[1]
 
-    @staticmethod
-    def review_current(project: Path, source_hashes: dict[str, str]) -> bool:
-        """Say whether the saved review gallery matches the saved sources.
-
-        Inputs:
-            project: Project folder.
-            source_hashes: SHA-256 of the board and schematic by file name.
-        Outputs:
-            True when the gallery verifies against the hashes, its standalone page and
-            routing-progress image exist and every dependency hash matches. False on a
-            mismatch or any read failure.
-        """
-        from review.refresh_gallery import ReviewGallery
-
-        review = project / "deliverables" / "review"
-        try:
-            ReviewGallery.verify(review, source_hashes)
-            standalone = review / "index_standalone.html"
-            progress = review / "routing_progress.png"
-            data = json.loads((review / "source.json").read_text(encoding="utf-8"))
-            dependencies = data["dependency_sha256"]
-            if (
-                not isinstance(dependencies, dict)
-                or not standalone.is_file()
-                or not progress.is_file()
-            ):
-                return False
-            for name, expected in dependencies.items():
-                path = (project / name).resolve()
-                if (
-                    not path.is_relative_to(project)
-                    or not path.is_file()
-                    or sha(path) != expected
-                ):
-                    return False
-            return True
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
-            return False
-
     def __call__(self, project: Path, *, progress=None) -> dict:
         """Read all board nets and native DRC from a stable saved-file copy."""
 
@@ -336,8 +296,8 @@ class ProjectPreparation:
                 ):
                     raise RuntimeError(
                         "An older KiCad saved this board, and routing cannot tell the new "
-                        "file format from a change. Save the board once with the installed "
-                        f"KiCad, or run: kicad-cli pcb upgrade {source.name}"
+                        "file format from a change. Open the board in KiCad's PCB editor, "
+                        "save it once, and route again."
                     )
                 raise RuntimeError(
                     f"Native refill changed protected items: {', '.join(differences)}"
@@ -366,7 +326,8 @@ class ProjectPreparation:
                 drc["parity_blocker_error"] = str(error)
             stage("3/6 | Counting nets, pads and connected copper islands")
             inventory = inventory_board(
-                board, schematic=schematic_bytes.decode("utf-8-sig")
+                board,
+                no_connects=schematic_no_connects(snapshot.directory / schematic.name),
             )
             geometry = measure_board(board)
             stage("4/6 | Checking routing geometry and USB / Ethernet reference copper")
@@ -398,14 +359,8 @@ class ProjectPreparation:
                 routing_policy, _ = read_config(config)
                 priorities = routing_policy.get("priorities", {})
                 margin = routing_policy.get("search_margin_mm") or margin
-            fixed = ProtectedState.capture(
-                snapshot.original,
-                schematic_bytes,
-                movable=MoveScope.from_config(routing_policy.get("placement")),
-            )
-            stage("5/6 | Scheduling unfinished nets and checking review freshness")
+            stage("5/6 | Listing unfinished nets and differential pairs")
             work = work_from_board(board, inventory, priorities, margin_mm=margin)
-            rounds = schedule(work.items)
             pairs = coupled_pairs(
                 board,
                 routing_rules,
@@ -421,7 +376,6 @@ class ProjectPreparation:
                 path.name: snapshot.fingerprints[path.resolve()]
                 for path in (source, schematic)
             }
-            views_current = ProjectPreparation.review_current(project, source_hashes)
             evidence = VerificationEvidence(
                 open_connections=drc["open_connections"],
                 errors=drc["errors"],
@@ -434,10 +388,7 @@ class ProjectPreparation:
                 unassigned_copper=len(inventory.unassigned_copper_ids),
                 coverage_complete=True,
                 geometry_ok=style.passed,
-                electrical_ok=None,
-                reference_copper_ok=None,
                 protected_unchanged=True,
-                views_current=views_current,
             )
             stage("6/6 | Confirming saved inputs stayed unchanged")
             snapshot.check()
@@ -449,7 +400,6 @@ class ProjectPreparation:
                 "schema": 1,
                 "kind": "autopcb_board_preparation",
                 "status": "prepared_incomplete",
-                "publication_enabled": False,
                 "source_sha256": source_hashes,
                 "input_sha256": {
                     snapshot.input_name(path).as_posix(): digest
@@ -467,11 +417,6 @@ class ProjectPreparation:
                     board.GetBoardEdgesBoundingBox().GetRight() / 1e6,
                     board.GetBoardEdgesBoundingBox().GetBottom() / 1e6,
                 ],
-                "protected_counts": {
-                    "fixed_footprints": len(fixed.fixed_footprints),
-                    "front_silkscreen": len(fixed.front_silkscreen),
-                    "outline": len(fixed.outline),
-                },
                 "nets": [asdict(net) for net in inventory.nets],
                 "unqualified_nets": sorted(
                     unqualified_working_nets(
@@ -481,7 +426,6 @@ class ProjectPreparation:
                 "work": asdict(work),
                 "coupled_pairs": pairs,
                 "rules_left_to_kicad": list(routing_rules.unread),
-                "scheduled_rounds": [asdict(round_) for round_ in rounds],
                 "unassigned_pad_ids": list(inventory.unassigned_pad_ids),
                 "unverified_no_connect_pad_ids": list(
                     inventory.unverified_no_connect_pad_ids
@@ -494,7 +438,6 @@ class ProjectPreparation:
                 "geometry": asdict(geometry),
                 "style": {**asdict(style), "passed": style.passed},
                 "reference_copper": reference,
-                "views_current": views_current,
                 "completion_issues": [
                     *completion_issues(evidence),
                     *([f"unqualified via-in-pad: {len(via_pad)}"] if via_pad else []),
@@ -502,7 +445,6 @@ class ProjectPreparation:
                 "unqualified_via_in_pad": [asdict(item) for item in via_pad],
                 "limitations": [
                     "The style audit uses exact native track geometry but does not verify electrical limits, reference-copper continuity or physical fit.",
-                    "The complete board-wide routing and independent verification pipeline is not yet available.",
                 ],
             }
 

@@ -471,10 +471,7 @@ Library campaigns use library preview FILE --document PATH --diff; applying one
 requires the preview hash. Validation uses temporary KiCad exports.
 Freerouting previews use a temporary saved-file copy and are never applied automatically.
 
-Assistant-run schematic changes are restricted to footprint or 3D assignments.
-Presentation helpers default to --check. Review refresh updates the current gallery and leaves the
-separately reviewed DELIVERY_IDENTITY.json untouched. Factory inputs remain
-on hold until reviewed; a status check or image is not a fabrication approval.
+Presentation helpers default to --check.
 """,
         )
         parser.add_argument(
@@ -764,13 +761,16 @@ class Launcher:
         if args.group == "test":
             if rest:
                 parser.error("test takes no additional arguments")
+            tests = SCRIPTS / "verification"
+            if not any(tests.glob("test_*.py")):
+                print("The tests are only in AutoPCB's source tree.", file=sys.stderr)
+                return 2
             if args.modules:
                 selection = [f"verification.{name}" for name in args.modules]
             elif args.shard:
-                selection = args.shard.modules(SCRIPTS / "verification")
+                selection = args.shard.modules(tests)
             else:
-                folder = str(SCRIPTS / "verification")
-                selection = ["discover", "-s", folder, "-p", "test_*.py"]
+                selection = ["discover", "-s", str(tests), "-p", "test_*.py"]
             command = [
                 str(args.kicad_python),
                 "-B",

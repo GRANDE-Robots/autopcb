@@ -6,6 +6,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -40,13 +41,50 @@ class NativeCommandTests(unittest.TestCase):
     def test_a_refused_operation_gives_its_reason_without_a_traceback(self):
         from autopcb.native_worker import NativeWorker
 
-        worker = NativeWorker(["apply", "board.kicad_pro", "record.json", "run"])
-        with (
-            mock.patch.object(worker, "_result", side_effect=RuntimeError("locked")),
-            contextlib.redirect_stderr(io.StringIO()) as printed,
-        ):
-            self.assertEqual(worker.run(), 1)
-        self.assertEqual(printed.getvalue(), "locked\n")
+        with tempfile.TemporaryDirectory() as folder:
+            record = Path(folder) / "record.json"
+            for operation, told in (("apply", True), ("generate", False)):
+                worker = NativeWorker([operation, "board.kicad_pro", str(record)])
+                record.write_text("{}", encoding="utf-8")
+                with (
+                    self.subTest(operation=operation),
+                    mock.patch.object(
+                        worker, "_result", side_effect=RuntimeError("locked")
+                    ),
+                    contextlib.redirect_stderr(io.StringIO()) as printed,
+                ):
+                    self.assertEqual(worker.run(), 1)
+                    self.assertEqual(printed.getvalue(), "locked\n")
+                    self.assertEqual(
+                        json.loads(record.read_text(encoding="utf-8")),
+                        {"error": "locked"} if told else {},
+                    )
+
+    def test_a_refusal_reaches_the_caller_without_the_words_of_a_crash(self):
+        from autopcb.native import Native
+
+        native = Native(Path("kicad-cli"), Path("python"), "10.0.9")
+        with tempfile.TemporaryDirectory() as folder:
+            record = Path(folder) / "record.json"
+            for written, expected in (
+                ('{"error": "locked"}', "^locked$"),
+                (None, "KiCad native apply failed.*crash"),
+                ("[1]", "KiCad native apply failed.*crash"),
+            ):
+
+                def run(*_args, **_options):
+                    """Leave a record, or none, and fail."""
+                    if written:
+                        record.write_text(written, encoding="utf-8")
+                    return subprocess.CompletedProcess(["python"], 1, "", "crash")
+
+                record.unlink(missing_ok=True)
+                with (
+                    self.subTest(written=written),
+                    mock.patch("core.native_command.subprocess.run", run),
+                    self.assertRaisesRegex(RuntimeError, expected),
+                ):
+                    native.worker("apply", "board", record, output=record)
 
     def test_native_commit_exhaustion_is_distinct_from_a_design_failure(self):
         with mock.patch(

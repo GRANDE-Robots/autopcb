@@ -25,10 +25,6 @@ from pcb.net_routing.scheduler import WorkItem, schedule
 class StepBound:
     """Chooses the grid step of a bounded search."""
 
-    # The router's masks add 1 nm to each side of a clearance and count an equal
-    # distance as too close.
-    MASK_SLACK_MM = 0.000003
-
     def __call__(
         self,
         window: tuple[float, float, float, float],
@@ -39,7 +35,7 @@ class StepBound:
     ) -> float:
         """Coarsen a step until parallel tracks pack tightly and the grid is affordable.
 
-        Tracks on a grid lie a whole number of steps apart. A step just over a whole
+        Tracks on a grid lie a whole number of steps apart. A step that is a whole
         fraction of their pitch wastes no room between them.
 
         Inputs:
@@ -70,7 +66,6 @@ class StepBound:
             cells = (math.floor(dx / size) + 1) * (math.floor(dy / size) + 1) * layers
             return cells <= max_cells
 
-        pitch += self.MASK_SLACK_MM
         # A step that was fitted and then halved may miss its fraction by rounding.
         for parts in range(math.floor(pitch / step + 0.001), 0, -1):
             result = math.ceil(pitch / parts * 1e6 - 1e-6) / 1e6
@@ -253,7 +248,6 @@ class WorkPlan:
             "rounds": rounds,
             "blocked_nets": blocked,
             "island_counts": {item.name: item.island_count for item in items},
-            "legacy_include_list_ignored": bool(policy.get("include_nets")),
         }
 
     def pair(self, preparation: dict, policy: dict, pair: dict) -> dict:
@@ -371,7 +365,7 @@ class WorkPlan:
                 for step in (finest, max(finest, pitch / 2))
             }
             # A fitted step is rounded up to a whole nanometre.
-            widest = max(finest, pitch + StepBound.MASK_SLACK_MM + 1e-6)
+            widest = max(finest, pitch + 1e-6)
             return sorted((step for step in steps if step <= widest), reverse=True)
 
         changes = [
@@ -502,6 +496,22 @@ encode_checkpoint = CheckpointEncoder()
 class CheckpointDecoder:
     """Unpacks a saved checkpoint after checking its input identity and hash."""
 
+    CHANGED = "changed since this preview was made. Route the board again."
+
+    @classmethod
+    def changed_files(cls, before: dict[str, str], after: dict[str, str]) -> str:
+        """Name up to three files whose hash differs, and count the others.
+
+        Inputs:
+            before, after: SHA-256 of each input file by its name.
+        """
+        names = sorted(
+            name for name in {*before, *after} if before.get(name) != after.get(name)
+        )
+        more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+        verb = "has" if len(names) == 1 else "have"
+        return f"{', '.join(names[:3])}{more} {verb} {cls.CHANGED}"
+
     def __call__(
         self,
         checkpoint: dict,
@@ -516,10 +526,10 @@ class CheckpointDecoder:
         Source and policy changes always reject reuse. Only explicit renewal may
         cross a code revision; callers must revalidate and build a new work queue.
         """
-        if checkpoint.get("inputs") != inputs or checkpoint.get("policy") != policy:
-            raise RuntimeError(
-                "Routing inputs or policy changed; start a new run from the saved board"
-            )
+        if (before := checkpoint.get("inputs") or {}) != inputs:
+            raise RuntimeError(self.changed_files(before, inputs))
+        if checkpoint.get("policy") != policy:
+            raise RuntimeError(f"The routing settings have {self.CHANGED}")
         if checkpoint.get("tools") != tools and not allow_tool_changes:
             raise RuntimeError(
                 "Routing tools changed; use run --renew RUN_ID to revalidate the preview with current code"
@@ -554,20 +564,18 @@ class CheckpointRebinder:
         inputs: dict[str, str],
         tools: dict[str, str],
         policy: str,
-        board_key: str | None = None,
         *,
         allow_rule_changes: bool = False,
     ) -> dict:
         """Continue only when the saved board is exactly the retained candidate."""
         if not isinstance(allow_rule_changes, bool):
             raise ValueError("Rule adoption must be explicitly boolean")
-        if board_key is None:
-            boards = [
-                key for key in inputs if key.endswith(".kicad_pcb") and "/" not in key
-            ]
-            if len(boards) != 1:
-                raise ValueError("Checkpoint must identify one PCB source")
-            board_key = boards[0]
+        boards = [
+            key for key in inputs if key.endswith(".kicad_pcb") and "/" not in key
+        ]
+        if len(boards) != 1:
+            raise ValueError("Checkpoint must identify one PCB source")
+        board_key = boards[0]
         allowed = {board_key}
         if allow_rule_changes:
             allowed.add(board_key.removesuffix(".kicad_pcb") + ".kicad_dru")

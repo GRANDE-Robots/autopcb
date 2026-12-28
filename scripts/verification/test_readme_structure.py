@@ -135,13 +135,7 @@ class ReadmeStructureTests(unittest.TestCase):
 
 
 class RepositoryReadmeTests(unittest.TestCase):
-    """The READMEs of this repository match the files it tracks."""
-
-    def test_folder_tables_and_root_sections_have_no_finding(self):
-        found = RuleFindings(Path(__file__).resolve().parents[2]).collect()
-        self.assertEqual(found["readme_structure"], [])
-        self.assertEqual(found["missing_header"], [])
-        self.assertEqual(found["root_readme_sections"], [])
+    """The links between the guides of this repository."""
 
     @unittest.skipUnless(shutil.which("git"), "git is not installed")
     def test_links_between_the_guides_point_at_files_that_exist(self):

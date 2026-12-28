@@ -113,7 +113,11 @@ class OpenBoard:
 class OpenBoards:
     """Finds the PCB editors that have a board file open."""
 
-    TIMEOUT_S, PCB = 60, 3
+    PCB = 3
+
+    def __init__(self, timeout_s: float = 60) -> None:
+        """Wait for each answer of a KiCad for up to ``timeout_s``."""
+        self._timeout_s = timeout_s
 
     def _addresses(self) -> Iterator[str]:
         """The sockets where a KiCad of this computer may answer."""
@@ -137,7 +141,7 @@ class OpenBoards:
         found = []
         for address in self._addresses():
             with contextlib.suppress(OSError, EditorError):
-                api = KiCadApi(IpcLink(address, self.TIMEOUT_S))
+                api = KiCadApi(IpcLink(address, self._timeout_s))
                 found += [
                     item
                     for item in self._saved(api)
@@ -153,7 +157,7 @@ class OpenBoards:
         """
         address = os.environ.get("KICAD_API_SOCKET", "").removeprefix("ipc://")
         api = KiCadApi(
-            IpcLink(address, self.TIMEOUT_S), os.environ.get("KICAD_API_TOKEN", "")
+            IpcLink(address, self._timeout_s), os.environ.get("KICAD_API_TOKEN", "")
         )
         found = self._saved(api)
         if not found:

@@ -104,6 +104,18 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(command[4:-1], ["verification.test_serve"])
         self.assertEqual(suite.call_count, 1)
 
+    def test_an_installed_program_says_that_it_has_no_tests(self):
+        messages = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as engine,
+            mock.patch.object(run, "SCRIPTS", Path(engine)),
+            mock.patch.object(run, "run_test_suite") as suite,
+            contextlib.redirect_stderr(messages),
+        ):
+            self.assertEqual(run.main(["--kicad-python", sys.executable, "test"]), 2)
+        self.assertIn("only in AutoPCB's source tree", messages.getvalue())
+        suite.assert_not_called()
+
     def test_naming_the_pdf_tests_runs_them_with_the_document_python(self):
         with (
             mock.patch.object(run, "run_test_suite", return_value=0) as suite,

@@ -328,13 +328,15 @@ class PadObstacle:
         bounds = pad.GetBoundingBox()
         at = pad.GetPosition()
         drill = pad.GetDrillSize()
-        drill_radius = (max(int(drill.x), int(drill.y)) + 1) // 2
+        if max(drill.x, drill.y):
+            bounds.Merge(pad.GetEffectiveHoleShape().BBox())
         settings = board.GetDesignSettings()
         track_clearance = 0
         via_clearance = 0
         if drill.x or drill.y:
             track_clearance = max(0, int(settings.m_HoleClearance))
-            if pad.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH:
+            # KiCad counts a milled slot as a board edge, but not a drilled hole.
+            if pad.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH and drill.x != drill.y:
                 track_clearance = max(
                     track_clearance, int(settings.m_CopperEdgeClearance)
                 )
@@ -347,10 +349,9 @@ class PadObstacle:
         if (
             active
             and pad.GetAttribute() == pcbnew.PAD_ATTRIB_PTH
-            and drill.x > 0
-            and drill.x == drill.y
+            and min(drill.x, drill.y) > 0
         ):
-            inscribed = []
+            rims = []
             for layer in active:
                 size, offset = pad.GetSize(layer), pad.GetOffset(layer)
                 shape = pad.GetShape(layer)
@@ -373,44 +374,37 @@ class PadObstacle:
                     )
                 ):
                     break
-                inscribed.append(min(int(size.x), int(size.y)) // 2)
+                rims.append(min(int(size.x - drill.x), int(size.y - drill.y)) // 2)
             else:
-                # Each supported centered shape contains this circle. The
-                # obstacle already encloses that copper, so subtract its guaranteed
-                # annulus when converting drill-edge clearance to copper-edge
-                # clearance. This is conservative even for a bounding-box envelope.
-                # Offset, chamfered/custom and slotted pads retain the old envelope;
-                # NPTH/locator holes and all native rules are unchanged.
-                annular = max(0, min(inscribed) - (int(drill.x) + 1) // 2)
-                track_clearance = max(0, int(settings.m_HoleClearance) - annular)
-                via_clearance = max(0, int(settings.m_HoleToHoleMin) - annular)
-        own = pad.GetClearanceOverrides(None)
+                # A hole or slot that is this much larger on every side still lies
+                # within each of these shapes. The obstacle encloses that copper, so
+                # the clearance from the hole's edge counts from the copper less this
+                # rim. An offset, chamfered or custom pad has no such known rim.
+                rim = max(0, min(rims))
+                track_clearance = max(0, int(settings.m_HoleClearance) - rim)
+                via_clearance = max(0, int(settings.m_HoleToHoleMin) - rim)
+        own = pad.GetClearanceOverrides(None) or 0
         clearance = {
-            "min_track_clearance": max(track_clearance, own or 0),
+            "min_track_clearance": max(track_clearance, own),
             "min_via_clearance": via_clearance,
             "pad_type": self.TYPES[pad.GetAttribute()],
+            "own_clearance": max(own, int(settings.m_MinClearance)) if own else 0,
         }
         fallback = Obstacle(
-            Point(
-                min(int(bounds.GetX()), int(at.x) - drill_radius),
-                min(int(bounds.GetY()), int(at.y) - drill_radius),
-            ),
-            Point(
-                max(int(bounds.GetRight()), int(at.x) + drill_radius),
-                max(int(bounds.GetBottom()), int(at.y) + drill_radius),
-            ),
+            Point(int(bounds.GetX()), int(bounds.GetY())),
+            Point(int(bounds.GetRight()), int(bounds.GetBottom())),
             layers,
             pad.GetNetname(),
             "pad",
             **clearance,
         )
-        if not active or drill.x != drill.y:
+        if not active:
             return fallback
         if {pad.GetShape(layer) for layer in active} != {pcbnew.PAD_SHAPE_CIRCLE} and (
             pad.GetOrientationDegrees() % 90
             or not all(self._is_plain(pad, layer) for layer in active)
         ):
-            return self._outlined(pad, active, drill_radius, fallback)
+            return self._outlined(pad, active, fallback)
         # Axis-aligned ovals and rounded rectangles are Minkowski sums of an
         # inset rectangle and a circle. The smallest layer radius and the union
         # bounding box conservatively cover all active copper layers.
@@ -427,7 +421,8 @@ class PadObstacle:
                     or size.y <= 0
                     or offset.x
                     or offset.y
-                    or max(int(drill.x), int(drill.y)) > min(int(size.x), int(size.y))
+                    or drill.x > size.x
+                    or drill.y > size.y
                 ):
                     return fallback
                 radius = (
@@ -495,27 +490,26 @@ class PadObstacle:
             pcbnew.PAD_SHAPE_ROUNDRECT,
         }
 
-    def _outlined(
-        self, pad, active: list[int], drill_radius: int, fallback: Obstacle
-    ) -> Obstacle:
+    def _outlined(self, pad, active: list[int], fallback: Obstacle) -> Obstacle:
         """Follow the copper of a pad at an angle or of a special shape.
 
         Inputs:
             pad: native pad.
             active: native identifiers of its copper layers.
-            drill_radius: radius of its hole in nm; 0 for none.
             fallback: the obstacle that fills its bounds.
         Outputs:
             The convex hull of the copper. The fallback when the copper differs between
             layers or may leave part of the hole out.
         """
         hulls = {self._hull(pad, layer) for layer in active}
+        drill = pad.GetDrillSize()
         if len(hulls) != 1 or any(
-            drill_radius
+            max(drill.x, drill.y)
             and (
                 not self._is_plain(pad, layer)
                 or pad.ShapePos(layer) != pad.GetPosition()
-                or min(pad.GetSize(layer)) < 2 * drill_radius
+                or drill.x > pad.GetSize(layer).x
+                or drill.y > pad.GetSize(layer).y
             )
             for layer in active
         ):

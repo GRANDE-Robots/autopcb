@@ -3,6 +3,7 @@
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+import importlib.util
 import json
 import tempfile
 import unittest
@@ -69,8 +70,23 @@ class CodeHealthTests(unittest.TestCase):
         failure = mock.Mock(returncode=1, stdout="format failure", stderr="")
         report = self.report(result=failure)
         self.assertEqual(report["status"], "failed")
-        self.assertEqual(report["syntax_errors"][0]["file"], "bad.py")
+        self.assertEqual(report["syntax_errors"][0]["file"], "scripts/bad.py")
         self.assertEqual(report["ruff_format"]["status"], "failed")
+
+    @unittest.skipUnless(importlib.util.find_spec("ruff"), "Ruff is not installed")
+    def test_python_files_in_packaging_and_apps_are_checked_too(self):
+        self.source("sample.py")
+        for name in ("packaging", "apps"):
+            with self.subTest(folder=name):
+                loose = self.scripts.parent / name / "loose.py"
+                loose.parent.mkdir()
+                loose.write_text('value = {  "a":1 }\n', encoding="utf-8")
+                report = audit_code_health.CodeHealth(self.project).report()
+                loose.unlink()
+                self.assertIn("loose.py", report["ruff_format"]["diagnostics"])
+                self.assertEqual(
+                    report["rules"]["new"]["missing_header"], [f"{name}/loose.py"]
+                )
 
     def test_missing_ruff_is_visible_and_not_reported_as_a_pass(self):
         self.source("sample.py")

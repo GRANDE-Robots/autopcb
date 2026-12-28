@@ -878,7 +878,7 @@ class RuleConsistencyTests(unittest.TestCase):
         track = Segment(Point(0, 0), Point.from_mm((1, 0)), "F.Cu")
         rules = compiler("(version 1)")
         for mate, width, near in (
-            (("M", mm(0.15)), mm(0.14), mm(0.15) - 5),
+            (("M", mm(0.15)), mm(0.14), mm(0.15)),
             (None, mm(0.25), mm(0.2)),
         ):
             profile = rules.profile("S", mm(0.14), mm(0.2), mate=mate)

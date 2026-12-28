@@ -174,7 +174,7 @@ class InstalledProgramCheck:
         )
         result = json.loads((folder / "qualification.json").read_text(encoding="utf-8"))
         self.expect(
-            code == 2 and result["status"] == "qualification_incomplete",
+            code == 0 and result["status"] == "reference_checks_passed",
             f"Unexpected outcome: exit code {code}, {result['status']}",
         )
         names = sorted(case["name"] for case in result["cases"])

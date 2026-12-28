@@ -17,7 +17,7 @@ import re
 import sys
 from typing import ClassVar
 
-from core.native_command import run_checked
+from core.native_command import NativeCommandError, run_checked
 from core.paths import ProjectStorage
 from core.toolchain import kicad_cli, native_python_candidates
 
@@ -207,8 +207,8 @@ class Native:
             timeout: Seconds before the worker is abandoned.
             storage: Project storage whose environment variables the worker gets.
         Outputs:
-            The completed process. Raises RuntimeError when the worker fails or
-            leaves no output.
+            The completed process. Raises RuntimeError with the reason of a worker that
+            refused, and NativeCommandError when it fails or leaves no output.
         """
         root = engine_path()
         command = (
@@ -222,21 +222,28 @@ class Native:
         }
         if storage is not None:
             env.update(storage.environment(Path(args[0])))
-        return run_checked(
-            [
-                str(self.python),
-                "-B",
-                "-c",
-                command,
-                str(root),
-                operation,
-                *map(str, args),
-            ],
-            operation=f"KiCad native {operation}",
-            output=output,
-            timeout=timeout,
-            env=env,
-        )
+        try:
+            return run_checked(
+                [
+                    str(self.python),
+                    "-B",
+                    "-c",
+                    command,
+                    str(root),
+                    operation,
+                    *map(str, args),
+                ],
+                operation=f"KiCad native {operation}",
+                output=output,
+                timeout=timeout,
+                env=env,
+            )
+        except NativeCommandError as failure:
+            try:
+                reason = json.loads(output.read_text(encoding="utf-8"))["error"]
+            except (AttributeError, KeyError, OSError, TypeError, ValueError):
+                raise failure from None
+            raise RuntimeError(reason) from failure
 
     def footprints(self) -> Path:
         """The folder of KiCad's standard footprint libraries.

@@ -291,6 +291,8 @@ class Obstacle:
         corner_radius: radius in nm of the corners of an upright pad that fills the
             bounds.
         min_track_clearance, min_via_clearance: least gaps in nm.
+        own_clearance: gap in nm that a pad or its part sets in place of net classes and
+            custom rules, never less than the board's minimum; 0 for none.
         boundary_only: whether copper may touch the edge.
         outline: corners of a convex polygon, in order.
         open_to: the copper that a keepout lets through, "track" or "via"; empty when
@@ -298,6 +300,10 @@ class Obstacle:
         run: ends of the whole straight track or stroke that a capsule is a piece of.
         pad_type: KiCad's name for the type of a pad, such as "SMD".
     """
+
+    # A search takes copper for up to 3 nm larger than it is, adds 1 nm to a distance and
+    # counts an equal one as too near. KiCad allows an equal one, and 500 nm less.
+    ROUNDING: ClassVar = 5
 
     lower: Point
     upper: Point
@@ -309,6 +315,7 @@ class Obstacle:
     corner_radius: int = 0
     min_track_clearance: int = 0
     min_via_clearance: int = 0
+    own_clearance: int = 0
     boundary_only: bool = False
     outline: tuple[Point, ...] = ()
     open_to: str = ""
@@ -359,7 +366,11 @@ class Obstacle:
             raise ValueError("Rounded corners require a valid pad rectangle")
         if any(
             isinstance(value, bool) or not isinstance(value, int) or value < 0
-            for value in (self.min_track_clearance, self.min_via_clearance)
+            for value in (
+                self.min_track_clearance,
+                self.min_via_clearance,
+                self.own_clearance,
+            )
         ):
             raise ValueError(
                 "Obstacle clearances must be nonnegative integer distances"
@@ -420,18 +431,24 @@ class Obstacle:
         """Whether the obstacle keeps out the tracks, or the vias, of other nets."""
         return self.open_to != ("via" if via else "track")
 
-    def gap(self, clearance: int, *, via: bool = False, own: bool = False) -> int:
-        """Rule areas and board edges already define where the copper must stop.
+    def clearance(self, usual: int) -> int:
+        """The clearance, in nm, that its pad or part sets, or else the usual one."""
+        return self.own_clearance or usual
 
-        Copper of its ``own`` net need not keep the clearance that a pad asks for.
+    def gap(self, clearance: int, *, via: bool = False, own: bool = False) -> int:
+        """The distance, in nm, within which other copper is too near.
+
+        Rule areas and board edges already define where the copper must stop. Copper of
+        its ``own`` net need not keep the clearance that a pad asks for.
         """
         if self.boundary_only:
             return 0
-        return max(
+        asked = max(
             clearance,
             0 if own else self.min_track_clearance,
             self.min_via_clearance if via else 0,
         )
+        return max(0, asked - self.ROUNDING)
 
 
 class ConvexHull:
@@ -944,6 +961,7 @@ class GridRouter:
         pad_copper: PadCopper = PadCopper(),
         coverage: Coverage | None = None,
         straight_vias: bool = False,
+        slack: int = 0,
     ) -> None:
         """Build the grid and mark the cells the obstacles block.
 
@@ -985,6 +1003,9 @@ class GridRouter:
             pad_copper: Same-net pad copper boxes.
             coverage: Cells found by earlier routers with the same bounds and step.
             straight_vias: Go on in the same heading behind a new via.
+            slack: Distance in nanometres by which the cells may be nearer to other
+                copper and to the bounds than the rules allow. With one step of it the
+                free cells of a proof hold a path wherever there is a legal one.
         Outputs:
             Raises ValueError for an invalid dimension, option, layer or bounds, or a
             grid larger than max_cells.
@@ -1021,7 +1042,7 @@ class GridRouter:
             )
         self.lower, self.upper, self.step = lower, upper, step
         self.layers, self.net = layers, net
-        self.width, self.clearance = width, clearance
+        self.width, self.clearance, self.slack = width, clearance, slack
         self.profile = profile
         self.via_size, self.via_drill = via_size, via_drill
         self.allow_new_vias = allow_new_vias
@@ -1117,6 +1138,16 @@ class GridRouter:
         self._obstacles: tuple[Obstacle, ...] = ()
         self._coverage = Coverage() if coverage is None else coverage
         self._add(tuple(obstacles), allowed_reused_vias)
+
+    @property
+    def track_edge(self) -> int:
+        """Least distance, in nm, from a cell of a track to the bounds."""
+        return self.clearance + math.ceil(self.width / 2) - self.slack
+
+    @property
+    def via_edge(self) -> int:
+        """Least distance, in nm, from a cell of a via to the bounds."""
+        return self.clearance + math.ceil(self.via_size / 2) - self.slack
 
     def with_own_copper(
         self, copper: tuple[Obstacle, ...], reused_vias: Set[Point] | None
@@ -1232,9 +1263,11 @@ class GridRouter:
                     profile.minimum_clearance if profile else self.clearance
                 )
                 track_margin = math.ceil(track_width / 2) + obstacle.gap(
-                    track_clearance
+                    min(track_clearance, obstacle.clearance(track_clearance))
                 )
-                cells = coverage(obstacle, track_margin, self._covered)
+                cells = coverage(
+                    obstacle, max(0, track_margin - self.slack), self._covered
+                )
                 for layer in affected:
                     self.blocked[layer].update(cells)
             # Through vias cross every layer, including layers not selected for
@@ -1242,15 +1275,19 @@ class GridRouter:
             if (not same_net or obstacle.kind in {"pad", "via"}) and obstacle.stops(
                 via=True
             ):
-                via_clearance = (
-                    profile.via_clearance(obstacle, self.via_size, self.via_drill)
-                    if profile and not same_net
-                    else self.clearance
-                )
+                via_clearance = self.clearance
+                if not same_net:
+                    via_clearance = (
+                        profile.via_clearance(obstacle, self.via_size, self.via_drill)
+                        if profile
+                        else obstacle.clearance(self.clearance)
+                    )
                 via_margin = math.ceil(self.via_size / 2) + obstacle.gap(
                     via_clearance, via=True, own=same_net
                 )
-                self.via_blocked.update(coverage(obstacle, via_margin, self._covered))
+                self.via_blocked.update(
+                    coverage(obstacle, max(0, via_margin - self.slack), self._covered)
+                )
 
     @cached_property
     def islands(self):
@@ -1318,13 +1355,8 @@ class GridRouter:
                     Nanometres: the router's clearance, or the one the profile gives.
                 """
                 if profile is None:
-                    return self.clearance
-                resolve = getattr(profile, "clearance_for_track", None)
-                return (
-                    resolve(piece, obstacle, width)
-                    if resolve
-                    else profile.clearance_at(piece, obstacle)
-                )
+                    return obstacle.clearance(self.clearance)
+                return profile.clearance_at(piece, obstacle, width=width)
 
             if any(
                 self._intersects_box(
@@ -2161,15 +2193,8 @@ class GridRouter:
 
     def _minimum_envelope_blocked(self, first: Point, last: Point, layer: str) -> bool:
         """Test a necessary, rule-independent minimum swept-copper envelope."""
-        width_bound = (
-            getattr(self.profile, "minimum_width_for", None) if self.profile else None
-        )
         minimum_width = (
-            width_bound(layer)
-            if width_bound
-            else self.profile.minimum_width
-            if self.profile
-            else self.width
+            self.profile.minimum_width_for(layer) if self.profile else self.width
         )
         minimum_clearance = (
             self.profile.minimum_clearance if self.profile else self.clearance
@@ -2190,15 +2215,10 @@ class GridRouter:
                 if identity in seen:
                     continue
                 seen.add(identity)
-                clearance_bound = (
-                    getattr(self.profile, "minimum_clearance_for", None)
-                    if self.profile
-                    else None
-                )
                 clearance = (
-                    clearance_bound(layer, obstacle)
-                    if clearance_bound
-                    else minimum_clearance
+                    self.profile.minimum_clearance_for(layer, obstacle)
+                    if self.profile
+                    else obstacle.clearance(self.clearance)
                 )
                 margin = radius + obstacle.gap(clearance)
                 if self._intersects_box(first, last, obstacle, margin):

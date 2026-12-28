@@ -54,8 +54,11 @@ class RenewalTests(unittest.TestCase):
             ),
             b"board",
         )
-        for inputs, policy in (({"source": "b"}, "policy"), ({"source": "a"}, "new")):
-            with self.assertRaisesRegex(RuntimeError, "inputs or policy changed"):
+        for inputs, policy, changed in (
+            ({"source": "b"}, "policy", "source has changed"),
+            ({"source": "a"}, "new", "settings have changed"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, changed):
                 decode_checkpoint(
                     checkpoint, inputs, {"code": "new"}, policy, allow_tool_changes=True
                 )

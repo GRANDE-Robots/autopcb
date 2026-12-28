@@ -853,7 +853,6 @@ class DesktopWorkflowTests(unittest.TestCase):
                 state = json.loads(state_file.read_text(encoding="utf-8"))
                 self.assertEqual(state["best_preview_opens"], 0)
                 self.assertEqual(state["status"], "preview_zero_opens")
-                self.assertFalse(state["publication_enabled"])
                 saved_tracks, preview_tracks = (
                     sum(item.toolTip().endswith(".Cu") for item in view.scene().items())
                     for view in (window.before, window.after)

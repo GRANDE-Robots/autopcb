@@ -182,7 +182,6 @@ class PreviewState:
             run_id=_run_id(run_id),
             renewed_from=old["run_id"],
             status="paused",
-            publication_enabled=False,
             best_preview_opens=opens,
             open_items=open_items,
             accepted_preview_batches=old["accepted_preview_batches"] + 1,
@@ -875,7 +874,7 @@ class CandidateRetention:
                 policy,
                 2,
             )
-            insert_reference_repairs(plan, repairs, policy)
+            insert_reference_repairs(plan, repairs)
             run_id = previous_id
             state = PreviewState.accepted_state(
                 old,

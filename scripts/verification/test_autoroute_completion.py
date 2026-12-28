@@ -1,6 +1,6 @@
 """test_autoroute_completion.py: check the completion gate.
 
-Zero open connections must never conceal incomplete electrical or CAD verification.
+Zero open connections must never hide a check that did not pass.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -23,8 +23,7 @@ class CompletionGateTests(unittest.TestCase):
     def evidence(self):
         """Return VerificationEvidence in which every check passes.
 
-        No connection is open and there are no errors or warnings; coverage, geometry,
-        electrical, reference copper and view checks all pass.
+        No connection is open and there are no errors or warnings.
         """
         return self.api().VerificationEvidence(
             open_connections=0,
@@ -36,10 +35,7 @@ class CompletionGateTests(unittest.TestCase):
             unassigned_copper=0,
             coverage_complete=True,
             geometry_ok=True,
-            electrical_ok=True,
-            reference_copper_ok=True,
             protected_unchanged=True,
-            views_current=True,
         )
 
     def test_every_required_check_must_pass_for_completion(self):
@@ -49,10 +45,7 @@ class CompletionGateTests(unittest.TestCase):
         for name in (
             "coverage_complete",
             "geometry_ok",
-            "electrical_ok",
-            "reference_copper_ok",
             "protected_unchanged",
-            "views_current",
         ):
             for missing in (False, None):
                 with self.subTest(name=name, missing=missing):

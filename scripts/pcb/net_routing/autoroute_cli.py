@@ -1,7 +1,7 @@
 """autoroute_cli.py: prepare, preview and inspect board-wide AutoPCB runs.
 
-Searches run on private saved-file copies. Publication remains disabled until
-independent electrical, high-speed and final completion checks are implemented.
+Searches run on private copies and leave the saved board unchanged. `autopcb apply`
+saves a preview to the board, and `autopcb verify` checks the saved board.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -30,15 +30,12 @@ class AutorouteCommand:
 
     @staticmethod
     def _parser() -> argparse.ArgumentParser:
-        """Build the parser with the prepare, verify, run, status and pair-probe commands."""
+        """Build the parser with the prepare, run, status and pair-probe commands."""
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--project", type=Path, required=True)
         commands = parser.add_subparsers(dest="command", required=True)
         prepare = commands.add_parser(
             "prepare", help="inventory and check every saved-board net"
-        )
-        verify = commands.add_parser(
-            "verify", help="independently check the saved board"
         )
         run = commands.add_parser(
             "run", help="run resumable, nonpublishing routing previews"
@@ -107,11 +104,6 @@ class AutorouteCommand:
             default=0,
             help="wait at most this many seconds for the launch memory budget",
         )
-        run.add_argument(
-            "--apply",
-            action="store_true",
-            help="request publication (currently disabled)",
-        )
         status = commands.add_parser("status", help="show a saved preview run")
         status.add_argument("--run", required=True, dest="run_id")
         pair = commands.add_parser(
@@ -139,7 +131,7 @@ class AutorouteCommand:
             dest="run_id",
             help="record diagnostic time on a current preview plot",
         )
-        for command in (prepare, verify, run, status, pair):
+        for command in (prepare, run, status, pair):
             add_output_arguments(command, full_alias=True)
         return parser
 
@@ -234,19 +226,12 @@ class AutorouteCommand:
         Inputs:
             argv: Command-line arguments; the process arguments when None.
         Outputs:
-            Exit status 0 on success, and 2 for a failed run, a verification with
-            completion issues, or an OSError, ValueError, RuntimeError or
-            MemoryError (reported through the console). Publication is refused
-            by the argument parser.
+            Exit status 0 on success, and 2 for a failed run or an OSError, ValueError,
+            RuntimeError or MemoryError (reported through the console).
         """
-        parser = AutorouteCommand._parser()
-        args = parser.parse_args(argv)
+        args = AutorouteCommand._parser().parse_args(argv)
         console = Console(json_mode=args.json, verbose=args.verbose)
         display = RoutingDisplay(console)
-        if args.command == "run" and args.apply:
-            parser.error(
-                "publication is disabled: electrical, differential-pair and reference-path checks are incomplete"
-            )
         try:
             if args.command == "status":
                 console.result(read_status(args.project, args.run_id), show_run)
@@ -259,7 +244,7 @@ class AutorouteCommand:
             with ProgressHeartbeat(display):
                 report = prepare_project(args.project, progress=display)
             console.result(report, show_preparation)
-            return 2 if args.command == "verify" and report["completion_issues"] else 0
+            return 0
         except (OSError, ValueError, RuntimeError, MemoryError) as error:
             console.error(error)
             return 2

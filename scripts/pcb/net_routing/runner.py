@@ -1,7 +1,7 @@
 """runner.py: execute resumable board-wide searches on a private native-board snapshot.
 
-This preview runner never publishes a PCB. Electrical, paired-signal and full
-reference-path verification remain required before a publication path exists.
+The runner keeps its result in a private preview and leaves the saved board unchanged.
+`autopcb apply` saves a preview to the board, and `autopcb verify` checks the board.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -117,8 +117,7 @@ class SourceHashes:
             assets: Folder that holds the project's AutoPCB files.
         Outputs:
             A map from input name to hash. The power-load budget and the current stackup
-            are recorded as absent when missing. Files that the routing policy names as
-            zone-stitch evidence are included, or recorded as absent.
+            are recorded as absent when missing.
         """
         result = {
             snapshot.input_name(path).as_posix(): digest
@@ -133,27 +132,6 @@ class SourceHashes:
                 result[(assets / "design" / name).relative_to(project).as_posix()] = (
                     "absent"
                 )
-        policy_path = config_path(project, "autopcb.json")
-        if policy_path.is_file():
-            policy, _ = read_config(policy_path)
-            root = project.resolve()
-            pending = [policy.get("zone_stitch", {})]
-            while pending:
-                item = pending.pop()
-                if isinstance(item, list):
-                    pending.extend(item)
-                elif isinstance(item, dict):
-                    evidence = item.get("evidence")
-                    source = (
-                        evidence.get("source") if isinstance(evidence, dict) else None
-                    )
-                    if isinstance(source, str) and source:
-                        path = (root / source).resolve()
-                        if path.is_relative_to(root):
-                            result[path.relative_to(root).as_posix()] = (
-                                sha(path) if path.is_file() else "absent"
-                            )
-                    pending.extend(item.values())
         return result
 
 
@@ -457,7 +435,7 @@ _run_id = RunId()
 class ReferenceRepairInsertion:
     """Adds reference-copper repair rounds to a work plan."""
 
-    def __call__(self, plan: dict, repairs: dict, policy: dict) -> None:
+    def __call__(self, plan: dict, repairs: dict) -> None:
         """Close unfinished connections before revisiting existing reference gaps.
 
         New reference damage remains an independent rejection at every stage.
@@ -2429,6 +2407,11 @@ class RunSession:
     search rounds and recording the final status.
     """
 
+    INCLUDE_NETS_IGNORED = (
+        "include_nets in the routing policy is ignored "
+        "(use exclude_nets to leave nets out)"
+    )
+
     def __init__(
         self,
         project: Path,
@@ -2702,7 +2685,7 @@ class RunSession:
             self.policy,
             self.workers,
         )
-        insert_reference_repairs(plan, repairs, self.policy)
+        insert_reference_repairs(plan, repairs)
         fresh = plan["rounds"]
         retries = (
             []
@@ -2728,7 +2711,6 @@ class RunSession:
             run_id=self.run_id,
             renewed_from=previous_id,
             status="running",
-            publication_enabled=False,
             queue=plan["opening"] + plan["rounds"],
             blocked_nets=plan["blocked_nets"],
             coupled_pairs=pairs,
@@ -2791,12 +2773,11 @@ class RunSession:
             self.policy,
             self.workers,
         )
-        insert_reference_repairs(plan, repairs, self.policy)
+        insert_reference_repairs(plan, repairs)
         state = {
             "schema": 1,
             "run_id": self.run_id,
             "status": "running",
-            "publication_enabled": False,
             "single_net_search": self.single_net_search,
             "keep_placement": self.keep_placement,
             "reference_repair_blockers": repairs["blockers"],
@@ -2850,11 +2831,14 @@ class RunSession:
             }
 
     def prepare_search(self) -> None:
-        """Record the search limits and the first progress sample and reset the round
-        bookkeeping."""
+        """Record the search limits, the policy keys without effect and the first
+        progress sample, and reset the round bookkeeping."""
         state = self.state
         state["resource_limits"] = self.resource_limits
         state["search_limits"] = self.search_limits
+        state["policy_notes"] = (
+            [self.INCLUDE_NETS_IGNORED] if self.policy.get("include_nets") else []
+        )
         if self.search_limits and self.progress:
             self.progress(
                 {
@@ -3356,7 +3340,7 @@ class SearchRound:
         )
         RoundQueue.drop_connected(state["queue"], plan["island_counts"])
         plan["rounds"] = state["queue"]
-        insert_reference_repairs(plan, repairs, run.policy)
+        insert_reference_repairs(plan, repairs)
         state["blocked_nets"] = plan["blocked_nets"]
         state["island_counts"] = plan["island_counts"]
         state["attempted_board_sha256"] = sha(run.snapshot.board_path)
@@ -3757,7 +3741,7 @@ class TakeBackRound(SearchRound):
             workers=run.workers,
             single=False,
         )
-        insert_reference_repairs(plan, self._renewed_repairs(), run.policy)
+        insert_reference_repairs(plan, self._renewed_repairs())
         run.attempted.clear()
         run.target_attempts.clear()
         state.update(

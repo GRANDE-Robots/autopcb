@@ -562,7 +562,6 @@ class CombinedBatchTests(unittest.TestCase):
             self.assertEqual(validate.call_count, 1)
             self.assertEqual(result["validation"]["candidate_unconnected"], 0)
             self.assertEqual(result["electrical_status"], "not_assessed")
-            self.assertFalse(result["publication_enabled"])
             self.assertEqual(source.read_bytes(), before)
             self.assertEqual(len(result["attempts"]), 2)
             for attempt in result["attempts"]:

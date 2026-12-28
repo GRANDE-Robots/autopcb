@@ -955,7 +955,7 @@ class Desktop(QMainWindow):
         )
         # Each open pair has a reason of its own, which would hide those of other nets.
         reasons = sorted(
-            {*result.get("blocked_nets", {}).values()},
+            {*result.get("policy_notes", ()), *result.get("blocked_nets", {}).values()},
             key=lambda reason: (reason.startswith("differential pair "), reason),
         )
         reasons = self.listed(reasons, "; ")

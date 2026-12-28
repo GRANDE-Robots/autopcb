@@ -622,7 +622,6 @@ class PreviewRound:
         requests: list[dict],
         *,
         workers: int = 2,
-        executor=None,
         precomputed: list[dict] | None = None,
     ) -> dict:
         """Return a native-validated preview; never write the saved design."""
@@ -664,8 +663,6 @@ class PreviewRound:
                 results = list(precomputed)
             elif workers == 1 or len(arguments) == 1:
                 results = [_search(argument) for argument in arguments]
-            elif executor is not None:
-                results = list(executor.map(_search, arguments))
             else:
                 tell_step("search", total=len(arguments))
                 context = multiprocessing.get_context("spawn")
@@ -673,8 +670,8 @@ class PreviewRound:
                     max_workers=min(workers, len(arguments)),
                     mp_context=context,
                     initializer=end_with_parent,
-                ) as temporary_executor:
-                    results = list(temporary_executor.map(_search, arguments))
+                ) as executor:
+                    results = list(executor.map(_search, arguments))
             snapshot.check()
             successful = [
                 item
@@ -691,7 +688,6 @@ class PreviewRound:
                 return {
                     "status": "no_candidate_found",
                     "source_sha256": sha(source),
-                    "publication_enabled": False,
                     "attempts": results,
                     "reason": "No sampled candidate; feasibility remains unknown.",
                 }
@@ -736,7 +732,6 @@ class PreviewRound:
                     "status": "rejected",
                     "source_sha256": sha(source),
                     **rejection,
-                    "publication_enabled": False,
                     "attempts": results,
                 }
             changes = copper.part(share)
@@ -762,7 +757,6 @@ class PreviewRound:
                 "validation": evidence,
                 "electrical_status": "not_assessed",
                 "reference_copper_status": "not_assessed",
-                "publication_enabled": False,
                 "attempted_batches": len(results),
                 "failed_batches": len(failed),
                 "attempts": [

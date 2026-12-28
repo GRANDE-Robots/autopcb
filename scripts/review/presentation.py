@@ -3,7 +3,7 @@
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
-from core.console import Console, duration
+from core.console import Console
 
 
 class ReviewDisplay:
@@ -17,7 +17,7 @@ class ReviewDisplay:
             console: Output stream to print on.
             result: The record returned by the routing-progress commands, with
                 ``status`` and, when known, the measurements; track length is in
-                mm and the routing runtime in seconds.
+                mm.
         """
         states = {
             "unchanged": "Current; no files rewritten",
@@ -52,18 +52,7 @@ class ReviewDisplay:
         if result.get("plot"):
             console.line("Chart: " + result["plot"])
         if console.verbose:
-            console.rows(
-                [
-                    ("Symmetry score", result.get("symmetry_score")),
-                    (
-                        "Routing runtime",
-                        duration(result["routing_run_seconds"])
-                        if result.get("routing_run_seconds") is not None
-                        else None,
-                    ),
-                    ("Table", result.get("table")),
-                ]
-            )
+            console.rows([("Table", result.get("table"))])
 
     @staticmethod
     def gallery(console: Console, result: dict) -> None:

@@ -48,7 +48,6 @@ class ExternalRunStateTests(unittest.TestCase):
             "elapsed_seconds": 100.0,
             "progress_samples": [],
             "queue": [["old"]],
-            "publication_enabled": False,
         }
         plan = {
             "rounds": [["new"]],
@@ -71,7 +70,6 @@ class ExternalRunStateTests(unittest.TestCase):
         self.assertEqual(state["best_preview_opens"], 250)
         self.assertEqual(state["accepted_preview_batches"], 23)
         self.assertEqual(state["status"], "paused")
-        self.assertFalse(state["publication_enabled"])
         self.assertEqual(state["renewed_from"], old["run_id"])
         optimized = PreviewState.accepted_state(
             old,

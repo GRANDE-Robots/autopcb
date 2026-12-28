@@ -483,7 +483,7 @@ function summary(job) {
   if (r.step) parts.push(local.text("step_" + r.step.step, r.step));
   // Each open pair has a reason of its own, which would hide those of other nets.
   const ofPair = (reason) => reason.startsWith("differential pair ");
-  const reasons = [...new Set(Object.values(r.blocked_nets || {}))]
+  const reasons = [...new Set([...(r.policy_notes || []), ...Object.values(r.blocked_nets || {})])]
     .sort((a, b) => ofPair(a) - ofPair(b));
   parts.push(...reasons.slice(0, 3));
   if (reasons.length > 3) parts.push(local.text("more_reasons", { count: reasons.length - 3 }));

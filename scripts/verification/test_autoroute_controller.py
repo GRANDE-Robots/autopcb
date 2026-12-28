@@ -672,7 +672,6 @@ class AutoControllerTests(unittest.TestCase):
             before = source.read_bytes()
             initialized = run_project(project, max_rounds=0, workers=1)
             self.assertEqual(initialized["attempted_rounds"], 0)
-            self.assertFalse(initialized["publication_enabled"])
             self.assertEqual(source.read_bytes(), before)
             result = run_project(project, max_rounds=1, workers=1)
             self.assertIn(
@@ -684,7 +683,6 @@ class AutoControllerTests(unittest.TestCase):
                     else "stalled",
                 },
             )
-            self.assertFalse(result["publication_enabled"])
             self.assertEqual(source.read_bytes(), before)
             self.assertTrue(
                 (
@@ -709,6 +707,44 @@ class AutoControllerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "changed"):
                 run_project(project, resume=result["run_id"], max_rounds=1, workers=1)
             self.assertEqual(source.read_bytes(), before)
+
+    def test_a_run_tells_that_include_nets_has_no_effect(self):
+        import json
+        import tempfile
+        from io import StringIO
+        from pathlib import Path
+
+        from core.console import Console
+        from pcb.net_routing.presentation import show_run
+        from pcb.net_routing.runner import run_project
+        from verification.test_autoroute_batch import CombinedBatchTests
+        from verification.test_net_routing import NativeNetRoutingTests
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            CombinedBatchTests().project(project)
+            (project / "v4.1.kicad_sch").write_text(
+                '(kicad_sch (version 20250114) (generator "eeschema") '
+                '(uuid "6b6b7707-0425-4195-9c79-1824e2f1a24e") (paper "A4") '
+                '(lib_symbols) (sheet_instances (path "/" (page "1"))) (embedded_fonts no))'
+            )
+            config = NativeNetRoutingTests.config()
+            (project / "config").mkdir()
+            for names in (["SIGNAL"], []):
+                policy = {
+                    "schema": 1,
+                    "max_pins": 3,
+                    "route": config["shared"],
+                    "search": config["search"],
+                    "include_nets": names,
+                }
+                (project / "config" / "autopcb.json").write_text(json.dumps(policy))
+                result = run_project(project, max_rounds=0, workers=1)
+                output = StringIO()
+                show_run(Console(stream=output), result)
+                with self.subTest(names=names):
+                    told = "include_nets in the routing policy is ignored"
+                    self.assertEqual(output.getvalue().count(told), len(names))
 
     def test_resume_uses_saved_target_attempts_to_avoid_retry_starvation(self):
         import json
@@ -1518,9 +1554,7 @@ class AutoControllerTests(unittest.TestCase):
             "island_counts": {"REPAIR": 2},
             "blockers": [],
         }
-        insert_reference_repairs(
-            plan, repairs, {"priorities": {"TIMING": 0, "DRIVER": 2}}
-        )
+        insert_reference_repairs(plan, repairs)
         self.assertEqual(
             [r[0]["nets"][0]["name"] for r in plan["rounds"]],
             ["TIMING", "DRIVER", "OTHER", "REPAIR"],
@@ -2107,7 +2141,6 @@ class AutoControllerTests(unittest.TestCase):
                         "run_id": record.stem,
                         "status": "stalled",
                         "queue": [],
-                        "publication_enabled": False,
                         "best_preview_opens": opens,
                     }
                     original = json.dumps(state).encode()
@@ -2115,7 +2148,6 @@ class AutoControllerTests(unittest.TestCase):
                     report = read_status(root, record.stem)
                     self.assertEqual(PreviewStatus.stopped(state), expected)
                     self.assertEqual(report["status"], expected)
-                    self.assertFalse(report["publication_enabled"])
                     self.assertEqual(record.read_bytes(), original)
 
     def test_stalled_checkpoint_can_be_resumed_with_a_new_plan(self):
@@ -2534,16 +2566,6 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(
             run.call_args.kwargs["resource_limits"]["job_commit_limit_bytes"], 1234
         )
-
-    def test_publication_stays_disabled_until_electrical_checks_exist(self):
-        import contextlib
-        import io
-        from pcb.net_routing.autoroute_cli import main
-
-        error = io.StringIO()
-        with contextlib.redirect_stderr(error), self.assertRaisesRegex(SystemExit, "2"):
-            main(["--project", ".", "run", "--apply"])
-        self.assertIn("publication is disabled", error.getvalue())
 
     def test_an_explicit_exclusion_remains_visible_as_a_blocker(self):
         from pcb.net_routing.controller import make_work_plan

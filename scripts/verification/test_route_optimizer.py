@@ -3195,7 +3195,9 @@ class RouteOptimizerTests(unittest.TestCase):
             maximum_clearance=mm(0.2),
             anywhere=None,
             pieces=lambda segment: ((segment, mm(0.2)),),
-            clearance_at=lambda segment, other: mm(0.2),
+            minimum_width_for=lambda layer: mm(0.1),
+            minimum_clearance_for=lambda layer, other: mm(0.05),
+            clearance_at=lambda segment, other, width: mm(0.2),
             via_clearance=lambda other, size, drill: mm(0.2),
         )
         model = router(

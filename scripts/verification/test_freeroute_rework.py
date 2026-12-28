@@ -554,16 +554,10 @@ class CoordinatedRepairTests(unittest.TestCase):
                     }
                 ],
             }
-            self.assertNotIn(
-                "R50",
-                api.BottomPlacement.eligible_signal_resistors(
-                    board, {"kicad_default"}, {"PROTECTED"}
-                ),
-            )
             self.assertIn(
                 "R50",
                 api.BottomPlacement.eligible_signal_resistors(
-                    board, {"kicad_default"}, {"PROTECTED"}, allow_protected_anchor=True
+                    board, {"kicad_default"}, {"PROTECTED"}
                 ),
             )
             self.assertIsNotNone(
@@ -572,7 +566,6 @@ class CoordinatedRepairTests(unittest.TestCase):
                     candidate,
                     {"kicad_default"},
                     {"PROTECTED"},
-                    allow_protected_anchor=True,
                 )
             )
             candidate["movable"][0]["positions_mm"][0][0] += 0.001
@@ -582,7 +575,6 @@ class CoordinatedRepairTests(unittest.TestCase):
                     candidate,
                     {"kicad_default"},
                     {"PROTECTED"},
-                    allow_protected_anchor=True,
                 )
             )
             self.assertIsNone(
@@ -591,7 +583,6 @@ class CoordinatedRepairTests(unittest.TestCase):
                     candidate,
                     {"kicad_default"},
                     {"PROTECTED", "SIGNAL"},
-                    allow_protected_anchor=True,
                 )
             )
 
@@ -805,16 +796,10 @@ class CoordinatedRepairTests(unittest.TestCase):
                     }
                 ],
             }
-            self.assertNotIn(
-                "R50",
-                api.BottomPlacement.eligible_signal_resistors(
-                    board, {"kicad_default"}, {"GND"}
-                ),
-            )
             self.assertIn(
                 "R50",
                 api.BottomPlacement.eligible_signal_resistors(
-                    board, {"kicad_default"}, {"GND"}, allow_ground_anchor=True
+                    board, {"kicad_default"}, {"GND"}
                 ),
             )
             self.assertIsNotNone(
@@ -823,7 +808,6 @@ class CoordinatedRepairTests(unittest.TestCase):
                     candidate,
                     {"kicad_default"},
                     {"GND"},
-                    allow_ground_anchor=True,
                 )
             )
             candidate["movable"][0]["positions_mm"][0][0] += 0.001
@@ -833,7 +817,6 @@ class CoordinatedRepairTests(unittest.TestCase):
                     candidate,
                     {"kicad_default"},
                     {"GND"},
-                    allow_ground_anchor=True,
                 )
             )
             candidate["movable"][0]["positions_mm"][0][0] = pose.x_mm
@@ -845,7 +828,7 @@ class CoordinatedRepairTests(unittest.TestCase):
             self.assertIn(
                 "R50",
                 api.BottomPlacement.eligible_signal_resistors(
-                    board, {"kicad_default"}, {"GND"}, allow_ground_anchor=True
+                    board, {"kicad_default"}, {"GND"}
                 ),
             )
             self.assertIsNotNone(
@@ -854,7 +837,6 @@ class CoordinatedRepairTests(unittest.TestCase):
                     candidate,
                     {"kicad_default"},
                     {"GND"},
-                    allow_ground_anchor=True,
                 )
             )
             group.AddItem(board.FindFootprintByReference("J1"))
@@ -862,7 +844,7 @@ class CoordinatedRepairTests(unittest.TestCase):
             self.assertNotIn(
                 "R50",
                 api.BottomPlacement.eligible_signal_resistors(
-                    board, {"kicad_default"}, {"GND"}, allow_ground_anchor=True
+                    board, {"kicad_default"}, {"GND"}
                 ),
             )
             self.assertIsNone(
@@ -871,7 +853,6 @@ class CoordinatedRepairTests(unittest.TestCase):
                     candidate,
                     {"kicad_default"},
                     {"GND"},
-                    allow_ground_anchor=True,
                 )
             )
 

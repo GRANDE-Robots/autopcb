@@ -44,17 +44,13 @@ class ProgressFixtures:
 class GeometryProgressTests(unittest.TestCase):
     """Tests of the geometry metrics and of the source-bound progress history and chart."""
 
-    def test_symmetry_and_runtime_are_plotted_when_measured(self):
-        self.assertIn("symmetry_score", progress.FIELDS)
-        self.assertIn("routing_run_seconds", progress.FIELDS)
+    def test_runtime_is_plotted_when_measured(self):
         point = replace(
             ProgressFixtures.point("a" * 64),
-            symmetry_score=1.5,
             routing_run_seconds=123.0,
             optimization_evidence="verified run",
         )
         fields = [item[1] for item in progress.ProgressChart.chart_series([point])]
-        self.assertIn("symmetry_score", fields)
         self.assertIn("routing_run_seconds", fields)
         self.assertNotIn("schematic_parity", fields)
         with tempfile.TemporaryDirectory() as tmp:
@@ -76,25 +72,7 @@ class GeometryProgressTests(unittest.TestCase):
                     {field: point.as_row()[field] for field in progress.PREVIOUS_FIELDS}
                 )
             restored = progress.read_history(path)[0]
-            self.assertIsNone(restored.symmetry_score)
             self.assertIsNone(restored.routing_run_seconds)
-
-    def test_run_metrics_require_the_matching_saved_board_and_source(self):
-        point = replace(ProgressFixtures.point("a" * 64), source_signature="b" * 64)
-        with self.assertRaisesRegex(ValueError, "source"):
-            progress.ProgressRecorder.attach_run_metrics(
-                point, "c" * 64, "b" * 64, 0.5, 10, "run"
-            )
-        with self.assertRaisesRegex(ValueError, "evidence"):
-            progress.ProgressRecorder.attach_run_metrics(
-                point, "a" * 64, "b" * 64, 0.5, 10, ""
-            )
-        enriched = progress.ProgressRecorder.attach_run_metrics(
-            point, "a" * 64, "b" * 64, 0.5, 10, "run"
-        )
-        self.assertEqual(
-            (enriched.symmetry_score, enriched.routing_run_seconds), (0.5, 10)
-        )
 
     def test_parity_is_recorded_but_not_plotted(self):
         point = ProgressFixtures.point("a" * 64)

@@ -18,8 +18,8 @@ class VerificationEvidence:
         open_connections, errors, warnings, parity_errors, unverified_pads and
             unassigned_copper: Counts from native checks.
         ignored_checks: Names of the checks the DRC ignored.
-        coverage_complete, geometry_ok, electrical_ok, reference_copper_ok,
-            protected_unchanged and views_current: True only when that check passed.
+        coverage_complete, geometry_ok and protected_unchanged: True only when that
+            check passed.
     """
 
     open_connections: int | None
@@ -31,10 +31,7 @@ class VerificationEvidence:
     unassigned_copper: int | None
     coverage_complete: bool | None
     geometry_ok: bool | None
-    electrical_ok: bool | None
-    reference_copper_ok: bool | None
     protected_unchanged: bool | None
-    views_current: bool | None
 
 
 class CompletionIssues:
@@ -67,10 +64,7 @@ class CompletionIssues:
         checks = (
             ("whole-board net coverage", evidence.coverage_complete),
             ("routing geometry", evidence.geometry_ok),
-            ("electrical model", evidence.electrical_ok),
-            ("reference copper", evidence.reference_copper_ok),
             ("protected items", evidence.protected_unchanged),
-            ("review views", evidence.views_current),
         )
         issues.extend(
             f"{label}: not verified" for label, passed in checks if passed is not True

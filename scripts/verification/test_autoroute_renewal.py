@@ -121,6 +121,11 @@ class RenewalTests(unittest.TestCase):
             failed["checkpoint"]["tools"]["old_code_marker"] = "old"
             # A deliberately invalid historical request must not be replayed.
             failed["queue"] = [[{"old_request": "never execute"}]]
+            # Records of earlier versions have these keys as well.
+            failed["publication_enabled"] = False
+            failed["baseline_blockers"].append("electrical model: not verified")
+            for sample in failed["progress_samples"]:
+                sample["symmetry_score"] = None
             old_path.write_text(json.dumps(failed))
             previous_bytes = old_path.read_bytes()
             with self.assertRaisesRegex(RuntimeError, "tools changed"):
@@ -142,7 +147,6 @@ class RenewalTests(unittest.TestCase):
             self.assertNotEqual(renewed["run_id"], first["run_id"])
             self.assertEqual(renewed["renewed_from"], first["run_id"])
             self.assertNotIn("failure", renewed)
-            self.assertFalse(renewed["publication_enabled"])
             self.assertEqual(old_path.read_bytes(), previous_bytes)
             self.assertEqual(
                 (source.read_bytes(), schematic.read_bytes()), native_before

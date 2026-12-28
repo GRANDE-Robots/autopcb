@@ -1356,12 +1356,7 @@ class GridRouter:
                 """
                 if profile is None:
                     return obstacle.clearance(self.clearance)
-                resolve = getattr(profile, "clearance_for_track", None)
-                return (
-                    resolve(piece, obstacle, width)
-                    if resolve
-                    else profile.clearance_at(piece, obstacle)
-                )
+                return profile.clearance_at(piece, obstacle, width=width)
 
             if any(
                 self._intersects_box(
@@ -2198,15 +2193,8 @@ class GridRouter:
 
     def _minimum_envelope_blocked(self, first: Point, last: Point, layer: str) -> bool:
         """Test a necessary, rule-independent minimum swept-copper envelope."""
-        width_bound = (
-            getattr(self.profile, "minimum_width_for", None) if self.profile else None
-        )
         minimum_width = (
-            width_bound(layer)
-            if width_bound
-            else self.profile.minimum_width
-            if self.profile
-            else self.width
+            self.profile.minimum_width_for(layer) if self.profile else self.width
         )
         minimum_clearance = (
             self.profile.minimum_clearance if self.profile else self.clearance
@@ -2227,15 +2215,10 @@ class GridRouter:
                 if identity in seen:
                     continue
                 seen.add(identity)
-                clearance_bound = (
-                    getattr(self.profile, "minimum_clearance_for", None)
-                    if self.profile
-                    else None
-                )
                 clearance = (
-                    clearance_bound(layer, obstacle)
-                    if clearance_bound
-                    else obstacle.clearance(minimum_clearance)
+                    self.profile.minimum_clearance_for(layer, obstacle)
+                    if self.profile
+                    else obstacle.clearance(self.clearance)
                 )
                 margin = radius + obstacle.gap(clearance)
                 if self._intersects_box(first, last, obstacle, margin):

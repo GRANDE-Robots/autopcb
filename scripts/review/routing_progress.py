@@ -33,7 +33,7 @@ from pcb.route_validation import _copy_inputs, _drc, _inputs
 from review.geometry_metrics import GeometryMetrics, measure_board
 from review.refresh_gallery import ReviewSnapshot
 from core.toolchain import kicad_cli
-from core.compat import file_sha256, strict_zip
+from core.compat import file_sha256
 
 CSV_NAME = "routing_progress.csv"
 PNG_NAME = "routing_progress.png"
@@ -56,7 +56,6 @@ PREVIOUS_FIELDS = LEGACY_FIELDS + (
     "geometry_evidence",
 )
 FIELDS = PREVIOUS_FIELDS + (
-    "symmetry_score",
     "routing_run_seconds",
     "optimization_evidence",
 )
@@ -80,9 +79,8 @@ class ProgressPoint:
         via_count: Number of vias, or None when unmeasured.
         degree_two_joints: Two-segment joints, or None when unmeasured.
         geometry_evidence: How the geometry was measured.
-        symmetry_score: Symmetry error of the routing, or None when unmeasured.
         routing_run_seconds: Recorded routing time in seconds, or None.
-        optimization_evidence: Source-bound evidence for the two measures above.
+        optimization_evidence: Source-bound evidence for the routing time.
     """
 
     checked_at: str
@@ -98,9 +96,13 @@ class ProgressPoint:
     via_count: int | None = None
     degree_two_joints: int | None = None
     geometry_evidence: str = ""
-    symmetry_score: float | None = None
     routing_run_seconds: float | None = None
     optimization_evidence: str = ""
+
+    @classmethod
+    def stored(cls, sample: dict) -> ProgressPoint:
+        """Read a stored sample; earlier versions also kept a symmetry score."""
+        return cls(**{k: v for k, v in sample.items() if k != "symmetry_score"})
 
     def as_row(self) -> dict[str, str]:
         """Return the point as text for the progress table, with "" for an unmeasured value."""
@@ -108,25 +110,6 @@ class ProgressPoint:
             field: "" if getattr(self, field) is None else str(getattr(self, field))
             for field in FIELDS
         }
-
-
-@dataclass(frozen=True)
-class RunMetrics:
-    """Measured optimization results of one routing run, bound to a saved board.
-
-    Inputs:
-        pcb_sha256: SHA-256 of the saved board the run produced.
-        source_signature: Source signature of that board's checked inputs.
-        symmetry_score: Symmetry error of the routing, or None.
-        routing_run_seconds: Routing time in seconds, or None.
-        evidence: Reference to the record that holds the measurement.
-    """
-
-    pcb_sha256: str
-    source_signature: str
-    symmetry_score: float | None
-    routing_run_seconds: float | None
-    evidence: str
 
 
 class Fingerprint:
@@ -203,21 +186,13 @@ class ReadHistory:
             not math.isfinite(length) or length < 0 or vias < 0 or joints < 0
         ):
             raise ValueError("Geometry measurements must be finite and nonnegative")
-        optimization = [
-            row.get(field, "") for field in ("symmetry_score", "routing_run_seconds")
-        ]
-        symmetry, runtime = (float(value) if value else None for value in optimization)
-        if any(
-            value is not None and (not math.isfinite(value) or value < 0)
-            for value in (symmetry, runtime)
-        ):
-            raise ValueError("Optimization measurements must be finite and nonnegative")
+        seconds = row.get("routing_run_seconds", "")
+        runtime = float(seconds) if seconds else None
+        if runtime is not None and (not math.isfinite(runtime) or runtime < 0):
+            raise ValueError("The routing time must be finite and nonnegative")
         optimization_evidence = row.get("optimization_evidence", "")
-        if (
-            any(value is not None for value in (symmetry, runtime))
-            and not optimization_evidence.strip()
-        ):
-            raise ValueError("Optimization measurements require source-bound evidence")
+        if runtime is not None and not optimization_evidence.strip():
+            raise ValueError("The routing time requires source-bound evidence")
         return ProgressPoint(
             row["checked_at"],
             *counts,
@@ -229,7 +204,6 @@ class ReadHistory:
             vias,
             joints,
             row.get("geometry_evidence", ""),
-            symmetry,
             runtime,
             optimization_evidence,
         )
@@ -238,7 +212,8 @@ class ReadHistory:
         """Read and validate the progress table.
 
         Inputs:
-            path: CSV file with the legacy, previous or current columns.
+            path: CSV file with the legacy, previous or current columns. The symmetry
+                column of earlier versions is ignored.
         Outputs:
             The recorded points, or an empty list when the file does not exist.
             Raises ValueError when the columns are unexpected, a row is invalid
@@ -248,11 +223,10 @@ class ReadHistory:
             return []
         with path.open(encoding="utf-8-sig", newline="") as stream:
             reader = csv.DictReader(stream)
-            if reader.fieldnames not in (
-                list(LEGACY_FIELDS),
-                list(PREVIOUS_FIELDS),
-                list(FIELDS),
-            ):
+            columns = tuple(
+                name for name in reader.fieldnames or () if name != "symmetry_score"
+            )
+            if columns not in (LEGACY_FIELDS, PREVIOUS_FIELDS, FIELDS):
                 raise ValueError("Progress table has unexpected columns")
             points = [self._point(row) for row in reader]
         if any(
@@ -537,14 +511,6 @@ class ProgressChart:
                 "count",
             ),
             ("Track length", "track_length_mm", "#b54d74", None, "circle", "mm"),
-            (
-                "Symmetry error",
-                "symmetry_score",
-                "#1267ac",
-                (7, 4),
-                "triangle",
-                "score",
-            ),
             ("Run time", "routing_run_seconds", "#a84839", (4, 3), "circle", "seconds"),
         )
         result = []
@@ -889,7 +855,7 @@ class PreviewSeries:
             != history[-1].pcb_sha256
         ):
             return history, None
-        points = [ProgressPoint(**raw) for raw in data.get("points", [])]
+        points = [ProgressPoint.stored(raw) for raw in data.get("points", [])]
         for point in points:
             if (
                 datetime.fromisoformat(point.checked_at).tzinfo is None
@@ -1038,7 +1004,7 @@ class PublishPreview:
                     raise RuntimeError(
                         "Routing inputs changed before progress publication"
                     )
-            points = [ProgressPoint(**raw) for raw in samples]
+            points = [ProgressPoint.stored(raw) for raw in samples]
             ProgressChart.draw(
                 history + points, staged / PNG_NAME, preview_start=len(history)
             )
@@ -1113,62 +1079,6 @@ class ProgressRecorder:
         if old != new:
             raise ValueError(f"Geometry disagrees for PCB hash {point.pcb_sha256}")
         return point
-
-    @staticmethod
-    def attach_run_metrics(
-        point: ProgressPoint,
-        pcb_sha256: str,
-        source_signature: str,
-        symmetry_score: float | None,
-        routing_run_seconds: float | None,
-        evidence: str,
-    ) -> ProgressPoint:
-        """Add measured optimization metrics only to their exact saved-source row.
-
-        Inputs:
-            point: A recorded point.
-            pcb_sha256: SHA-256 of the board the metrics were measured on.
-            source_signature: Source signature of that board's checked inputs.
-            symmetry_score: Symmetry error, or None.
-            routing_run_seconds: Routing time in seconds, or None.
-            evidence: Reference to the record that holds the measurement.
-        Outputs:
-            The point with the missing metrics filled in. Raises ValueError when
-            the board or source differs, the evidence is empty, a metric is not
-            a finite nonnegative number, or it disagrees with the recorded one.
-        """
-        if (
-            pcb_sha256 != point.pcb_sha256
-            or not source_signature
-            or source_signature != point.source_signature
-        ):
-            raise ValueError("Run metrics do not match the saved board source")
-        if not isinstance(evidence, str) or not evidence.strip():
-            raise ValueError("Run metrics require an evidence reference")
-        values = (symmetry_score, routing_run_seconds)
-        if all(value is None for value in values) or any(
-            value is not None
-            and (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not math.isfinite(value)
-                or value < 0
-            )
-            for value in values
-        ):
-            raise ValueError("Run metrics must be finite and nonnegative")
-        old = (point.symmetry_score, point.routing_run_seconds)
-        if any(
-            previous is not None and new is not None and previous != new
-            for previous, new in strict_zip(old, values)
-        ):
-            raise ValueError("Run metrics disagree with the recorded history")
-        return replace(
-            point,
-            symmetry_score=old[0] if old[0] is not None else symmetry_score,
-            routing_run_seconds=old[1] if old[1] is not None else routing_run_seconds,
-            optimization_evidence=point.optimization_evidence or evidence.strip(),
-        )
 
     @staticmethod
     @contextlib.contextmanager
@@ -1292,8 +1202,6 @@ class ProgressRecorder:
         review: Path,
         kicad_python: Path,
         label: str,
-        *,
-        run_metrics: RunMetrics | None = None,
     ) -> dict:
         """Check the saved board and publish the progress table and chart.
 
@@ -1305,13 +1213,11 @@ class ProgressRecorder:
             review: The project's review folder.
             kicad_python: KiCad's Python, used to find ``kicad-cli``.
             label: Short description of the saved board; must not be blank.
-            run_metrics: Optimization measurements bound to this saved board.
         Outputs:
             The result record, whose ``status`` is ``unchanged``, ``recorded``,
             ``metrics_added`` or ``chart_restored``. Raises ValueError for a
-            review folder that is not this project's, a blank label or
-            mismatched run metrics, and RuntimeError when the saved inputs
-            change before publication.
+            review folder that is not this project's or a blank label, and
+            RuntimeError when the saved inputs change before publication.
         """
         project, review = project.resolve(), review.resolve()
         if (
@@ -1328,17 +1234,6 @@ class ProgressRecorder:
         point, fingerprints = check_saved_board(
             project, kicad_python.resolve(), label.strip()
         )
-        if run_metrics is not None:
-            if not isinstance(run_metrics, RunMetrics):
-                raise ValueError("Run metrics must be a RunMetrics record")
-            point = cls.attach_run_metrics(
-                point,
-                run_metrics.pcb_sha256,
-                run_metrics.source_signature,
-                run_metrics.symmetry_score,
-                run_metrics.routing_run_seconds,
-                run_metrics.evidence,
-            )
         same = bool(
             history
             and history[-1].pcb_sha256 == point.pcb_sha256
@@ -1367,15 +1262,6 @@ class ProgressRecorder:
                     ),
                     point.geometry_evidence,
                 )
-            if run_metrics is not None:
-                enriched = cls.attach_run_metrics(
-                    enriched,
-                    run_metrics.pcb_sha256,
-                    run_metrics.source_signature,
-                    run_metrics.symmetry_score,
-                    run_metrics.routing_run_seconds,
-                    run_metrics.evidence,
-                )
             metrics_added = enriched != history[-1]
             history[-1] = enriched
         from review.chart_canvas import ChartCanvas
@@ -1389,8 +1275,6 @@ class ProgressRecorder:
                 "track_length_mm": point.track_length_mm,
                 "via_count": point.via_count,
                 "degree_two_joints": point.degree_two_joints,
-                "symmetry_score": point.symmetry_score,
-                "routing_run_seconds": point.routing_run_seconds,
                 "pcb_sha256": point.pcb_sha256,
                 "points": len(history),
                 "plot": str(review / PNG_NAME),
@@ -1421,8 +1305,6 @@ class ProgressRecorder:
             "track_length_mm": point.track_length_mm,
             "via_count": point.via_count,
             "degree_two_joints": point.degree_two_joints,
-            "symmetry_score": point.symmetry_score,
-            "routing_run_seconds": point.routing_run_seconds,
             "pcb_sha256": point.pcb_sha256,
             "points": len(history),
             "table": str(review / CSV_NAME),

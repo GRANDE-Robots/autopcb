@@ -237,7 +237,6 @@ class PrepareTests(unittest.TestCase):
             self.assertFalse(result["reference_copper"]["electrically_verified"])
             self.assertGreater(result["drc"]["open_connections"], 0)
             self.assertEqual(result["status"], "prepared_incomplete")
-            self.assertFalse(result["publication_enabled"])
             self.assertTrue(result["completion_issues"])
 
     def test_no_connect_markers_count_on_every_sheet_of_the_project(self):

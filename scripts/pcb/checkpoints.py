@@ -74,7 +74,6 @@ class ConfigReader:
                 "recovery",
                 "rework",
                 "placement",
-                "zone_stitch",
                 "working_scope",
             },
             "AutoPCB configuration",
@@ -101,11 +100,6 @@ class ConfigReader:
                 raise ValueError(
                     "Connectivity scope requires named classes and an explicit manufacturing hold"
                 )
-        zone_stitch = ConfigReader.fields(
-            config.get("zone_stitch", {}), {"proofs"}, "zone-stitch settings"
-        )
-        if not isinstance(zone_stitch.get("proofs", []), list):
-            raise ValueError("zone-stitch proofs must be a list")
         maximum = config.get("max_pins")
         if (
             isinstance(maximum, bool)

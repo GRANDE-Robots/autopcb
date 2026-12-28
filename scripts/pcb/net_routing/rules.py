@@ -827,13 +827,6 @@ class RoutingProfile:
             self._clearances[key] = max(self._clearances_to(item, obstacle, facts))
         return self._clearances[key]
 
-    def clearance_for_track(
-        self, segment: Segment, obstacle: Obstacle, width: int
-    ) -> int:
-        """Clearance, in nm, for a track of a given width; clearance_at with the width
-        fixed."""
-        return self.clearance_at(segment, obstacle, width=width)
-
     def pieces(self, segment: Segment) -> tuple[tuple[Segment, int], ...]:
         """Cut a track where another width begins.
 

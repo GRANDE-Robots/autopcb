@@ -52,7 +52,7 @@ class PlanningGrid:
         self.lower, self.step, self.layers = first.lower, first.step, first.layers
         self.columns = (first.upper.x - first.lower.x) // first.step + 1
         width = max(s.width for s in settings)
-        clearance = max(s.clearance for s in settings)
+        clearance = max(s.clearance for s in settings) - Obstacle.ROUNDING
         via = max(s.size for s in settings)
         self.shape = GridShape(
             self.columns,

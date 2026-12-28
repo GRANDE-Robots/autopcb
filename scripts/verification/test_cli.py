@@ -18,6 +18,7 @@ from unittest import mock
 
 from autopcb import cli
 from autopcb.native import Native
+from autopcb.qualification import ReferenceDesign
 from autopcb.version import installed_version
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -156,6 +157,28 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual((status, report["kicad_version"]), (0, "10.0.9"))
             self.assertEqual(report["pairing_qr"], found is not None)
             self.assertEqual(json.loads(output.read_text(encoding="utf-8")), report)
+
+    def test_qualify_exits_with_0_when_both_boards_pass(self):
+        native = mock.Mock()
+        native.status.return_value = {}
+        for outcome, expected in (
+            ("passed", (0, "reference_checks_passed")),
+            ("incomplete", (2, "qualification_incomplete")),
+        ):
+
+            def finish(native, workspace, case, *budget):
+                """Give the reference project its outcome without running it."""
+                case["status"] = outcome
+
+            with (
+                self.subTest(outcome=outcome),
+                mock.patch.object(Native, "discover", return_value=native),
+                mock.patch.object(ReferenceDesign, "run", side_effect=finish),
+            ):
+                status, report = self.run_command(
+                    "qualify", "--output", str(self.folder / outcome)
+                )
+                self.assertEqual((status, report["status"]), expected)
 
 
 if __name__ == "__main__":

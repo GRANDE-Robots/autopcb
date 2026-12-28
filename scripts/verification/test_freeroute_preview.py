@@ -396,15 +396,8 @@ class FreerouteSnapshotTests(unittest.TestCase):
         )
 
     def test_dsn_optimizer_setting_matches_the_requested_mode(self):
-        import inspect
         from core.kicad_sexpr import parse
 
-        self.assertIn(
-            "optimizer",
-            inspect.signature(
-                freeroute_preview.DsnStructure.set_equal_layer_costs
-            ).parameters,
-        )
         design = self.root / "candidate.dsn"
         source = (
             "(pcb example (structure (layer F.Cu (type signal)) "
@@ -648,8 +641,7 @@ class FreerouteSnapshotTests(unittest.TestCase):
             )
 
     def test_routing_session_omits_only_top_level_placement(self):
-        helper = getattr(freeroute_preview.RouterSessions, "routing_only_session", None)
-        self.assertTrue(callable(helper), "routing-only session filter is missing")
+        helper = freeroute_preview.RouterSessions.routing_only_session
         source = (
             '(session "board" (base_design board) '
             '(placement (component "part (A)" (place R1 10 20 back 90))) '
@@ -662,8 +654,7 @@ class FreerouteSnapshotTests(unittest.TestCase):
         self.assertEqual(helper(result), result)
 
     def test_routing_session_rejects_ambiguous_or_invalid_structure(self):
-        helper = getattr(freeroute_preview.RouterSessions, "routing_only_session", None)
-        self.assertTrue(callable(helper), "routing-only session filter is missing")
+        helper = freeroute_preview.RouterSessions.routing_only_session
         for source in (
             "(session x (base_design x) (placement) (placement) (routes))",
             "(session x (base_design x) (placement)",

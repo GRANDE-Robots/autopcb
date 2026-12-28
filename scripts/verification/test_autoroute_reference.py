@@ -7,7 +7,6 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-import importlib.util
 import hashlib
 import json
 import tempfile
@@ -173,8 +172,7 @@ class ReferenceCorridorTests(unittest.TestCase):
             self.assertTrue(all(not path.parent.exists() for path in used))
 
     def api(self):
-        """Return the ``pcb.net_routing.reference`` module, which must exist."""
-        self.assertIsNotNone(importlib.util.find_spec("pcb.net_routing.reference"))
+        """Return the ``pcb.net_routing.reference`` module."""
         from pcb.net_routing import reference
 
         return reference
@@ -435,7 +433,6 @@ class ReferenceCorridorTests(unittest.TestCase):
             source = route_fixtures.RouteOptimizerTests.make_board(Path(tmp))
             source.with_suffix(".kicad_pro").unlink(missing_ok=True)
             result = read_native_obstacles(source, "SIGNAL", assume_refill=True)
-            self.assertTrue(hasattr(result, "reference_status"))
             self.assertEqual(result.reference_status, "project_rules_missing")
 
     def fill(self, board, layer, polygons):
@@ -467,7 +464,6 @@ class ReferenceCorridorTests(unittest.TestCase):
 
     def test_reference_check_detects_new_gaps_on_the_adjacent_plane(self):
         api = self.api()
-        self.assertTrue(hasattr(api, "sample_reference"))
         board = self.board()
         self.track(board, "HS", pcbnew.F_Cu, (0, 0), (4, 0))
         zone = self.fill(board, pcbnew.In1_Cu, [[(-1, -1), (5, -1), (5, 1), (-1, 1)]])
@@ -610,7 +606,6 @@ class ReferenceCorridorTests(unittest.TestCase):
 
     def test_missing_reference_zone_is_unverified_not_a_pass(self):
         api = self.api()
-        self.assertTrue(hasattr(api, "sample_reference"))
         board = self.board()
         self.track(board, "HS", pcbnew.B_Cu, (0, 0), (4, 0))
         self.fill(board, pcbnew.In1_Cu, [[(-1, -1), (5, -1), (5, 1), (-1, 1)]])
@@ -621,7 +616,6 @@ class ReferenceCorridorTests(unittest.TestCase):
 
     def test_existing_inner_track_that_cuts_reference_is_attributed(self):
         api = self.api()
-        self.assertTrue(hasattr(api, "reference_conflicts"))
         board = self.board()
         high_speed = self.track(board, "HS", pcbnew.B_Cu, (0, 0), (4, 0))
         blocker = self.track(board, "OTHER", pcbnew.In2_Cu, (2, -1), (2, 1))
@@ -697,7 +691,6 @@ class ReferenceCorridorTests(unittest.TestCase):
 
     def test_reference_plane_ground_copper_is_not_a_blocker(self):
         api = self.api()
-        self.assertTrue(hasattr(api, "reference_conflicts"))
         board = self.board()
         self.track(board, "HS", pcbnew.F_Cu, (0, 0), (4, 0))
         self.track(board, "GND", pcbnew.In1_Cu, (2, -1), (2, 1))

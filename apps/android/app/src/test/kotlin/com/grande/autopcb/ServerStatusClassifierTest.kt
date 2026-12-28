@@ -18,11 +18,6 @@ class ServerStatusClassifierTest {
         """{"product":"$product","version":"1.2.3","api":$api,"authorized":$authorized}"""
 
     @Test
-    fun missingBodyIsUnreachable() {
-        assertEquals(ServerStatus.UNREACHABLE, classify(null))
-    }
-
-    @Test
     fun otherProductIsNotAutopcb() {
         assertEquals(ServerStatus.NOT_AUTOPCB, classify(info(product = "Other")))
     }

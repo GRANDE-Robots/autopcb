@@ -15,14 +15,12 @@ class ServerStatusClassifier {
     /**
      * Classifies one reply.
      *
-     * Inputs: the reply body, or null when the request failed with an I/O error or
-     * timeout.
-     * Outputs: UNREACHABLE for null; NOT_AUTOPCB for a body that is not JSON, whose
-     * product is not "AutoPCB" or whose api is not 1; TOKEN_REJECTED when authorized
-     * is not true; otherwise READY.
+     * Inputs: the reply body.
+     * Outputs: NOT_AUTOPCB for a body that is not JSON, whose product is not "AutoPCB"
+     * or whose api is not 1; TOKEN_REJECTED when authorized is not true; otherwise
+     * READY.
      */
-    operator fun invoke(body: String?): ServerStatus {
-        if (body == null) return ServerStatus.UNREACHABLE
+    operator fun invoke(body: String): ServerStatus {
         val info = try {
             JSONObject(body)
         } catch (_: JSONException) {

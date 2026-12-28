@@ -2085,7 +2085,6 @@ class FreerouteDeltaTests(unittest.TestCase):
         from pcb import freeroute_delta as delta
         from pcb.route_optimizer import Obstacle, Point
 
-        self.assertTrue(callable(getattr(delta, "shortcut_clearance_checker", None)))
         blocker = Obstacle(
             Point(800_000, -100_000), Point(1_000_000, 100_000), ("F.Cu",), "B", "pad"
         )
@@ -2306,7 +2305,6 @@ class FreerouteDeltaTests(unittest.TestCase):
         from pcb import freeroute_delta as delta
         from pcb.route_optimizer import Obstacle, Point
 
-        self.assertTrue(callable(getattr(delta, "shortcut_clearance_checker", None)))
         obstacles = (
             Obstacle(
                 Point(400_000, -100_000), Point(600_000, 100_000), ("F.Cu",), "B", "pad"
@@ -2328,7 +2326,6 @@ class FreerouteDeltaTests(unittest.TestCase):
     def test_native_shortcut_screen_covers_drilled_holes_on_all_copper_layers(self):
         from pcb import freeroute_delta as delta
 
-        self.assertTrue(callable(getattr(delta, "native_shortcut_obstacles", None)))
         board = pcbnew.BOARD()
         board.SetCopperLayerCount(4)
         footprint = pcbnew.FOOTPRINT(board)
@@ -2443,9 +2440,6 @@ class FreerouteDeltaTests(unittest.TestCase):
     def test_repair_keeps_unrelated_proposals_in_the_same_batch(self):
         from pcb import freeroute_delta as delta
 
-        self.assertTrue(
-            callable(getattr(delta.ProposalEdits, "replace_repaired_chain", None))
-        )
         old_a = Trace("A", "F.Cu", 200_000, (0, 0), (1_000_000, 0))
         old_b = Trace("B", "B.Cu", 200_000, (0, 1_000_000), (1_000_000, 1_000_000))
         via_b = Via("B", (1_000_000, 1_000_000), 600_000, 300_000)
@@ -2463,9 +2457,6 @@ class FreerouteDeltaTests(unittest.TestCase):
     def test_other_unrepaired_style_findings_do_not_hide_a_clean_repair(self):
         from pcb import freeroute_delta as delta
 
-        self.assertTrue(
-            callable(getattr(delta.NativeFindings, "replacement_style_clear", None))
-        )
         fixed = Trace("A", "F.Cu", 200_000, (0, 0), (1_000_000, 0))
         other = Trace("B", "B.Cu", 200_000, (0, 1_000_000), (1_000_000, 1_000_000))
         records = {"fixed": fixed, "other": other}
@@ -2479,12 +2470,6 @@ class FreerouteDeltaTests(unittest.TestCase):
                 {"fixed", "other"}, records, (fixed,), ()
             )
         )
-        import inspect
-
-        self.assertIn(
-            "blockers",
-            inspect.signature(delta.NativeFindings.replacement_style_clear).parameters,
-        )
         self.assertFalse(
             delta.NativeFindings.replacement_style_clear(
                 set(), records, (fixed,), (), blockers=("New ambiguous geometry",)
@@ -2494,9 +2479,6 @@ class FreerouteDeltaTests(unittest.TestCase):
     def test_final_salvage_can_recheck_other_nets_after_multiple_conflicts(self):
         from pcb import freeroute_delta as delta
 
-        self.assertTrue(
-            callable(getattr(delta.CleanupPolicy, "salvage_remainder", None))
-        )
         tracks = tuple(
             Trace(name, "F.Cu", 200_000, (0, n * 1_000_000), (1_000_000, n * 1_000_000))
             for n, name in enumerate(("A", "B", "C"))

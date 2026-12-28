@@ -7,7 +7,6 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-import importlib.util
 import re
 import tempfile
 import unittest
@@ -26,8 +25,7 @@ class PrepareTests(unittest.TestCase):
 
     def test_parity_conflicts_identify_both_sides_or_fail_closed(self):
         api = self.api()
-        helper = getattr(api, "parity_blocked_nets", None)
-        self.assertTrue(callable(helper), "parity net isolation is missing")
+        helper = api.parity_blocked_nets
         finding = {
             "type": "net_conflict",
             "description": "Pad net (OLD) doesn't match net given by schematic (NEW)",
@@ -115,8 +113,7 @@ class PrepareTests(unittest.TestCase):
         from collections import namedtuple
 
         api = self.api()
-        helper = getattr(api, "verify_parity_copper_unchanged", None)
-        self.assertTrue(callable(helper), "parity copper guard is missing")
+        helper = api.verify_parity_copper_unchanged
         item = namedtuple("Item", "net location")
         baseline = {"parity_findings": 1, "parity_blocked_nets": ["NEW", "OLD"]}
         prior = [item("OLD", 1), item("NEW", 2), item("SAFE", 3)]
@@ -145,8 +142,7 @@ class PrepareTests(unittest.TestCase):
                 _drc(cli, source, Path(tmp) / "drc.json", schematic_parity=True)
 
     def api(self):
-        """Return the ``pcb.net_routing.prepare`` module, which must exist."""
-        self.assertIsNotNone(importlib.util.find_spec("pcb.net_routing.prepare"))
+        """Return the ``pcb.net_routing.prepare`` module."""
         from pcb.net_routing import prepare
 
         return prepare

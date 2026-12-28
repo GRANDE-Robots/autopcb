@@ -194,7 +194,7 @@ try {
         $report.reference_qualification = Join-Path $qualification 'qualification.json'
         $result = Read-Json $report.reference_qualification
         $names = @($result.cases.name | Sort-Object)
-        Assert-Check ($run.ExitCode -eq 2 -and $result.status -eq 'qualification_incomplete' -and
+        Assert-Check ($run.ExitCode -eq 0 -and $result.status -eq 'reference_checks_passed' -and
                       ($names -join '|') -eq 'Temperature Sensor|USB Breakout') 'Unexpected reference qualification outcome.'
         foreach ($case in $result.cases) {
             Assert-Check ($case.stage -eq 'done' -and $case.native_passed -and $case.saved_opens -eq 0 -and

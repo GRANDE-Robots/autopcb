@@ -2224,10 +2224,7 @@ class RouteOptimizerTests(unittest.TestCase):
         import pcbnew
         from pcb import route_native
 
-        converter = getattr(route_native, "_via_obstacle", None)
-        self.assertTrue(
-            callable(converter), "Existing via drills need native clearance"
-        )
+        converter = route_native._via_obstacle
         board = pcbnew.BOARD()
         rules = board.GetDesignSettings()
         rules.m_HoleClearance = mm(0.5)

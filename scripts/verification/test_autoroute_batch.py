@@ -7,7 +7,6 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import tempfile
 import unittest
@@ -215,8 +214,7 @@ class CombinedBatchTests(unittest.TestCase):
                 self.assertEqual(modeled_collision, native_collision)
 
     def api(self):
-        """Return the pcb.net_routing.batch module, asserting that it exists."""
-        self.assertIsNotNone(importlib.util.find_spec("pcb.net_routing.batch"))
+        """Return the pcb.net_routing.batch module."""
         from pcb.net_routing import batch
 
         return batch
@@ -703,10 +701,7 @@ class CombinedBatchTests(unittest.TestCase):
     def test_overlapping_repair_alternatives_use_isolated_native_snapshots(self):
         from pcb.net_routing import runner
 
-        parallel = getattr(runner.NativePreview, "preview_alternatives", None)
-        self.assertTrue(
-            callable(parallel), "Alternative previews need isolated workers"
-        )
+        parallel = runner.NativePreview.preview_alternatives
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             source = self.project(project)
@@ -749,10 +744,7 @@ class CombinedBatchTests(unittest.TestCase):
         self.assertEqual(result["reason"], "anchors are outside")
 
     def test_precomputed_search_is_bound_to_its_board_and_request(self):
-        import inspect
-
         api = self.api()
-        self.assertIn("precomputed", inspect.signature(api.preview_round).parameters)
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             source = self.project(project)

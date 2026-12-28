@@ -64,7 +64,6 @@ class GeometryProgressTests(unittest.TestCase):
                 image.verify()
 
     def test_previous_history_keeps_optimization_metrics_unknown(self):
-        self.assertTrue(hasattr(progress, "PREVIOUS_FIELDS"))
         point = progress.ProgressRecorder.attach_geometry(
             ProgressFixtures.point("a" * 64), GeometryMetrics(1, 2, 3), "source"
         )
@@ -81,7 +80,6 @@ class GeometryProgressTests(unittest.TestCase):
             self.assertIsNone(restored.routing_run_seconds)
 
     def test_run_metrics_require_the_matching_saved_board_and_source(self):
-        self.assertTrue(hasattr(progress.ProgressRecorder, "attach_run_metrics"))
         point = replace(ProgressFixtures.point("a" * 64), source_signature="b" * 64)
         with self.assertRaisesRegex(ValueError, "source"):
             progress.ProgressRecorder.attach_run_metrics(

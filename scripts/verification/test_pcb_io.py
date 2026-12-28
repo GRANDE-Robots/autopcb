@@ -91,8 +91,7 @@ class BoardSaveGuardTests(unittest.TestCase):
                 """Append the level and message to the collected messages."""
                 messages.append((level, message))
 
-        quiet = getattr(pcb_io, "quiet_duplicate_image_handlers", None)
-        self.assertIsNotNone(quiet, "A scoped KiCad log filter is required")
+        quiet = pcb_io.quiet_duplicate_image_handlers
         collector = Collector()
         previous = wx.Log.SetActiveTarget(collector)
         try:

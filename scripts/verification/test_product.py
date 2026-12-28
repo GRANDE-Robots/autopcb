@@ -860,7 +860,7 @@ class PausedRouterTests(unittest.TestCase):
 
 
 class ReferenceRoutingBudgetTests(unittest.TestCase):
-    """Tests for the budgets of the reference routing qualification run."""
+    """Tests for the budgets and the outcome of the reference qualification run."""
 
     def start_patch(self, patch):
         """Start a patcher and stop it when the test ends.
@@ -983,6 +983,21 @@ class ReferenceRoutingBudgetTests(unittest.TestCase):
                 }
                 with self.assertRaisesRegex(RuntimeError, reason):
                     self.route()
+
+    def test_only_a_clean_connected_board_that_lacks_its_review_passes(self):
+        review = "A source-bound electrical review report is required."
+        good = {"saved_opens": 0, "native_passed": True, "blockers": [review]}
+        self.assertEqual(qualification.ReferenceDesign.status(good), "passed")
+        for change in (
+            {"saved_opens": 1},
+            {"native_passed": False},
+            {"blockers": [review, "Reference copper is missing."]},
+        ):
+            with self.subTest(change=change):
+                self.assertEqual(
+                    qualification.ReferenceDesign.status({**good, **change}),
+                    "incomplete",
+                )
 
 
 class ElectricalEvidenceTests(unittest.TestCase):

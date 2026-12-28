@@ -71,8 +71,7 @@ class RoutingProgressTests(unittest.TestCase):
             ),
             ProgressPoints.make("2026-11-04T09:01:00-08:00", 139, "c"),
         ]
-        helper = getattr(progress.ProgressChart, "series_runs", None)
-        self.assertTrue(callable(helper), "scope-aware plot segmentation is missing")
+        helper = progress.ProgressChart.series_runs
         self.assertEqual(
             progress.ProgressPace.latest_scope_change(points, 2),
             (1, "Imported v4.2 baseline"),
@@ -163,7 +162,6 @@ class RoutingProgressTests(unittest.TestCase):
                 )
 
     def test_record_publishes_source_bound_run_metrics_and_rejects_stale_ones(self):
-        self.assertTrue(hasattr(progress, "RunMetrics"))
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)
             review = project / "deliverables" / "review"

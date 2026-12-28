@@ -272,7 +272,7 @@ class ReferenceDesign:
         seconds: int,
         memory_gib: float | None,
     ) -> None:
-        """Take one reference project from requirements to a checked export.
+        """Take one reference project from requirements to its draft package.
 
         Inputs:
             native: KiCad toolchain.
@@ -284,10 +284,10 @@ class ReferenceDesign:
             seconds: Search time of one batch, in seconds.
             memory_gib: Memory limit in GiB, or None.
         Outputs:
-            None. The case records the outline, open counts, native result, blockers and
-            export outcome, and its status is ``passed`` only when the checked export
-            passed. Raises RuntimeError when generation, routing or export disagrees with
-            independent verification.
+            None. The case records the outline, open counts, native result, blockers,
+            export outcome and status. Raises RuntimeError when generation, routing or
+            export disagrees with independent verification, and when the checked export
+            is not refused: nobody has reviewed these boards.
         """
         case["stage"] = "generate"
         output = workspace.project_output(case["name"])
@@ -342,9 +342,7 @@ class ReferenceDesign:
         case["draft_artifacts"] = len(manifest["artifacts"])
         checked = workspace.export_output(project, draft=False)
         try:
-            manifest = jobs.export(
-                native, project, checked, draft=False, storage=storage
-            )
+            jobs.export(native, project, checked, draft=False, storage=storage)
         except RuntimeError as error:
             if (
                 "Manufacturing export blocked." not in str(error)
@@ -354,17 +352,24 @@ class ReferenceDesign:
                 raise
             case["checked_export"] = "blocked"
         else:
-            if not verified["design_checks_passed"]:
-                raise RuntimeError(
-                    "Checked export disagrees with independent verification."
-                )
-            ExportArtifacts.check(checked, manifest)
-            case["checked_export"] = "passed"
+            raise RuntimeError(
+                "The checked export passed without an electrical review."
+            )
         baseline.verify_unchanged()
-        case.update(
-            stage="done",
-            status="passed" if case["checked_export"] == "passed" else "incomplete",
+        case.update(stage="done", status=ReferenceDesign.status(case))
+
+    @staticmethod
+    def status(case: dict) -> str:
+        """``passed`` for a clean, fully connected board that only lacks its review.
+
+        Any other result is ``incomplete``.
+        """
+        passed = (
+            case["saved_opens"] == 0
+            and case["native_passed"]
+            and case["blockers"] == [jobs.ElectricalReview.MISSING]
         )
+        return "passed" if passed else "incomplete"
 
 
 class Qualification:
@@ -379,7 +384,6 @@ class Qualification:
         rounds: int,
         seconds: int,
         memory_gib: float | None = None,
-        fixed_outlines: bool = False,
     ) -> dict:
         """Exercise both reference projects and write a qualification report.
 
@@ -390,8 +394,6 @@ class Qualification:
             rounds: Routing rounds per project, 1 to 100.
             seconds: Search time of one batch, 1 to 300 seconds.
             memory_gib: Memory limit in GiB, or None.
-            fixed_outlines: Ask each reference project for its nominal catalog
-                outline, as a control for compact placement.
         Outputs:
             The report. Its status is ``reference_checks_passed``,
             ``qualification_incomplete``, ``blocked`` or ``cancelled``; hardware validation
@@ -440,8 +442,6 @@ class Qualification:
             native.footprints()
             workspace.data.mkdir()
             for name, requirements, layers in REFERENCE_PROJECTS:
-                if fixed_outlines:
-                    requirements += " with a fixed catalog outline"
                 (workspace.data / (name + ".txt")).write_text(
                     requirements + "\n", encoding="utf-8"
                 )

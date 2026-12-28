@@ -2,7 +2,7 @@
 
 ``build_desktop.py`` runs it with the icon file as its only argument. The folder holds
 the command-line program ``AutoPCB``, on Windows also ``AutoPCBw``, which opens the
-desktop window without a console, and the engine's Python sources.
+desktop window without a console, and the engine's Python sources without their tests.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -12,6 +12,7 @@ from pathlib import Path
 
 PACKAGING = Path(SPECPATH)
 SOURCES = PACKAGING.parent / "scripts"
+TESTS = [path.name for path in (SOURCES / "verification").glob("test_*.py")]
 
 analysis = Analysis(
     [str(SOURCES / "autopcb" / "__main__.py")],
@@ -56,7 +57,7 @@ COLLECT(
     Tree(
         str(SOURCES),
         prefix="engine",
-        excludes=["__pycache__", "desktop.ini", "*.pyc", "*.egg-info"],
+        excludes=["__pycache__", "desktop.ini", "*.pyc", "*.egg-info", *TESTS],
     ),
     name="AutoPCB",
 )

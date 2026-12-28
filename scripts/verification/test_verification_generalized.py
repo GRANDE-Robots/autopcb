@@ -7,7 +7,6 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-import inspect
 import hashlib
 import json
 import subprocess
@@ -141,7 +140,6 @@ class GeneralizedVerificationTests(unittest.TestCase):
         self.assertEqual(finding["status"], "one-sided ascending")
 
     def test_custom_path_specs_are_loaded_and_validated(self):
-        self.assertTrue(hasattr(audit_pcb_paths, "load_path_specs"))
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "paths.json"
             path.write_text(
@@ -175,7 +173,6 @@ class GeneralizedVerificationTests(unittest.TestCase):
         )
 
     def test_copper_inspection_can_filter_by_layer(self):
-        self.assertIn("layer", inspect.signature(inspect_pcb_copper.inspect).parameters)
         board = pcbnew.BOARD()
         for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
             track = pcbnew.PCB_TRACK(board)

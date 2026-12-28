@@ -7,7 +7,6 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-import importlib.util
 import unittest
 
 import pcbnew
@@ -33,8 +32,7 @@ class RoutingStyleTests(unittest.TestCase):
         self.assertEqual(len(api.audit_style(board).staircases), 1)
 
     def api(self):
-        """Return the ``pcb.net_routing.style`` module, which must exist."""
-        self.assertIsNotNone(importlib.util.find_spec("pcb.net_routing.style"))
+        """Return the ``pcb.net_routing.style`` module."""
         from pcb.net_routing import style
 
         return style

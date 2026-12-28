@@ -132,8 +132,7 @@ class AutoControllerTests(unittest.TestCase):
     def test_parallel_repair_alternatives_include_distinct_kinds(self):
         from pcb.net_routing import runner
 
-        choose = getattr(runner.PreviewJudge, "repair_alternatives", None)
-        self.assertTrue(callable(choose), "Repair alternatives should use both workers")
+        choose = runner.PreviewJudge.repair_alternatives
         copper1 = {"nets": [{"name": "A"}], "rip_up": {"A": [{"uuid": "one"}]}}
         copper2 = {"nets": [{"name": "A"}], "rip_up": {"A": [{"uuid": "two"}]}}
         placement = {"nets": [{"name": "A"}], "movable": [{"reference": "R1"}]}
@@ -145,10 +144,7 @@ class AutoControllerTests(unittest.TestCase):
     def test_parallel_repair_selection_prefers_the_best_validated_improvement(self):
         from pcb.net_routing import runner
 
-        select = getattr(runner.PreviewJudge, "select_alternative", None)
-        self.assertTrue(
-            callable(select), "Independent repair previews need a coordinator"
-        )
+        select = runner.PreviewJudge.select_alternative
 
         def candidate(opens, style=()):
             """Return a validated preview result.
@@ -194,10 +190,6 @@ class AutoControllerTests(unittest.TestCase):
         from pathlib import Path
         from pcb.net_routing import runner
 
-        search = getattr(runner.NativePreview, "search_alternatives", None)
-        self.assertTrue(
-            callable(search), "Search and native validation need separate phases"
-        )
         calls = []
         requests = [{"nets": [{"name": "A"}]}, {"nets": [{"name": "B"}]}]
         searches = [
@@ -234,8 +226,7 @@ class AutoControllerTests(unittest.TestCase):
     def test_single_net_retries_can_share_workers_on_isolated_boards(self):
         from pcb.net_routing import runner
 
-        take = getattr(runner.RoundQueue, "pair_ordinary", None)
-        self.assertTrue(callable(take), "Independent retries should use both workers")
+        take = runner.RoundQueue.pair_ordinary
         primary = [{"nets": [{"name": "A"}], "recovery_stage": 1}]
         duplicate = [{"nets": [{"name": "A"}], "recovery_stage": 2}]
         repair = [{"nets": [{"name": "B"}], "recovery_stage": 4}]
@@ -251,10 +242,7 @@ class AutoControllerTests(unittest.TestCase):
     def test_untried_targets_get_a_turn_before_repeated_repairs(self):
         from pcb.net_routing import runner
 
-        selector = getattr(runner.RoundQueue, "pop_fair", None)
-        self.assertTrue(
-            callable(selector), "The running queue needs a fair target selector"
-        )
+        selector = runner.RoundQueue.pop_fair
         camera = [
             {
                 "nets": [{"name": "CAMERA"}, {"name": "GND"}],
@@ -1019,9 +1007,7 @@ class AutoControllerTests(unittest.TestCase):
                         "candidates": [],
                         "blockers": [],
                     }
-                if function is getattr(
-                    runner.NativePreview, "preview_alternatives", None
-                ):
+                if function is runner.NativePreview.preview_alternatives:
                     dispatched.extend(args[1])
                     return [
                         {"status": "no_candidate_found", "attempts": []}
@@ -1732,8 +1718,7 @@ class AutoControllerTests(unittest.TestCase):
     def test_unchanged_net_evidence_requires_all_copper_and_pads_to_match(self):
         from pcb import route_validation
 
-        helper = getattr(route_validation, "stable_connection_items", None)
-        self.assertTrue(callable(helper), "stable copper identity is missing")
+        helper = route_validation.stable_connection_items
         board = (
             '(kicad_pcb (footprint "x" (layer "B.Cu") (uuid "fp") (at 1 2) '
             '(pad "1" smd rect (net "P") (uuid "pad"))) '
@@ -1751,13 +1736,8 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(helper(board, zone_added), {})
 
     def test_warning_anchor_can_change_only_when_the_net_is_proven_unchanged(self):
-        import inspect
         from pcb.net_routing.runner import verify_resume_reports
 
-        self.assertIn(
-            "stable_connection_items",
-            inspect.signature(verify_resume_reports).parameters,
-        )
         baseline = {
             "open_connections": 2,
             "ignored_checks": [],
@@ -1847,12 +1827,8 @@ class AutoControllerTests(unittest.TestCase):
             )
 
     def test_identical_source_reports_allow_only_equivalent_warning_anchors(self):
-        import inspect
         from pcb.net_routing.runner import verify_resume_reports
 
-        self.assertIn(
-            "identical_inputs", inspect.signature(verify_resume_reports).parameters
-        )
         baseline = {
             "open_connections": 2,
             "errors": 0,
@@ -1895,8 +1871,7 @@ class AutoControllerTests(unittest.TestCase):
         from types import SimpleNamespace
         from pcb.net_routing import runner
 
-        helper = getattr(runner, "_same_snapshot_inputs", None)
-        self.assertTrue(callable(helper), "snapshot identity check is missing")
+        helper = runner._same_snapshot_inputs
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "source"

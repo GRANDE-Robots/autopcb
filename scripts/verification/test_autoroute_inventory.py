@@ -6,8 +6,6 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-import importlib.util
-import inspect
 import hashlib
 import tempfile
 import unittest
@@ -33,7 +31,6 @@ class BoardInventoryTests(unittest.TestCase):
         Outputs:
             The board inventory from ``inventory_board``.
         """
-        self.assertIsNotNone(importlib.util.find_spec("pcb.net_routing.inventory"))
         from pcb.net_routing.inventory import inventory_board
 
         return inventory_board(board, no_connects=no_connects)
@@ -94,7 +91,6 @@ class BoardInventoryTests(unittest.TestCase):
                 track.SetNetCode(board.FindNet("SIGNAL").GetNetCode())
                 board.Add(track)
             net = self.inventory(board).nets[0]
-            self.assertTrue(hasattr(net, "copper_islands"))
             self.assertEqual(len(net.pad_islands), 1)
             self.assertEqual(len(net.copper_islands), 2)
 
@@ -154,9 +150,6 @@ class BoardInventoryTests(unittest.TestCase):
             validate_routes,
         )
 
-        self.assertIn(
-            "require_full_nets", inspect.signature(validate_routes).parameters
-        )
         with tempfile.TemporaryDirectory() as tmp:
             source = route_fixtures.RouteOptimizerTests.make_board(Path(tmp))
             board = pcbnew.LoadBoard(str(source))

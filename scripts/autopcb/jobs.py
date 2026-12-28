@@ -475,6 +475,8 @@ inspect = GeometryInspection()
 class ElectricalReview:
     """Checks the electrical review report that a project names."""
 
+    MISSING = "A source-bound electrical review report is required."
+
     @staticmethod
     def evidence(
         paths: ProjectPaths,
@@ -496,7 +498,7 @@ class ElectricalReview:
         profile = ProjectProfile.read(paths.root)
         review = profile.pop("electrical_review", None)
         if not isinstance(review, dict) or not isinstance(review.get("file"), str):
-            return None, "A source-bound electrical review report is required."
+            return None, ElectricalReview.MISSING
         relative = Path(review["file"])
         if relative.is_absolute() or ".." in relative.parts:
             return None, "Use a relative electrical review file in project data."

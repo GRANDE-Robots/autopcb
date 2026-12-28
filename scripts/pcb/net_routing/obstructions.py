@@ -196,10 +196,7 @@ class ObstructionScan:
                     piece.end,
                     shape,
                     (width + 1) // 2
-                    + max(
-                        shape.min_track_clearance,
-                        profile.clearance_at(piece, shape, width=width),
-                    ),
+                    + shape.gap(profile.clearance_at(piece, shape, width=width)),
                 )
                 for segment in route.segments
                 for piece, width in profile.pieces(segment)
@@ -288,13 +285,12 @@ class ObstructionScan:
                                         part.end,
                                         shape,
                                         (width + 1) // 2
-                                        + max(
-                                            shape.min_track_clearance,
+                                        + shape.gap(
                                             router.profile.clearance_at(
                                                 part, shape, width=width
                                             )
                                             if router.profile
-                                            else router.clearance,
+                                            else router.clearance
                                         ),
                                     )
                                     for part, width in pieces
@@ -308,11 +304,7 @@ class ObstructionScan:
                             at,
                             shape,
                             (router.via_size + 1) // 2
-                            + max(
-                                router.clearance,
-                                shape.min_track_clearance,
-                                shape.min_via_clearance,
-                            ),
+                            + shape.gap(router.clearance, via=True),
                         ):
                             hit.add(uid)
                         if uid in hit:

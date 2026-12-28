@@ -502,9 +502,6 @@ class RoutingProfile:
     """The track widths and clearances one net must use, from board defaults and custom
     rules."""
 
-    # The drawn tracks of a pair are exactly their clearance apart. A search takes copper
-    # for up to 3 nm larger, adds 1 nm to a clearance and counts equality as too near.
-    MATE_SLACK: ClassVar = 5
     # How far beyond its copper a track is cut at a region. The grid often has a place
     # where the copper just touches the region: the piece from there is not too short.
     MARGIN: ClassVar = 20_000
@@ -669,7 +666,7 @@ class RoutingProfile:
     def _default_clearance(self, other: str) -> int:
         """Clearance, in nm, to another net that no custom rule names."""
         if self.mate and other == self.mate[0]:
-            return max(self.mate[1] - self.MATE_SLACK, self.clearance_floor)
+            return max(self.mate[1], self.clearance_floor)
         return max(
             self.clearance,
             self.source.classes[self.net_class][1],
@@ -682,8 +679,11 @@ class RoutingProfile:
 
     @staticmethod
     def _asker(obstacle: Obstacle) -> tuple:
-        """What the rules can ask about an obstacle, apart from its place."""
-        return obstacle.net, obstacle.kind, obstacle.pad_type, obstacle.layers
+        """What the clearance to an obstacle depends on, apart from its place."""
+        return (
+            *(obstacle.net, obstacle.kind, obstacle.pad_type, obstacle.layers),
+            obstacle.own_clearance,
+        )
 
     def _clearances_to(
         self, item: RuleItem, obstacle: Obstacle, facts
@@ -691,11 +691,15 @@ class RoutingProfile:
         """The clearances, in nm, that the rules can ask for between new copper and an
         obstacle.
 
+        A clearance that a pad or its part sets itself counts in place of them all.
+
         Inputs:
             item: the new track or via.
             obstacle: the obstacle.
             facts: selectors of the regions it surely meets, and of those it can meet.
         """
+        if obstacle.own_clearance:
+            return (max(self.clearance_floor, obstacle.own_clearance),)
         names = self.source.layer_names
         other = RuleItem(
             self.KINDS[obstacle.kind],
@@ -709,9 +713,8 @@ class RoutingProfile:
             pad_type=obstacle.pad_type,
         )
         default = self._default_clearance(obstacle.net)
-        slack = self.MATE_SLACK if self.mate and obstacle.net == self.mate[0] else 0
         return tuple(
-            max(self.clearance_floor, rule.minimum - slack)
+            max(self.clearance_floor, rule.minimum)
             if rule is not None and rule.minimum
             else default
             for rule in self.source.choices("clearance", "minimum", item, other)

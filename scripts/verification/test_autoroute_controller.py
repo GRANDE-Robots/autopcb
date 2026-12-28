@@ -446,14 +446,14 @@ class AutoControllerTests(unittest.TestCase):
             return [request["nets"][0]["step_mm"] for (request,) in plan]
 
         # A 0.4 mm track pitch: half of it before a quarter, then the cell limit.
-        self.assertEqual(steps(250000), [0.200002, 0.100001])
-        self.assertEqual(steps(250000, finest=0.2), [0.200002])
-        self.assertEqual(steps(120000), [0.200002, 0.133335])
-        self.assertEqual(steps(20000), [0.400003])
+        self.assertEqual(steps(250000), [0.2, 0.1])
+        self.assertEqual(steps(250000, finest=0.2), [0.2])
+        self.assertEqual(steps(120000), [0.2, 0.133334])
+        self.assertEqual(steps(20000), [0.4])
         self.assertEqual(steps(9999), [])
         # A board too large for that gets one round with the limit of larger searches.
-        self.assertEqual(steps(9999, larger=250000), [0.200002])
-        self.assertEqual(steps(9999, larger=20000), [0.400003])
+        self.assertEqual(steps(9999, larger=250000), [0.2])
+        self.assertEqual(steps(9999, larger=20000), [0.4])
         ((request,),) = rounds(9999, larger=20000)
         self.assertEqual([net["max_cells"] for net in request["nets"]], [20000] * 2)
         ((request,),) = rounds(20000)
@@ -502,7 +502,7 @@ class AutoControllerTests(unittest.TestCase):
             mend = request["mend"]
             self.assertEqual([net["name"] for net in mend["nets"]], ["GND", "VCC"])
             self.assertEqual(mend["shared"]["bounds_mm"], [0.0, 0.0, 50.0, 40.0])
-            self.assertEqual({net["step_mm"] for net in mend["nets"]}, {0.133335})
+            self.assertEqual({net["step_mm"] for net in mend["nets"]}, {0.133334})
             self.assertTrue(mend["joint"])
         preparation["work"]["poured_nets"] = ["SHIELD"]
         self.assertFalse(any("mend" in request for request in requests()))
@@ -521,13 +521,13 @@ class AutoControllerTests(unittest.TestCase):
             """The step chosen for one layer of a 10 mm square."""
             return bounded_step((0.0, 0.0, 10.0, 10.0), step, 1, cells, pitch)
 
-        self.assertEqual(fitted(0.15), 0.166668)
-        self.assertEqual(fitted(0.25), 0.250002)
-        self.assertEqual(fitted(0.166668), 0.166668)
+        self.assertEqual(fitted(0.15), 0.166667)
+        self.assertEqual(fitted(0.25), 0.25)
+        self.assertEqual(fitted(0.166667), 0.166667)
         # Halving a fitted step gives half the fraction, not the next coarser one.
         self.assertEqual(fitted(0.083334), 0.083334)
         # The cell limit moves the step to the next coarser fraction.
-        self.assertEqual(fitted(0.15, cells=2000), 0.250002)
+        self.assertEqual(fitted(0.15, cells=2000), 0.25)
         self.assertEqual(fitted(1.0), 1.0)
 
     def test_tracks_a_whole_number_of_fitted_steps_apart_are_legal(self):

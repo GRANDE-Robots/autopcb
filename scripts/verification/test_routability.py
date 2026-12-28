@@ -120,6 +120,51 @@ class RoutabilityTests(unittest.TestCase):
             opened = GridModel(board, footprints={wall.m_Uuid.AsString(): None})
             self.assertEqual(opened.groups("SIGNAL"), [("J1.1", "J2.1")])
 
+    def test_a_channel_between_grid_points_counts_as_a_way_through(self):
+        """A track fits between two holes, or two areas, only where the grid has no
+        point."""
+        for kind, clearance in (("holes", 0.25), ("areas", 0)):
+            for spare, unroutable in ((0.004, []), (-0.15, ["SIGNAL"])):
+                with (
+                    self.subTest(kind, spare=spare),
+                    tempfile.TemporaryDirectory() as folder,
+                ):
+                    board = self.board(folder)
+                    settings = board.GetDesignSettings()
+                    settings.m_HoleClearance = mm(0.25)
+                    width = board.GetAllNetClasses()["Default"].GetTrackWidth()
+                    half = width / 2e6 + clearance + spare / 2
+                    model = GridModel(board).router("SIGNAL")
+                    middle = (model.lower.y + model.step // 2) / 1e6 + 4
+                    wall = pcbnew.FOOTPRINT(board)
+                    wall.SetReference("U1")
+                    for side in (-1, 1):
+                        edge = middle + side * half
+                        if kind == "holes":
+                            for index in range(5):
+                                hole = pcbnew.PAD(wall)
+                                hole.SetAttribute(pcbnew.PAD_ATTRIB_NPTH)
+                                hole.SetLayerSet(pcbnew.PAD.UnplatedHoleMask())
+                                hole.SetSize(pcbnew.VECTOR2I(mm(1), mm(1)))
+                                hole.SetDrillSize(pcbnew.VECTOR2I(mm(1), mm(1)))
+                                y = round(edge + side * (0.5 + index), 6)
+                                hole.SetPosition(pcbnew.VECTOR2I(mm(5), mm(y)))
+                                wall.Add(hole)
+                            continue
+                        area = pcbnew.ZONE(wall)
+                        area.SetIsRuleArea(True)
+                        area.SetDoNotAllowTracks(True)
+                        area.SetDoNotAllowVias(True)
+                        area.SetLayerSet(pcbnew.LSET.AllCuMask())
+                        area.Outline().NewOutline()
+                        end = edge + side * 5
+                        for x, y in ((4.5, edge), (5.5, edge), (5.5, end), (4.5, end)):
+                            area.Outline().Append(mm(x), mm(round(y, 6)))
+                        wall.Add(area)
+                    board.Add(wall)
+                    report = Routability(board).report()
+                    self.assertEqual(report["unroutable"], unroutable)
+
     def test_a_first_search_names_a_net_that_no_search_can_join(self):
         with tempfile.TemporaryDirectory() as folder:
             board = self.board(folder)

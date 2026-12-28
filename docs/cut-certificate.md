@@ -18,7 +18,7 @@ The certificate is the rectangle, the crossing nets, the capacity and the bound.
 
 Every approximation makes the bound weaker, never stronger:
 
-- A cell counts as free for a net when the net could centre a track within one grid step of it.
+- A cell counts as free for a net when the net could centre a track within one grid step of it: every distance to pads, holes, keepouts and the outline is eased by one step.
 - Pad boxes are rounded outward and grown by a cell, so fewer nets count as crossing.
 - A rectangle's pitch is the smallest track width plus the smallest clearance among its crossing nets. Two tracks of nets a and b sit at least (wa + wb) / 2 + max(ca, cb) apart, which is never less. Tracks of other nets only take room, so a narrow net elsewhere on the board does not loosen the count. The pitch is a physical distance and does not grow when the grid is coarse.
 - Corner cells count on two sides.

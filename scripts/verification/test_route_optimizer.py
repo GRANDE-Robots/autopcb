@@ -303,10 +303,10 @@ class RouteOptimizerTests(unittest.TestCase):
                         mm(0.25),
                     )
                     pad.SetOffset(pcbnew.VECTOR2I(0, 0))
-                    pad.SetDrillSize(pcbnew.VECTOR2I(mm(1), mm(0.8)))
+                    pad.SetDrillSize(pcbnew.VECTOR2I(mm(1.8), mm(0.8)))
                     self.assertEqual(
                         _pad_obstacle(board, pad, ("F.Cu",)).min_track_clearance,
-                        mm(0.25),
+                        mm(0.15),
                     )
                     pad.SetDrillSize(pcbnew.VECTOR2I(mm(1), mm(1)))
                     pad.SetShape(pcbnew.PAD_SHAPE_CHAMFERED_RECT)
@@ -1063,12 +1063,13 @@ class RouteOptimizerTests(unittest.TestCase):
         obstacle = Obstacle(point(-1, -1), point(11, 11), ("F.Cu",), "", "pad")
         model = router(layers=("F.Cu",), step=mm(0.05), obstacles=(obstacle,))
         mask = model.blocked["F.Cu"]
-        self.assertIn((14, 20), mask)
-        self.assertIn((266, 260), mask)
-        self.assertNotIn((14, 14), mask)
-        self.assertNotIn((266, 266), mask)
-        self.assertNotIn((13, 20), mask)
-        self.assertNotIn((267, 260), mask)
+        self.assertIn((15, 20), mask)
+        self.assertIn((265, 260), mask)
+        self.assertNotIn((15, 15), mask)
+        self.assertNotIn((265, 265), mask)
+        # A track here has exactly the clearance, which is enough.
+        self.assertNotIn((14, 20), mask)
+        self.assertNotIn((266, 260), mask)
 
     def test_route_cli_keeps_real_warnings_but_filters_duplicate_image_debug(self):
         try:
@@ -1910,12 +1911,16 @@ class RouteOptimizerTests(unittest.TestCase):
         import pcbnew
         from pcb.route_native import _pad_obstacle
 
+        def clearance():
+            """What the pad asks for where the rules ask for 0.2 mm."""
+            return _pad_obstacle(board, pad, ("F.Cu",)).clearance(mm(0.2))
+
         board, pad = self.surface_pad(pcbnew.PAD_SHAPE_RECT, 0)
-        self.assertEqual(_pad_obstacle(board, pad, ("F.Cu",)).gap(mm(0.2)), mm(0.2))
+        self.assertEqual(clearance(), mm(0.2))
         pad.GetParentFootprint().SetLocalClearance(mm(0.4))
-        self.assertEqual(_pad_obstacle(board, pad, ("F.Cu",)).gap(mm(0.2)), mm(0.4))
+        self.assertEqual(clearance(), mm(0.4))
         pad.SetLocalClearance(mm(0.6))
-        self.assertEqual(_pad_obstacle(board, pad, ("F.Cu",)).gap(mm(0.2)), mm(0.6))
+        self.assertEqual(clearance(), mm(0.6))
 
     def test_pad_obstacles_follow_the_copper_of_every_shape(self):
         import pcbnew

@@ -25,10 +25,6 @@ from pcb.net_routing.scheduler import WorkItem, schedule
 class StepBound:
     """Chooses the grid step of a bounded search."""
 
-    # The router's masks add 1 nm to each side of a clearance and count an equal
-    # distance as too close.
-    MASK_SLACK_MM = 0.000003
-
     def __call__(
         self,
         window: tuple[float, float, float, float],
@@ -39,7 +35,7 @@ class StepBound:
     ) -> float:
         """Coarsen a step until parallel tracks pack tightly and the grid is affordable.
 
-        Tracks on a grid lie a whole number of steps apart. A step just over a whole
+        Tracks on a grid lie a whole number of steps apart. A step that is a whole
         fraction of their pitch wastes no room between them.
 
         Inputs:
@@ -70,7 +66,6 @@ class StepBound:
             cells = (math.floor(dx / size) + 1) * (math.floor(dy / size) + 1) * layers
             return cells <= max_cells
 
-        pitch += self.MASK_SLACK_MM
         # A step that was fitted and then halved may miss its fraction by rounding.
         for parts in range(math.floor(pitch / step + 0.001), 0, -1):
             result = math.ceil(pitch / parts * 1e6 - 1e-6) / 1e6
@@ -371,7 +366,7 @@ class WorkPlan:
                 for step in (finest, max(finest, pitch / 2))
             }
             # A fitted step is rounded up to a whole nanometre.
-            widest = max(finest, pitch + StepBound.MASK_SLACK_MM + 1e-6)
+            widest = max(finest, pitch + 1e-6)
             return sorted((step for step in steps if step <= widest), reverse=True)
 
         changes = [

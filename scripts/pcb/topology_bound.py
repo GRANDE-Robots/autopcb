@@ -81,10 +81,8 @@ class MinimumVias:
             goal_id = glayer * area + gy * nx + gx
             distance[goal_id] = 0
             queue.append(goal_id)
-        edge = router.clearance + math.ceil(router.width / 2)
-        via_edge = router.clearance + math.ceil(router.via_size / 2)
-        xmin, ymin, xmax, ymax = grid_bounds(router, edge)
-        vxmin, vymin, vxmax, vymax = grid_bounds(router, via_edge)
+        xmin, ymin, xmax, ymax = grid_bounds(router, router.track_edge)
+        vxmin, vymin, vxmax, vymax = grid_bounds(router, router.via_edge)
         expanded = 0
         while queue:
             expanded += 1
@@ -183,9 +181,7 @@ class GridIslands:
             The runs of every row as (first x, last x, run number), from left to right.
         """
         nx = self._nx
-        xmin, ymin, xmax, ymax = grid_bounds(
-            router, router.clearance + math.ceil(router.width / 2)
-        )
+        xmin, ymin, xmax, ymax = grid_bounds(router, router.track_edge)
         rows = {}
         for y in range(ymin, ymax + 1):
             if y % 128 == 127:
@@ -231,9 +227,7 @@ class GridIslands:
         if not router.allow_new_vias:
             return
         blocked = cell_mask(router, router.via_blocked)
-        xmin, ymin, xmax, ymax = grid_bounds(
-            router, router.clearance + math.ceil(router.via_size / 2)
-        )
+        xmin, ymin, xmax, ymax = grid_bounds(router, router.via_edge)
         for upper, lower in itertools.combinations(rows, 2):
             for y in range(ymin, ymax + 1):
                 if y % 128 == 127:
@@ -248,9 +242,7 @@ class GridIslands:
 
     def _join_vias(self, router: GridRouter) -> None:
         """Join the layers that the net's existing vias already connect."""
-        xmin, ymin, xmax, ymax = grid_bounds(
-            router, router.clearance + math.ceil(router.via_size / 2)
-        )
+        xmin, ymin, xmax, ymax = grid_bounds(router, router.via_edge)
         for (x, y), layers in router.existing_vias.items():
             if not (xmin <= x <= xmax and ymin <= y <= ymax):
                 continue
@@ -319,10 +311,8 @@ class RelaxedCosts:
             distance[goal_id] = 0
             queue.append((0.0, goal_id))
         heapq.heapify(queue)
-        edge = router.clearance + math.ceil(router.width / 2)
-        via_edge = router.clearance + math.ceil(router.via_size / 2)
-        xmin, ymin, xmax, ymax = grid_bounds(router, edge)
-        vxmin, vymin, vxmax, vymax = grid_bounds(router, via_edge)
+        xmin, ymin, xmax, ymax = grid_bounds(router, router.track_edge)
+        vxmin, vymin, vxmax, vymax = grid_bounds(router, router.via_edge)
         step_mm = router.step / 1_000_000
         expanded = 0
         finalized = 0

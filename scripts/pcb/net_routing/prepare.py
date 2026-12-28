@@ -20,7 +20,7 @@ import pcbnew
 from core.paths import config_path, data_path
 from pcb.net_routing.completion import VerificationEvidence, completion_issues
 from pcb.net_routing.coupled_pairs import coupled_pairs
-from pcb.net_routing.inventory import inventory_board
+from pcb.net_routing.inventory import inventory_board, schematic_no_connects
 from pcb.net_routing.native import Snapshot, sha
 from pcb.move_scope import MoveScope
 from pcb.net_routing.protection import ProtectedState, unqualified_working_nets
@@ -366,7 +366,8 @@ class ProjectPreparation:
                 drc["parity_blocker_error"] = str(error)
             stage("3/6 | Counting nets, pads and connected copper islands")
             inventory = inventory_board(
-                board, schematic=schematic_bytes.decode("utf-8-sig")
+                board,
+                no_connects=schematic_no_connects(snapshot.directory / schematic.name),
             )
             geometry = measure_board(board)
             stage("4/6 | Checking routing geometry and USB / Ethernet reference copper")

@@ -923,13 +923,9 @@ class NativePreview:
         Inputs: as for ``replan``.
         """
         board = NativePreview.board(native_path(directory, ".kicad_pcb"))
-        schematic = (native_path(directory, ".kicad_sch")).read_text(
-            encoding="utf-8-sig"
-        )
-        inventory = inventory_board(board, schematic=schematic)
         work = work_from_board(
             board,
-            inventory,
+            inventory_board(board),
             policy.get("priorities", {}),
             margin_mm=policy.get("search_margin_mm") or 8.0,
         )

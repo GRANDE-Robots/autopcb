@@ -11,6 +11,7 @@ import inspect
 import hashlib
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
 import pcbnew
@@ -23,20 +24,19 @@ from verification import test_route_optimizer as route_fixtures
 class BoardInventoryTests(unittest.TestCase):
     """Checks that the board inventory keeps every net, pad island and copper island."""
 
-    def inventory(self, board, schematic=None):
+    def inventory(self, board, no_connects=()):
         """Read the net inventory of a board.
 
         Inputs:
             board: The loaded KiCad board.
-            schematic: Schematic text used to verify no-connect markers, or None.
+            no_connects: Reference and pin number of the pins left open on purpose.
         Outputs:
             The board inventory from ``inventory_board``.
         """
         self.assertIsNotNone(importlib.util.find_spec("pcb.net_routing.inventory"))
         from pcb.net_routing.inventory import inventory_board
 
-        self.assertIn("schematic", inspect.signature(inventory_board).parameters)
-        return inventory_board(board, schematic=schematic)
+        return inventory_board(board, no_connects=no_connects)
 
     def test_discovers_disconnected_pads_and_copper_only_nets(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -250,31 +250,166 @@ class BoardInventoryTests(unittest.TestCase):
                 pad.m_Uuid.AsString(), self.inventory(board).unassigned_pad_ids
             )
 
-    def test_only_unambiguous_schematic_marker_proves_a_no_connect(self):
-        schematic = """(kicad_sch
-          (lib_symbols (symbol "Test:Pin" (symbol "Pin_1_1"
-            (pin passive line (at 0 0 0) (name "A") (number "1")))))
-          (symbol (lib_id "Test:Pin") (at 4 5 0) (unit 1) (property "Reference" "J3"))
-          (no_connect (at 4 5)))"""
+    def test_a_pad_is_verified_only_when_its_pin_is_known_to_be_open(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = route_fixtures.RouteOptimizerTests.make_board(Path(tmp))
             board = pcbnew.LoadBoard(str(source))
-            name = "unconnected-(J3-Pad1)"
-            board.Add(pcbnew.NETINFO_ITEM(board, name))
-            footprint = net_fixtures.NativeNetRoutingTests.add_pad(
-                board, "J3", (4, 5), net_name=name
+            pads = {}
+            for reference, name in (
+                ("J3", "unconnected-(J3-Pad1)"),
+                ("J4", "unconnected-(J4-Pad1)"),
+                ("J5", ""),
+                ("J6", ""),
+            ):
+                if name:
+                    board.Add(pcbnew.NETINFO_ITEM(board, name))
+                part = net_fixtures.NativeNetRoutingTests.add_pad(
+                    board, reference, (4, 5), net_name=name
+                )
+                pads[reference] = part.Pads()[0].m_Uuid.AsString()
+            inventory = self.inventory(board, {("J3", "1"), ("J5", "1")})
+            self.assertEqual(
+                set(inventory.verified_no_connect_pad_ids), {pads["J3"], pads["J5"]}
             )
-            uid = next(iter(footprint.Pads())).m_Uuid.AsString()
-            inventory = self.inventory(board, schematic)
-            self.assertIn(uid, inventory.verified_no_connect_pad_ids)
-            self.assertNotIn(uid, inventory.unverified_no_connect_pad_ids)
-            conflicting = schematic.replace(
-                "(no_connect (at 4 5))",
-                "(wire (pts (xy 4 5) (xy 6 5))) (no_connect (at 4 5))",
+            self.assertEqual(inventory.unverified_no_connect_pad_ids, (pads["J4"],))
+            self.assertEqual(inventory.unassigned_pad_ids, (pads["J6"],))
+
+
+class SheetText:
+    """Writes small schematics whose parts have one pin, at the part's position."""
+
+    ROOT = "11111111-1111-4111-8111-111111111111"
+
+    @staticmethod
+    def part(symbol: str, at: tuple[int, int], references: dict[str, str]) -> str:
+        """Place a part.
+
+        Inputs:
+            symbol: Name in the library of ``document``.
+            at: Position in mm.
+            references: Reference designator by the path of each sheet instance.
+        Outputs:
+            The symbol's text.
+        """
+        first = next(iter(references.values()))
+        instances = "".join(
+            f'(path "{path}" (reference "{reference}") (unit 1))'
+            for path, reference in references.items()
+        )
+        return (
+            f'(symbol (lib_id "T:{symbol}") (at {at[0]} {at[1]} 0) (unit 1)'
+            f' (on_board yes) (uuid "{uuid.uuid4()}")'
+            f' (property "Reference" "{first}" (at 0 0 0))'
+            f' (instances (project "p" {instances})))'
+        )
+
+    @classmethod
+    def marked(cls, symbol: str, at: tuple[int, int], references: dict) -> str:
+        """Place a part with a no-connect marker on its pin; inputs as for ``part``."""
+        return f"{cls.part(symbol, at, references)} (no_connect (at {at[0]} {at[1]}))"
+
+    @classmethod
+    def sheet(cls, file: str, identifier: str) -> str:
+        """Place a sub-sheet of the root sheet.
+
+        Inputs:
+            file: Name of the sheet's file.
+            identifier: UUID of this use of the sheet.
+        Outputs:
+            The sheet's text.
+        """
+        return (
+            f'(sheet (at 100 100) (size 20 20) (uuid "{identifier}")'
+            f' (property "Sheetname" "{identifier}" (at 0 0 0))'
+            f' (property "Sheetfile" "{file}" (at 0 0 0))'
+            f' (instances (project "p" (path "/{cls.ROOT}" (page "2")))))'
+        )
+
+    @staticmethod
+    def document(identifier: str, *items: str) -> str:
+        """A schematic file with the parts ``Pin``, whose pin belongs to unit 1, and
+        ``Shared``, whose pin belongs to every unit."""
+        library = "".join(
+            f'(symbol "T:{name}" (symbol "{name}_{unit}_1"'
+            ' (pin passive line (at 0 0 0) (length 0) (name "A") (number "1"))))'
+            for name, unit in (("Pin", 1), ("Shared", 0))
+        )
+        return (
+            f'(kicad_sch (version 20250114) (generator "eeschema") (uuid "{identifier}")'
+            f' (paper "A4") (lib_symbols {library}) {" ".join(items)}'
+            ' (sheet_instances (path "/" (page "1"))))'
+        )
+
+
+class SchematicNoConnectTests(unittest.TestCase):
+    """Checks which pins of a saved schematic count as left open on purpose."""
+
+    USES = (
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+    )
+
+    def no_connects(self, *items, child=()):
+        """Read the intentionally open pins of a schematic.
+
+        Inputs:
+            items: Texts on the root sheet.
+            child: Texts on the sheet file ``child.kicad_sch``.
+        Outputs:
+            Pairs of reference and pin number.
+        """
+        from pcb.net_routing.inventory import schematic_no_connects
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "p.kicad_sch"
+            root.write_text(SheetText.document(SheetText.ROOT, *items))
+            (root.parent / "child.kicad_sch").write_text(
+                SheetText.document(str(uuid.uuid4()), *child)
             )
-            self.assertIn(
-                uid, self.inventory(board, conflicting).unverified_no_connect_pad_ids
-            )
+            return schematic_no_connects(root)
+
+    def test_a_marker_on_a_sub_sheet_counts(self):
+        path = f"/{SheetText.ROOT}/{self.USES[0]}"
+        self.assertEqual(
+            self.no_connects(
+                SheetText.sheet("child.kicad_sch", self.USES[0]),
+                child=(SheetText.marked("Pin", (50, 50), {path: "J3"}),),
+            ),
+            {("J3", "1")},
+        )
+
+    def test_a_marker_counts_for_every_use_of_its_sheet(self):
+        references = {
+            f"/{SheetText.ROOT}/{use}": reference
+            for use, reference in zip(self.USES, ("J3", "J4"))
+        }
+        self.assertEqual(
+            self.no_connects(
+                *(SheetText.sheet("child.kicad_sch", use) for use in self.USES),
+                child=(SheetText.marked("Pin", (50, 50), references),),
+            ),
+            {("J3", "1"), ("J4", "1")},
+        )
+
+    def test_a_marker_counts_on_a_pin_that_belongs_to_every_unit(self):
+        self.assertEqual(
+            self.no_connects(
+                SheetText.marked("Shared", (50, 50), {f"/{SheetText.ROOT}": "JP1"})
+            ),
+            {("JP1", "1")},
+        )
+
+    def test_a_pin_without_a_marker_or_joined_to_another_pin_does_not_count(self):
+        path = f"/{SheetText.ROOT}"
+        self.assertEqual(
+            self.no_connects(
+                SheetText.part("Pin", (50, 50), {path: "J3"}),
+                SheetText.marked("Pin", (60, 50), {path: "J4"}),
+                SheetText.part("Pin", (70, 50), {path: "J5"}),
+                "(wire (pts (xy 60 50) (xy 70 50)))",
+            ),
+            set(),
+        )
 
 
 if __name__ == "__main__":

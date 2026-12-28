@@ -1,13 +1,18 @@
-"""inventory.py: inventory native board nets without inferring intentional no-connects.
+"""inventory.py: inventory native board nets, and read which pins the schematic leaves
+open on purpose.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
+from pathlib import Path
 
 import pcbnew
+
+from pcb.reconcile_named_nets import schematic_netlist
 
 
 @dataclass(frozen=True)
@@ -51,60 +56,41 @@ class BoardInventory:
     unassigned_copper_ids: tuple[str, ...]
 
 
+class SchematicNoConnects:
+    """Finds the pins that a schematic leaves open on purpose."""
+
+    def __call__(self, schematic: Path) -> set[tuple[str, str]]:
+        """Return the reference and number of each such pin, for every use of a sheet.
+
+        KiCad's netlist marks a pin of the type "no connect", and a pin with a no-connect
+        marker whose net holds no other pin, except pins of the same part stacked on it.
+        The board keeps a copy of this mark, but the copy is out of date after a change
+        in the schematic, and KiCad's parity check does not report that.
+        """
+        return {
+            (node.attrib["ref"], node.attrib["pin"])
+            for node in schematic_netlist(schematic).iterfind("./nets/net/node")
+            if node.get("pintype", "").endswith("no_connect")
+        }
+
+
+schematic_no_connects = SchematicNoConnects()
+
+
 class InventoryReader:
     """Reads a board's nets, copper islands and no-connect pads."""
 
-    @staticmethod
-    def schematic_no_connects(source: str) -> set[tuple[str, str]]:
-        """Accept only one-pin markers without a wire or label at the same point."""
-        from sch.repair_no_connects import pin_endpoints
-        from sch.standardize_block_symbols import point_key, top_level, top_level_points
-
-        endpoints = pin_endpoints(source)
-        occupied = set()
-        for kind in ("label", "global_label", "hierarchical_label", "junction"):
-            for _, _, block in top_level(source, kind):
-                occupied.update(
-                    point_key(*point) for point in top_level_points(block, kind)
-                )
-        wires = []
-        for _, _, block in top_level(source, "wire"):
-            points = [point_key(*point) for point in top_level_points(block, "wire")]
-            wires.extend(zip(points, points[1:]))
-
-        def on_wire(point, start, end) -> bool:
-            """Say whether a point lies on the wire from start to end, with all
-            coordinates rounded to 1 nm."""
-            # Schematic points are rounded to KiCad's coordinate precision.
-            px, py = (round(value * 1_000_000) for value in point)
-            ax, ay = (round(value * 1_000_000) for value in start)
-            bx, by = (round(value * 1_000_000) for value in end)
-            return (
-                (px - ax) * (by - ay) == (py - ay) * (bx - ax)
-                and min(ax, bx) <= px <= max(ax, bx)
-                and min(ay, by) <= py <= max(ay, by)
-            )
-
-        result = set()
-        for _, _, block in top_level(source, "no_connect"):
-            points = top_level_points(block, "no_connect")
-            if len(points) != 1:
-                raise ValueError("A schematic no-connect marker needs one coordinate")
-            point = point_key(*points[0])
-            pins = set(endpoints.get(point, ()))
-            if (
-                len(pins) == 1
-                and point not in occupied
-                and not any(on_wire(point, start, end) for start, end in wires)
-            ):
-                result.update(pins)
-        return result
-
-    def __call__(self, board, *, schematic: str | None = None) -> BoardInventory:
+    def __call__(
+        self, board, *, no_connects: Collection[tuple[str, str]] = ()
+    ) -> BoardInventory:
         """Read a board after any desired zone refill; never mutate native objects.
 
         KiCad's unconnected-* name is a hint, not evidence that the schematic
         intentionally leaves a pin open. Blank electrical pads remain visible too.
+
+        Inputs:
+            board: The loaded KiCad board.
+            no_connects: The pins of ``schematic_no_connects``.
         """
         pads_by_net: dict[str, dict[str, object]] = {}
         tracks_by_net: dict[str, list[str]] = {}
@@ -115,11 +101,6 @@ class InventoryReader:
         unassigned_copper: list[str] = []
         no_connect: list[str] = []
         verified_no_connect: list[str] = []
-        marked = (
-            InventoryReader.schematic_no_connects(schematic)
-            if schematic is not None
-            else set()
-        )
         seen: set[str] = set()
 
         def identifier(item) -> str:
@@ -149,13 +130,15 @@ class InventoryReader:
             if not name:
                 if copper and pad.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH:
                     key = (pad.GetParentFootprint().GetReference(), pad.GetNumber())
-                    (verified_no_connect if key in marked else unassigned).append(uid)
+                    (verified_no_connect if key in no_connects else unassigned).append(
+                        uid
+                    )
                 continue
             pads_by_net.setdefault(name, {})[uid] = pad
             items_by_net.setdefault(name, {})[uid] = pad
             if name.startswith("unconnected-"):
                 key = (pad.GetParentFootprint().GetReference(), pad.GetNumber())
-                (verified_no_connect if key in marked else no_connect).append(uid)
+                (verified_no_connect if key in no_connects else no_connect).append(uid)
 
         for item in board.GetTracks():
             uid = identifier(item)

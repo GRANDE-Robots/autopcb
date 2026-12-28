@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+from verification import test_autoroute_inventory as inventory_fixtures
+from verification import test_net_routing as net_fixtures
 from verification import test_route_optimizer as route_fixtures
 from pcb.route_validation import _drc
 from core.toolchain import kicad_cli
@@ -241,6 +243,50 @@ class PrepareTests(unittest.TestCase):
             self.assertEqual(result["status"], "prepared_incomplete")
             self.assertFalse(result["publication_enabled"])
             self.assertTrue(result["completion_issues"])
+
+    def test_no_connect_markers_count_on_every_sheet_of_the_project(self):
+        import pcbnew
+
+        uses = inventory_fixtures.SchematicNoConnectTests.USES
+        text = inventory_fixtures.SheetText
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            source = route_fixtures.RouteOptimizerTests.make_board(project)
+            source.with_suffix(".kicad_sch").write_text(
+                text.document(
+                    text.ROOT,
+                    text.marked("Pin", (50, 50), {f"/{text.ROOT}": "J3"}),
+                    text.part("Pin", (60, 50), {f"/{text.ROOT}": "J4"}),
+                    text.marked("Shared", (70, 50), {f"/{text.ROOT}": "J5"}),
+                    *(text.sheet("child.kicad_sch", use) for use in uses),
+                )
+            )
+            references = {
+                f"/{text.ROOT}/{use}": reference
+                for use, reference in zip(uses, ("J6", "J7"))
+            }
+            (project / "child.kicad_sch").write_text(
+                text.document(uses[0], text.marked("Pin", (50, 50), references))
+            )
+            board = pcbnew.LoadBoard(str(source))
+            pads = {}
+            for index in range(3, 8):
+                name = f"unconnected-(J{index}-A-Pad1)"
+                board.Add(pcbnew.NETINFO_ITEM(board, name))
+                part = net_fixtures.NativeNetRoutingTests.add_pad(
+                    board, f"J{index}", (index + 0.5, 1), net_name=name
+                )
+                pads[part.Pads()[0].m_Uuid.AsString()] = part.GetReference()
+            pcbnew.SaveBoard(str(source), board)
+            result = self.api().prepare_project(project)
+        self.assertEqual(
+            {pads[uid] for uid in result["verified_no_connect_pad_ids"]},
+            {"J3", "J5", "J6", "J7"},
+        )
+        self.assertEqual(
+            [pads[uid] for uid in result["unverified_no_connect_pad_ids"]], ["J4"]
+        )
+        self.assertIn("unverified pads: 1", result["completion_issues"])
 
 
 if __name__ == "__main__":

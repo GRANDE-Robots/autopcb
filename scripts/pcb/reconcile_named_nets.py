@@ -30,7 +30,6 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import argparse
-import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -38,22 +37,19 @@ from pathlib import Path
 
 import pcbnew
 
+from core.native_command import run_checked
 from core.pcb_io import BoardSaveGuard
 from core.toolchain import kicad_cli
 
 
-class SchematicExport:
-    """Reads pin-net expectations and component values from a schematic."""
+class SchematicNetlist:
+    """Has KiCad export the netlist of a schematic with all its sub-sheets."""
 
-    def __call__(
-        self,
-        schematic: Path,
-    ) -> tuple[dict[tuple[str, str], set[str]], dict[str, str]]:
-        """Return schematic pin-net expectations and component values."""
-
-        with tempfile.TemporaryDirectory(prefix="kicad-net-reconcile-") as temp_dir:
-            netlist = Path(temp_dir) / "schematic.net.xml"
-            subprocess.run(
+    def __call__(self, schematic: Path) -> ET.Element:
+        """Return the root of the XML netlist; raise NativeCommandError without one."""
+        with tempfile.TemporaryDirectory(prefix="autopcb-netlist-") as folder:
+            netlist = Path(folder) / "schematic.net.xml"
+            run_checked(
                 [
                     str(kicad_cli()),
                     "sch",
@@ -65,13 +61,25 @@ class SchematicExport:
                     str(netlist),
                     str(schematic),
                 ],
-                check=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
+                operation="KiCad netlist export",
+                output=netlist,
             )
-            root = ET.parse(netlist).getroot()
+            return ET.parse(netlist).getroot()
 
+
+schematic_netlist = SchematicNetlist()
+
+
+class SchematicExport:
+    """Reads pin-net expectations and component values from a schematic."""
+
+    def __call__(
+        self,
+        schematic: Path,
+    ) -> tuple[dict[tuple[str, str], set[str]], dict[str, str]]:
+        """Return schematic pin-net expectations and component values."""
+
+        root = schematic_netlist(schematic)
         expected: dict[tuple[str, str], set[str]] = defaultdict(set)
         for net in root.findall("./nets/net"):
             net_name = net.attrib["name"]

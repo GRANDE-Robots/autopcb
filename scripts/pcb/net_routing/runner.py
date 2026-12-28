@@ -43,7 +43,7 @@ from pcb.net_routing.controller import (
     make_work_plan,
     new_style_issues,
 )
-from pcb.net_routing.coupled_pairs import drawn_pairs
+from pcb.net_routing.coupled_pairs import drawn_pairs, remeasured_pair
 from pcb.net_routing.inventory import inventory_board
 from pcb.net_routing.isolation import end_with_parent, run_native
 from pcb.net_routing.model import Limits
@@ -2631,6 +2631,7 @@ class RunSession:
         state.pop("failure", None)
         state["reference"] = verified["reference_copper"]
         state["open_items"] = verified["drc"]["open_items"]
+        state["rules_left_to_kicad"] = verified["rules_left_to_kicad"]
         self.measured = verified
         if self.renew or mode_changed:
             _save(self.state_path, state)
@@ -2677,12 +2678,12 @@ class RunSession:
         )
         # A drawn pair stays as it is, and the board lists it only while a pad is open.
         drawn = drawn_pairs(state)
-        listed = {net for pair in verified["coupled_pairs"] for net in pair["nets"]}
+        listed = {frozenset(pair["nets"]): pair for pair in verified["coupled_pairs"]}
         pairs = [
             *(
                 {
-                    **pair,
-                    "pending": not listed.isdisjoint(pair["nets"]),
+                    **remeasured_pair(pair, listed.get(frozenset(pair["nets"]), {})),
+                    "pending": frozenset(pair["nets"]) in listed,
                     "retry_above_s": None,
                 }
                 for pair in state.get("coupled_pairs", ())
@@ -2813,6 +2814,7 @@ class RunSession:
             "reference": preparation["reference_copper"],
             "blocked_nets": plan["blocked_nets"],
             "coupled_pairs": preparation["coupled_pairs"],
+            "rules_left_to_kicad": preparation["rules_left_to_kicad"],
             "island_counts": plan["island_counts"],
             "baseline_blockers": preparation["completion_issues"],
             "queue": plan["opening"] + plan["rounds"],

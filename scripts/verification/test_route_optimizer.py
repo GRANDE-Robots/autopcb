@@ -1116,7 +1116,7 @@ class RouteOptimizerTests(unittest.TestCase):
             max_expansions=1_000_000,
         )
         calls = collections.Counter()
-        original = GridRouter.route
+        original = GridRouter._route
 
         def counted(instance, start, start_layer, end, end_layer, **kwargs):
             """Stand in for the route search: count each budgeted search, then run it.
@@ -1133,7 +1133,7 @@ class RouteOptimizerTests(unittest.TestCase):
             Outputs:
                 The result of the real search.
             """
-            if "_expansion_budget" in kwargs:
+            if kwargs.get("_expansion_budget") is not None:
                 calls[
                     (
                         start,
@@ -1146,7 +1146,7 @@ class RouteOptimizerTests(unittest.TestCase):
                 ] += 1
             return original(instance, start, start_layer, end, end_layer, **kwargs)
 
-        with mock.patch.object(GridRouter, "route", counted):
+        with mock.patch.object(GridRouter, "_route", counted):
             result = model.route(point(0.15, 0.2), "B.Cu", point(9.15, 8.2), "B.Cu")
 
         self.assertEqual(result.segments[0].start, point(0.15, 0.2))
@@ -1161,7 +1161,7 @@ class RouteOptimizerTests(unittest.TestCase):
             max_expansions=10000,
         )
         budgets = []
-        original = GridRouter.route
+        original = GridRouter._route
 
         def limited_first(instance, start, start_layer, end, end_layer, **kwargs):
             """Stand in for the route search: fail the first budgeted search.
@@ -1181,13 +1181,13 @@ class RouteOptimizerTests(unittest.TestCase):
                 The result of the real search. Raises SearchLimitReached for the first
                 budgeted search.
             """
-            if "_expansion_budget" in kwargs:
+            if kwargs.get("_expansion_budget") is not None:
                 budgets.append(kwargs["_expansion_budget"])
                 if len(budgets) == 1:
                     raise SearchLimitReached("first endpoint pair", expanded=budgets[0])
             return original(instance, start, start_layer, end, end_layer, **kwargs)
 
-        with mock.patch.object(GridRouter, "route", limited_first):
+        with mock.patch.object(GridRouter, "_route", limited_first):
             result = model.route(point(0.15, 0.2), "B.Cu", point(9.15, 8.2), "B.Cu")
         self.assertGreater(len(budgets), 1)
         self.assertLess(budgets[0], model.max_expansions)
@@ -2201,7 +2201,11 @@ class RouteOptimizerTests(unittest.TestCase):
         self.assertNotIn(model._index(clear), model.via_blocked)
         self.assertTrue(model.edge_clear(point(3, 3.1), point(5, 3.1), "B.Cu"))
         settings = types.SimpleNamespace(
-            size=mm(0.6), clearance=mm(0.2), lower=point(0, 0), upper=point(8, 8)
+            size=mm(0.6),
+            clearance=mm(0.2),
+            lower=point(0, 0),
+            upper=point(8, 8),
+            via_gap=lambda other, *, own: other.gap(mm(0.2), via=True, own=own),
         )
         net = types.SimpleNamespace(name="SIGNAL")
         self.assertFalse(
@@ -2503,7 +2507,7 @@ class RouteOptimizerTests(unittest.TestCase):
     def test_off_grid_search_does_not_hide_unexpected_value_errors(self):
         model = router()
         with mock.patch.object(
-            model, "route", side_effect=ValueError("unexpected rule failure")
+            model, "_route", side_effect=ValueError("unexpected rule failure")
         ):
             with self.assertRaisesRegex(ValueError, "unexpected rule failure"):
                 model._route_off_grid(point(0.1, 0.1), "F.Cu", point(4.1, 3.1), "B.Cu")
@@ -3187,8 +3191,10 @@ class RouteOptimizerTests(unittest.TestCase):
             minimum_width=mm(0.1),
             minimum_clearance=mm(0.05),
             maximum_clearance=mm(0.2),
+            anywhere=None,
             pieces=lambda segment: ((segment, mm(0.2)),),
             clearance_at=lambda segment, other: mm(0.2),
+            via_clearance=lambda other, size, drill: mm(0.2),
         )
         model = router(
             lower=point(0, 0),

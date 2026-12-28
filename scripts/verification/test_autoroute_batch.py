@@ -660,15 +660,16 @@ class CombinedBatchTests(unittest.TestCase):
         self.assertEqual(result["status"], "validated_preview", result)
 
     def test_sources_ask_kicad_for_the_standard_layer_name(self):
+        """Only custom rules use the names that a designer gives to layers."""
         scripts = Path(__file__).parents[1]
         self.assertEqual(
             [
-                str(path.relative_to(scripts))
+                path.relative_to(scripts).as_posix()
                 for path in sorted(scripts.rglob("*.py"))
                 if path != Path(__file__)
                 and ".GetLayerName(" in path.read_text("utf-8")
             ],
-            [],
+            ["pcb/net_routing/rules.py", "pcb/net_routing/rules_check.py"],
         )
 
     def test_the_nets_that_pass_are_found_with_few_checks(self):

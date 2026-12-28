@@ -918,6 +918,7 @@ class Desktop(QMainWindow):
                     self.pairs(
                         "Pairs drawn as ordinary tracks", result["pairs_as_tracks"]
                     ),
+                    self.left_to_kicad(result["rules_left_to_kicad"]),
                 ),
             )
         )
@@ -960,6 +961,16 @@ class Desktop(QMainWindow):
         """
         names = cls.listed([" / ".join(pair) for pair in pairs], ", ")
         return f"{title}: {names}." if pairs else ""
+
+    @classmethod
+    def left_to_kicad(cls, rules: list[str]) -> str:
+        """A sentence that names custom rules, or nothing without any.
+
+        Inputs:
+            rules: Names of the rules that the search left to KiCad's check.
+        """
+        names = cls.listed(rules, ", ")
+        return f"Custom rules left to KiCad's check: {names}." if rules else ""
 
     def apply_preview(self):
         """After confirmation, save the previewed routing and reload the saved board."""

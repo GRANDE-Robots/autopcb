@@ -122,7 +122,7 @@ class BoardObstacles:
             if active and zone.GetIsRuleArea():
                 return rule_area_obstacles(zone, active)
             if active and not assume_zone_refill:
-                return (_box(zone, active, zone.GetNetname(), "copper"),)
+                return (_box(zone, active, zone.GetNetname(), "shape"),)
             return ()
 
         for footprint in board.GetFootprints():

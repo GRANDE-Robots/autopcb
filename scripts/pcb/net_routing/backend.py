@@ -310,6 +310,20 @@ class Settings:
             ):
                 raise ValueError(f"{key} must be an integer")
 
+    def via_gap(self, obstacle: Obstacle, *, own: bool) -> int:
+        """Distance in nm from the edge of a new via to an obstacle.
+
+        Inputs:
+            obstacle: the obstacle.
+            own: whether it is copper of the same net, which no custom rule concerns.
+        """
+        clearance = (
+            self.profile.via_clearance(obstacle, self.size, self.drill)
+            if self.profile and not own
+            else self.clearance
+        )
+        return obstacle.gap(clearance, via=True, own=own)
+
     def reusable(self, proposed_vias: Iterable[Point]) -> frozenset[Point] | None:
         """Positions of the net's new vias that it may reuse; None for all of them."""
         c = self.constraints
@@ -945,7 +959,7 @@ class NativeBackend:
                         and any(old.point == via.at for old in removed.vias)
                     ):
                         continue
-                    via_clearance = obstacle.gap(clearance, via=True, own=same_net)
+                    via_clearance = setting.via_gap(obstacle, own=same_net)
                     if not nearby(
                         via.at,
                         via.at,
@@ -1395,22 +1409,14 @@ class NativeBackend:
         )
         if not extra:
             return obstacle
-        return Obstacle(
-            Point(obstacle.lower.x - extra, obstacle.lower.y - extra),
-            Point(obstacle.upper.x + extra, obstacle.upper.y + extra),
-            obstacle.layers,
-            obstacle.net,
-            obstacle.kind,
-            centerline=obstacle.centerline,
+        return replace(
+            obstacle,
+            lower=Point(obstacle.lower.x - extra, obstacle.lower.y - extra),
+            upper=Point(obstacle.upper.x + extra, obstacle.upper.y + extra),
             copper_radius=obstacle.copper_radius + extra if obstacle.lines else 0,
             corner_radius=obstacle.corner_radius + extra
             if obstacle.corner_radius
             else 0,
-            min_track_clearance=obstacle.min_track_clearance,
-            min_via_clearance=obstacle.min_via_clearance,
-            boundary_only=obstacle.boundary_only,
-            outline=obstacle.outline,
-            open_to=obstacle.open_to,
         )
 
     def envelopes(
@@ -1479,8 +1485,8 @@ class NativeBackend:
                 via=True
             ):
                 continue
-            margin = math.ceil(setting.size / 2) + obstacle.gap(
-                setting.clearance, via=True, own=same_net
+            margin = math.ceil(setting.size / 2) + setting.via_gap(
+                obstacle, own=same_net
             )
             # Avoid the more expensive exact check when even the expanded
             # bounding box cannot contain the candidate via.

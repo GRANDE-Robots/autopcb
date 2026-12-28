@@ -132,6 +132,17 @@ Readers: [`backend.py`](../scripts/pcb/net_routing/backend.py) for all keys, [`r
 
 Effective dimensions: the width and clearance a segment uses are the largest of the policy value, the board's net class value and the board's minimum from KiCad Board Setup, with any saved custom rule applied on top ([`rules.py`](../scripts/pcb/net_routing/rules.py), [`routability.py`](../scripts/pcb/routability.py)). Lowering `width_mm` or `clearance_mm` below the board's own values therefore has no effect on those segments.
 
+Custom rules (Board Setup > Custom Rules, saved in `<name>.kicad_dru`) are read as KiCad 10 reads them ([`rule_conditions.py`](../scripts/pcb/net_routing/rule_conditions.py), [`rule_regions.py`](../scripts/pcb/net_routing/rule_regions.py)). The search follows the `track_width`, `clearance` and `diff_pair_gap` rules, with their `min`, `opt` and `max` values, their layers and their conditions, including courtyards and named areas:
+
+- All matching rules join. Each of the three values comes from the last rule in the file that sets it.
+- The `opt` width replaces the width of the net class. A rule without a condition on nets, classes, parts or areas only makes a track wider.
+- A rule for a courtyard or an area holds for the whole track that touches it. A track therefore changes its width where its round end is clear of the area, a little outside the edge, and a straight track that begins in the area keeps the clearance of the rule to its other end.
+- The two tracks of a pair are drawn with the gap that a `diff_pair_gap` rule gives. Its `max` is not checked for the short leads at the pads, so a tight one can leave a pair or a pad open.
+- A rule that asks what a search cannot know, such as whether a new track will be locked, is left to KiCad's check. `rules_left_to_kicad` in the run record names these rules, and the command line, the desktop and the phone page show them.
+- All other kinds of rules, such as `hole_size`, `edge_clearance` or `disallow`, are left to KiCad's check too, without being named. KiCad then refuses the tracks that break them, so a connection near such a rule can stay open.
+
+KiCad's command line ignores every custom rule of a file with one mistake in it, and does not say so. `route`, `apply` and `verify` therefore try the file first ([`rules_check.py`](../scripts/pcb/net_routing/rules_check.py)). A run stops, and `verify` lists an error, when KiCad cannot read the file. **Check Rule Syntax** in KiCad's Custom Rules page names the mistake. A comment needs a line of its own there, and the file has to be saved as UTF-8 without a byte order mark.
+
 Fallbacks used when a key is absent:
 
 - `step_mm`: `0.1` in [`obstructions.py`](../scripts/pcb/net_routing/obstructions.py) and [`reroute.py`](../scripts/pcb/net_routing/reroute.py).

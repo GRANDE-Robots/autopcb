@@ -195,6 +195,7 @@ class SingleNetSearchTests(unittest.TestCase):
                     "moved_parts",
                     "pairs_side_by_side",
                     "pairs_as_tracks",
+                    "rules_left_to_kicad",
                     "measured",
                 },
             )

@@ -2320,6 +2320,7 @@ class WidthRepair:
         """
         import pcbnew
         from pcb.net_routing.protection import ProtectedState
+        from pcb.net_routing.rules_check import check_rules
         from pcb.route_validation import _drc
 
         snapshot = self.snapshot
@@ -2335,6 +2336,10 @@ class WidthRepair:
         print(
             "Inventorying all native width findings; saved board stays unchanged",
             flush=True,
+        )
+        check_rules(
+            pcbnew.LoadBoard(str(snapshot.board_path)),
+            snapshot.board_path.with_suffix(".kicad_dru"),
         )
         self.baseline = _drc(
             self.cli,

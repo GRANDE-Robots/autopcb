@@ -651,6 +651,26 @@ class PairRunTests(unittest.TestCase):
         self.assertEqual(len(state["coupled_pairs"][0]["legs"]), 2)
         self.measured(source, state)
 
+    def test_a_pair_keeps_what_custom_rules_ask_for_its_vias_and_pads(self):
+        """The first rule, for tracks alone, does not bring vias and pads nearer."""
+        source = usb_board(self.folder, chip_below=True)
+        source.with_suffix(".kicad_dru").write_text(
+            """(version 1)
+            (rule "tracks" (layer outer)
+              (condition "A.Type == 'Track' && B.Type == A.Type")
+              (constraint clearance (min 0.127mm)))
+            (rule "vias" (condition "A.Type == 'Via' && B.Type == 'Track'")
+              (constraint clearance (min 0.25mm)))
+            (rule "pads" (condition "A.Type == 'Pad' && B.Type == 'Track'")
+              (constraint clearance (min 0.2mm)))"""
+        )
+        state = self.routed(source, stop_after=2)
+        (pair,) = state["coupled_pairs"]
+        self.assertEqual(sorted(leg["vias"] for leg in pair["legs"]), [0, 1])
+        self.measured(source, state)
+        path = self.preview(source, state)
+        self.assertLessEqual({"J5.3", "J5.5"}, self.reached(path, P, "U2"))
+
     def test_a_pad_without_a_way_leaves_the_tracks_of_the_pair_in_place(self):
         source = usb_board(self.folder, blind_pad=True)
         drawn = self.routed(source, stop_after=1)

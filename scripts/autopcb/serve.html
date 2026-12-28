@@ -85,6 +85,7 @@ header h1 { margin: 0; font-size: 17px; }
   "more_reasons": "more reasons: {count}",
   "pairs_side_by_side": "pairs drawn side by side ({count}): {nets}",
   "pairs_as_tracks": "pairs drawn as ordinary tracks ({count}): {nets}",
+  "rules_left_to_kicad": "custom rules left to KiCad's check ({count}): {names}",
   "board_alt": "Board preview of {name}",
   "enlarge": "Tap the board to enlarge it.",
   "close": "Close",
@@ -131,6 +132,7 @@ header h1 { margin: 0; font-size: 17px; }
   "more_reasons": "más motivos: {count}",
   "pairs_side_by_side": "pares trazados lado a lado ({count}): {nets}",
   "pairs_as_tracks": "pares trazados como pistas normales ({count}): {nets}",
+  "rules_left_to_kicad": "reglas personalizadas que solo aplica la comprobación de KiCad ({count}): {names}",
   "board_alt": "Vista previa de la placa de {name}",
   "enlarge": "Toca la placa para ampliarla.",
   "close": "Cerrar",
@@ -177,6 +179,7 @@ header h1 { margin: 0; font-size: 17px; }
   "more_reasons": "और कारण: {count}",
   "pairs_side_by_side": "साथ-साथ बनी जोड़ियाँ ({count}): {nets}",
   "pairs_as_tracks": "साधारण ट्रैक के रूप में बनी जोड़ियाँ ({count}): {nets}",
+  "rules_left_to_kicad": "केवल KiCad की जाँच से लागू कस्टम नियम ({count}): {names}",
   "board_alt": "{name} के बोर्ड का पूर्वावलोकन",
   "enlarge": "बोर्ड को बड़ा करने के लिए उस पर टैप करें।",
   "close": "बंद करें",
@@ -223,6 +226,7 @@ header h1 { margin: 0; font-size: 17px; }
   "more_reasons": "其他原因：{count}",
   "pairs_side_by_side": "并排布线的差分对（{count}）：{nets}",
   "pairs_as_tracks": "按普通走线布线的差分对（{count}）：{nets}",
+  "rules_left_to_kicad": "仅由 KiCad 检查执行的自定义规则（{count}）：{names}",
   "board_alt": "{name} 的电路板预览",
   "enlarge": "点按电路板可放大。",
   "close": "关闭",
@@ -440,10 +444,14 @@ function text(tag, value, className) {
   return node;
 }
 
+/** The first three names, and a sign when there are more. */
+function firstOf(names) {
+  return names.slice(0, 3).join(", ") + (names.length > 3 ? ", …" : "");
+}
+
 /** The number of some pairs of nets and the names of the first three. */
 function named(pairs) {
-  const nets = pairs.slice(0, 3).map((pair) => pair.join(" / ")).join(", ");
-  return { count: pairs.length, nets: nets + (pairs.length > 3 ? ", …" : "") };
+  return { count: pairs.length, nets: firstOf(pairs.map((pair) => pair.join(" / "))) };
 }
 
 function summary(job) {
@@ -463,6 +471,8 @@ function summary(job) {
   if (drawn.length) parts.push(local.text("pairs_side_by_side", named(drawn)));
   const single = r.pairs_as_tracks || [];
   if (single.length) parts.push(local.text("pairs_as_tracks", named(single)));
+  const rules = r.rules_left_to_kicad || [];
+  if (rules.length) parts.push(local.text("rules_left_to_kicad", { count: rules.length, names: firstOf(rules) }));
   if (r.shown_in_kicad === false) parts.push(local.text("revert_in_kicad"));
   if (r.package) parts.push(r.package);
   return parts.join(" · ");

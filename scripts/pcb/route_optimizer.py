@@ -283,7 +283,8 @@ class Obstacle:
         lower, upper: corners of the bounds in nm.
         layers: copper layers.
         net: net name; empty for none.
-        kind: pad, copper, via or keepout.
+        kind: pad, via, keepout, copper for a track, or shape for a text, a drawing or a
+            zone.
         centerline: ends of the line that the copper surrounds, such as a trace or a
             slanted oval pad; the centre twice for a circular pad.
         copper_radius: distance in nm from the centerline or outline to the copper edge.
@@ -294,6 +295,8 @@ class Obstacle:
         outline: corners of a convex polygon, in order.
         open_to: the copper that a keepout lets through, "track" or "via"; empty when
             it stops both.
+        run: ends of the whole straight track or stroke that a capsule is a piece of.
+        pad_type: KiCad's name for the type of a pad, such as "SMD".
     """
 
     lower: Point
@@ -309,6 +312,8 @@ class Obstacle:
     boundary_only: bool = False
     outline: tuple[Point, ...] = ()
     open_to: str = ""
+    run: tuple[Point, Point] | None = None
+    pad_type: str = ""
 
     def __post_init__(self) -> None:
         """Check the obstacle's geometry.
@@ -322,8 +327,10 @@ class Obstacle:
             raise ValueError("Obstacle bounds are reversed")
         if not self.layers or any(layer not in COPPER_LAYERS for layer in self.layers):
             raise ValueError("Obstacle layers must be copper layers")
-        if self.kind not in {"pad", "copper", "via", "keepout"}:
-            raise ValueError("Obstacle kind must be pad, copper, via, or keepout")
+        if self.kind not in {"pad", "copper", "shape", "via", "keepout"}:
+            raise ValueError(
+                "Obstacle kind must be pad, copper, shape, via, or keepout"
+            )
         if not isinstance(self.boundary_only, bool) or (
             self.boundary_only and self.kind in {"pad", "via"}
         ):
@@ -370,7 +377,7 @@ class Obstacle:
                 raise ValueError("Copper radius requires a trace centerline")
             return
         elif (
-            self.kind not in {"copper", "pad", "keepout"}
+            self.kind not in {"copper", "shape", "pad", "keepout"}
             or not isinstance(self.centerline, tuple)
             or len(self.centerline) != 2
             or any(not isinstance(point, Point) for point in self.centerline)
@@ -1235,8 +1242,13 @@ class GridRouter:
             if (not same_net or obstacle.kind in {"pad", "via"}) and obstacle.stops(
                 via=True
             ):
+                via_clearance = (
+                    profile.via_clearance(obstacle, self.via_size, self.via_drill)
+                    if profile and not same_net
+                    else self.clearance
+                )
                 via_margin = math.ceil(self.via_size / 2) + obstacle.gap(
-                    self.clearance, via=True, own=same_net
+                    via_clearance, via=True, own=same_net
                 )
                 self.via_blocked.update(coverage(obstacle, via_margin, self._covered))
 
@@ -2783,7 +2795,7 @@ class GridRouter:
                             # One reverse map per endpoint serves every access pair.
                             self._goal_seeds = goal_seeds()
                             self.initial_chain = chain
-                            base = self.route(
+                            base = self._route(
                                 grid_start,
                                 start_layer,
                                 grid_end,
@@ -2894,7 +2906,7 @@ class GridRouter:
                     self.enforce_endpoint_spacing = spacing
                     self._goal_seeds = goal_seeds()
                     self.initial_chain = chain
-                    alternative = self.route(
+                    alternative = self._route(
                         grid_start,
                         start_layer,
                         grid_end,
@@ -3054,7 +3066,55 @@ class GridRouter:
         _expansion_budget: int | None = None,
         candidate_check: Callable[[Route], bool] | None = None,
     ) -> Route:
-        """Find the cheapest route between two points.
+        """Find a route between two points whose straight runs keep every clearance.
+
+        The search looks at one step at a time, but a rule for a region holds for the
+        whole run that touches it. When a run needs more clearance than its steps, the
+        search is repeated with the clearances of all regions.
+
+        Inputs:
+            start, start_layer, end, end_layer: Endpoints in nanometres and their layers.
+            _expansion_budget: Cap on the states a search may expand, or None for
+                max_expansions.
+            candidate_check: Optional test that accepts or rejects a complete route.
+        Outputs:
+            The route found. Raises like ``_route``.
+        """
+        ends = start, start_layer, end, end_layer
+        options = {
+            "_expansion_budget": _expansion_budget,
+            "candidate_check": candidate_check,
+        }
+        found = self._route(*ends, **options)
+        profile = self.profile
+        if (
+            profile is None
+            or profile.anywhere is None
+            or all(
+                self.edge_clear(run.start, run.end, run.layer)
+                for run in self._runs(found.segments)
+            )
+        ):
+            return found
+        try:
+            self.profile = profile.anywhere
+            self._edge_cache.clear()
+            return self._route(*ends, **options)
+        finally:
+            self.profile = profile
+            self._edge_cache.clear()
+
+    def _route(
+        self,
+        start: Point,
+        start_layer: str,
+        end: Point,
+        end_layer: str,
+        *,
+        _expansion_budget: int | None = None,
+        candidate_check: Callable[[Route], bool] | None = None,
+    ) -> Route:
+        """Find the cheapest route between two points, judged step by step.
 
         Inputs:
             start, start_layer, end, end_layer: Endpoints in nanometres and their layers.

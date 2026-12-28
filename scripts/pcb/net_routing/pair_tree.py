@@ -24,6 +24,7 @@ from pcb.net_routing.pair_leg import (
     PairVias,
 )
 from pcb.net_routing.recovery import search_key
+from pcb.net_routing.rules import RoutingRules
 from pcb.net_routing.workflow import configurations
 from pcb.route_cli import campaign_changes
 from pcb.route_native import read_native_obstacles
@@ -332,6 +333,7 @@ class PairTree:
             return Obstacle(low, high, on, net, **line, **gaps)
 
         vias = rules.vias
+        beside = {"min_via_clearance": vias.to_mate - vias.size // 2}
         gaps = {
             "min_track_clearance": vias.to_mate - vias.size // 2,
             "min_via_clearance": vias.pitch - vias.size,
@@ -341,7 +343,9 @@ class PairTree:
             for net, track, places in zip(rules.nets, copper.tracks, copper.vias)
             for obstacle in (
                 *(
-                    capsule(part.start, part.end, rules.width, (part.layer,), net)
+                    capsule(
+                        part.start, part.end, rules.width, (part.layer,), net, **beside
+                    )
                     for part in track
                 ),
                 *(capsule(at, at, vias.size, layers, net, **gaps) for at in places),
@@ -385,18 +389,34 @@ class PairSearch:
             for layer in self.OUTER
             if all(layer in net.get("layers", self.OUTER) for net in nets.values())
         )
-        rules = PairRules(
-            tuple(pair["nets"]),
-            *(pair[f"{name}_nm"] for name in ("width", "gap", "between", "clearance")),
-            PairVias(**pair["vias_nm"]),
-        )
         budget = Budget(limits)
         board = pcbnew.LoadBoard(str(source))
+        saved = RoutingRules.from_board(
+            board, Path(board.GetFileName()).with_suffix(".kicad_dru")
+        )
+        profiles = {
+            net: saved.profile(
+                net,
+                pair["width_nm"],
+                pair["clearance_nm"],
+                mate=(other, pair["mate_nm"]),
+            )
+            for net, other in zip(pair["nets"], reversed(pair["nets"]))
+        }
+        # Each obstacle has the clearance that it needs, which can be less than that of
+        # the net class.
+        least = min(profile.minimum_clearance for profile in profiles.values())
+        rules = PairRules(
+            tuple(pair["nets"]),
+            *(pair[f"{name}_nm"] for name in ("width", "gap", "between")),
+            least,
+            PairVias(**{**pair["vias_nm"], "clearance": least}),
+        )
         native = read_native_obstacles(source, rules.nets[0], assume_refill=True)
         legs, unreached = pair_tree(
             rules,
             *pair_parts(board, rules.nets, layers),
-            self._with_class_clearances(board, native.obstacles, rules.nets),
+            self._with_clearances(native.obstacles, rules, profiles, layers),
             layers,
             budget.check,
         )
@@ -453,23 +473,38 @@ class PairSearch:
         }
 
     @staticmethod
-    def _with_class_clearances(board, obstacles, nets) -> list[Obstacle]:
-        """Obstacles that also ask for the clearance of their own net's class."""
-        clearances = {
-            str(name): net.GetNetClassSlow().GetClearance()
-            for name, net in board.GetNetsByName().items()
-            if str(name) not in nets
-        }
-        return [
-            replace(
-                item,
-                min_track_clearance=max(item.min_track_clearance, clearances[item.net]),
-                min_via_clearance=max(item.min_via_clearance, clearances[item.net]),
+    def _with_clearances(obstacles, rules, profiles, layers) -> list[Obstacle]:
+        """Obstacles that also ask for the clearances of KiCad's net classes and custom
+        rules to the pair.
+
+        Inputs:
+            obstacles: copper and keepouts of the board.
+            rules: dimensions of the pair.
+            profiles: the ``RoutingProfile`` of each net of the pair.
+            layers: copper layers of its tracks.
+        """
+        vias = rules.vias
+        result = []
+        for item in obstacles:
+            # Copper of one of the two nets only has to keep away from the other.
+            others = [profiles[net] for net in rules.nets if net != item.net]
+            result.append(
+                replace(
+                    item,
+                    min_track_clearance=max(
+                        item.min_track_clearance,
+                        *(
+                            p.clearance_beside(item, layers, rules.width)
+                            for p in others
+                        ),
+                    ),
+                    min_via_clearance=max(
+                        item.min_via_clearance,
+                        *(p.via_clearance(item, vias.size, vias.drill) for p in others),
+                    ),
+                )
             )
-            if item.net in clearances
-            else item
-            for item in obstacles
-        ]
+        return result
 
 
 pair_search = PairSearch()

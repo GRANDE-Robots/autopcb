@@ -30,7 +30,7 @@ from pcb.net_routing.controller import (
     decode_checkpoint,
     rebind_exact_saved_checkpoint,
 )
-from pcb.net_routing.coupled_pairs import CoupledPairs, drawn_pairs
+from pcb.net_routing.coupled_pairs import CoupledPairs, drawn_pairs, remeasured_pair
 from pcb.net_routing.external import PreviewQualification
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.native import Snapshot, sha
@@ -691,10 +691,15 @@ class SavedPreview:
             from pcb.net_routing.recovery import RecoveryPolicy
             from pcb.net_routing.take_back import TakeBackTurns
 
-            # The run knows more than the saved board about the pairs that are open.
-            tried = {tuple(p["nets"]): p for p in state.get("coupled_pairs", ())}
+            # The run knows more than the saved board about the pairs that are open, but
+            # other rules can open the way for one without tracks.
+            tried = {
+                frozenset(pair["nets"]): pair
+                for pair in state.get("coupled_pairs", ())
+                if pair["legs"] or not allow_rule_changes
+            }
             pairs = [
-                tried.get(tuple(pair["nets"]), pair)
+                remeasured_pair(tried.get(frozenset(pair["nets"]), pair), pair)
                 for pair in checked["coupled_pairs"]
             ]
             single = bool(state.get("single_net_search"))
@@ -712,6 +717,7 @@ class SavedPreview:
                 island_counts=plan["island_counts"],
                 blocked_nets=plan["blocked_nets"],
                 coupled_pairs=pairs,
+                rules_left_to_kicad=checked["rules_left_to_kicad"],
                 reference=checked["reference_copper"],
             )
             result.pop("attempted_searches", None)

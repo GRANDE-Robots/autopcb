@@ -93,6 +93,7 @@ class WorkingSaveTests(unittest.TestCase):
             },
             "unqualified_nets": [],
             "coupled_pairs": [],
+            "rules_left_to_kicad": ["heat"],
             "reference_copper": {"high_speed_nets": []},
         }
         policy = {"max_pins": 3, "route": {"layers": ["F.Cu", "B.Cu"]}}
@@ -113,7 +114,60 @@ class WorkingSaveTests(unittest.TestCase):
         )
         self.assertTrue(updated["keep_placement"])
         self.assertIsNone(updated["take_back"])
+        self.assertEqual(updated["rules_left_to_kicad"], ["heat"])
         self.assertEqual(state["queue"][0][0]["nets"][0]["name"], "ALREADY_CLOSED")
+
+    def test_other_rules_give_a_pair_without_tracks_another_try(self):
+        from pcb.net_routing import working_save as api
+
+        def pair(name: str, width_nm: int, **found) -> dict:
+            """The record of a pair."""
+            nets = [f"{name}+", f"{name}-"]
+            found = {"legs": [], "unreached": {}, **found}
+            return {"nets": nets, "width_nm": width_nm, **found}
+
+        state = {
+            "checkpoint": {},
+            "best_preview_opens": 0,
+            "coupled_pairs": [
+                pair("A", 1, reason="no room"),
+                pair("B", 1, reason=None, legs=["drawn"]),
+            ],
+        }
+        checked = {
+            "drc": {"open_connections": 0},
+            "work": {"items": []},
+            "unqualified_nets": [],
+            "coupled_pairs": [pair("A", 2, reason=None), pair("B", 2, reason="drawn")],
+            "rules_left_to_kicad": [],
+            "reference_copper": {},
+        }
+        for changed, reason in ((False, "no room"), (True, None)):
+            with (
+                self.subTest(rules_changed=changed),
+                patch.object(
+                    api,
+                    "rebind_exact_saved_checkpoint",
+                    return_value={"candidate_sha256": "x"},
+                ),
+            ):
+                updated = api.SavedPreview.saved_state(
+                    state,
+                    b"pcb",
+                    {},
+                    {},
+                    "policy",
+                    checked,
+                    {},
+                    allow_rule_changes=changed,
+                )
+                self.assertEqual(
+                    updated["coupled_pairs"],
+                    [
+                        pair("A", 2, reason=reason),
+                        pair("B", 2, reason=None, legs=["drawn"]),
+                    ],
+                )
 
     def test_a_saved_preview_has_no_drafted_copper_that_was_tried(self):
         from pcb.net_routing import working_save as api
@@ -133,6 +187,7 @@ class WorkingSaveTests(unittest.TestCase):
             "work": {"items": []},
             "unqualified_nets": [],
             "coupled_pairs": [],
+            "rules_left_to_kicad": [],
             "reference_copper": {},
         }
         with patch.object(

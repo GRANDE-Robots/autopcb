@@ -8,6 +8,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 import copy
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -16,7 +17,9 @@ from core.pcb_io import net_classes
 from pcb.net_routing.backend import route_payload
 from pcb.net_routing.model import Budget, BudgetExhausted, Limits
 from pcb.net_routing.recovery import RecoveryPolicy, next_stage, renew_queue
-from pcb.net_routing.rules import Courtyard, RoutingRules, read_rules
+from pcb.net_routing.rule_conditions import Selector
+from pcb.net_routing.rule_regions import Courtyard
+from pcb.net_routing.rules import RoutingRules, read_rules
 from pcb.net_routing.runner import RoundQueue
 from pcb.net_routing.schedule import search_orders
 from pcb.route_cli import campaign_changes
@@ -124,52 +127,29 @@ class RuleConsistencyTests(unittest.TestCase):
           (constraint clearance (min 0.30mm)))"""
         profile = compiler(source).profile("S", mm(0.25), mm(0.2))
         segment = fixtures.segment((4, 2), (5, 2))
-        power = Obstacle(
-            Point.from_mm((4, 4)), Point.from_mm((4.1, 4.1)), ("F.Cu",), "P"
-        )
-        ordinary = Obstacle(
-            Point.from_mm((6, 4)), Point.from_mm((6.1, 4.1)), ("F.Cu",), "X"
+        inside = fixtures.segment((2, 2), (2.5, 2))
+        power, ordinary = (
+            Obstacle(Point.from_mm((x, 4)), Point.from_mm((x + 0.1, 4.1)), *on)
+            for x, on in ((4, (("F.Cu",), "P")), (6, (("F.Cu",), "X")))
         )
         with patch.object(
-            profile, "intersecting_references", wraps=profile.intersecting_references
+            profile.source.index, "meeting", wraps=profile.source.index.meeting
         ) as resolve:
-            self.assertEqual(
-                profile.clearance_at(segment, power, width=mm(0.25)), mm(0.5)
-            )
-            self.assertEqual(
-                profile.clearance_at(segment, ordinary, width=mm(0.25)), mm(0.2)
-            )
-            self.assertEqual(resolve.call_count, 2)
-            inside = fixtures.segment((2, 2), (2.5, 2))
-            self.assertEqual(
-                profile.clearance_at(inside, ordinary, width=mm(0.25)), mm(0.3)
-            )
-            self.assertEqual(resolve.call_count, 4)
-            self.assertEqual(
-                profile.clearance_at(segment, ordinary, width=mm(0.25)), mm(0.2)
-            )
-            self.assertEqual(resolve.call_count, 6)
-            profile.clearance_at(segment, power, width=mm(0.30))
-            self.assertEqual(resolve.call_count, 8)
-
-    def test_cached_clearance_geometry_still_respects_changed_uncertainty(self):
-        source = """(version 1)
-        (rule "general" (condition "A.Type == 'Track'") (constraint clearance (min 0.20mm)))
-        (rule "local" (condition "A.NetName == 'S' && A.Type == 'Track' && A.intersectsCourtyard('U1')")
-          (constraint clearance (min 0.50mm)))"""
-        rules = compiler(source)
-        profile = rules.profile("S", mm(0.25), mm(0.2))
-        segment = fixtures.segment((4, 2), (5, 2))
-        obstacle = Obstacle(
-            Point.from_mm((6, 4)), Point.from_mm((6.1, 4.1)), ("F.Cu",), "P"
-        )
-        self.assertEqual(
-            profile.clearance_at(segment, obstacle, width=mm(0.25)), mm(0.2)
-        )
-        rules.uncertain_courtyards["F.Cu"] = frozenset({"U1"})
-        self.assertEqual(
-            profile.clearance_at(segment, obstacle, width=mm(0.25)), mm(0.5)
-        )
+            for track, obstacle, width, clearance, lookups in (
+                (segment, power, 0.25, 0.5, 2),
+                (segment, ordinary, 0.25, 0.2, 0),
+                (inside, ordinary, 0.25, 0.3, 2),
+                (segment, ordinary, 0.25, 0.2, 2),
+                (segment, power, 0.30, 0.5, 2),
+            ):
+                with self.subTest(track=track, obstacle=obstacle.net, width=width):
+                    resolve.reset_mock()
+                    self.assertEqual(
+                        profile.clearance_at(track, obstacle, width=mm(width)),
+                        mm(clearance),
+                    )
+                    asked = [call.args[0] for call in resolve.call_args_list]
+                    self.assertEqual(asked.count(track), lookups)
 
     def test_board_edge_inset_respects_smaller_local_clearance(self):
         from pcb.net_routing.backend import Settings
@@ -240,12 +220,14 @@ class RuleConsistencyTests(unittest.TestCase):
         board.GetNetsByName.return_value = {"/VDD": net}
         self.assertEqual(net_classes(board), {"POWER": effective})
 
-    def test_local_neck_restores_trunk_width_at_actual_boundary(self):
+    def test_a_neck_ends_where_the_wide_track_is_clear_of_the_courtyard(self):
         profile = compiler().profile("S", mm(0.25), mm(0.2))
         segment = fixtures.segment((2, 2), (5, 2))
         pieces = profile.pieces(segment)
         self.assertEqual([width for _, width in pieces], [mm(0.15), mm(0.25)])
-        self.assertEqual(pieces[0][0].end, Point.from_mm([3, 2]))
+        # KiCad judges the whole wide track, with its round end, by the rule of the part.
+        self.assertGreater(pieces[0][0].end.x, mm(3) + mm(0.25) // 2)
+        self.assertLess(pieces[0][0].end.x, mm(3.2))
         self.assertEqual(pieces[1][0].start, pieces[0][0].end)
         outside = fixtures.segment((4, 4), (5, 4))
         self.assertEqual(profile.width_at(outside), mm(0.25))
@@ -479,30 +461,42 @@ class RuleConsistencyTests(unittest.TestCase):
         )
         self.assertTrue(backend.budget.failure_details.get("restore_seed"))
 
-    def test_unknown_obstacle_courtyard_cannot_weaken_clearance(self):
+    def test_a_rule_about_copper_near_a_part_looks_at_where_the_obstacle_is(self):
         source = """(version 1)
         (rule "general" (condition "A.Type == 'Track'") (constraint clearance (min 0.20mm)))
         (rule "obstacle local" (condition "B.Type == 'Track' && B.intersectsCourtyard('U1')")
           (constraint clearance (min 0.50mm)))"""
         profile = compiler(source).profile("S", mm(0.25), mm(0.2))
         segment = fixtures.segment((4, 2), (5, 2))
-        obstacle = Obstacle(
-            Point.from_mm([4.3, 2.4]),
-            Point.from_mm([4.4, 2.5]),
-            ("F.Cu",),
-            "P",
-            "copper",
-        )
-        self.assertGreaterEqual(
-            profile.clearance_at(segment, obstacle, width=mm(0.25)), mm(0.5)
-        )
+        for left, least, clearance in (
+            (2500, 0.5, 0.5),
+            (2980, 0.2, 0.5),
+            (3500, 0.2, 0.2),
+        ):
+            obstacle = Obstacle(
+                Point(left * 1000, mm(2.4)),
+                Point((left + 100) * 1000, mm(2.5)),
+                ("F.Cu",),
+                "P",
+                "copper",
+            )
+            with self.subTest(left=left):
+                self.assertEqual(
+                    profile.clearance_at(segment, obstacle, width=mm(0.25)),
+                    mm(clearance),
+                )
+                self.assertEqual(
+                    profile.minimum_clearance_for("F.Cu", obstacle),
+                    mm(least),
+                )
 
     def test_courtyard_intersection_accounts_for_the_track_width(self):
         profile = compiler().profile("S", mm(0.25), mm(0.2))
         touching = fixtures.segment((3.1, 1.5), (3.1, 2.5))
         clear = fixtures.segment((3.14, 1.5), (3.14, 2.5))
-        self.assertIn("U1", profile.intersecting_references(touching, mm(0.25)))
-        self.assertNotIn("U1", profile.intersecting_references(clear, mm(0.25)))
+        near = Selector("courtyard", "U1")
+        self.assertIn(near, profile.source.index.meeting(touching, mm(0.125)))
+        self.assertNotIn(near, profile.source.index.meeting(clear, mm(0.125)))
 
     def test_width_model_cannot_ignore_a_stricter_intersected_courtyard(self):
         source = """(version 1)
@@ -518,7 +512,7 @@ class RuleConsistencyTests(unittest.TestCase):
         (rule "conditional" (condition "A.Type == 'Track' && (A.NetName == 'S' || A.intersectsCourtyard('U1'))")
           (constraint track_width (min 0.15mm)))"""
         rules = compiler(source)
-        rules.courtyards += (
+        rules.regions += (
             Courtyard(
                 "R100",
                 "F.Cu",
@@ -564,7 +558,7 @@ class RuleConsistencyTests(unittest.TestCase):
         (rule "local" (condition "A.Type == 'Track' && A.intersectsCourtyard('Demo:Device*')")
           (constraint track_width (min 0.50mm)))"""
         rules = compiler(source)
-        rules.courtyards += (
+        rules.regions += (
             Courtyard(
                 "U42",
                 "B.Cu",
@@ -577,66 +571,54 @@ class RuleConsistencyTests(unittest.TestCase):
             rules.profile("S", mm(0.25), mm(0.2)).width_at(segment), mm(0.5)
         )
 
-    def test_unimplemented_component_class_selector_fails_closed(self):
-        source = """(version 1)
-        (rule "class" (condition "A.intersectsCourtyard('${class:critical}')")
-          (constraint track_width (min 0.50mm)))"""
-        with self.assertRaisesRegex(ValueError, "component-class courtyard selectors"):
-            compiler(source)
+    def test_a_rule_that_a_search_cannot_judge_is_left_to_kicad_and_named(self):
+        for condition, unread in (
+            ("A.intersectsCourtyard('${class:critical}')", True),
+            ("A.fromTo('U1-1', 'J1-2')", True),
+            ("A.Width > 0.3mm", True),
+            ("A.Unknown == 'x'", True),
+            ("A.getSecret()", True),
+            ("__import__('os')", True),
+            ("A.Type[0] == 'x'", True),
+            ("A.Type == 'Track' && A.Start_X > 2mm", True),
+            ("A.Start_X == 2mm && A.Start_Y == 1mm", False),
+            ("A.Reference == 'U1'", False),
+            ("A.memberOfGroup('x')", False),
+        ):
+            rules = compiler(
+                f"""(version 1)
+                (rule "asks" (condition "{condition}")
+                  (constraint track_width (min 0.50mm)))"""
+            )
+            with self.subTest(condition=condition):
+                self.assertEqual(rules.unread, ("asks",) if unread else ())
+                self.assertEqual(
+                    rules.profile("S", mm(0.25), mm(0.2)).maximum_width, mm(0.25)
+                )
 
-    def test_unmodeled_courtyard_cannot_hide_stricter_local_rules(self):
+    def test_a_courtyard_with_a_hole_counts_only_when_it_asks_for_more(self):
         source = """(version 1)
-        (rule "general width" (condition "A.Type == 'Track'") (constraint track_width (min 0.25mm)))
-        (rule "local width" (condition "A.Type == 'Track' && A.intersectsCourtyard('U1')")
-          (constraint track_width (min 0.50mm)))
-        (rule "general clearance" (condition "A.Type == 'Track'") (constraint clearance (min 0.20mm)))
-        (rule "local clearance" (condition "A.Type == 'Track' && A.intersectsCourtyard('U1')")
-          (constraint clearance (min 0.50mm)))"""
+        (rule "wide" (condition "A.intersectsCourtyard('U1')")
+          (constraint track_width (min 0.50mm)) (constraint clearance (min 0.50mm)))
+        (rule "narrow" (condition "A.intersectsCourtyard('U2')")
+          (constraint track_width (min 0.15mm)) (constraint clearance (min 0.15mm)))"""
         rules = compiler(source)
-        rules.courtyards = ()
-        rules.uncertain_courtyards = {"F.Cu": frozenset({"U1"})}
+        (first,) = rules.regions
+        rules.regions = (
+            replace(first, solid=False),
+            replace(first, solid=False, reference="U2"),
+        )
         profile = rules.profile("S", mm(0.25), mm(0.2))
-        segment = fixtures.segment((4, 2), (5, 2))
         obstacle = Obstacle(
-            Point.from_mm([4.3, 2.4]), Point.from_mm([4.4, 2.5]), ("F.Cu",), "P"
+            Point.from_mm([2.3, 2.4]), Point.from_mm([2.4, 2.5]), ("F.Cu",), "P"
         )
-        self.assertGreaterEqual(profile.width_at(segment), mm(0.5))
-        self.assertGreaterEqual(
-            profile.clearance_at(segment, obstacle, width=mm(0.25)), mm(0.5)
-        )
-
-    def test_unmodeled_courtyard_from_native_board_remains_uncertain_on_all_layers(
-        self,
-    ):
-        import pcbnew
-
-        board, footprint, shape, empty, netclass, design = (Mock() for _ in range(6))
-        board.GetAllNetClasses.return_value = {"Default": netclass}
-        board.GetNetsByName.return_value = {}
-        netclass.GetTrackWidth.return_value = mm(0.25)
-        netclass.GetClearance.return_value = mm(0.2)
-        board.GetPads.return_value = []
-        board.GetFootprints.return_value = [footprint]
-        board.GetDesignSettings.return_value = design
-        design.m_TrackMinWidth, design.m_MinClearance = mm(0.2), 0
-        footprint.GetReference.return_value = "U42"
-        footprint.GetFPIDAsString.return_value = "Demo:Device_ABC"
-        footprint.GetCourtyard.side_effect = lambda layer: (
-            shape if layer == pcbnew.F_CrtYd else empty
-        )
-        shape.OutlineCount.return_value = 1
-        shape.HoleCount.return_value = 1
-        empty.OutlineCount.return_value = 0
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "rules.kicad_dru"
-            path.write_text("""(version 1)
-            (rule "local" (condition "A.Type == 'Track' && A.intersectsCourtyard('Demo:Device*')")
-              (constraint track_width (min 0.50mm)))""")
-            rules = RoutingRules.from_board(board, path)
+        inside = fixtures.segment((1.5, 2), (2, 2))
+        self.assertEqual(profile.width_at(inside), mm(0.5))
+        self.assertEqual(profile.clearance_at(inside, obstacle), mm(0.5))
+        rules.rules = rules.rules[:2]
         profile = rules.profile("S", mm(0.25), mm(0.2))
-        for layer in ("F.Cu", "B.Cu", "In1.Cu", "In2.Cu"):
-            segment = Segment(Point.from_mm((4, 2)), Point.from_mm((5, 2)), layer)
-            self.assertGreaterEqual(profile.width_at(segment), mm(0.5))
+        self.assertEqual(profile.width_at(inside), mm(0.25))
+        self.assertEqual(profile.clearance_at(inside, obstacle), mm(0.2))
 
     def test_uncertain_boundary_does_not_assume_a_permissive_local_clearance(self):
         source = """(version 1)
@@ -679,7 +661,7 @@ class RuleConsistencyTests(unittest.TestCase):
         (rule "power width" (condition "A.NetClass == 'POWER'")
           (constraint track_width (min 1.50mm)))"""
         profile = compiler(source).profile("P", mm(0.25), mm(0.2))
-        self.assertEqual(profile.minimum_width, mm(0.15))
+        self.assertEqual(profile.minimum_width, mm(1.5))
         self.assertEqual(profile.minimum_width_for("F.Cu"), mm(1.5))
         local_power = (
             source
@@ -735,19 +717,32 @@ class RuleConsistencyTests(unittest.TestCase):
         profile = compiler(uncertain).profile("S", mm(0.25), mm(0.2))
         self.assertEqual(profile.minimum_clearance_for("F.Cu", obstacle), mm(0.1))
 
-    def test_negated_courtyard_condition_cannot_create_an_unsafe_allowance(self):
+    def test_a_rule_for_copper_outside_a_courtyard_needs_all_of_it_outside(self):
         source = """(version 1)
         (rule "general" (condition "A.Type == 'Track'") (constraint clearance (min 0.20mm)))
         (rule "outside" (condition "A.Type == 'Track' && !A.intersectsCourtyard('U1')")
           (constraint clearance (min 0.10mm)))"""
         profile = compiler(source).profile("S", mm(0.25), mm(0.2))
-        segment = fixtures.segment((4, 2), (5, 2))
-        obstacle = Obstacle(
-            Point.from_mm([4.3, 2.4]), Point.from_mm([4.4, 2.5]), ("F.Cu",), "P", "pad"
-        )
-        self.assertGreaterEqual(
-            profile.clearance_at(segment, obstacle, width=mm(0.25)), mm(0.2)
-        )
+        # Beside a pad the new track has to be outside; beside a track that is outside
+        # already, KiCad takes the rule for either of the two.
+        for kind, near, inside in (("pad", 0.2, 0.2), ("copper", 0.1, 0.1)):
+            obstacle = Obstacle(
+                Point.from_mm([5.3, 2.4]),
+                Point.from_mm([5.4, 2.5]),
+                ("F.Cu",),
+                "P",
+                kind,
+            )
+            for x, clearance in ((4, 0.1), (3.125, near), (2, inside)):
+                with self.subTest(kind=kind, x=x):
+                    self.assertEqual(
+                        profile.clearance_at(
+                            fixtures.segment((x, 1.5), (x, 2.5)),
+                            obstacle,
+                            width=mm(0.25),
+                        ),
+                        mm(clearance),
+                    )
 
     def test_unknown_obstacle_group_cannot_weaken_clearance(self):
         source = """(version 1)
@@ -879,20 +874,6 @@ class RuleConsistencyTests(unittest.TestCase):
         self.assertEqual(emitted, [0.15, 0.25])
         self.assertEqual(emitted, [s["width_mm"] for s in payload["segments"]])
 
-    def test_unsupported_rule_expressions_fail_explicitly(self):
-        for expression in (
-            "A.Unknown == 'x'",
-            "A.getSecret()",
-            "__import__('os')",
-            "A.Type[0] == 'x'",
-        ):
-            with self.subTest(expression=expression), self.assertRaises(ValueError):
-                compiler(
-                    '(version 1) (rule "unknown" (condition "'
-                    + expression
-                    + '") (constraint track_width (min .1mm)))'
-                )
-
     def test_a_track_of_a_pair_is_as_wide_as_asked_and_near_only_to_its_mate(self):
         track = Segment(Point(0, 0), Point.from_mm((1, 0)), "F.Cu")
         rules = compiler("(version 1)")
@@ -953,7 +934,7 @@ class RuleConsistencyTests(unittest.TestCase):
 
     def test_concave_courtyard_does_not_grant_neck_across_outside_gap(self):
         source = compiler()
-        source.courtyards = (
+        source.regions = (
             Courtyard(
                 "U1",
                 "F.Cu",

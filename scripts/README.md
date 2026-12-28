@@ -14,7 +14,7 @@ Run a tool from the repository root with `python scripts/run.py --project . <com
 | [`pcb/`](pcb/README.md) | PCB routing and board-editing tools; `net_routing/` is the autoroute engine. | `autopcb`, `core`, `review`, `run`, `bga_fanout`, `pcbnew`, `rust_alloc` | `autopcb`, `core`, `release`, `review`, `verification` |
 | [`release/`](release/README.md) | Factory review set, factory documents and the technical attachment. | `core`, `pcb`, `sch`, `pcbnew` | `autopcb`, `core` |
 | [`review/`](review/README.md) | Review gallery rendering, packaging and routing-progress records. | `core`, `pcb`, `sch`, `PIL`, `pcbnew`, `pypdfium2` | `core`, `pcb` |
-| [`run.py`](run.py) | Run AutoPCB project tools without leaving Python caches in the project. | `core/launcher` | Command line, `autopcb`, `pcb` |
+| [`run.py`](run.py) | Run AutoPCB project tools without leaving Python caches in the project. | `core/launcher` | Command line, `autopcb`, `pcb`, `demo`, `pcb/net_routing`, `verification` |
 | [`sch/`](sch/README.md) | Schematic presentation tools. | None | `autopcb`, `core`, `release`, `review`, `verification` |
 | [`utils/`](utils/README.md) | Documentation build tools: Markdown to PDF. | `core`, `PySide6`, `fitz`, `markdown_it` | `core` |
 | [`verification/`](verification/README.md) | Unit tests and audit tools, including the code-rules audit and its baseline. | `autopcb`, `core`, `demo`, `pcb`, `release`, `review`, `run`, `sch`, `utils`, `PIL`, `PySide6`, `pcbnew`, `wx` | `core` |

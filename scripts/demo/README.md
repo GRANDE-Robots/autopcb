@@ -20,10 +20,10 @@ python scripts/run.py --project . demo window COPY.kicad_pro results/film/window
 | File | Relevance | Dependencies | Used by |
 | --- | --- | --- | --- |
 | [`__init__.py`](__init__.py) | The demo tools, with no code of their own. | None | None |
-| [`bare_project.py`](bare_project.py) | Copy a KiCad project and take the tracks off the copy's board, except those of named nets, which it locks. | `core/kicad_sexpr`, `core/project` | `record_run.py`, `verification` (1) |
-| [`board_film.py`](board_film.py) | Turn a recorded run into a film and an animation with captions, the open connections and the run's clock. | `autopcb/board_view`, `autopcb/desktop`, `track_growth.py`, `video_file.py`, `PySide6` | `core` (1), `verification` (1) |
-| [`record_run.py`](record_run.py) | Route, apply and verify a bare copy of a project and keep every better board with its time. | `autopcb`, `bare_project.py` | `core` (1), `verification` (1) |
-| [`track_growth.py`](track_growth.py) | Draw the new tracks of a board as if they were laid one by one. | `autopcb/board_view`, `PySide6` | `board_film.py`, `verification` (1) |
-| [`turntable.py`](turntable.py) | Photograph a board in 3D with KiCad while it turns. | `autopcb/native` | `core` (1), `verification` (1) |
+| [`bare_project.py`](bare_project.py) | Copy a KiCad project and take the tracks off the copy's board, except those of named nets, which it locks. | `core/kicad_sexpr`, `core/project` | `record_run.py`, `verification` |
+| [`board_film.py`](board_film.py) | Turn a recorded run into a film and an animation with captions, the open connections and the run's clock. | `autopcb/board_view`, `autopcb/desktop`, `track_growth.py`, `video_file.py`, `PySide6` | `core`, `verification` |
+| [`record_run.py`](record_run.py) | Route, apply and verify a bare copy of a project and keep every better board with its time. | `autopcb`, `bare_project.py` | `core`, `verification` |
+| [`track_growth.py`](track_growth.py) | Draw the new tracks of a board as if they were laid one by one. | `autopcb/board_view`, `PySide6` | `board_film.py`, `verification` |
+| [`turntable.py`](turntable.py) | Photograph a board in 3D with KiCad while it turns. | `autopcb/native` | `core`, `verification` |
 | [`video_file.py`](video_file.py) | Write pictures to an MP4 video or an animation with `ffmpeg`. | `PySide6`, `ffmpeg` | `board_film.py` |
-| [`window_pictures.py`](window_pictures.py) | Use the real desktop window on a project and photograph each step. | `autopcb/desktop`, `PySide6` | `core` (1) |
+| [`window_pictures.py`](window_pictures.py) | Use the real desktop window on a project and photograph each step. | `autopcb/desktop`, `PySide6` | `core` |

@@ -13,6 +13,7 @@ AutoPCB is free software under the GNU General Public License, version 3 or late
 
 - The two tracks of a differential pair are drawn side by side, with the pair width and gap of their net class or custom rule. AutoPCB does not calculate their impedance or make them equally long. The [README](https://github.com/GRANDE-Robots/autopcb#what-it-does-not-do) says which pairs it knows.
 - The search follows KiCad's custom rules for track width, clearance and pair gap. The other kinds are applied by KiCad's check, so connections near them can stay open.
+- A gap that is exactly as wide as the clearance is enough, so tracks reach rows of pads at 0.4 mm pitch where the board's rules leave room for them.
 
 **What was checked**
 

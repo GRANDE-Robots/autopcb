@@ -147,7 +147,9 @@ class RegionBoard:
 
     def errors(self) -> list[str]:
         """What KiCad's check of the saved copper says."""
-        report = _drc(kicad_cli(), self.path, self.path.with_suffix(".json"))
+        output = self.path.with_suffix(".json")
+        output.unlink(missing_ok=True)
+        report = _drc(kicad_cli(), self.path, output)
         kinds = {"clearance", "hole_clearance", "track_width", "shorting_items"}
         return [
             issue["description"]
@@ -310,6 +312,50 @@ class RegionRouteTests(unittest.TestCase):
                     ),
                     clear,
                 )
+
+    def test_a_rule_about_one_type_of_pad_leaves_the_others_out(self):
+        """JLCPCB's published rules ask for more clearance only from drilled pads."""
+        board = self.sample
+        types = {
+            "SMD": (pcbnew.PAD_ATTRIB_SMD, None),
+            "EDGE": (pcbnew.PAD_ATTRIB_CONN, None),
+            "PTH": (pcbnew.PAD_ATTRIB_PTH, pcbnew.PAD.PTHMask()),
+            "NPTH": (pcbnew.PAD_ATTRIB_NPTH, pcbnew.PAD.PTHMask()),
+        }
+        gaps = {}
+        for place, (name, (kind, layers)) in enumerate(types.items(), 1):
+            x, gap = 5 * place, 0.4 + place / 10
+            board.part(name, x, 10, name)
+            (pad,) = board.board.FindFootprintByReference(name).Pads()
+            pad.SetAttribute(kind)
+            if layers is not None:
+                pad.SetDrillSize(board.at(0.5, 0.5))
+                pad.SetLayerSet(layers)
+            # The gap from the track to the pad tells which pad an error is about.
+            gaps[f"actual {gap:.4f} mm"] = name
+            y = round(9.4 - gap, 6)
+            board.track("X", (x - 1, y), (x + 1, y))
+        for condition, drilled in (
+            ("A.Pad_Type == 'Through-hole'", {"PTH"}),
+            ("A.Pad_Type != 'SMD' && A.Type == 'Pad'", {"PTH", "NPTH", "EDGE"}),
+            ("A.isPlated() && A.Type == 'Pad'", {"PTH"}),
+        ):
+            rules = board.save(
+                f'(rule "pads" (condition "{condition}") (constraint clearance (min 1mm)))'
+            )
+            profile = rules.profile("X", mm(0.2), mm(0.2))
+            asked = {
+                obstacle.net or "NPTH"
+                for obstacle in read_native_obstacles(board.path, "X").obstacles
+                if profile.minimum_clearance_for("F.Cu", obstacle) == mm(1)
+            }
+            errors = board.errors()
+            with self.subTest(condition):
+                self.assertEqual(
+                    {name for gap, name in gaps.items() if gap in "\n".join(errors)},
+                    drilled,
+                )
+                self.assertEqual(asked, drilled)
 
     def test_an_area_counts_for_copper_as_kicad_counts_it(self):
         """An area holds a via that it shares one layer with, and leaves out 500 nm of its

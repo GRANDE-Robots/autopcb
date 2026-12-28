@@ -680,6 +680,11 @@ class RoutingProfile:
             self.source.minimum_clearance,
         )
 
+    @staticmethod
+    def _asker(obstacle: Obstacle) -> tuple:
+        """What the rules can ask about an obstacle, apart from its place."""
+        return obstacle.net, obstacle.kind, obstacle.pad_type, obstacle.layers
+
     def _clearances_to(
         self, item: RuleItem, obstacle: Obstacle, facts
     ) -> tuple[int, ...]:
@@ -701,6 +706,7 @@ class RoutingProfile:
             *facts,
             saved=True,
             layers=tuple(n for on in obstacle.layers for n in names.get(on, (on,))),
+            pad_type=obstacle.pad_type,
         )
         default = self._default_clearance(obstacle.net)
         slack = self.MATE_SLACK if self.mate and obstacle.net == self.mate[0] else 0
@@ -739,7 +745,7 @@ class RoutingProfile:
             )
             for layer in shared
         )
-        key = via, shared, obstacle.net, obstacle.kind, obstacle.layers, facts
+        key = via, shared, self._asker(obstacle), facts
         if key not in self._clearances:
             clearances = [0]
             for layer, (possible, fact) in zip(shared, facts):
@@ -767,7 +773,7 @@ class RoutingProfile:
     def minimum_clearance_for(self, layer: str, obstacle: Obstacle) -> int:
         """Lower-bound the clearance to an obstacle over every place of the track."""
         facts = self.source.of_obstacle(obstacle, layer)
-        key = layer, obstacle.net, obstacle.kind, obstacle.layers, facts
+        key = layer, self._asker(obstacle), facts
         if key not in self._minimum_clearances:
             anywhere = self.source.track(
                 self.net, layer, possible=self.source.selectors
@@ -808,10 +814,7 @@ class RoutingProfile:
             self._last_track = track, (certain, possible | self._elsewhere)
         certain, possible = self._last_track[1]
         facts = self.source.of_obstacle(obstacle, segment.layer)
-        key = (
-            *(segment.layer, certain, possible),
-            *(obstacle.net, obstacle.kind, obstacle.layers, facts),
-        )
+        key = segment.layer, certain, possible, self._asker(obstacle), facts
         if key not in self._clearances:
             item = self.source.track(self.net, segment.layer, certain, possible)
             self._clearances[key] = max(self._clearances_to(item, obstacle, facts))

@@ -440,7 +440,7 @@ class RouteConstraintTests(unittest.TestCase):
             drawings = [
                 item
                 for item in read_native_obstacles(source, "SIGNAL").obstacles
-                if item.net == "" and item.kind == "copper"
+                if item.net == "" and item.kind == "shape"
             ]
 
         def covered(x, y, layer="F.Cu"):

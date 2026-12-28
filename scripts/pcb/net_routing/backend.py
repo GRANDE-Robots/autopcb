@@ -1409,22 +1409,14 @@ class NativeBackend:
         )
         if not extra:
             return obstacle
-        return Obstacle(
-            Point(obstacle.lower.x - extra, obstacle.lower.y - extra),
-            Point(obstacle.upper.x + extra, obstacle.upper.y + extra),
-            obstacle.layers,
-            obstacle.net,
-            obstacle.kind,
-            centerline=obstacle.centerline,
+        return replace(
+            obstacle,
+            lower=Point(obstacle.lower.x - extra, obstacle.lower.y - extra),
+            upper=Point(obstacle.upper.x + extra, obstacle.upper.y + extra),
             copper_radius=obstacle.copper_radius + extra if obstacle.lines else 0,
             corner_radius=obstacle.corner_radius + extra
             if obstacle.corner_radius
             else 0,
-            min_track_clearance=obstacle.min_track_clearance,
-            min_via_clearance=obstacle.min_via_clearance,
-            boundary_only=obstacle.boundary_only,
-            outline=obstacle.outline,
-            open_to=obstacle.open_to,
         )
 
     def envelopes(

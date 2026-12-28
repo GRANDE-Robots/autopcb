@@ -16,6 +16,7 @@ import uuid
 from dataclasses import dataclass, replace
 from itertools import chain
 from pathlib import Path
+from typing import ClassVar
 
 from core.kicad_sexpr import parse, select_direct_children
 from core.pcb_io import copper_width
@@ -317,6 +318,9 @@ _outlined = OutlinedObstacle()
 class PadObstacle:
     """Builds the obstacle around a pad, as tight as its copper layers and drill allow."""
 
+    # The names that custom rules use, in the order of KiCad's pad types.
+    TYPES: ClassVar = ("Through-hole", "SMD", "Edge connector", "NPTH, mechanical")
+
     def __call__(self, board, pad, layers: tuple[str, ...]) -> Obstacle:
         """Use a tighter envelope only when every copper layer and drill fit it."""
         import pcbnew
@@ -384,6 +388,7 @@ class PadObstacle:
         clearance = {
             "min_track_clearance": max(track_clearance, own or 0),
             "min_via_clearance": via_clearance,
+            "pad_type": self.TYPES[pad.GetAttribute()],
         }
         fallback = Obstacle(
             Point(

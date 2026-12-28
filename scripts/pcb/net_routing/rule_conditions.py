@@ -179,6 +179,7 @@ class RuleItem:
             that are not listed here.
         layers: the names of all copper layers the item is on; those of ``layer`` when
             empty.
+        pad_type: KiCad's name for the type of a pad, such as "SMD".
     """
 
     kind: str
@@ -191,6 +192,7 @@ class RuleItem:
     possible: frozenset[Selector] = frozenset()
     saved: bool = False
     layers: tuple[str, ...] = ()
+    pad_type: str = ""
 
     # Properties by the kinds of items that have them, as KiCad 10 looks them up. A track
     # has none of them.
@@ -202,7 +204,7 @@ class RuleItem:
                 *("exclude from position files", "exempt from courtyard requirement"),
                 *("fabrication property", "hole shape", "hole size x", "hole size y"),
                 *("library link", "not in schematic", "pad number", "pad shape"),
-                *("pad to die delay", "pad to die length", "pad type", "pin name"),
+                *("pad to die delay", "pad to die length", "pin name"),
                 *("pin type", "position x", "position y", "reference", "size x"),
                 "size y",
             )
@@ -231,18 +233,22 @@ class RuleItem:
             Its value, None when such an item has no such property, or UNREAD or MAYBE for
             one that is not known.
         """
-        known = {
-            "type": Truth.MAYBE if self.kind == "Shape" else Text((self.kind,)),
-            "layer": self._own_layer(),
-            "net": NetNumber(self.net),
-            "netname": Text((self.net,)),
-            "netclass": Text((self.net_class, *self.net_classes)),
-            # KiCad compares this one only with the joined name of several classes.
-            "net class": Text((self.net_class,)),
-        }
         name = self.field_name(name)
-        if name in known:
-            return known[name]
+        if name == "type":
+            return Truth.MAYBE if self.kind == "Shape" else Text((self.kind,))
+        if name == "netname":
+            return Text((self.net,))
+        if name == "netclass":
+            return Text((self.net_class, *self.net_classes))
+        if name == "net class":
+            # KiCad compares this one only with the joined name of several classes.
+            return Text((self.net_class,))
+        if name == "net":
+            return NetNumber(self.net)
+        if name == "layer":
+            return self._own_layer()
+        if name == "pad type":
+            return Text((self.pad_type,)) if self.kind == "Pad" else None
         if name in self.FIELDS.get(self.kind, ()):
             return Truth.MAYBE
         return None if any(name in f for f in self.FIELDS.values()) else Truth.UNREAD
@@ -294,10 +300,8 @@ class RuleItem:
         if function in {"isblindburiedvia", "isblindvia", "isburiedvia", "ismicrovia"}:
             return Truth.MAYBE if self.kind == "Via" else Truth.NO
         if function == "isplated":
-            if self.kind != "Pad":
-                return Truth.YES if self.kind == "Via" else Truth.NO
-            # The hole of a pad on several layers can also be a plain one.
-            return Truth.MAYBE if self._on_others else Truth.NO
+            plated = self.kind == "Via" or self.pad_type == "Through-hole"
+            return Truth.YES if plated else Truth.NO
         yes = {
             "existsonlayer": lambda: any(
                 wildcard(first, name) for name in self.layers or self.layer
@@ -544,8 +548,11 @@ class Joined(Condition):
 
     def __call__(self, first: RuleItem, second: RuleItem | None):
         """Combine the answers."""
-        sides = (Truth.of(part(first, second)) for part in self.parts)
-        return min(sides) if self.sign == "&&" else max(sides)
+        pick, enough = (min, Truth.NO) if self.sign == "&&" else (max, Truth.YES)
+        left = Truth.of(self.left(first, second))
+        if left is enough:
+            return left
+        return pick(left, Truth.of(self.right(first, second)))
 
     def requires(self, leaf) -> bool:
         """One side is enough for &&; both have to require it for ||."""

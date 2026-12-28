@@ -208,6 +208,10 @@ class RuleConditionTests(unittest.TestCase):
         A.inDiffPair('USB')
         A.isCoupledDiffPair()
         !AB.isCoupledDiffPair()
+        A.Pad_Type == 'SMD'
+        A.Pad_Type != 'SMD'
+        A.Pad_Type == 'Through-hole' || A.Pad_Type == 'NPTH, mechanical'
+        A.isPlated()
         A.existsOnLayer('F.Cu')
         A.existsOnLayer('f.cu')
         A.intersectsCourtyard('nothing')
@@ -229,8 +233,6 @@ class RuleConditionTests(unittest.TestCase):
         A.Type ==
     """
     OF_OTHER_ITEMS = """
-        A.isPlated()
-        A.Pad_Type == 'SMD'
         A.Pad_Number != '1'
         A.Size_X > 0mm
         A.Position_X < 1000mm
@@ -276,6 +278,7 @@ class RuleConditionTests(unittest.TestCase):
             "USB_D-",
             saved=saved,
             layers=layers.get(kind, ()),
+            pad_type="SMD" if kind == "Pad" else "",
         )
         return Truth.of(read_condition(condition)(item, None))
 

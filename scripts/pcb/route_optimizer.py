@@ -296,6 +296,7 @@ class Obstacle:
         open_to: the copper that a keepout lets through, "track" or "via"; empty when
             it stops both.
         run: ends of the whole straight track or stroke that a capsule is a piece of.
+        pad_type: KiCad's name for the type of a pad, such as "SMD".
     """
 
     lower: Point
@@ -312,6 +313,7 @@ class Obstacle:
     outline: tuple[Point, ...] = ()
     open_to: str = ""
     run: tuple[Point, Point] | None = None
+    pad_type: str = ""
 
     def __post_init__(self) -> None:
         """Check the obstacle's geometry.

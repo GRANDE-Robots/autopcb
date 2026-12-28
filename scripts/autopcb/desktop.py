@@ -113,7 +113,7 @@ class Desktop(QMainWindow):
         )
         self.cli, self.python = cli, python
         self.run_id = self.reviewed = None
-        self.parts_fixed = True
+        self.parts_fixed = self.were_fixed = True
         self.cautions = self.ended = ""
         self.unrouted, self.offers = [], []
         self.package = None
@@ -663,6 +663,8 @@ class Desktop(QMainWindow):
                 saved, preview = run["saved_opens"], run["preview_opens"]
                 if preview < saved:
                     self.offers.insert(0, (self.run_id, saved, preview))
+            else:  # Resume still offers the run before.
+                self.parts_fixed = self.were_fixed
             self.offers.sort(key=lambda offer: offer[2])
             self.reviewed = None
         elif self.cancelled:
@@ -936,6 +938,7 @@ class Desktop(QMainWindow):
         if started:
             self.offer_apply(False)
             self.shown_opens = None
+            self.were_fixed = self.parts_fixed
             self.parts_fixed = not self.move_parts.isChecked()
         return started
 

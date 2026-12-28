@@ -466,20 +466,21 @@ function named(pairs) {
   return { count: pairs.length, nets: firstOf(pairs.map((pair) => pair.join(" / "))) };
 }
 
-// A running search tells only the open connections of its best preview.
-function reached(open, saved) {
-  if (saved === undefined) return local.text("preview_open", { open });
+// A running search tells only the open connections of its best preview. One that was
+// applied, or whose board was saved since, can no longer be applied.
+function reached(open, saved, applied) {
+  if (saved === undefined || (applied && open && open < saved)) return local.text("preview_open", { open });
   if (!open) return local.text("all_routed");
   if (open < saved) return local.text("some_open", { open, saved });
   return local.text("none_closed");
 }
 
-function summary(job) {
+function summary(job, applied) {
   const r = job.report || {};
   if (r.error) return r.error;
   const parts = [];
   if (r.native) parts.push(local.text(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
-  if (r.best_preview_opens !== undefined) parts.push(reached(r.best_preview_opens, r.saved_board_opens));
+  if (r.best_preview_opens !== undefined) parts.push(reached(r.best_preview_opens, r.saved_board_opens, applied));
   if (r.step) parts.push(local.text("step_" + r.step.step, r.step));
   // Each open pair has a reason of its own, which would hide those of other nets.
   const ofPair = (reason) => reason.startsWith("differential pair ");
@@ -555,7 +556,7 @@ async function loadJobs() {
       row.append(text("strong", `${local.textOr(job.action, job.action)} · ${name}`));
       const ok = ["native_passed", "preview_zero_opens", "created", "draft", "saved_work_in_progress", "measured"].includes(job.status);
       row.append(text("span", local.textOr("status_" + job.status, job.status), "pill " + (["running", "paused"].includes(job.status) ? "" : ok ? "ok" : "bad")));
-      item.append(row, text("div", summary(job), "detail"));
+      item.append(row, text("div", summary(job, saved.has(job.project)), "detail"));
       const report = job.report || {}, runId = report.run_id;
       const improved = !saved.has(job.project) && report.best_preview_opens < report.saved_board_opens;
       if (job.action === "route" && runId && improved && job.finished) {

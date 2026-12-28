@@ -402,12 +402,19 @@ class BoardCutTests(unittest.TestCase):
             self.assertEqual((found["capacity"], found["unroutable_at_least"]), (2, 1))
             self.assertTrue(report["verified"])
 
-    def test_relief_key_changes_with_a_net_class_width(self):
+    def test_relief_key_changes_with_what_a_track_needs(self):
         with tempfile.TemporaryDirectory() as folder:
             board = self.walled(folder, (3.2, 4.8))
-            before = CutRelief().key(board, {})
-            board.GetAllNetClasses()["Default"].SetTrackWidth(mm(0.3))
-            self.assertNotEqual(CutRelief().key(board, {}), before)
+            part = board.GetFootprints()[0]
+            keys = [CutRelief().key(board, {})]
+            for change in (
+                lambda: board.GetAllNetClasses()["Default"].SetTrackWidth(mm(0.3)),
+                lambda: part.SetLocalClearance(mm(0.1)),
+                lambda: part.Pads()[0].SetDrillSize(pcbnew.VECTOR2I(0, mm(0.2))),
+            ):
+                change()
+                keys.append(CutRelief().key(board, {}))
+            self.assertEqual(len(set(keys)), len(keys))
 
     def test_track_spacing_does_not_grow_with_a_coarse_grid(self):
         with tempfile.TemporaryDirectory() as folder:

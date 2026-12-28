@@ -122,7 +122,7 @@ The record is one JSON file. Its top-level keys include `schema` (1), `run_id`, 
 
 `pairs_as_tracks` lists the pairs of nets, by their names, that the run drew as ordinary tracks, each as its two names. The names of a pair differ only in + and -, P and N, or P and M near their end, such as `USB_D+` and `USB_D-`. To have such a pair drawn side by side, declare it in `autopcb.project.json`, together with `"high_speed_reviewed": true`, and start a new run. For names in + and -, or in upper-case P and N, a net class of its own is enough. The names cannot tell a pair from nets like `BAT+` and `BAT-`. The report of `compare` has the same list, and in `pairs_side_by_side` the two nets of each pair with `legs`.
 
-`rules_left_to_kicad` lists the names of the custom rules for track width, clearance and pair gap that ask what a search cannot know. KiCad's check applies them, so a run can lose connections to them. The report of `compare` has the same list.
+`rules_left_to_kicad` lists the names of the custom rules for track width, clearance, hole clearance and pair gap that ask what a search cannot know. KiCad's check applies them, so a run can lose connections to them. The report of `compare` has the same list.
 
 `policy_notes` lists, in plain words, the keys of the routing policy that this run ignores.
 

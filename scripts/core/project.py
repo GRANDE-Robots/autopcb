@@ -278,12 +278,27 @@ class ProjectPaths:
         """The schematic, board, settings and rules paths, whether or not they exist."""
         return self.schematic, self.board, self.settings, self.rules
 
+    def top_sheets(self) -> set[Path]:
+        """The schematic files at the top of the design.
+
+        KiCad 10 lists them in the project file. A copied project can still list a file
+        of its original, so only those that exist in this project count.
+        """
+        try:
+            settings = json.loads(self.settings.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            settings = {}
+        listed = settings.get("schematic", {}).get("top_level_sheets") or []
+        paths = {(self.root / sheet["filename"]).resolve() for sheet in listed}
+        inside = {path for path in paths if path.is_relative_to(self.root)}
+        return {path for path in inside | {self.schematic} if path.is_file()}
+
     def sheets(self) -> tuple[Path, ...]:
-        """Every schematic sheet reachable from the top schematic, sorted.
+        """Every schematic sheet reachable from the top schematics, sorted.
 
         Outputs: Sheet paths. Raises ValueError for a sheet file that is missing.
         """
-        pending = [self.schematic] if self.schematic.is_file() else []
+        pending = sorted(self.top_sheets())
         visited = set()
         while pending:
             document = pending.pop()

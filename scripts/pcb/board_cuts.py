@@ -521,10 +521,11 @@ class CutRelief:
     def key(self, board, policy) -> str:
         """A digest of everything the certificate depends on.
 
-        The parts' poses, every pad's net, net class, place and size, the net
-        classes' track widths and clearances, the outline, the policy, the grid
-        step and cell limit that choose the grid, and the kind of search, so
-        files from an older search are not read.
+        The parts' poses, every pad's net, net class, place, size, hole and own
+        clearance, the net classes' track widths and clearances, the board's
+        minima, the outline, the policy, the grid step and cell limit that choose
+        the grid, and the kind of search, so files from an older search are not
+        read.
         Tracks are left out: they do not change the certificate. The
         router runs each recovery in a fresh process, so the digest names a file
         that later processes can reuse.
@@ -540,6 +541,9 @@ class CutRelief:
                 pad.GetSize().x,
                 pad.GetSize().y,
                 pad.GetDrillSize().x,
+                pad.GetDrillSize().y,
+                pad.GetAttribute(),
+                pad.GetClearanceOverrides(None),
                 pad.GetOrientationDegrees(),
                 pad.GetLayerSet().FmtHex(),
             )
@@ -553,6 +557,7 @@ class CutRelief:
                 "outline": [box.GetX(), box.GetY(), box.GetRight(), box.GetBottom()],
                 "edge": settings.m_CopperEdgeClearance,
                 "hole": settings.m_HoleClearance,
+                "minimum": settings.m_MinClearance,
                 "classes": {
                     name: (item.GetTrackWidth(), item.GetClearance())
                     for name, item in net_classes(board).items()
@@ -560,7 +565,7 @@ class CutRelief:
                 "policy": policy or {},
                 "step": self.STEP,
                 "limit": self.MAX_MASK_CELLS,
-                "kind": "family, crossing-net pitch, fitted grid",
+                "kind": "family, crossing-net pitch, fitted grid, eased distances",
             },
             sort_keys=True,
             default=str,

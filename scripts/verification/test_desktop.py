@@ -757,6 +757,27 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.assertEqual(said in window.status.text(), expected)
                 self.assertEqual(window.parts_fixed, not first)
 
+    def test_a_cancelled_search_leaves_what_is_known_of_the_run_before(self):
+        from autopcb.desktop import Desktop
+
+        folder = tempfile.TemporaryDirectory(prefix="autopcb-window-")
+        self.addCleanup(folder.cleanup)
+        window = Desktop(Path(folder.name), None, None)
+        self.addCleanup(window.close)
+        for moves in (False, True):
+            with (
+                self.subTest(moves=moves),
+                patch.object(window, "start", return_value=True),
+            ):
+                window.move_parts.setChecked(moves)
+                window.preview_route()
+                window.run_id = "run"
+                window.move_parts.setChecked(not moves)
+                window.preview_route()
+                window.action, window.latest = "route", None
+                window.stopped("Job cancelled.")
+                self.assertEqual(window.parts_fixed, not moves)
+
     @staticmethod
     def inspected(opens=0, *, older=False, schematic=True) -> dict:
         """An inspect report of a board with some open connections."""

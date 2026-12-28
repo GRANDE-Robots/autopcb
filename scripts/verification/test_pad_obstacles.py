@@ -68,6 +68,25 @@ class PadBoard(RegionBoard):
         part.SetPosition(self.at(x, y))
         part.SetOrientationDegrees(turned)
 
+    def beside(self, x, y, least) -> list[tuple[bool, tuple]]:
+        """Draw a track a little too near on one side of a pad, and one far enough on the
+        other.
+
+        Inputs:
+            x, y: the centre of the pad in mm.
+            least: least distance from there to the edge of a track in mm.
+        Outputs:
+            Whether each track is far enough, with its identifier and its ends.
+        """
+        drawn = []
+        for side, more in ((-1, 0.004), (1, -0.004)):
+            at = round(y + side * (least + 0.1 + more), 6)
+            self.track("Y", (x - 2, at), (x + 2, at))
+            track, *_ = self.board.GetTracks()
+            line = Point.from_mm((x - 2, at)), Point.from_mm((x + 2, at))
+            drawn.append((more > 0, (track.m_Uuid.AsString(), line)))
+        return drawn
+
     def refused(self) -> set[str]:
         """The identifiers of the tracks that KiCad finds too near to something."""
         output = self.path.with_suffix(".json")
@@ -124,18 +143,54 @@ class PadObstacleTests(unittest.TestCase):
         for index, (name, (pad, least)) in enumerate(cases.items()):
             x, y = 3 + index % 5 * 5, 3 + index // 5 * 5
             board.pad(x, y, **pad)
-            for side, more in ((-1, 0.004), (1, -0.004)):
-                at = round(y + side * (least + 0.1 + more), 6)
-                board.track("Y", (x - 2, at), (x + 2, at))
-                track, *_ = board.board.GetTracks()
-                line = Point.from_mm((x - 2, at)), Point.from_mm((x + 2, at))
-                tracks[name, more > 0] = track.m_Uuid.AsString(), line
-        router = board.router(board.save("", **self.MINIMA), "Y")
+            tracks |= {(name, clear): at for clear, at in board.beside(x, y, least)}
+        self.compare(board, tracks)
+
+    def compare(self, board: PadBoard, tracks: dict, rules: str = ""):
+        """Check that KiCad and the search agree on which tracks are far enough.
+
+        Inputs:
+            board: the board with its pads and tracks.
+            tracks: identifier and ends of each track by a name and whether it is far
+                enough.
+            rules: custom rules.
+        """
+        router = board.router(board.save(rules, **self.MINIMA), "Y")
         refused = board.refused()
         for (name, clear), (track, line) in tracks.items():
             with self.subTest(name, clear=clear):
                 self.assertEqual(track not in refused, clear, "KiCad")
                 self.assertEqual(router.edge_clear(*line, "F.Cu"), clear, "search")
+
+    def test_a_track_keeps_what_a_rule_asks_for_around_an_unplated_hole(self):
+        """The second condition is that of the rules files for JLCPCB. A clearance that a
+        part sets itself replaces the rule, but not the board's minimum."""
+        other = "B.Type == 'track' && A.Net != B.Net"
+        for name, condition, least in (
+            ("every hole", "", 0.3),
+            ("unplated", f'(condition "!A.isPlated() && {other}")', 0.3),
+            ("plated", f'(condition "A.isPlated() && {other}")', 0.25),
+        ):
+            with tempfile.TemporaryDirectory() as folder:
+                board, tracks = PadBoard(Path(folder)), {}
+                for x, own, asked in ((5, None, least), (15, 0.15, 0.25)):
+                    board.pad(x, 10, (1, 1), drill=(1, 1), copper=False, own=own)
+                    tracks |= {
+                        (f"{name}, own {own}", clear): at
+                        for clear, at in board.beside(x, 10, 0.5 + asked)
+                    }
+                rule = f"(constraint hole_clearance (min 0.3mm)) {condition}"
+                self.compare(board, tracks, f'(rule "{name}" {rule})')
+
+    def test_a_connection_passes_an_unplated_hole_as_a_rule_asks(self):
+        board = self.sample
+        board.pad(10, 10, (1.1, 1.1), drill=(1.1, 1.1), copper=False)
+        board.part("J1", 5, 10, "Y")
+        board.part("J2", 15, 10, "Y")
+        rule = '(rule "holes" (constraint hole_clearance (min 0.254mm)))'
+        rules = board.save(rule, **self.MINIMA)
+        ends = (5, 10, "F.Cu"), (15, 10, "F.Cu")
+        self.assertEqual(board.connect(rules, "Y", *ends), [])
 
     def test_a_narrow_pad_beside_a_turned_slot_has_a_way_out(self):
         """The slot is not as wide as it is long."""

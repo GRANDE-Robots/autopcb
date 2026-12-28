@@ -70,6 +70,31 @@ class ProjectIntakeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "inputs changed"):
                 source.verify_unchanged()
 
+    def test_every_top_schematic_of_the_project_file_belongs_to_the_design(self):
+        """The project file lists one of the project it was copied from, and another
+        outside the project."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve() / "project"
+            root.mkdir()
+            (root.parent / "outside.kicad_sch").write_text("(kicad_sch)")
+            sheet = '(sheet (property "Sheetfile" "{}.kicad_sch"))'
+            for name, text in (
+                *(("board", ""), ("child", ""), ("unused", "")),
+                ("second", sheet.format("child")),
+            ):
+                (root / f"{name}.kicad_sch").write_text(f"(kicad_sch {text})")
+            listed = [
+                {"filename": f"{name}.kicad_sch"}
+                for name in ("original", "second", "../outside")
+            ]
+            (root / "board.kicad_pro").write_text(
+                json.dumps({"schematic": {"top_level_sheets": listed}})
+            )
+            self.assertEqual(
+                [path.stem for path in ProjectPaths(root).sheets()],
+                ["board", "child", "second"],
+            )
+
     def test_a_table_may_name_a_library_that_does_not_exist(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

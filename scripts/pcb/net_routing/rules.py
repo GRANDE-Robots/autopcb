@@ -129,7 +129,7 @@ class DimensionRule:
 class RuleReader:
     """Reads the dimension rules of a KiCad rules file."""
 
-    KINDS: ClassVar = ("track_width", "clearance", "diff_pair_gap")
+    KINDS: ClassVar = ("track_width", "clearance", "hole_clearance", "diff_pair_gap")
     BOUNDS: ClassVar = {"min": "minimum", "opt": "preferred", "max": "maximum"}
 
     def __call__(
@@ -370,7 +370,7 @@ class RoutingRules:
         """List the rules that can set a bound.
 
         Inputs:
-            kind: track_width, clearance or diff_pair_gap.
+            kind: track_width, clearance, hole_clearance or diff_pair_gap.
             bound: minimum, preferred or maximum.
             first, second: the items; None for a dimension of one item.
         Outputs:
@@ -509,6 +509,8 @@ class RoutingProfile:
     # How far beyond its copper a track is cut at a region. The grid often has a place
     # where the copper just touches the region: the piece from there is not too short.
     MARGIN: ClassVar = 20_000
+    CLEARANCES: ClassVar = {"clearance", "hole_clearance"}
+    UNPLATED: ClassVar = "NPTH, mechanical"
     KINDS: ClassVar = {
         **{"pad": "Pad", "via": "Via", "copper": "Track"},
         **{"shape": "Shape", "keepout": "Keepout"},
@@ -571,7 +573,11 @@ class RoutingProfile:
             self.clearance_floor,
             source.minimum_clearance,
             *(v[1] for v in source.classes.values()),
-            *asked,
+            *(
+                rule.minimum
+                for rule in source.rules
+                if rule.kind in self.CLEARANCES and rule.minimum
+            ),
         )
 
     @cached_property
@@ -583,7 +589,8 @@ class RoutingProfile:
         that it touches. None when no clearance depends on a region.
         """
         if not self.source.index or not any(
-            rule.kind == "clearance" and rule.selectors for rule in self.source.rules
+            rule.kind in self.CLEARANCES and rule.selectors
+            for rule in self.source.rules
         ):
             return None
         profile = copy(self)
@@ -695,7 +702,8 @@ class RoutingProfile:
         """The clearances, in nm, that the rules can ask for between new copper and an
         obstacle.
 
-        A clearance that a pad or its part sets itself counts in place of them all.
+        Beside an unplated hole the rules for the clearance of holes count too. A
+        clearance that a pad or its part sets itself counts in place of them all.
 
         Inputs:
             item: the new track or via.
@@ -717,11 +725,18 @@ class RoutingProfile:
             pad_type=obstacle.pad_type,
         )
         default = self._default_clearance(obstacle.net)
-        return tuple(
+        found = tuple(
             max(self.clearance_floor, rule.minimum)
             if rule is not None and rule.minimum
             else default
             for rule in self.source.choices("clearance", "minimum", item, other)
+        )
+        if obstacle.pad_type != self.UNPLATED:
+            return found
+        return tuple(
+            max(clearance, rule.minimum if rule is not None else 0)
+            for clearance in found
+            for rule in self.source.choices("hole_clearance", "minimum", item, other)
         )
 
     def clearance_beside(

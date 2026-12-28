@@ -573,8 +573,8 @@ globalThis.clearInterval = (id) => { timers[id - 1] = null; };
             timeout=60,
         ).stdout.strip()
 
-    def apply_buttons(self, jobs: list[dict]) -> int:
-        """Count the buttons on the page's job list.
+    def job_list(self, jobs: list[dict]) -> list[list[str]]:
+        """The tag and the text of everything on the page's job list.
 
         Inputs:
             jobs: jobs the server answers with, newest first.
@@ -582,10 +582,14 @@ globalThis.clearInterval = (id) => { timers[id - 1] = null; };
         tail = f"""
 globalThis.fetch = async () => ({{ ok: true, status: 200, json: async () => ({{ jobs: {json.dumps(jobs)} }}) }});
 const made = [];
-document.createElement = (tag) => {{ if (tag === "button") made.push(tag); return box(); }};
-loadJobs().then(() => console.log(made.length));
+document.createElement = (tag) => {{ const node = box(); made.push([tag, node]); return node; }};
+loadJobs().then(() => console.log(JSON.stringify(made.map(([tag, node]) => [tag, node.textContent]))));
 """
-        return int(self.page_output(tail).splitlines()[-1])
+        return json.loads(self.page_output(tail).splitlines()[-1])
+
+    def apply_buttons(self, jobs: list[dict]) -> int:
+        """Count the buttons on the page's job list; ``jobs`` as for ``job_list``."""
+        return sum(tag == "button" for tag, _ in self.job_list(jobs))
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_stops_asking_once_its_token_is_refused(self):
@@ -631,6 +635,14 @@ setTimeout(async () => {
             jobs = [{**job, "project": name, "report": report} for name, job in jobs]
             with self.subTest(jobs=jobs):
                 self.assertEqual(self.apply_buttons(jobs), buttons)
+        jobs[1]["report"] = {}
+        jobs[0]["report"] = {**report, "best_preview_opens": 2}
+        for listed, told in (
+            (jobs, "2 of 4 open connections remain; you can apply this preview"),
+            (jobs[::-1], "preview 2 open"),
+        ):
+            texts = [text or "" for _, text in self.job_list(listed)]
+            self.assertTrue(any(text.startswith(told) for text in texts), texts)
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_drops_the_picture_of_a_board_that_is_no_longer_chosen(self):

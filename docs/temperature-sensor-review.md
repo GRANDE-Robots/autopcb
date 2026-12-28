@@ -1,6 +1,6 @@
 # Temperature sensor review and bring-up
 
-This review covers the catalog `temperature` design: an MCP9808 I²C temperature sensor (U1, MSOP-8) with 4.7 kΩ pull-ups (R1 on SDA, R2 on SCL), a 100 nF decoupling capacitor (C1) and a 4-pin header (J1: VDD, GND, SDA, SCL), on two layers in a 35 x 25 mm outline. The figures below come from a board generated from the example requirements and routed by AutoPCB in one round with KiCad 10.0.9 on Linux, as in the [worked example](worked-example.md). Re-measure a saved board with `verify` before reusing any figure. Datasheet values come from Microchip DS20005095B, the source the catalog names for this part.
+This review covers the catalog `temperature` design: an MCP9808 I²C temperature sensor (U1, MSOP-8) with 4.7 kΩ pull-ups (R1 on SDA, R2 on SCL), a 100 nF decoupling capacitor (C1) and a 4-pin header (J1: VDD, GND, SDA, SCL), on two layers in a 35 x 25 mm outline. The figures below come from a board generated from the example requirements and routed by AutoPCB in one round with KiCad 10.0.9 on Linux, as in the [worked example](worked-example.md). Runs can draw the tracks a little differently, so measure your own board before you reuse a figure. Datasheet values come from Microchip DS20005095B, the source the catalog names for this part.
 
 This page records software checks, KiCad measurements and calculations. It is not hardware evidence, and it does not replace the source-bound electrical review that a checked export requires.
 
@@ -17,20 +17,11 @@ This page records software checks, KiCad measurements and calculations. It is no
 
 ## Routed copper
 
-Every track is 0.25 mm wide, the generated default. The board declares 1.6 mm total thickness and 35 µm copper on both layers. Lengths are the sums of KiCad track segments. Resistance is calculated from the declared copper as ρL/(wt), with ρ = 1.72 x 10⁻⁸ Ω·m at 20 °C. It leaves out pad and via resistance.
-
-| Net | Length | Layers | Vias | Resistance |
-| --- | --- | --- | --- | --- |
-| GND | 32.43 mm | F.Cu | 0 | 63.7 mΩ |
-| SCL | 20.55 mm | F.Cu | 0 | 40.4 mΩ |
-| SDA | 16.99 mm | F.Cu | 0 | 33.4 mΩ |
-| VDD | 24.35 mm | F.Cu | 0 | 47.9 mΩ |
-
-The board has no copper zone. Every track is on the front layer and the back layer is empty.
+Four nets take about 95 mm of 0.25 mm track, the generated default width, all on the front layer and without a via. The back layer is empty and the board has no copper zone. The board declares 1.6 mm total thickness and 35 µm copper on both layers. Resistance is calculated from the declared copper as ρL/(wt), with ρ = 1.72 x 10⁻⁸ Ω·m at 20 °C. It leaves out pad and via resistance.
 
 ## Supply and decoupling
 
-U1 draws 200 µA typical and 400 µA maximum from 2.7 to 5.5 V. The VDD and GND tracks add about 112 mΩ round trip, so 400 µA drops about 45 µV. The datasheet gives a power-supply rejection of −0.1 °C/V, so the drop has no measurable effect on the reading.
+U1 draws 200 µA typical and 400 µA maximum from 2.7 to 5.5 V. The VDD and GND tracks, together about 57 mm long, add about 112 mΩ round trip, so 400 µA drops about 45 µV. The datasheet gives a power-supply rejection of −0.1 °C/V, so the drop has no measurable effect on the reading.
 
 C1 is 100 nF, inside the 0.1 to 1 µF the datasheet recommends between VDD and GND, and the datasheet asks for it as close to the pins as possible. Its VDD pad is 4.03 mm in a straight line from U1 pin 8. The supply ripple at U1 has not been measured.
 

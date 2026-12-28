@@ -33,7 +33,7 @@ The first four were routed three times each, and every run ended at 0; interf_u 
 ### What it does not do
 
 - It does not calculate the impedance of a differential pair or make its two tracks equally long. It draws them side by side with the pair width and gap of their net class or custom rule, which you set in KiCad, and reports both lengths.
-- It does not know every differential pair. Give the two nets a net class of their own. KiCad knows them as a pair when their names end in + and -, or in P and N; [declare](#evidence-for-a-checked-export) a pair with other names, such as CANH and CANL. A pair in the Default class becomes ordinary tracks unless you declare it. The preview names such a pair only when its names end in + and -, P and N, or P and M; it cannot recognise names such as CANH and CANL. A pair that already has tracks or a pour when a run begins stays as it is.
+- It does not know every differential pair. Give the two nets a net class of their own. KiCad knows them as a pair when their names end in + and -, or in upper-case P and N; [declare](#evidence-for-a-checked-export) a pair with other names, such as CANH and CANL. A pair in the Default class becomes ordinary tracks unless you declare it. The preview names such a pair only when its names end in + and -, P and N, or P and M; it cannot recognise names such as CANH and CANL. A pair that already has tracks or a pour when a run begins stays as it is.
 - It starts no pair tracks at fine-pitch pads that are turned by an angle other than a multiple of 45 degrees. The report of `route` says why a pair stays open.
 - It does not finish every crowded board: on interf_u, 13 connections were still open after the ten rounds of a default run. AutoPCB marks the connections that stay open, and you can apply what it has or resume the search.
 - It does not follow every custom rule of KiCad while it searches. It follows those for track width, clearance and pair gap. The others, such as rules for holes, board edges and forbidden items, are applied by KiCad's check, which refuses tracks that break them. Connections near them can stay open. A run stops when KiCad cannot read the rules file.
@@ -42,7 +42,7 @@ The first four were routed three times each, and every run ended at 0; interf_u 
 
 AutoPCB can also draft a KiCad project from written requirements, but only for two reference circuits, an I²C temperature sensor and a USB Type-B breakout. It exports fabrication packages with a list of what still blocks production. The desktop and the command line do all of this. A phone page checks a board, previews and applies routing, and exports drafts.
 
-The [workflow map](docs/workflow.html) shows how AutoPCB decides at each step; download the file and open it in a browser. The [algorithm guide](docs/algorithm.pdf) explains the search and its limits, and its [editable source](docs/algorithm.md) stays beside it.
+The [algorithm guide](docs/algorithm.pdf) explains the search and its limits, and its [editable source](docs/algorithm.md) stays beside it.
 
 ## Responsibilities
 
@@ -160,16 +160,16 @@ For a new reference design, omit board dimensions to minimize rectangular board 
 
 ```bash
 autopcb discover
-autopcb --project "path/to/board.kicad_pro" inspect
 autopcb --project "path/to/board.kicad_pro" route --rounds 10
-autopcb --project "path/to/board.kicad_pro" compare RUN_ID
 autopcb --project "path/to/board.kicad_pro" apply RUN_ID
 autopcb --project "path/to/board.kicad_pro" placement-study --rounds 20 --seconds 20
 autopcb --project "path/to/board.kicad_pro" verify
 autopcb --project "path/to/board.kicad_pro" export --draft
 ```
 
-The first `route` of a project without a routing policy writes one to `config/projects/<project>/autopcb.json`, and the report names it in `created_policy`. An older policy beside the KiCad files is used where it is. Use `configure-layout` to write the policy, or to copy the older one, without routing, for example to review it first. A new policy leaves track widths, clearances and vias to the board's KiCad net classes and lists the classes that routing may change. It leaves out a class with a differential pair, so that `route` draws the two tracks of the pair side by side and leaves the other nets of that class alone; KiCad knows a pair by names that end in + and -, or in P and N. To keep `route` off such a pair, list its nets in `exclude_nets`. Use `autopcb campaign new --name "Layout review"` to start an edit campaign. Use `--resume RUN_ID` for matching sources or `--renew RUN_ID` to recheck after tool changes. Preview runs against a private copy. Apply checks the files, protected geometry, and editor state before saving a validated improvement. For runs that allow placement, Apply checks each moved footprint against the rigid translation and rotation produced by KiCad and the project’s placement policy.
+Two more commands are for programs that draw a board: `inspect` prints the full geometry of the saved board as JSON, and `compare RUN_ID` that of the saved board and the preview. To look at a preview yourself, open the project in the desktop app.
+
+The first `route` of a project without a routing policy writes one to `config/projects/<project>/autopcb.json`, and the report names it in `created_policy`. An older policy beside the KiCad files is used where it is. Use `configure-layout` to write the policy, or to copy the older one, without routing, for example to review it first. A new policy leaves track widths, clearances and vias to the board's KiCad net classes and lists the classes that routing may change. It leaves out a class with a differential pair, so that `route` draws the two tracks of the pair side by side and leaves the other nets of that class alone. To keep `route` off such a pair, list its nets in `exclude_nets`. Use `autopcb campaign new --name "Layout review"` to start an edit campaign, a file that lists exact changes to the KiCad files. Add part positions to it with `campaign add-move` or `campaign add-grid`, look at the changes with `campaign preview FILE --diff`, and save them with `campaign apply FILE --document pcb`, which needs the two hashes that the preview prints: `source_sha256` as `--expected-sha256` and `campaign_sha256` as `--expected-campaign-sha256`. Use `--resume RUN_ID` for matching sources or `--renew RUN_ID` to recheck after tool changes. Preview runs against a private copy. Apply checks the files, protected geometry, and editor state before saving a validated improvement. For runs that allow placement, Apply checks each moved footprint against the rigid translation and rotation produced by KiCad and the project’s placement policy.
 
 `route` takes any KiCad project with a saved schematic and board, including boards with renamed copper layers. Place the parts first: a net with a part outside the board's outline is listed under `blocked_nets` and waits. So is a net on which the board contradicts the schematic: update the board from the schematic in KiCad first. The desktop window and the phone page show the first three reasons, and those for differential pairs last; the report of `route` has them all. Open and save a board of an older KiCad once in the PCB editor first.
 
@@ -252,18 +252,9 @@ python packaging/build_desktop.py --output results/distribution --bundle-only
 autopcb qualify --output results/host-qualification
 ```
 
-Pull requests that change code run the full suite with KiCad 10 on Windows, macOS and Linux, in two parallel shards per system (`.github/workflows/tests.yml`). `--shard K/N` runs every N-th test module by file name, starting at the K-th; `test test_serve` runs one module alone. The manual [Installers workflow](.github/workflows/installers.yml) builds the Windows installer, a Debian package and two macOS disk images from the selected commit and uploads each with its SHA-256. Every job then installs KiCad 10 and what it built, and runs [the installed-program check](packaging/check_installed.py): `start` checks the license texts and `doctor`, opens the desktop window and saves a screenshot, and `qualify` runs both reference projects. On Linux [a script](packaging/check_linux_release.sh) wraps it in three phases, `install`, `qualify` and `remove`, the last of which checks that nothing is left behind. Set `CHECK_KICAD_PYTHON` when the system `python3` is not the interpreter that imports `pcbnew`. Run `qualify` from a fresh install on each target system. It creates both reference designs, verifies every guarded Apply against the saved PCB, and starts another preview when opens fall and rounds remain. A preview with no improvement ends that case's routing search. The report records the host, outline, toolchain, per-pass budget, saved opens and release blockers. The output directory retains the native projects, checks and draft packages. An incomplete qualification exits with status 2. Use `autopcb benchmark --baseline PATH` for a measured comparison under equal rule and resource budgets. The `--refinement` benchmark compares greedy routing with negotiated recovery under equal budgets. The original `scripts/run.py` commands remain available for existing KiCad projects, also as `autopcb legacy`; some of them were written for one earlier board and stop on others.
+Pull requests that change code run the full suite with KiCad 10 on Windows, macOS and Linux, in two parallel shards per system (`.github/workflows/tests.yml`). `--shard K/N` runs every N-th test module by file name, starting at the K-th; `test test_serve` runs one module alone. The manual [Installers workflow](.github/workflows/installers.yml) builds the Windows installer, a Debian package and two macOS disk images from the selected commit and uploads each with its SHA-256. Every job then installs KiCad 10 and what it built, and runs [the installed-program check](packaging/check_installed.py): `start` checks the license texts and `doctor`, opens the desktop window and saves a screenshot, and `qualify` runs both reference projects. On Linux [a script](packaging/check_linux_release.sh) wraps it in three phases, `install`, `qualify` and `remove`, the last of which checks that nothing is left behind. Set `CHECK_KICAD_PYTHON` when the system `python3` is not the interpreter that imports `pcbnew`. Run `qualify` from a fresh install on each target system. It creates both reference designs, verifies every guarded Apply against the saved PCB, and starts another preview when opens fall and rounds remain. A preview with no improvement ends that case's routing search. The report records the host, outline, toolchain, per-pass budget, saved opens and release blockers. The output directory retains the native projects, checks and draft packages. A run in which both boards reach zero open connections and pass KiCad's checks ends with `reference_checks_passed` and status 0. Its checked export stays blocked, because only a person can make the electrical review. An incomplete qualification exits with status 2. Use `autopcb benchmark --baseline PATH` for a measured comparison under equal rule and resource budgets. The `--refinement` benchmark compares greedy routing with negotiated recovery under equal budgets. The original `scripts/run.py` commands remain available for existing KiCad projects, also as `autopcb legacy`; some of them were written for one earlier board and stop on others.
 
 `python scripts/run.py --project . check code` audits the class, header, docstring and README rules, including that each folder README's File Structure table lists the files Git tracks in that folder and that this README has the sections above in order. Its baseline of older breaches, `scripts/verification/code_rules_baseline.json`, may only shrink.
-
-### Host qualification
-
-To compare compact placement with the original catalog outline, run the same two circuits with identical budgets in fresh output directories.
-
-```bash
-autopcb qualify --output results/compact-control --rounds 65 --seconds 24 --memory-gib 2
-autopcb qualify --output results/nominal-control --fixed-outlines --rounds 65 --seconds 24 --memory-gib 2
-```
 
 ### Windows installer qualification
 
@@ -283,7 +274,6 @@ Before building an installer, run the desktop tests from the source tree on a ma
 
 | File | Relevance | Dependencies | Used by |
 | --- | --- | --- | --- |
-| [`.git-blame-ignore-revs`](.git-blame-ignore-revs) | The formatting-only commits that `git blame` skips. | None | Git |
 | [`.gitattributes`](.gitattributes) | Keeps the controlled release inputs byte-exact. | None | Git |
 | [`.github/`](.github/workflows/README.md) | GitHub Actions workflows for the rules audit, tests, installers, the release and the phone apps. | GitHub Actions | GitHub pull requests |
 | [`.gitignore`](.gitignore) | Keeps KiCad editor state, Python caches, `results/`, `config/campaigns/` and local snapshots out of Git. | None | Git |

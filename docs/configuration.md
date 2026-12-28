@@ -1,6 +1,6 @@
 # AutoPCB configuration reference
 
-This page lists every key a user can set in the two routing configuration files, with its type, unit, default and the code that reads it. Defaults are quoted from the code. Where the code gives no default the table says "no default". Where the code does not settle a point the text says "not determined from code". The page describes software behavior only. It says nothing about hardware or about whether a board can be built.
+This page lists every key a user can set in the two routing configuration files, with its type, unit, default and the code that reads it. Defaults are quoted from the code. Where the code gives no default the table says "no default".
 
 ## Files
 
@@ -63,13 +63,13 @@ A defaults file may hold any subset of the six dimensions. Keys it omits keep th
 }
 ```
 
-The policy leaves the track width, the clearance and the via to the board's net classes, so a change in KiCad's Board Setup applies to the next run. `working_scope.classes` lists every net class except those with a differential pair. `route` draws the two tracks of such a pair side by side and leaves the other nets of its class alone; list the nets of a pair in `exclude_nets` to keep `route` off it. KiCad knows a pair by net names that end in + and -, or in P and N. Declare a pair with other names, such as USB_DP and USB_DM, in `differential_pairs` of `autopcb.project.json`, together with `"high_speed_reviewed": true`; without it the list is ignored. `Default` is always listed. A class added in KiCad later must be added here by hand.
+The policy leaves the track width, the clearance and the via to the board's net classes, so a change in KiCad's Board Setup applies to the next run. `working_scope.classes` lists every net class except those with a differential pair. `route` draws the two tracks of such a pair side by side and leaves the other nets of its class alone; list the nets of a pair in `exclude_nets` to keep `route` off it. KiCad knows a pair by net names that end in + and -, or in upper-case P and N. Declare a pair with other names, such as USB_DP and USB_DM, in `differential_pairs` of `autopcb.project.json`, together with `"high_speed_reviewed": true`; without it the list is ignored. `Default` is always listed. A class added in KiCad later must be added here by hand.
 
 The command fails with "A routing policy already exists" when the target file exists. When only a legacy policy exists, the command copies that file's content unchanged and does not compile a new one.
 
 `create` writes the same sections through the same compiler, with three differences. `route` also holds `width_mm`, `clearance_mm` and `via` from the defaults file, and `classes` is `["Default"]`. `exclude_nets` lists the two nets of every differential pair in the proposal, each with a leading `/` (for example `/USB_N`). `route.assume_zone_refill` is `true` only when the proposal has a pair layout and `false` otherwise.
 
-Nothing writes `include_nets`, `priorities`, `net_overrides`, `search`, `max_nets`, `max_checkpoints`, `recovery`, `rework` or `zone_stitch`. Add them by hand. Hand edits survive because `configure-layout` never replaces an existing policy.
+Nothing writes `include_nets`, `priorities`, `net_overrides`, `search`, `max_nets`, `max_checkpoints`, `recovery` or `rework`. Add them by hand. Hand edits survive because `configure-layout` never replaces an existing policy.
 
 ### Top-level keys
 
@@ -80,7 +80,7 @@ The keys below are the only ones `read_config` accepts. Any other key fails with
 | `schema` | integer | none | no default, must be `1` | Version marker. | [`checkpoints.py`](../scripts/pcb/checkpoints.py) |
 | `max_pins` | integer, 1 to 20 | pins | no default, required. Written as `3`. | Most pins, as separate copper islands, that one checkpoint search joins. The board-wide router needs 2 to 20 and fails with "Routing checkpoints require a maximum of at least two islands" for 1. Only the checkpoint planner accepts 1. | [`checkpoints.py`](../scripts/pcb/checkpoints.py), [`controller.py`](../scripts/pcb/net_routing/controller.py), [`reroute.py`](../scripts/pcb/net_routing/reroute.py) |
 | `search_margin_mm` | number above 0, or `null` | mm | no default. When absent the board-wide router uses `8.0`. The checkpoint planner then searches the whole board. Written as `6.0`. | Margin added around the pads and copper of each unfinished net to form its search window, clipped to the board outline. | [`scheduler.py`](../scripts/pcb/net_routing/scheduler.py), [`runner.py`](../scripts/pcb/net_routing/runner.py), [`prepare.py`](../scripts/pcb/net_routing/prepare.py), [`reference_repair.py`](../scripts/pcb/net_routing/reference_repair.py), [`checkpoints.py`](../scripts/pcb/checkpoints.py) |
-| `include_nets` | array of strings | none | `[]` | Checkpoint planner only: when not empty, only these nets are planned, and a name absent from the board is an error. The board-wide router ignores it and reports `legacy_include_list_ignored`. Names are non-empty and unique. | [`checkpoints.py`](../scripts/pcb/checkpoints.py), [`controller.py`](../scripts/pcb/net_routing/controller.py) |
+| `include_nets` | array of strings | none | `[]` | Checkpoint planner only: when not empty, only these nets are planned, and a name absent from the board is an error. The board-wide router ignores it. Names are non-empty and unique. | [`checkpoints.py`](../scripts/pcb/checkpoints.py), [`controller.py`](../scripts/pcb/net_routing/controller.py) |
 | `exclude_nets` | array of strings | none | `[]` | Nets the router must leave alone. They are not scheduled (blocked as "excluded by routing policy"). Rework does not remove copper on them. A part with a pad on one of them is not a candidate for a move. The checkpoint planner skips them. Names are non-empty and unique and must match KiCad net names exactly. They are not checked against the board. | [`controller.py`](../scripts/pcb/net_routing/controller.py), [`protection.py`](../scripts/pcb/net_routing/protection.py), [`reroute.py`](../scripts/pcb/net_routing/reroute.py), [`relocation.py`](../scripts/pcb/net_routing/relocation.py), [`checkpoints.py`](../scripts/pcb/checkpoints.py), [`runner.py`](../scripts/pcb/net_routing/runner.py) |
 | `priorities` | object, net name to integer | rank | `{}`. A net not listed has rank `100`. | Scheduling rank. Lower ranks are scheduled first, and the rounds of one rank are placed before those of the next. Values are integers, not booleans. | [`scheduler.py`](../scripts/pcb/net_routing/scheduler.py), [`controller.py`](../scripts/pcb/net_routing/controller.py), [`checkpoints.py`](../scripts/pcb/checkpoints.py) |
 | `route` | object | see below | `{}` in the code. Written with the keys shown above. | Settings every net starts from. See the next section. | [`controller.py`](../scripts/pcb/net_routing/controller.py), [`backend.py`](../scripts/pcb/net_routing/backend.py) |
@@ -90,7 +90,6 @@ The keys below are the only ones `read_config` accepts. Any other key fails with
 | `max_checkpoints` | integer, 1 or more | checkpoints | `5000` | Checkpoint planner only: the most checkpoints it keeps. | [`checkpoints.py`](../scripts/pcb/checkpoints.py) |
 | `recovery` | object | see below | `{}`, meaning the defaults of every `recovery` key | How a failed search escalates. | [`recovery.py`](../scripts/pcb/net_routing/recovery.py) |
 | `rework` | object | see below | `{}`, meaning the defaults of every `rework` key | Prices of changes to existing copper and parts. | [`rework.py`](../scripts/pcb/net_routing/rework.py) |
-| `zone_stitch` | object | see below | `{}` | Evidence for ground-island stitching. | [`zone_stitch.py`](../scripts/pcb/net_routing/zone_stitch.py) |
 | `working_scope` | object | see below | `{}`, meaning no scope | Which net classes a run may change. | [`protection.py`](../scripts/pcb/net_routing/protection.py), [`fast_rework.py`](../scripts/pcb/net_routing/fast_rework.py) |
 | `placement` | object | see the placement section | all parts may move | Which parts may move. | [`move_scope.py`](../scripts/pcb/move_scope.py) |
 
@@ -130,7 +129,7 @@ The defaults below are those of [`backend.py`](../scripts/pcb/net_routing/backen
 
 Readers: [`backend.py`](../scripts/pcb/net_routing/backend.py) for all keys, [`route_optimizer.py`](../scripts/pcb/route_optimizer.py) `GridRouter` for the value checks, [`workflow.py`](../scripts/pcb/net_routing/workflow.py) for `assume_zone_refill`, and [`route_batch.py`](../scripts/pcb/route_batch.py) for the list of accepted names (`SHARED_FIELDS`, plus `current_model`).
 
-Effective dimensions: the width and clearance a segment uses are the largest of the policy value, the board's net class value and the board's minimum from KiCad Board Setup, with any saved custom rule applied on top ([`rules.py`](../scripts/pcb/net_routing/rules.py), [`routability.py`](../scripts/pcb/routability.py)). Lowering `width_mm` or `clearance_mm` below the board's own values therefore has no effect on those segments.
+Effective dimensions: the width and clearance a segment uses are the largest of the policy value, the board's net class value and the board's minimum from KiCad Board Setup, with any saved custom rule applied on top ([`rules.py`](../scripts/pcb/net_routing/rules.py)). Lowering `width_mm` or `clearance_mm` below the board's own values therefore has no effect on those segments.
 
 Custom rules (Board Setup > Custom Rules, saved in `<name>.kicad_dru`) are read as KiCad 10 reads them ([`rule_conditions.py`](../scripts/pcb/net_routing/rule_conditions.py), [`rule_regions.py`](../scripts/pcb/net_routing/rule_regions.py)). The search follows the `track_width`, `clearance` and `diff_pair_gap` rules, with their `min`, `opt` and `max` values, their layers and their conditions, including courtyards and named areas:
 
@@ -281,30 +280,6 @@ When the object is not empty, all three keys are required and checked.
 
 Also read by [`fast_rework.py`](../scripts/pcb/net_routing/fast_rework.py), which needs a `connectivity` scope for ground-island repair and raises "Ground-first repair requires an explicit working-connectivity scope" without one.
 
-### zone_stitch
-
-`zone_stitch` holds evidence for ground-island stitching. The only key is `proofs`. Any other key fails with "Invalid zone-stitch settings or unexpected fields".
-
-| Key | Type | Unit | Default | What it does |
-| --- | --- | --- | --- | --- |
-| `proofs` | array of objects | none | `[]` | One entry per ground pad. Read by `StitchAllowances.proofs_from_policy` in [`zone_stitch.py`](../scripts/pcb/net_routing/zone_stitch.py), which raises "Invalid zone-stitch branch evidence" for a malformed entry. Any `evidence.source` file named inside is hashed into the run inputs, as a path relative to the project folder ([`runner.py`](../scripts/pcb/net_routing/runner.py)). |
-
-Each entry of `proofs` has these keys. All are required except `island_items` and `board_sha256`, which default to an empty list and an empty string. An empty `board_sha256` never matches a board, so the entry is skipped.
-
-| Key | Type | Unit | What it does |
-| --- | --- | --- | --- |
-| `pad_id` | string | none | UUID of the ground pad. It appears once per file. |
-| `dimensions` | object | nm | Integers `track`, `clearance`, `via`, `drill` and `hole_clearance` in KiCad internal units, 1 nm each. They must equal the board's values. |
-| `max_length` | integer above 0 | nm | Longest stitch the proof covers. |
-| `branches` | array | none | Exactly two branches. `track` goes from `pad` to `via` with kind `track`, and `via` goes from `via` to `plane` with kind `via`. Each has `identifier`, `parent`, `child`, `kind`, `capacity` and `resistance`. |
-| `scenarios` | array | none | Must include the names `normal`, `transient` and `fault`. Each has `name`, `loads` and `max_drop`. Each `loads` entry has one `node`, which must be `plane`, and a `quantity`. |
-| `island_items` | array of strings | none | UUIDs of every item in the island. It must contain `pad_id`. |
-| `board_sha256` | string | none | SHA-256, 64 lowercase hexadecimal digits, of the board the proof was made for. |
-
-A quantity is `{"value", "unit", "evidence"}` with a finite value that is not negative. The unit is `A` for `capacity` and for loads, `ohm` for `resistance` and `V` for `max_drop`. `evidence` has `source` (a file path relative to the project folder), `sha256` of that file, `location` and `status`, which is `verified` or `design_target`. A capacity or resistance needs status `verified` ([`electrical.py`](../scripts/pcb/net_routing/electrical.py)).
-
-The assessment never sets `electrically_verified`, and `zone_stitch.py` accepts a proof only when it is set. A proof is therefore read, validated and hashed, but it does not yet produce a stitch allowance. A ground pad in a `working_scope` that includes the net class of `GND` gets a fixed allowance of 2.4 mm without a proof.
-
 ### placement
 
 `placement` selects which footprints routing may move. Its three keys are read by `MoveScope.from_config` ([`move_scope.py`](../scripts/pcb/move_scope.py)). Any other key fails with "placement accepts only sides, through_hole and locked". A side that stays fixed also keeps its silkscreen, so a part that prints on that side stays fixed.
@@ -315,25 +290,16 @@ The assessment never sets `electrically_verified`, and `zone_stitch.py` accepts 
 | `through_hole` | boolean | none | `true` | When `false`, parts with through-hole pads stay fixed. |
 | `locked` | boolean | none | `true` | When `false`, parts locked in KiCad stay fixed. The default lets locked parts move. |
 
-## Keys for compatibility or internal use
+### Names that are not policy keys
 
-| Key | Status |
-| --- | --- |
-| `include_nets` | Legacy for the board-wide router, which ignores it. Used by the checkpoint planner (`run.py pcb checkpoints`). |
-| `max_nets`, `max_checkpoints` | Used only by the checkpoint planner. |
-| `route.bounds_mm` | Used as a fixed window by the checkpoint planner. Replaced by the scheduled window in the board-wide router. |
-| `placement` | Accepted by `read_config`. It is read by the engine. |
-| `_ground_anchor_candidates`, `_protected_anchor_candidates` | Internal. `fast_rework.py` sets them on an in-memory copy of the policy for ground-island repair. `read_config` rejects them in a file. |
-| `schema` | A version marker. Only `1` is accepted. |
-
-Keys the engine builds from the policy, such as `shared`, `nets`, `max_islands`, `checkpoint_offset`, `checkpoint_margin_mm`, `recovery_stage`, `recovery_bounds_mm`, `rip_up`, `movable` and `orders`, belong to the net-planner request in [`workflow.py`](../scripts/pcb/net_routing/workflow.py) and are not policy keys. The `shared` object of that request takes the same keys as `route`.
+Keys the engine builds from the policy, such as `shared`, `nets`, `max_islands`, `checkpoint_offset`, `checkpoint_margin_mm`, `recovery_stage`, `recovery_bounds_mm`, `rip_up`, `movable` and `orders`, belong to the net-planner request in [`workflow.py`](../scripts/pcb/net_routing/workflow.py) and are not policy keys. The `shared` object of that request takes the same keys as `route`. `read_config` also refuses `_ground_anchor_candidates` and `_protected_anchor_candidates`, which `fast_rework.py` sets on a copy of the policy in memory.
 
 ## Validation
 
 Every consumer reads the policy through `read_config` in [`checkpoints.py`](../scripts/pcb/checkpoints.py). It does the following, in this order:
 
 1. Parses the file as JSON and refuses `NaN` and `Infinity`.
-2. Refuses any top-level key outside the list above, and any unknown key inside `working_scope`, `zone_stitch`, `route` and each `net_overrides` entry.
+2. Refuses any top-level key outside the list above, and any unknown key inside `working_scope`, `route` and each `net_overrides` entry.
 3. Requires `schema` to be `1` and `max_pins` to be an integer from 1 to 20.
 4. Checks `working_scope`, `include_nets`, `exclude_nets`, `priorities`, `route.layers` and `search_margin_mm`.
 5. Builds `search`, `recovery`, `rework` and `placement` through their own readers, which check the keys, types and ranges listed in the tables.
@@ -342,38 +308,23 @@ Every consumer reads the policy through `read_config` in [`checkpoints.py`](../s
 
 An invalid policy stops the command before any search. The command prints a JSON report with `status` `blocked` and the message in `error`, and exits with status 2. No board is changed.
 
-`read_config` does not check the numeric values of `route`, `net_overrides` or `zone_stitch` entries. Those fail later, when a net's settings are built, with the message of the check that failed, again as a `blocked` result.
+`read_config` does not check the numeric values of `route` or `net_overrides`. Those fail later, when a net's settings are built, with the message of the check that failed, again as a `blocked` result.
 
 The policy's SHA-256 is bound into every run record. After a change to the policy, `route --resume` fails with a message that names the policy file, or the routing settings, as changed since the preview was made. Route the board again then. `apply` also refuses a preview made under a different policy.
 
 ## Examples
 
-The two policy examples pass `read_config`. They were also run through the work-plan builder, the net-planner request check and the grid-router checks, using placeholder net names. The first example is a net-planner request, not a policy, and it passes the net-planner request check. The examples show syntax, not values to copy. Take the numbers from the board's own design rules.
+The examples show how to write a policy. Take the numbers from the board's own design rules.
 
 ### Narrowing which parts may move
 
-`autopcb route` keeps every part fixed: it passes `--keep-placement` and sets `recovery.placement_candidates` to 0. The router may move parts only with `--allow-placement`, and then `placement` narrows the choice. The first example puts the key in a net-planner configuration, which runs with `run.py pcb plan-nets --config FILE`. The same `placement` object is also accepted in the project policy. It lets only unlocked, bottom-side, surface-mount parts move, and lists the explicit poses to try for one part.
+`autopcb route` moves parts only with `--allow-placement`, and then `placement` narrows the choice. Add this key to the project's policy to let only unlocked, bottom-side, surface-mount parts move:
 
 ```json
-{
-  "board_snapshot": "pcb",
-  "shared": {
-    "bounds_mm": [0, 0, 60, 40],
-    "step_mm": 0.25,
-    "layers": ["F.Cu", "B.Cu"],
-    "width_mm": 0.2,
-    "clearance_mm": 0.2,
-    "via": {"size_mm": 0.6, "drill_mm": 0.3}
-  },
-  "nets": [{"name": "SIGNAL"}],
-  "movable": [
-    {"reference": "R1", "positions_mm": [[10, 12]], "rotations_deg": [0, 90]}
-  ],
-  "placement": {"sides": ["bottom"], "through_hole": false, "locked": false}
-}
+"placement": {"sides": ["bottom"], "through_hole": false, "locked": false}
 ```
 
-`movable` lists the poses to try, and only parts the `placement` scope allows are considered. Every net on a movable part must be listed in `nets`. The `sides` value `["bottom"]` keeps the top silkscreen and top parts fixed. `through_hole: false` keeps through-hole parts fixed. `locked: false` keeps parts locked in KiCad fixed. Omit a key to keep its default.
+This is one line of a policy, not a whole file. Omit a key inside it to keep its default.
 
 ### Tightening clearance for a fine-pitch board
 

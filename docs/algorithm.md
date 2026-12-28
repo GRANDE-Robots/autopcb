@@ -7,44 +7,22 @@ th,td{padding:4pt 5pt}
 th:first-child{width:19%}
 tbody tr:last-child td{background:#e4f1ee}
 .math-display{margin:0.07in auto 0.09in}
-.priority{margin:0.04in 0 0.13in;padding:9px 12px;border-left:4px solid #207268;background:#e4f1ee;color:#143d3a;font:10.2pt Arial,sans-serif;line-height:1.4}
-.priority strong{display:block;margin-bottom:3px;font-size:11.8pt}
 .workflow{display:flex;gap:7px;align-items:center;margin:0.07in 0 0.1in;break-inside:avoid;font:9pt Arial,sans-serif;color:#173f59}
 .workflow div{flex:1;border:1px solid #b8cbd6;background:#eef5f6;padding:8px 3px;text-align:center}
 .workflow div:last-child{border-color:#7ba8a1;background:#e4f1ee}
 </style>
 
-<div class="priority">
-<strong>Open connections → Channel symmetry → Layout cost</strong>
-Board-level ranking follows feasibility. Connectivity previews use measured open counts and native checks.
-</div>
+## What counts as better
 
-## Board score
-
-$U$ counts opens, $S$ measures channel asymmetry, and $C$ is layout cost. $L$ and $L_{45}$ are total and diagonal trace length in mm. $V$ counts vias and $J$ counts bends after collinear merging. $D$ is the layer penalty, $M$ placement movement, $R$ copper rework, and $C_{\mathrm{silk}}$ silkscreen cost. Each $w$ weights its term.
-
-$$
-\operatorname{lex\,min}(U,S,C),\qquad
-C=w_L L+w_{45}L_{45}+w_V V+w_J J+D+w_M M+R+w_I C_{\mathrm{silk}}.
-$$
-
-**Symmetry.** Match equivalent circuit roles and connections. Compare geometry, vias, bends, and topology in translated, rotated, or mirrored frames. Positional tolerance defaults to 0.05 mm. Record differences forced by fixed endpoints.
+Plans that leave fewer connections open come first, and among those the one with the lower cost, given under Cost below. A round stays in the preview when KiCad's checks find nothing new and the board then has fewer open connections, or as many and fewer gaps in the reference copper under the pairs that the project declares and under `USB_DATA` and `ETH_DATA` nets. Apply saves a preview only when it has fewer open connections than the saved board, or when it is a proven clean-up, such as fewer vias.
 
 ## Placement
-
-Component $i$ has pose $x_i$, with position $p_i$, rotation $\theta_i$, and side $b_i$. For net $n$, its pin bounding box has width $W_n$, height $H_n$, and weight $w_n$. A joint placement model can combine these spans with estimated congestion $C_{\mathrm{cong}}$, spacing $C_{\mathrm{prox}}$, and movement. The current catalog fitter uses the area objective below.
-
-$$
-x_i=(p_i,\theta_i,b_i),\qquad
-\widehat C_{\mathrm{place}}
-=\sum_n w_n(W_n+H_n)+w_C C_{\mathrm{cong}}+w_P C_{\mathrm{prox}}+w_M M.
-$$
 
 **Recovery.** Route a blocked net with the pads of movable parts and the copper a repair may replace both relaxed. By default every part is movable, locked ones included; the placement policy can keep locked parts, one side or through-hole parts fixed. The parts that relaxed route crosses are the candidates: the parts near the net's ends, or any part on the board when pads and saved copper leave the net no way through. The nearest parts follow. When pads and keepouts alone cut the net off, no track removal can help, so only moves are tried. A first search that fails on such a net goes straight to these repairs. For each part, try first the shortest move along each axis that takes its pads off the route, and if none does, the same moves with the part turned. Then try relocations, to open spots where its pads sit nearest the pads they connect to, taking turns with small nudges and quarter and half turns in place. A move carries the copper that relaxed route crosses, so the part and the tracks it crowds are rerouted in one transaction, with at least two net orders tried. A pose is not tried when it would add or deepen an overlap, take a pad further beyond the outline, put silkscreen over the outline, take a capacitor further from the supply pins of the chip it serves, or bring another chip on that supply nearer to it than that one. Each other move is tried on a copy, affected nets are rerouted, and native checks decide.
 
 **Routability proof.** For each net, search the router's grid from each pad on every copper layer, with vias, every part in place and the policy's widths and clearances. Other nets' routes, bends and route order are ignored, and every distance to other copper, holes and the outline is eased by one grid step. So a legal path between grid points still counts, and the search reaches every cell the router can. Pads it cannot join cannot be joined by any route while the parts stay put. The report names each part whose removal alone would join them.
 
-**Cut certificate.** The routability proof misses nets that each have a path but cannot all fit. For a rectangle of grid cells, the nets with a pad wholly inside and one wholly outside must cross its border. On each layer, a free run of $k$ border cells admits at most $\lfloor (k+1)s/p \rfloor + 1$ tracks, for grid step $s$ and the track pitch $p$ of the crossing nets: their narrowest width plus their smallest clearance. When the crossing nets outnumber the slots, at least the difference cannot be routed as placed, whatever the order or the shapes. Separate bottlenecks add up: for a family of regions the bound is the number of nets crossing any of them minus the sum of their slots. Where regions share nets, weights do better: for weights $w_r \ge 0$, at least $\lceil \sum_n \min(1, W_n) - \sum_r w_r c_r \rceil$ nets cannot be routed, where $W_n$ sums the weights of the regions net $n$ crosses and $c_r$ is region $r$'s slots; three pockets of one slot each, each holding two of three nets, give 1 as a family and 2 with weights of one half. Every certificate is rechecked by recounting its regions alone. The parts whose absence lowers a bound are the relief the move search tries first. No certificate does not mean a board is routable. The [cut certificate notes](cut-certificate.md) give the evidence and the limits.
+**Cut certificate.** The routability proof misses nets that each have a path but cannot all fit. For a rectangle of grid cells, the nets with a pad wholly inside and one wholly outside must cross its border. On each layer, a free run of $k$ border cells admits at most $\lfloor (k+1)s/p \rfloor + 1$ tracks, for grid step $s$ and the track pitch $p$ of the crossing nets: their narrowest width plus their smallest clearance. When the crossing nets outnumber the slots, at least the difference cannot be routed as placed, whatever the order or the shapes. Separate bottlenecks add up: for a family of regions the bound is the number of nets crossing any of them minus the sum of their slots. Every certificate is rechecked by recounting its regions alone. The parts whose absence lowers a bound are the relief the move search tries first. No certificate does not mean a board is routable. The [cut certificate notes](cut-certificate.md) explain why the bound is safe and what it cannot see.
 
 **Flexible outline.** For new catalog boards, minimize rectangular area $A=WH$ within the approved width and height limits. Fit the original poses and try sliding authorized groups in both axis orders. Keep each group's geometry, the edge margin and corridor spacing. Equal areas favor less movement. Measure the finished outline on the native edge centerlines. Routing and verification then establish connectivity. Recovery on an existing board reroutes eligible moves within its fixed outline.
 
@@ -64,7 +42,7 @@ $$
 B_0=B_{\mathrm{saved}},\qquad |P_t|\le k,\qquad B_{t+1}=A(B_t,q_t,r_t).
 $$
 
-**Order.** For order $s$, $\widehat C(s)$ estimates final cost, $\widehat T(s)$ estimates runtime, and $\lambda_T$ weights time. The model ranks $\widehat C(s)+\lambda_T\widehat T(s)$. The scheduler uses net priority, islands, compatible windows, and bounded backtracking.
+**Order.** Ordinary rounds take the nets with a lower `priorities` rank first. Nets of one rank whose search windows overlap are routed in one batch, and batches that lie apart can run at the same time. The joint plan below gives the order within a batch. Without a plan, or when no route follows it, several orders are tried: the given one, its reverse, the nets with the most islands first, then random ones. Each keeps a few partial plans, so that an early choice can be dropped when it blocks a later net.
 
 **Joint plan.** The nets of a request are first planned together on grid cells. A step of base cost $c$ into place $x$ costs $c\,(1+H_x)(1+\pi n_x)$, where $n_x$ counts other nets too close to share $x$ and $H_x$ grows each round $x$ is contested. The price $\pi$ starts at 0 and rises every round until no nets conflict. The islands of a net are joined one by one, each time by the cheapest way to one of the others. One A* search serves the whole net: the copper of each new connection becomes another place to start from, and the costs found so far stay. Its estimate is the unblocked way to the nearest box around an island, which never costs more than the way itself. With more than 12 islands left, the nearest is close by and no estimate is made. Pads walled in on the grid, such as fine-pitch pads between two grid lines, are found first; they are planned from the places that the short off-grid escapes of the search below lead to. The plan may use a quarter of the request's time. No connection is planned to the middle of a track that is locked or in a group.
 
@@ -82,13 +60,6 @@ $$
 
 **Cut pours.** New tracks can part a pour that joined its pads before. When that is all that is wrong with a round, or with what is left of it without the faulty branches, the net of the pour is planned over the whole board beside the new tracks. Tracks and vias of its own then join the pieces, and the native checks run again on all of it. In a round that plans the whole board, such tracks only get the room that the others left. If the checks still fail there, the round is planned once more, and the nets of the parted pours take part: what the first plan left of a pour counts as separate pieces of the net, which are reached at their pads, vias and tracks. What the native checks reject is then left out of both plans, and the one with fewer open connections stays. A plan whose pours are whole can only lose connections that way, so it is given up as soon as it leaves as many open as the other. The branches to leave out are found by refilling the pours without some of them; tracks that join pieces are put back before the tracks that cut them. When no second plan can be made, for example because the pours need too large a grid, the first one stays. An ordinary round that cannot be joined is rejected, and its nets are tried on their own.
 
-**Look-ahead.** In legal route set $\mathcal R_t$, route $r$ changes cost by $\Delta C_t(r)$ and leaves estimated work $\widehat C_{\mathrm{remain}}(r)$. The model favors $r_t^\star$.
-
-$$
-r_t^\star\approx \arg\min_{r\in\mathcal R_t}
-\big[\Delta C_t(r)+\widehat C_{\mathrm{remain}}(r)\big].
-$$
-
 **Grid step.** Parallel tracks on a grid lie a whole number of steps apart. With width $w$ and clearance $c$, the step is the finest $(w+c)/m$, $m$ whole, that is not below the configured step and fits the cell limit. At $w=c=0.25$ mm and a configured step of 0.15 mm, tracks are 0.5 mm apart on a step of 0.167 mm. On a step of 0.15 mm they would be 0.6 mm apart.
 
 **Grid search.** State $v$ stores position, layer, and heading. A* ranks $g(v)+\eta h(v)$ using accumulated cost $g$, estimated remaining cost $h$, and heuristic weight $\eta$ (default 1). The topology bound raises $h$ to a relaxed cost, vias included, to the nearest grid access of the endpoint. One map serves every access of an off-grid pad. Cells it did not reach take the last cost it settled. The free cells of a grid are first divided into islands that steps and vias join. Only accesses on the same island are searched; without one, this grid has no route.
@@ -101,7 +72,7 @@ $$
 
 **Route rules.** Use headings in 45° increments and odd multiples of 45° at bends. Inside same-net pad copper any turn but a reversal is allowed. Check branches as junctions. Enforce clearance, width, via access, keepouts, and the project's clearance to the outline and cut-outs. Widths and clearances come from the net classes and from the custom rules for track width, clearance and pair gap. A condition of such a rule is judged for a track that does not exist yet, so its answer is yes, no, open or unread. An open answer, such as the kind of a saved pad, counts only when the rule then asks for more. An unread one, such as a fact about the finished track, leaves the rule to KiCad's check. A rule for a courtyard or an area holds for the whole straight track that touches it, but the search looks at one grid step at a time. When a straight run needs more clearance than its steps had, the search is repeated with every region counted for every step. A track changes its width where its round end is clear of the region. A via keeps the larger of its rules' clearance and what its hole needs. A pad blocks other nets along its copper, or along the convex hull of a pad with notches. A drilled pad of special shape blocks its whole bounds. Copper keeps the hole clearance from holes and slots, and from an unplated slot the clearance to the outline, as KiCad asks. A clearance that a part or a pad sets for itself takes the place of the rules' clearance, but not of the board's minimum. A gap that is exactly as wide as the clearance is enough. A track may end at the centre of a pad, and at up to two sampled places on the copper of a pad of custom shape. A thin shape may have no such place. An opening drawn in the solder mask admits only the net whose pads lie in it. A rule area blocks along its outline, and only what it forbids: tracks, vias or both. Reject shorts and broken connections.
 
-**Cost.** Default local cost is $L+L_{45}+10V+J$ plus configured layer and guide costs. For trace $e$, $d_e$ is the length removed or changed in position, layer, or width. For via $v$, $m_v$ is 1 when the via is removed or changes position, span, drill, or diameter, and 0 otherwise.
+**Cost.** By default a route costs $L+L_{45}+10V+J$, plus configured layer and guide costs. $L$ is the length of its tracks and $L_{45}$ that of its diagonal ones, both in mm. $V$ counts its new vias and $J$ its bends. A part that moves adds 1 for each mm and 1 for each quarter turn. Changes to copper that was there before add the rework price $R$. For trace $e$, $d_e$ is the length removed or changed in position, layer, or width. For via $v$, $m_v$ is 1 when the via is removed or changes position, span, drill, or diameter, and 0 otherwise.
 
 $$
 R=\sum_e\mathbf 1[d_e>0]+\sum_e d_e+10\sum_v m_v .
@@ -116,25 +87,9 @@ $$
 
 ## Electrical limits
 
-In a radial load case, $I_j$ is load current, $I_e$ branch current, and $\Delta V_p$ the DC drop along supply path $p$. Branch $e$ has length $L_e$, width $w_e$, thickness $t_e$, and copper resistivity $\rho$.
-
-$$
-I_e=\sum_{j\ \mathrm{downstream\ of}\ e}I_j,\qquad
-\Delta V_p=\sum_{e\in p}I_e\,\frac{\rho L_e}{w_et_e}.
-$$
-
-**Power.** Size traces and vias for the load cases. Check clearance for voltage and fabrication limits.
+**Supplied limits.** The policy can give a net `electrical` limits for its current, clearance, voltage drop, track width and vias. Each route of that net is then checked as if every track and via on it carried the whole current of the net. AutoPCB does not work these limits out itself, and a route that meets them still needs an electrical review.
 
 **Pairs.** New catalog designs can seed two parallel lanes with 45° launches. Check separation, length difference, and reference coverage along the coupled run. Verify launch gaps, impedance, and stackup through the electrical review.
-
-## Silkscreen
-
-Label $i$ has anchor $a_i$ and footprint region $K_i$. Its distance $d_i$ is the shortest distance to any point $u$ in $K_i$. Ink areas $A_{c,i}$, $A_{h,i}$, and $A_{o,i}$ measure clipping, hiding, and overlap. The review cost $C_{\mathrm{silk}}$ uses weights $\alpha_i,\beta_i,\gamma_i,\delta_i$ in that order.
-
-$$
-d_i=\inf_{u\in K_i}\|a_i-u\|_2,\qquad
-C_{\mathrm{silk}}=\sum_i(\alpha_i d_i+\beta_i A_{c,i}+\gamma_i A_{h,i}+\delta_i A_{o,i}).
-$$
 
 ## Acceptance
 

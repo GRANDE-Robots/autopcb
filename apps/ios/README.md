@@ -2,7 +2,7 @@
 
 A thin SwiftUI shell that controls `autopcb serve` running on your computer. A phone cannot run KiCad, so the app pairs with the server, keeps the pairing in the Keychain, and shows the server's web page in a locked web view.
 
-**Build status: built only in CI.** The code is written in a container with no Xcode. The macOS CI job (`.github/workflows/ios.yml`) is the only place it is compiled and its unit and UI tests run, on a simulator. `Core/` uses CryptoKit and Security for the certificate pin, so it no longer builds with the Swift toolchain on Linux.
+**Build status.** The app is built and tested only in CI, on a simulator (`.github/workflows/ios.yml`).
 
 ## How to pair
 

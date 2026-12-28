@@ -16,12 +16,6 @@ Record the operating conditions and evidence behind each requirement. Tie review
 
 A catalog design can enable area minimization by adding `compact_outline` with a positive `margin_mm` and a list of `movable_groups`. Each group lists parts that may translate together. All other parts retain their catalog poses. An empty list permits trimming around fixed placement. `minimum_mm` and `size_mm` give the lower and upper dimensions for each axis. A user-specified maximum can lower that ceiling. An exact size takes precedence.
 
-## Schematic and silkscreen
-
-Group related circuits and use consistent spacing. Keep reference and value text close to each part. Use wires where they explain local circuit structure, keep labels clear, and preserve component references and pin names.
-
-Label connectors, indicators, and test points by function where space permits. Keep pin-1 and polarity marks beside the relevant part. Check legibility after assembly and inspect silkscreen clearance against exposed pads, mask openings, other text, and board edges.
-
 ## Older projects
 
 AutoPCB can read historical `design/` paths. Move each controlled collection, such as `release_inputs/`, as a unit with its manifest and evidence. `data/archive/` is reserved for local snapshots outside the active input search.

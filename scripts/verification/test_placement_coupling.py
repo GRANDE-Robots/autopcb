@@ -118,7 +118,7 @@ class SmallBoards:
         return self.save(), b1, r50
 
     def bottleneck(self) -> Path:
-        """Two wall parts leave a one-track gap that three nets must share.
+        """Two wall parts leave a gap 0.02 mm too narrow for a track of three nets.
 
         SIGNAL, A and B each have a locked pad on either side of the wall. W1 and
         W2 may move, and both lie farther from every pad than the nearby radius.
@@ -128,8 +128,8 @@ class SmallBoards:
         self.net("WALL1", "WALL2", "A", "B")
         self.place("J1", (2.0, 4.0))
         self.place("J2", (8.0, 4.0))
-        self.part("W1", (5.0, 2.05), (0.6, 3.3), "WALL1")
-        self.part("W2", (5.0, 5.95), (0.6, 3.3), "WALL2")
+        self.part("W1", (5.0, 2.05), (0.6, 3.32), "WALL1")
+        self.part("W2", (5.0, 5.95), (0.6, 3.32), "WALL2")
         for net, y in (("A", 6.0), ("B", 2.0)):
             self.part(f"{net}1", (2.0, y), (0.5, 0.5), net, locked=True)
             self.part(f"{net}2", (8.0, y), (0.5, 0.5), net, locked=True)

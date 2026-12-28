@@ -492,7 +492,7 @@ class WorkingSaveTests(unittest.TestCase):
                 patch("pcb.net_routing.working_save.run_native") as native,
             ):
                 exclusive.return_value.__enter__.return_value = None
-                with self.assertRaisesRegex(RuntimeError, "editor lock"):
+                with self.assertRaisesRegex(RuntimeError, "board open and does not"):
                     save_working(
                         project, run_id, apply=True, progress=lambda _message: None
                     )

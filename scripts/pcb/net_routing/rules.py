@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from core.kicad_sexpr import Form, parse
-from core.pcb_io import enabled_copper_layers, net_classes
+from core.pcb_io import enabled_copper_layers, joined_net_classes, net_classes
 from pcb.net_routing.rule_conditions import (
     Always,
     Comparison,
@@ -234,6 +234,7 @@ class RoutingRules:
         minimum_clearance,
         *,
         mates=None,
+        members=None,
         layer_names=None,
         hole_clearance=0,
     ):
@@ -247,17 +248,19 @@ class RoutingRules:
             minimum_width: board minimum track width, in nm.
             minimum_clearance: board minimum clearance, in nm.
             mates: the other net of each net that KiCad pairs by name.
+            members: the classes that a net's class joins, by net name; the class alone
+                for a net that is left out.
             layer_names: as for ``RuleReader``.
             hole_clearance: board clearance from a hole to copper, in nm.
         """
         self.rules, self.regions = tuple(rules), tuple(regions)
         self.classes, self.assignments = classes, assignments
         self.minimum_width, self.minimum_clearance = minimum_width, minimum_clearance
-        self.mates = mates or {}
+        self.mates, self.members = mates or {}, members or {}
         self.layer_names = layer_names or {layer: (layer,) for layer in COPPER_LAYERS}
         self.hole_clearance = hole_clearance
         self.selectors = frozenset(s for rule in self.rules for s in rule.selectors)
-        self._obstacles, self._joined = {}, {}
+        self._obstacles = {}
 
     @classmethod
     def from_board(cls, board, rules_path: Path):
@@ -294,6 +297,9 @@ class RoutingRules:
             design.m_MinClearance,
             mates={
                 name: str(mate.GetNetname()) for name, mate in mates.items() if mate
+            },
+            members={
+                name: tuple(joined_net_classes(net)) for name, net in nets.items()
             },
             layer_names=layer_names,
             hole_clearance=design.m_HoleClearance,
@@ -356,16 +362,7 @@ class RoutingRules:
     def class_of(self, net: str) -> tuple[str, tuple[str, ...]]:
         """The effective net class of a net, and the classes that it joins."""
         joined = self.assignments.get(net, "Default")
-        if joined not in self._joined:
-            parts, words = [], []
-            for word in joined.split(","):
-                words.append(word)
-                # The name of a class can have commas of its own.
-                if ",".join(words) in self.classes:
-                    parts.append(",".join(words))
-                    words = []
-            self._joined[joined] = (*parts, *words)
-        return joined, self._joined[joined]
+        return joined, self.members.get(net, (joined,))
 
     def choices(
         self, kind: str, bound: str, first: RuleItem, second: RuleItem | None = None
@@ -403,7 +400,8 @@ class RoutingRules:
         Outputs:
             The preferred track width and gap of the rules, or those of the net classes,
             within the limits of the rules, and the clearance between the nets. The gap is
-            no less than that clearance. Rules about courtyards and areas do not count.
+            no less than that clearance. Rules about courtyards and areas do not count; a
+            rule that may apply counts where it asks for more.
         """
         first, second = (self.track(net, layer) for net in nets)
         width = max(
@@ -411,8 +409,10 @@ class RoutingRules:
             for item in (first, second)
         )
         gap = self._within("diff_pair_gap", gap, self.minimum_clearance, first, second)
-        (rule,) = self.choices("clearance", "minimum", first, second)
-        between = rule.minimum if rule is not None and rule.minimum else between
+        between = max(
+            rule.minimum if rule is not None and rule.minimum else between
+            for rule in self.choices("clearance", "minimum", first, second)
+        )
         return width, max(gap, between), between
 
     def pair_clearance(
@@ -441,14 +441,18 @@ class RoutingRules:
     def _within(self, kind: str, value: int, least: int, *items: RuleItem) -> int:
         """Replace a value by the preferred one of the rules and keep it within their
         limits, where ``least`` is the lower limit of the board; all in nm."""
-        for bound, pick, default in (
-            ("preferred", lambda _, wanted: wanted, value),
-            ("maximum", min, 10**12),
-            ("minimum", max, least),
-        ):
-            (rule,) = self.choices(kind, bound, *items)
-            value = pick(value, default if rule is None else getattr(rule, bound))
-        return value
+        preferred, maxima, minima = (
+            [
+                default if rule is None else getattr(rule, bound)
+                for rule in self.choices(kind, bound, *items)
+            ]
+            for bound, default in (
+                ("preferred", value),
+                ("maximum", 10**12),
+                ("minimum", least),
+            )
+        )
+        return max(*minima, min(*maxima, max(preferred)))
 
     def of_obstacle(
         self, obstacle: Obstacle, layer: str

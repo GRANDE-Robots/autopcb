@@ -426,8 +426,8 @@ class JointPlanTests(unittest.TestCase):
         nets = {"A": [(5, 2), (1, 5), (7, 6)], "B": [(6, 4), (0, 1)]}
         pads = [
             Obstacle(
-                site(x - 0.2, y - 0.2).point,
-                site(x + 0.2, y + 0.2).point,
+                site(x - 0.25, y - 0.25).point,
+                site(x + 0.25, y + 0.25).point,
                 ("F.Cu",),
                 name,
                 "pad",
@@ -546,7 +546,7 @@ class JointPlanBoardTests(unittest.TestCase):
 
     def test_a_request_for_the_plan_alone_ends_when_the_plan_fails(self):
         with tempfile.TemporaryDirectory() as folder:
-            result = self.request(folder, (3.2, 4.8), joint=True)
+            result = self.request(folder, (3.21, 4.79), joint=True)
         self.assertEqual(result["status"], "no_complete_candidate_found")
         (trial,) = result["trials"]
         plan = trial["joint_plan"]

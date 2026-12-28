@@ -19,7 +19,7 @@ from pathlib import Path
 import pcbnew
 
 from core.kicad_sexpr import quote
-from core.pcb_io import net_classes
+from core.pcb_io import assigned_net_classes, net_classes
 from core.toolchain import kicad_cli
 from pcb.net_routing.rule_conditions import RuleItem, Truth, read_condition
 from pcb.net_routing.rule_regions import read_regions
@@ -41,9 +41,14 @@ class RulesBoard:
 
     MARK = 7_000_000
 
-    def __init__(self, folder: Path):
-        """Save the board and its project, with the net USB_D+ in the classes Fast and
-        0,2 mm."""
+    def __init__(self, folder: Path, names=("Fast", "0,2 mm"), assigned=None):
+        """Save the board and its project.
+
+        Inputs:
+            folder: folder for the files.
+            names: the net classes beside Default.
+            assigned: those that have the net USB_D+; all when None.
+        """
         self.path = folder / "sample.kicad_pcb"
         board = pcbnew.BOARD()
         board.SetLayerName(pcbnew.F_Cu, "Top")
@@ -94,7 +99,10 @@ class RulesBoard:
         }
         classes = [
             {"name": name, "priority": priority, **sizes}
-            for name, priority in (("Default", 2147483647), ("Fast", 0), ("0,2 mm", 1))
+            for name, priority in (
+                ("Default", 2147483647),
+                *((name, index) for index, name in enumerate(names)),
+            )
         ]
         self.path.with_suffix(".kicad_pro").write_text(
             json.dumps(
@@ -105,7 +113,7 @@ class RulesBoard:
                         "classes": classes,
                         "netclass_patterns": [
                             {"netclass": name, "pattern": "USB_*"}
-                            for name in ("Fast", "0,2 mm")
+                            for name in (names if assigned is None else assigned)
                         ],
                     },
                     "text_variables": {"KIND": "Track", "GAP": "7mm"},
@@ -290,6 +298,26 @@ class RuleConditionTests(unittest.TestCase):
                     # A drawing, a text and a zone are different types in KiCad.
                     if kind != "Shape" or answer.certain:
                         self.assertIs(answer, Truth.YES if holds else Truth.NO)
+
+    def test_a_comma_in_the_name_of_a_class_does_not_make_two_of_it(self):
+        names = "Fast", "USB", "Fast,USB"
+        for assigned in (("Fast,USB",), ("Fast", "USB")):
+            with tempfile.TemporaryDirectory() as folder:
+                sample = RulesBoard(Path(folder), names, assigned)
+                for name in names:
+                    condition = f"A.hasNetclass('{name}')"
+                    with self.subTest(condition, assigned=assigned):
+                        holds = sample.judge(condition)["Track"]
+                        self.assertEqual(holds, name in assigned)
+                        board = pcbnew.LoadBoard(str(sample.path))
+                        rules = RoutingRules.from_board(
+                            board, sample.path.with_suffix(".kicad_dru")
+                        )
+                        track = rules.track("USB_D+", "F.Cu")
+                        answer = read_condition(condition)(track, None)
+                        self.assertIs(answer, Truth.YES if holds else Truth.NO)
+                net = board.FindNet("USB_D+")
+                self.assertEqual(assigned_net_classes(net), set(assigned))
 
     def test_facts_about_other_copper_are_known_for_a_new_track_and_open_otherwise(
         self,

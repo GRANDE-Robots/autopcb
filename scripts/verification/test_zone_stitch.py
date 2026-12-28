@@ -60,9 +60,8 @@ class ZoneStitchGeometryTests(unittest.TestCase):
         )
         trace = Trace("GND", "F.Cu", mm(0.5), (mm(10), mm(10)), (mm(10), mm(11)))
         via = Via("GND", (mm(10), mm(10)), mm(0.5), mm(0.3))
-        # Integer bounding envelopes include a safety inflation. The actual
-        # native shapes have exactly the required 0.2 mm physical gap.
-        self.assertFalse(
+        # The gap is exactly the required 0.2 mm.
+        self.assertTrue(
             shortcut_clearance_checker(
                 native_shortcut_obstacles(board), profile_for=lambda _: profile
             )((trace,))

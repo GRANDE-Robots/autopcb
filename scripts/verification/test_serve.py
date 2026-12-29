@@ -620,7 +620,54 @@ setTimeout(async () => {
         asked = {
             status: self.page_output(tail, status) for status in ("401", "429", "500")
         }
-        self.assertEqual(asked, {"401": "2", "429": "2", "500": "7"})
+        self.assertEqual(asked, {"401": "2", "429": "2", "500": "12"})
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_tells_when_the_computer_is_silent_and_recovers(self):
+        tail = """
+const shown = {};
+document.getElementById = (id) => shown[id] ||= Object.assign(box(), {
+  textContent: "",
+  replaceChildren(...nodes) { this.textContent = ""; this.append(...nodes); },
+  append(...nodes) { this.textContent += nodes.map((node) => node.textContent).join(); },
+});
+const lost = async () => { throw new TypeError("Failed to fetch"); };
+const asleep = (path, { signal }) => new Promise((done, fail) => {
+  signal.addEventListener("abort", () => fail(new Error("aborted")));
+});
+const well = async (path) => ({
+  ok: true, status: 200, json: async () => ({ jobs: [], projects: [{ name: "Board", path: "b" }] }),
+});
+globalThis.setTimeout = (callback) => queueMicrotask(callback);
+setImmediate(async () => {
+  for (const answer of [lost, well, asleep, well]) {
+    globalThis.fetch = answer;
+    for (const timer of timers) await timer();
+    console.log(shown.projects.textContent + "|" + shown.jobs.textContent);
+  }
+});
+"""
+        page = PAGE.read_text("utf-8")
+        silent = json.loads(re.search(r'"unreachable": (".*?")', page).group(1))
+        self.assertEqual(
+            self.page_output(tail).splitlines()[-4:],
+            [
+                f"{silent}|{silent}",
+                "Board|No jobs yet.",
+                f"Board|{silent}",
+                "Board|No jobs yet.",
+            ],
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_itself_tells_why_an_action_was_refused(self):
+        tail = """
+const line = box();
+const dialog = { querySelector: () => line, showModal() { this.open = true; } };
+document.getElementById = (id) => id === "message" ? dialog : box();
+start("route", {}, "a").then(() => console.log(dialog.open, line.textContent));
+"""
+        self.assertEqual(self.page_output(tail, "409").splitlines()[-1], "true refused")
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_offers_to_apply_only_a_preview_that_improves_the_board(self):

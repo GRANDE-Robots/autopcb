@@ -38,7 +38,8 @@ from pathlib import Path
 
 import pcbnew
 
-from core.pcb_io import BoardSaveGuard, copper_width
+from core.console import RefusalMessage
+from core.pcb_io import BoardSaveGuard, copper_width, saved_board
 from core.compat import strict_zip
 
 
@@ -200,7 +201,7 @@ class FootprintDragCommand:
             parser.error("each reference may appear only once")
 
         guard = BoardSaveGuard.capture(board_path, source_sha) if args.apply else None
-        board = pcbnew.LoadBoard(str(board_path))
+        board = saved_board(board_path)
         before_unconnected = FootprintDragCommand.unconnected_count(board)
         connectivity = board.GetConnectivity()
         connectivity.Build(board)
@@ -415,7 +416,7 @@ class FootprintDragCommand:
         return 0
 
 
-main = FootprintDragCommand()
+main = RefusalMessage("Footprint move", FootprintDragCommand())
 
 
 if __name__ == "__main__":

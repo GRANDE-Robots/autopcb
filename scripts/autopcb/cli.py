@@ -23,7 +23,7 @@ import sys
 from autopcb import design, jobs
 from autopcb.layout import Budget, Layout, MachineBudget
 from autopcb.native import Native
-from autopcb.version import installed_version
+from autopcb.version import VERSION
 from autopcb.workspace import UserData, Workspace
 from core.project import ProjectPaths
 
@@ -95,9 +95,7 @@ class CommandParser:
         root.add_argument(
             "--project", type=Path, help="KiCad file or project directory"
         )
-        root.add_argument(
-            "--version", action="version", version=f"AutoPCB {installed_version()}"
-        )
+        root.add_argument("--version", action="version", version=f"AutoPCB {VERSION}")
         root.add_argument(
             "--kicad-cli", type=Path, help="KiCad command-line tool to use"
         )

@@ -19,7 +19,7 @@ from unittest import mock
 from autopcb import cli
 from autopcb.native import Native
 from autopcb.qualification import ReferenceDesign
-from autopcb.version import installed_version
+from autopcb.version import VERSION
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -100,13 +100,15 @@ class CommandLineTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as stopped:
                 cli.parser().parse_args(["--version"])
         self.assertEqual(stopped.exception.code, 0)
-        self.assertEqual(printed.getvalue(), f"AutoPCB {installed_version()}\n")
+        self.assertEqual(printed.getvalue(), f"AutoPCB {VERSION}\n")
 
-    def test_the_package_and_the_ios_app_have_one_version(self):
+    def test_the_program_the_package_and_the_ios_app_have_one_version(self):
         project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        version = re.search(r'^version = "(.+)"', project, re.MULTILINE).group(1)
+        package = re.search(r'^version = "(.+)"', project, re.MULTILINE).group(1)
         plist = plistlib.loads((ROOT / "apps/ios/Resources/Info.plist").read_bytes())
-        self.assertEqual(plist["CFBundleShortVersionString"], version)
+        self.assertEqual(
+            (VERSION, plist["CFBundleShortVersionString"]), (package, package)
+        )
 
     def test_a_proposal_that_is_not_an_object_is_reported(self):
         proposal = self.folder / "proposal.json"

@@ -205,7 +205,7 @@ class AliasReconciliation:
         if not cli.is_file():
             raise RuntimeError("KiCad CLI is required for net reconciliation")
         with Snapshot(source) as snapshot:
-            schematic = (native_path(snapshot.directory, ".kicad_sch")).read_bytes()
+            schematic = source.with_suffix(".kicad_sch").read_bytes()
             protected = ProtectedState.capture(snapshot.original, schematic)
             progress("Checking saved schematic and PCB connectivity")
             before_report = _drc(
@@ -217,8 +217,9 @@ class AliasReconciliation:
             )
             before_bytes = snapshot.board_path.read_bytes()
             before_board = pcbnew.LoadBoard(str(snapshot.board_path))
-            if before_board is None or protected.differences(before_bytes, schematic):
-                raise RuntimeError("Could not preserve protected items in the baseline")
+            if before_board is None:
+                raise RuntimeError("KiCad could not reopen the refilled snapshot")
+            protected.check_native_save(before_bytes, schematic)
             before = summarize_drc(
                 before_report,
                 segment_identities=_segment_identities(before_bytes),

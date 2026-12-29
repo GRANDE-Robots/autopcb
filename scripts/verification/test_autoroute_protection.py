@@ -25,6 +25,19 @@ BOARD = """(kicad_pcb
 )"""
 
 
+# One part as KiCad 9 and a development version before KiCad 10 save it, then as KiCad
+# 10 rewrites it.
+OLDER_PART = """(net 0 "") (net 1 "GND") (net 2 "VCC")
+ (footprint "PART" (layer "F.Cu") (uuid "part") (at 3 4)
+   (fp_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (layer "F.Cu") (net 2) (uuid "poly"))
+   (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "GND")
+     (tenting (front none) (back none)) (uuid "pad"))))"""
+NEWER_PART = """(footprint "PART" (layer "F.Cu") (uuid "part") (at 3 4)
+   (duplicate_pad_numbers_are_jumpers no)
+   (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "GND") (uuid "pad"))
+   (fp_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (layer "F.Cu") (net "VCC") (uuid "poly"))))"""
+
+
 class ProtectedBoardTests(unittest.TestCase):
     """Checks which board and schematic edits the protected state reports."""
 
@@ -58,6 +71,47 @@ class ProtectedBoardTests(unittest.TestCase):
     def test_a_board_of_an_older_kicad_says_to_save_it_again(self):
         with self.assertRaisesRegex(ValueError, "older KiCad .* save it and retry"):
             self.capture(board=BOARD.replace("(uuid ", "(tstamp "))
+
+    def test_a_part_that_a_newer_kicad_writes_in_another_form_is_unchanged(self):
+        older, newer = (BOARD.rstrip()[:-1] + part for part in (OLDER_PART, NEWER_PART))
+        baseline = self.capture(older)
+        self.assertEqual(baseline.differences(newer.encode(), b"schematic"), ())
+        for was, now in (
+            ("(at 3 4)", "(at 3 5)"),
+            ('(net "GND")', '(net "VCC")'),
+            ('(net "VCC")', '(net "GND")'),
+            ('(net "GND")', ""),
+            ("(xy 1 0) (xy 1 1)", "(xy 1 1) (xy 1 0)"),
+            ("jumpers no", "jumpers yes"),
+            ("(at 0 0) (size", "(tenting (front yes) (back none)) (at 0 0) (size"),
+        ):
+            with self.subTest(now=now):
+                self.assertIn(was, newer)
+                self.assertEqual(
+                    baseline.differences(
+                        newer.replace(was, now).encode(), b"schematic"
+                    ),
+                    ("fixed footprints",),
+                )
+
+    def test_a_net_code_counts_as_the_net_that_the_board_gives_it(self):
+        older = BOARD.rstrip()[:-1] + OLDER_PART
+        baseline = self.capture(older)
+        recoded = older.replace("(net 1 ", "(net 7 ")
+        self.assertEqual(baseline.differences(recoded.encode(), b"schematic"), ())
+        for was, now in (
+            ('F.Cu") (net 1 "GND")', 'F.Cu") (net 2 "VCC")'),
+            ('F.Cu") (net 1 "GND")', 'F.Cu") (net 2 "GND")'),
+            ("(net 2)", "(net 1)"),
+        ):
+            with self.subTest(now=now):
+                self.assertIn(was, older)
+                self.assertEqual(
+                    baseline.differences(
+                        older.replace(was, now).encode(), b"schematic"
+                    ),
+                    ("fixed footprints",),
+                )
 
     def test_text_cut_out_of_its_box_is_protected_like_other_text(self):
         text = '(gr_text "REV A" (at 1 1) (layer "F.SilkS" knockout) (uuid "text"))'

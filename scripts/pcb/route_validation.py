@@ -229,13 +229,20 @@ class NativeDrc:
             refill_zones: Refill zones before checking.
         Outputs:
             The parsed report. Raises ValueError for a non-boolean option or a saved
-            refill that was not requested, and RuntimeError when KiCad fails, omits
-            schematic parity or returns an incomplete report.
+            refill that was not requested, and RuntimeError when the schematic is
+            missing or KiCad fails, omits schematic parity or returns an incomplete
+            report.
         """
         if not isinstance(schematic_parity, bool):
             raise ValueError("schematic_parity must be true or false")
         if not isinstance(refill_zones, bool) or (save_refill and not refill_zones):
             raise ValueError("Only a requested zone refill may be saved")
+        schematic = board.with_suffix(".kicad_sch")
+        if schematic_parity and not schematic.is_file():
+            raise RuntimeError(
+                f"This check compares the board with its schematic, and the project has no "
+                f"{schematic.name}. Save it in KiCad under the name of the board first."
+            )
         command = [str(cli), "pcb", "drc", "--all-track-errors", "--severity-all"]
         if refill_zones:
             command.append("--refill-zones")

@@ -24,6 +24,7 @@ import math
 from pathlib import Path
 import time
 
+from core.console import RefusalMessage
 from core.kicad_campaign import CampaignPlanner
 from core.paths import asset_root, required_policy
 from core.toolchain import kicad_cli
@@ -1004,7 +1005,7 @@ class DrcCleanupCommand:
         return 0
 
 
-main = DrcCleanupCommand()
+main = RefusalMessage("DRC repair", DrcCleanupCommand())
 
 if __name__ == "__main__":
     raise SystemExit(main())

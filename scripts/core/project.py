@@ -96,6 +96,11 @@ class ProjectProfile:
         return pairs
 
     @classmethod
+    def without_pairs(cls, native: Path) -> bool:
+        """Whether the reviewed profile of a native file's design says it has no pairs."""
+        return cls._pairs(cls.beside(native)) == []
+
+    @classmethod
     def paired(cls, native: Path, native_nets: set[str]) -> set[str]:
         """The nets of a board that its profile declares in a pair.
 

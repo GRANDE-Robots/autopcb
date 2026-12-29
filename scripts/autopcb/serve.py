@@ -36,7 +36,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from autopcb.board_picture import BoardPicture
 from autopcb.native import engine_path, own_command
-from autopcb.version import installed_version
+from autopcb.version import VERSION
 from autopcb.workspace import Workspace
 
 PAGE = Path(__file__).with_name("serve.html")
@@ -372,7 +372,7 @@ class ServeApp:
                 200,
                 {
                     "product": "AutoPCB",
-                    "version": installed_version(),
+                    "version": VERSION,
                     "api": 1,
                     "authorized": authorized,
                 },

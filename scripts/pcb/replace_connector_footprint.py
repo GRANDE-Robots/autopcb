@@ -25,7 +25,8 @@ from pathlib import Path
 
 import pcbnew
 
-from core.pcb_io import BoardSaveGuard
+from core.console import RefusalMessage
+from core.pcb_io import BoardSaveGuard, saved_board
 
 
 class ConnectorReplaceCommand:
@@ -181,7 +182,7 @@ class ConnectorReplaceCommand:
         if set(duplicate_targets) & set(pad_map.values()):
             parser.error("a duplicated new pad may not also be a primary mapped pad")
 
-        board = pcbnew.LoadBoard(str(board_path))
+        board = saved_board(board_path)
         before_unconnected = ConnectorReplaceCommand.unconnected_count(board)
         old = board.FindFootprintByReference(args.reference)
         if old is None:
@@ -318,7 +319,7 @@ class ConnectorReplaceCommand:
         return 0
 
 
-main = ConnectorReplaceCommand()
+main = RefusalMessage("Connector replacement", ConnectorReplaceCommand())
 
 
 if __name__ == "__main__":

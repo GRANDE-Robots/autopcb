@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from core import pcb_io
-from core.pcb_io import BoardSaveGuard, copper_width
+from core.pcb_io import BoardSaveGuard, copper_width, saved_board
 
 
 class BoardSaveGuardTests(unittest.TestCase):
@@ -320,6 +320,13 @@ class BoardSaveGuardTests(unittest.TestCase):
                 guard.save(object(), source, save_with_sidecars, lambda _path: None)
             self.assertEqual(source.read_bytes(), b"original")
             self.assertEqual(list(Path(directory).glob(".board-save-*")), [])
+
+    def test_a_board_that_kicad_cannot_read_is_named(self):
+        with tempfile.TemporaryDirectory(prefix="autopcb-damaged-board-") as folder:
+            path = Path(folder) / "damaged.kicad_pcb"
+            path.write_text("(kicad_pcb", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "cannot read damaged.kicad_pcb"):
+                saved_board(path)
 
     def test_unreadable_candidate_is_not_published(self):
         with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:

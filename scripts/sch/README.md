@@ -13,10 +13,10 @@ Small tools that tidy one saved KiCad schematic without changing its nets. Run t
 ## Limits
 
 - An action works on one file, the project's top sheet. For another sheet, pass that file: `--project path/to/sheet.kicad_sch`. Save and close it in KiCad first; the tools do not check that. Run KiCad's electrical rules check afterwards.
-- `labels-deduplicate` keeps more than one label where each does more than name the wire: it joins wires that cross without a junction, sits on a pin that lies inside the wire, holds a wire end that is bare without it, or assigns a net class. It also leaves every label on a wire that has a global label with 0.01 mm text.
+- `labels-deduplicate` keeps more than one label where each does more than name the wire: it joins wires that cross without a junction, sits on a pin that lies inside the wire, holds a wire end that is bare without it, or assigns a net class. It also leaves every label on a wire that has a global label with 0.01 mm text. Where wires are drawn on top of each other, KiCad can report one more bare wire end afterwards; the nets stay the same.
 - `labels-orient` does not move the intersheet references of a label. Local and hierarchical labels stay as they are.
 - `no-connects` stops with one message, exit status 2 and an untouched file at the first marker that it cannot place: one that is not on a pin, a wire end or a sheet pin and has 1.27 mm away either no pin, several pins, or a pin that is connected to another pin. Move such a marker in KiCad. The tool does not check whether the pin it moves a marker to has a label, so read the list first.
-- `sync-one` takes an absolute library path. It compares text, so a symbol that differs only in its indentation is reported as changed.
+- `sync-one` takes an absolute library path. It compares text, so a symbol that differs only in its indentation is reported as changed. A symbol name that does not exist ends in a Python traceback, and the library stays untouched.
 
 ## File Structure
 

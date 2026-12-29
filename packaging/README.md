@@ -6,7 +6,7 @@ Builds and checks the desktop distribution of AutoPCB. Building needs Python 3.1
 
 ## Signing
 
-The Release workflow signs what it has the secrets for and builds the rest as before. Add them in GitHub under Settings > Secrets and variables > Actions > New repository secret. Pull requests and the other workflows never receive them.
+The Release workflow signs what it has the secrets for and builds the rest as before. Add them in GitHub under Settings > Secrets and variables > Actions > New repository secret. No other workflow uses them.
 
 ### Android
 
@@ -19,7 +19,8 @@ Android installs an update only when it has the same key as the app on the phone
    ```
 
 2. Add the secret `ANDROID_KEYSTORE` with the text that `base64 < autopcb.keystore` prints, and `ANDROID_KEYSTORE_PASSWORD` with the password.
-3. Start the Release workflow. The draft then has `AutoPCB-<version>-android.apk` in place of the `-android-debug.apk`. Compare the certificate's SHA-256 digest in the log of the Android build with the one that `keytool -list -keystore autopcb.keystore` prints.
+3. Start the Release workflow. The draft then has `AutoPCB-<version>-android.apk` in place of the `-android-debug.apk`. Compare the certificate's SHA-256 digest in the log of the Android build with the one that `keytool -list -keystore autopcb.keystore` prints; `keytool` writes it in capitals with colons.
+4. From 2027 Google plans to let phones everywhere install only apps of a [verified developer](https://developer.android.com/developer-verification), also from outside its store, unless the user has unlocked other apps, which takes a day. Register `org.granderobots.autopcb` with that digest in the [Android Developer Console](https://developer.android.com/developer-verification/guides/android-developer-console), 25 USD.
 
 ### macOS
 
@@ -39,6 +40,18 @@ macOS blocks a downloaded app until Apple has checked it, which Apple calls nota
    | `MACOS_NOTARY_ISSUER` | The issuer ID shown above the team keys |
 
 5. Start the Release workflow. In both macOS builds, the step "Notarize the disk image" must show the status `Accepted`, and "Check disk image" the line `source=Notarized Developer ID`.
+
+### Windows
+
+The installer is not signed, and no workflow step signs it yet. A signature makes Windows name the publisher. It does not end the warning at once: that goes away when enough people have installed AutoPCB.
+
+[SignPath Foundation](https://signpath.org/terms) signs open-source programs free of charge and suits AutoPCB best. Windows then names SignPath Foundation as the publisher.
+
+1. Publish a release first, because they take only programs that are already released.
+2. Turn on two-factor authentication for everyone who can change the repository, and add the section "Code signing policy" that their terms describe to the root README and the release notes.
+3. [Apply](https://signpath.org/apply). Once they accept, a signing step can go into `installers.yml`. A person approves each signing.
+
+To be named as the publisher yourself, or to sell AutoPCB under a second license, which their terms rule out, use [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/quickstart) instead. It costs 9.99 USD a month (November 2026), for organizations in the US, Canada, the EU, the UK and some other countries, and for persons in the US and Canada.
 
 ## File Structure
 

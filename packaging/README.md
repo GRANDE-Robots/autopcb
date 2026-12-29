@@ -41,6 +41,8 @@ macOS blocks a downloaded app until Apple has checked it, which Apple calls nota
 
 5. Start the Release workflow. In both macOS builds, the step "Notarize the disk image" must show the status `Accepted`, and "Check disk image" the line `source=Notarized Developer ID`. Apple can [hold the first submission](https://developer.apple.com/forums/thread/840373) of a new account for days. The macOS builds then stop after two hours and the draft stays as it was. Start the workflow again later, or remove `MACOS_NOTARY_KEY` to release an app that is signed but not notarized.
 
+The signing steps ran once without Apple's certificate, on 29 December 2026 in the Installers workflow, on an Apple silicon and an Intel Mac. With a self-made certificate, all 78 programs and libraries carried the signature, a timestamp and the hardened runtime, which Apple requires, and the app opened and routed both reference designs. That trial needed the entitlement `com.apple.security.cs.disable-library-validation`, because a self-made certificate has no Team ID that shows the app and its libraries belong together. A Developer ID certificate has one, so the builder leaves the entitlement out. Not tried: a Developer ID certificate, notarizing, and the first start of a downloaded copy.
+
 ### Windows
 
 The installer is not signed, and no workflow step signs it yet. A signature makes Windows name the publisher. It does not end the warning at once: that goes away when enough people have installed AutoPCB.

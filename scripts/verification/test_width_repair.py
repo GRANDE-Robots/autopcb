@@ -125,10 +125,17 @@ class OlderBoardTests(unittest.TestCase):
         from pcb import width_repair
 
         self.compile_rules()
-        (self.project / PROFILE_NAME).unlink()
-        status, printed = self.run_command(width_repair, "--apply")
-        self.assertEqual(status, 1, printed)
-        self.assertIn("USB_DATA or ETH_DATA", printed)
+        profile = self.project / PROFILE_NAME
+        settings = json.loads(profile.read_text(encoding="utf-8"))
+        for change in (
+            {"high_speed_reviewed": False},
+            {"differential_pairs": [["USB_DP", "USB_DM"]]},
+        ):
+            with self.subTest(change=change):
+                profile.write_text(json.dumps({**settings, **change}))
+                status, printed = self.run_command(width_repair, "--apply")
+                self.assertEqual(status, 1, printed)
+                self.assertIn("USB_DATA or ETH_DATA", printed)
 
     def test_rules_are_compiled_for_a_project_without_a_rules_file(self):
         rules = self.source.with_suffix(".kicad_dru")

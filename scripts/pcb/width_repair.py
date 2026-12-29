@@ -2391,13 +2391,13 @@ class WidthRepair:
         self.critical = project_high_speed_nets(
             design, {str(net) for net in board.GetNetsByName() if str(net)}
         )
-        if not self.critical and not ProjectProfile.reviewed(design):
+        if not self.critical and not ProjectProfile.without_pairs(design):
             raise RuntimeError(
-                "This project does not say which nets carry USB or Ethernet data, and "
-                "their tracks must keep their width. In KiCad, give those nets the net "
-                f"class USB_DATA or ETH_DATA. Or list the pairs in {PROFILE_NAME} with "
-                "high_speed_reviewed set to true; an empty list says that there are none. "
-                "Then run this again."
+                "This project names no net of the board that carries USB or Ethernet "
+                "data, and the tracks of such nets must keep their width. In KiCad, give "
+                "those nets the net class USB_DATA or ETH_DATA. Or list the pairs, with "
+                f"their net names on the board, in {PROFILE_NAME} with high_speed_reviewed "
+                "set to true; an empty list says that there are none. Then run this again."
             )
         if any(self.tracks[uid].GetNetname() in self.critical for uid in self.minima):
             raise RuntimeError(

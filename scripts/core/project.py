@@ -96,9 +96,9 @@ class ProjectProfile:
         return pairs
 
     @classmethod
-    def reviewed(cls, native: Path) -> bool:
-        """Whether the profile of a native file's design lists its pairs, even none."""
-        return cls._pairs(cls.beside(native)) is not None
+    def without_pairs(cls, native: Path) -> bool:
+        """Whether the reviewed profile of a native file's design says it has no pairs."""
+        return cls._pairs(cls.beside(native)) == []
 
     @classmethod
     def paired(cls, native: Path, native_nets: set[str]) -> set[str]:

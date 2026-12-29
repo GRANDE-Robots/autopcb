@@ -368,7 +368,7 @@ class DesktopBuildCommand:
                     )
             else:
                 InstallerBuilder.run(executable, "--help")
-            ThirdPartyLicenses()(scratch / "work" / "autopcb", bundle)
+            ThirdPartyLicenses()(scratch / "work" / "autopcb", bundle, version)
             stage = scratch / "ready"
             stage.mkdir()
             if args.bundle_only:

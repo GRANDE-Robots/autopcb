@@ -5,6 +5,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 import fnmatch
 import importlib
+import platform
 import re
 import shutil
 import struct
@@ -184,7 +185,7 @@ class ThirdPartyLicensesTests(unittest.TestCase):
             repr(("base.pyz", modules)), encoding="utf-8"
         )
         with patch.object(sys, "path", [str(self.site), *sys.path]):
-            return self.collect(self.work, self.bundle)
+            return self.collect(self.work, self.bundle, "1.2.3")
 
     def test_a_bundled_distribution_brings_its_license(self):
         target = self.write(self.site / "demo.py")
@@ -197,6 +198,31 @@ class ThirdPartyLicensesTests(unittest.TestCase):
             "GNU GENERAL PUBLIC LICENSE",
             (target / "GPL-3.0.txt").read_text(encoding="utf-8"),
         )
+
+    def test_the_index_names_the_source_code_of_each_version(self):
+        lines = (self.write(self.site / "demo.py") / "README.txt").read_text().split()
+        for address in (
+            "https://github.com/GRANDE-Robots/autopcb/tree/v1.2.3",
+            f"https://www.python.org/ftp/python/{platform.python_version()}/",
+            "https://pypi.org/project/demo/1.0/#files",
+        ):
+            self.assertIn(address, lines)
+
+    def test_a_copied_text_does_not_keep_a_mode_that_lets_everyone_write(self):
+        self.text.chmod(0o666)
+        target = self.write(self.site / "demo.py")
+        own, copied = (
+            (target / name).stat().st_mode for name in ("README.txt", "demo/LICENSE")
+        )
+        self.assertEqual(oct(copied), oct(own))
+
+    def test_the_release_notes_name_the_source_code_of_the_qt_that_is_bundled(self):
+        project = (PACKAGING.parent / "pyproject.toml").read_text(encoding="utf-8")
+        pinned = re.search(r"PySide6-Essentials==([\d.]+)\"", project).group(1)
+        notes = (PACKAGING / "release-notes.md").read_text(encoding="utf-8")
+        self.assertEqual(set(re.findall(r"PySide6[ -](\d[\d.]*\d)", notes)), {pinned})
+        for address in self.collect.addresses("PySide6_Essentials", pinned):
+            self.assertIn(f"<{address.strip()}>", notes)
 
     def test_a_windows_bundle_brings_the_terms_of_the_microsoft_runtime(self):
         with patch.object(sys, "platform", "win32"):

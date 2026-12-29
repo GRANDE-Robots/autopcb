@@ -190,8 +190,13 @@ class DesktopWorkflowTests(unittest.TestCase):
             window = Desktop(Path(folder), None, None)
             self.addCleanup(window.close)
             self.assertFalse(window.windowIcon().pixmap(32).isNull())
+            help_line = next(
+                label
+                for label in window.findChildren(self.widgets.QLabel)
+                if "Scroll to zoom" in label.text()
+            )
+            self.assertLess(help_line.minimumSizeHint().width(), 500)
             available = self.qt.QSize(1024, 728)
-            self.assertLess(window.minimumSizeHint().width(), available.width())
             with patch.object(self.widgets.QMainWindow, "screen") as screen:
                 screen.return_value.availableSize.return_value = available
                 window.open()

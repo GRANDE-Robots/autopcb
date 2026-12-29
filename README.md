@@ -295,11 +295,13 @@ Generated output goes to `results/`, which Git ignores.
 
 Copyright (C) 2026 GRANDE Robots and Aaron John Sabu.
 
-AutoPCB and its documentation are free software: you may use, change and share them under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 or, at your option, any later version. They come without any warranty. See [LICENSE](LICENSE). The pictures and films in [`docs/media`](docs/media/README.md) are not under this license: they show KiCad demo boards and are under CC BY-SA 4.0, with the credits given there.
+Every file in this repository, except those named below, is free software: you may use, change and share it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 or, at your option, any later version. It comes without any warranty. See [LICENSE](LICENSE). The pictures and films in [`docs/media`](docs/media/README.md) are not under this license: they show KiCad demo boards and are under CC BY-SA 4.0, with the credits given there. The Gradle wrapper in [`apps/android`](apps/android/README.md), which is `gradlew`, `gradlew.bat` and `gradle/wrapper`, is under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). The license texts of other software, as in [`packaging/licenses`](packaging/licenses/README.md), belong to their authors.
 
 KiCad, whose `pcbnew` module AutoPCB loads, has the same license and is installed separately. KiCad® is a registered trademark of LF Projects, LLC. AutoPCB is an independent project, not affiliated with or endorsed by the KiCad project or LF Projects.
 
 As additional permissions under section 7 of the license, you may:
 
 - use, change and share without conditions the parts of AutoPCB that it copies into your designs, reports and production files. What you make with AutoPCB is yours.
-- share AutoPCB together with the Microsoft Visual C++ runtime, which its Windows installer contains.
+- share AutoPCB, also with your changes, together with the Microsoft Visual C++ runtime, which its Windows installer contains, without giving that runtime's source code.
+
+If you send a change, you keep your copyright, you agree that it is published under this license with the additional permissions above, and you confirm that you have the right to agree to that.

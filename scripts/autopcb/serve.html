@@ -27,15 +27,16 @@ img.board { cursor: zoom-in; }
 #message { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); }
 #message p { margin: 0 0 14px; overflow-wrap: anywhere; }
 #message button { width: 100%; }
-.actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.actions .act { flex: 1 30%; }
 button.act { min-height: 44px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; }
 button.act:disabled { opacity: .5; }
 .job { padding: 10px 0; border-top: 1px solid var(--line); }
 .job:first-child { border-top: 0; }
 .job .board, .job .act { margin-top: 8px; }
 .job .act { width: 100%; }
-.row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-.pill { font-size: 13px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; }
+.row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: baseline; }
+.pill { font-size: 13px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
 .pill.ok { color: var(--ok); border-color: var(--ok); } .pill.bad { color: var(--bad); border-color: var(--bad); }
 .detail { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .empty, .error { color: var(--muted); }

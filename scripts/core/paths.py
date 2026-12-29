@@ -11,6 +11,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -284,14 +285,18 @@ class RequiredPolicy:
         """The file ``config/<name>`` of a project; ends the command without it.
 
         Inputs:
-            parser: The tool's argument parser, which reports the missing file and
-                exits with status 2.
+            parser: The tool's argument parser, which reports a file that is missing or
+                is not JSON and exits with status 2.
             project: Folder that holds the KiCad project files.
             name: File name under the project's ``config`` folder.
         """
         path = asset_root(project) / "config" / name
         if not path.is_file():
             parser.error(f"this project has no {path}, which holds this tool's rules")
+        try:
+            json.loads(path.read_bytes())
+        except ValueError as error:
+            parser.error(f"{path} is not a JSON file: {error}")
         return path
 
 

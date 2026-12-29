@@ -1,11 +1,12 @@
 """test_pcb_command_guards.py: check that PCB editing commands require explicit,
-source-bound in-place writes, and end a refusal with one message.
+source-bound in-place writes, and say in one message why they stop.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import io
 import sys
@@ -17,6 +18,7 @@ from unittest import mock
 import pcbnew
 
 from core.console import RefusalMessage
+from core.paths import required_policy
 from pcb import (
     drag_routed_footprints,
     reconcile_named_nets,
@@ -42,6 +44,31 @@ class RefusalMessageTests(unittest.TestCase):
     def test_a_fault_of_the_program_keeps_its_traceback(self):
         with self.assertRaises(KeyError):
             self.ending(KeyError("name"))
+
+
+class RequiredPolicyTests(unittest.TestCase):
+    """Checks what a command says about the rules file that it needs."""
+
+    def test_a_rules_file_that_is_missing_or_not_json_is_named(self):
+        with tempfile.TemporaryDirectory(prefix="autopcb-rules-") as folder:
+            path = Path(folder).resolve() / "config" / "branch_widths.json"
+            path.parent.mkdir()
+            for text, reason in ((None, "has no"), ('{"schema": 1,}', "not a JSON")):
+                if text:
+                    path.write_text(text, encoding="utf-8")
+                with self.subTest(text=text), self.assertRaises(SystemExit) as stopped:
+                    with contextlib.redirect_stderr(io.StringIO()) as printed:
+                        required_policy(
+                            argparse.ArgumentParser(), Path(folder), path.name
+                        )
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn(reason, printed.getvalue())
+                self.assertIn(str(path), printed.getvalue())
+            path.write_text('{"schema": 1}', encoding="utf-8")
+            self.assertEqual(
+                required_policy(argparse.ArgumentParser(), Path(folder), path.name),
+                path,
+            )
 
 
 class PcbCommandGuardTests(unittest.TestCase):

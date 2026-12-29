@@ -850,6 +850,22 @@ place();
         der = ssl.PEM_cert_to_DER_cert(presented)
         self.assertEqual(hashlib.sha256(der).hexdigest(), certificate.pin())
 
+    def test_a_browser_that_refuses_the_certificate_again_and_again_is_logged_once(
+        self,
+    ):
+        server = Server(self.app, "127.0.0.1", 0)
+        self.addCleanup(server.http.server_close)
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as log:
+            for phone in ("192.168.1.7", "192.168.1.7", "192.168.1.8"):
+                try:
+                    raise ssl.SSLError(1, "certificate unknown")
+                except ssl.SSLError:
+                    server.http.handle_error(None, (phone, 50000))
+        self.assertEqual(
+            [line.split(":")[0] for line in log.getvalue().splitlines()],
+            [f"Dropped a connection from 192.168.1.{phone}" for phone in (7, 8)],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

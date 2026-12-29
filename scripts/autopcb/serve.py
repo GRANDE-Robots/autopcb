@@ -615,9 +615,18 @@ class ServeCertificate:
 class TlsHttpServer(ThreadingHTTPServer):
     """A threading HTTP server that needs no name server and logs dropped handshakes.
 
-    Browsers drop the handshake while they show the self-signed certificate warning,
-    and a client that speaks plain HTTP fails it; neither needs a traceback.
+    A browser drops one handshake for every request that follows its warning of the
+    self-signed certificate, and a client that speaks plain HTTP fails it. Neither
+    needs a traceback, nor a line each time, which would push the QR code off the
+    terminal.
     """
+
+    def __init__(self, *arguments):
+        """Inputs:
+        arguments: Address and request handler, as for ``ThreadingHTTPServer``.
+        """
+        self.dropped = set()  # every line that was logged
+        super().__init__(*arguments)
 
     def server_bind(self) -> None:
         """Bind the address without the name lookup of ``HTTPServer``.
@@ -629,14 +638,16 @@ class TlsHttpServer(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, client_address) -> None:
-        """Log a failed TLS handshake or dropped connection; report anything else."""
+        """Log a failed TLS handshake or dropped connection; report anything else.
+
+        The same failure from the same address is logged once.
+        """
         failure = sys.exc_info()[1]
         if isinstance(failure, (ssl.SSLError, ConnectionError)):
-            print(
-                f"Dropped a connection from {client_address[0]}: {failure}",
-                file=sys.stderr,
-                flush=True,
-            )
+            line = f"Dropped a connection from {client_address[0]}: {failure}"
+            if line not in self.dropped:
+                self.dropped.add(line)
+                print(line, file=sys.stderr, flush=True)
         else:
             super().handle_error(request, client_address)
 

@@ -1,8 +1,8 @@
 # Test on a real phone
 
-This test shows what an emulator cannot: a camera, a real Wi-Fi network, a firewall, and a phone in a hand. Allow about 15 minutes, after about 10 minutes of preparation on the computer. You need no knowledge of programming or of circuit boards.
+This test shows what an emulator cannot: a camera, a real Wi-Fi network, a firewall, and a phone in a hand. Allow about 15 minutes for the Android phone and 5 for the iPhone, after about 10 minutes of preparation on the computer. You need no knowledge of programming or of circuit boards.
 
-Nobody has done this test yet. The words of AutoPCB below were read from the running server and page, or from the texts of the Android app. The words of the phone's own system differ between makers and versions.
+Nobody has done this test yet, so these times are estimates. The words of AutoPCB below were read from the running server and page, or from the texts of the Android app. The words of the phone's own system differ between makers and versions.
 
 You need:
 
@@ -37,13 +37,15 @@ Linux:
 autopcb --project ~/Documents/phonetest/phonetest.kicad_pro serve --host 0.0.0.0
 ```
 
-You should see "AutoPCB is serving", a link that starts with `https://`, and a QR code. If the system asks whether AutoPCB may accept connections, allow it. Write down whether it asked. Leave the window open until the end of the test. Do not show the link or the code to others: whoever has them can run jobs on this computer.
+You should see "AutoPCB is serving", a link that starts with `https://`, and a QR code. If the system asks whether AutoPCB may accept connections, allow it. Write down whether it asked. macOS may also ask whether Terminal may open files in your Documents folder; allow that too. Leave the window open until the end of the test. Do not show the link or the code to others: whoever has them can run jobs on this computer.
 
 ## Android phone
 
 Open the file that ends in `.apk` from the release on the phone. Android asks you to allow the installation of apps from this source.
 
 The run of step 5 took 2 to 4 minutes on our test computer. Do steps 6 to 9 meanwhile; if it ends sooner, do them all the same.
+
+If you return to the app while the computer is out of reach, "Cannot reach the computer" fills the whole screen, with the buttons "Retry" and "Pair again". Tap "Retry" when the connection is back. That is not a failure.
 
 | Step | Do this | You should see |
 | --- | --- | --- |
@@ -53,7 +55,7 @@ The run of step 5 took 2 to 4 minutes on our test computer. Do steps 6 to 9 mean
 | 4 | Tap the board, zoom with two fingers, turn the phone sideways and back, then go back as you do in other apps. | The board fills the screen both ways. Going back closes the picture and stays in AutoPCB. |
 | 5 | Tap "Route", wait until it says "Running", and tap "Route" again. | "A job is already running for this project". "Close" removes the message. |
 | 6 | Lock the phone for half a minute, and unlock it. Then use another app for half a minute, and come back. | The job went on. Within a few seconds the words after "preview 87 open" change, for example to "Drawing tracks: net 22 of 49". |
-| 7 | Turn on airplane mode, wait 15 seconds, and turn it off. | "Cannot reach the computer. Check that autopcb serve is running and that this phone is on the same network or Tailscale." Once the phone has Wi-Fi again, the jobs return without a tap. |
+| 7 | Without leaving AutoPCB, swipe down from the top of the screen and turn on airplane mode. If the Wi-Fi stays on, turn it off too. Wait 15 seconds, and turn everything back. | "Cannot reach the computer. Check that autopcb serve is running and that this phone is on the same network or Tailscale." Once the phone has Wi-Fi again, the jobs return without a tap. |
 | 8 | In the phone's settings choose the dark theme and the largest text. Return to AutoPCB and tap "phonetest". | A dark page with large text. Nothing is cut off, and you need not scroll sideways. |
 | 9 | Set the phone's language to Spanish, Hindi and Simplified Chinese in turn, and return to AutoPCB each time. Then set your own language again. | "Proyectos", "प्रोजेक्ट" or "工程" in place of "Projects". |
 | 10 | When the run has ended, tap "See the preview", and then "Apply this preview". | "Preview: 0 open" and a board with colored lines. After about a minute "Saved, work in progress", and the board at the top has the lines too. A few connections left open are not a fault of the phone. |
@@ -102,6 +104,6 @@ Open an [issue](https://github.com/GRANDE-Robots/autopcb/issues) with the table 
 1. A screenshot of the phone.
 2. The lines in the terminal below the QR code. Copy neither the link nor the code. Lines that start with "Dropped a connection" are normal when a browser is used.
 3. If a job says "Failed": the text below the job.
-4. Only if the Android app closes by itself: its crash log. This needs a cable and Google's [platform tools](https://developer.android.com/tools/releases/platform-tools). In the phone's settings tap "Build number" seven times, turn on "USB debugging" in the developer options, connect the phone and allow the computer. Run `adb logcat -b crash -d > crash.txt` in the folder of the tools, and attach the part of `crash.txt` that names `autopcb`. Turn "USB debugging" off again.
+4. Only if the Android app closes by itself: its crash log. This needs a cable and Google's [platform tools](https://developer.android.com/tools/releases/platform-tools). In the phone's settings tap "Build number" seven times, turn on "USB debugging" in the developer options, connect the phone and allow the computer. In a terminal, go to the folder of the tools, run `./adb logcat -b crash -d > crash.txt`, and attach the part of `crash.txt` that names `autopcb`. Turn "USB debugging" off again.
 
 Issues are public. If the link or the code was visible to anyone, start the server once with `serve --new-token` in place of `serve`; the old link then stops working.

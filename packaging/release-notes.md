@@ -27,6 +27,6 @@ AutoPCB is free software under the GNU General Public License, version 3 or late
 
 - A person working through a design of their own in the desktop app on Windows or macOS.
 - The installers on a computer without developer tools, or as a user downloads them, with the system's warnings. The Windows steps for that are in `packaging/check_windows_release.ps1`.
-- The Android app, and the page in Safari, on a real phone. [`docs/phone-test.md`](https://github.com/GRANDE-Robots/autopcb/blob/master/docs/phone-test.md) is a test of 15 minutes for it.
+- The Android app, and the page in Safari, on a real phone. [`docs/phone-test.md`](https://github.com/GRANDE-Robots/autopcb/blob/master/docs/phone-test.md) is a test for it.
 - The Spanish, Hindi and Simplified Chinese texts of the phone page and apps are machine translations that no native speaker has reviewed.
 - No hardware evidence. Bench bring-up of the reference boards is pending.

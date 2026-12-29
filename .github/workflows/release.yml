@@ -27,6 +27,12 @@ jobs:
 
   installers:
     uses: ./.github/workflows/installers.yml
+    secrets:
+      certificate: ${{ secrets.MACOS_CERTIFICATE }}
+      certificate_password: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      notary_key: ${{ secrets.MACOS_NOTARY_KEY }}
+      notary_key_id: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+      notary_issuer: ${{ secrets.MACOS_NOTARY_ISSUER }}
 
   android:
     uses: ./.github/workflows/android.yml

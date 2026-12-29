@@ -128,6 +128,17 @@ class InstallerBuilder:
         subprocess.run([str(arg) for arg in arguments], cwd=ROOT, check=True)
 
     @staticmethod
+    def binaries(folder: Path, magic: bytes) -> list[Path]:
+        """Return the files in a folder, links left out, that begin with ``magic``."""
+        found = []
+        for path in sorted(folder.rglob("*")):
+            if path.is_file() and not path.is_symlink():
+                with path.open("rb") as handle:
+                    if handle.read(len(magic)) == magic:
+                        found.append(path)
+        return found
+
+    @staticmethod
     def macos(bundle: Path, output: Path, version: str, icon: Path) -> Path:
         """Build a macOS disk image holding the app bundle.
 
@@ -137,9 +148,10 @@ class InstallerBuilder:
             version: Project version.
             icon: The ``.icns`` file of the app.
         Outputs:
-            The ``AutoPCB-<version>-macos-<architecture>.dmg`` path. The app is signed with
-            the identity that ``AUTOPCB_CODESIGN_IDENTITY`` names. Without one it gets an
-            ad-hoc signature, which Apple silicon needs to run it but which names nobody.
+            The ``AutoPCB-<version>-macos-<architecture>.dmg`` path. The image and the code
+            in it are signed for notarization with the identity that
+            ``AUTOPCB_CODESIGN_IDENTITY`` names. Without one the code gets an ad-hoc
+            signature, which Apple silicon needs to run it but which names nobody.
         """
         image = bundle.parent / "image"
         contents = image / "AutoPCB.app" / "Contents"
@@ -167,18 +179,24 @@ class InstallerBuilder:
                 },
                 handle,
             )
+        # Inside out, because --deep does not sign programs and libraries under Resources.
+        code = {
+            path.parents[2] if path.parents[2].suffix == ".framework" else path
+            for path in InstallerBuilder.binaries(engine, b"\xcf\xfa\xed\xfe")
+        }
+        code = [*sorted(code), contents.parent]
         signer = os.environ.get("AUTOPCB_CODESIGN_IDENTITY")
-        InstallerBuilder.run(
-            "codesign",
-            "--force",
-            "--deep",
-            *(("--timestamp", "--options", "runtime") if signer else ()),
-            "--sign",
-            signer or "-",
-            contents.parent,
-        )
+        sign = ["codesign", "--force", "--sign", signer or "-"]
+        hardened = []
+        if signer:
+            sign.append("--timestamp")
+            hardened = ["--options", "runtime"]
+        InstallerBuilder.run(*sign, *hardened, *code)
+        InstallerBuilder.run("codesign", "--verify", "--strict", *code)
         target = output / f"AutoPCB-{version}-macos-{platform.machine()}.dmg"
         InstallerBuilder.disk_image(image, target)
+        if signer:
+            InstallerBuilder.run(*sign, target)
         return target
 
     @staticmethod
@@ -216,12 +234,7 @@ class InstallerBuilder:
         ``dpkg-shlibdeps`` works them out from every program and library in the bundle. It
         fails, and raises CalledProcessError, when this computer lacks one of them.
         """
-        binaries = []
-        for path in sorted(bundle.rglob("*")):
-            if path.is_file() and not path.is_symlink():
-                with path.open("rb") as handle:
-                    if handle.read(4) == b"\x7fELF":
-                        binaries.append(path)
+        binaries = InstallerBuilder.binaries(bundle, b"\x7fELF")
         project = bundle.parent / "shlibdeps"
         (project / "debian").mkdir(parents=True)
         (project / "debian" / "control").write_text(

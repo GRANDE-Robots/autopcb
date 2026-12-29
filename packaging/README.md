@@ -1,6 +1,6 @@
 # packaging
 
-Builds and checks the desktop distribution of AutoPCB. Building needs Python 3.12, whose license text the bundle carries. On macOS, set `AUTOPCB_CODESIGN_IDENTITY` to a signing identity to sign the app; without it the app gets an ad-hoc signature, which names nobody.
+Builds and checks the desktop distribution of AutoPCB. Building needs Python 3.12, whose license text the bundle carries. On macOS, set `AUTOPCB_CODESIGN_IDENTITY` to a signing identity to sign the app and the disk image; without it both get an ad-hoc signature, which names nobody.
 
 `build_desktop.py` runs PyInstaller with `autopcb.spec`, collects the license texts with `third_party.py`, and wraps the program folder in the installer of the system it runs on. `check_installed.py` then checks the installed program the same way on every system.
 
@@ -21,13 +21,32 @@ Android installs an update only when it has the same key as the app on the phone
 2. Add the secret `ANDROID_KEYSTORE` with the text that `base64 < autopcb.keystore` prints, and `ANDROID_KEYSTORE_PASSWORD` with the password.
 3. Start the Release workflow. The draft then has `AutoPCB-<version>-android.apk` in place of the `-android-debug.apk`. Compare the certificate's SHA-256 digest in the log of the Android build with the one that `keytool -list -keystore autopcb.keystore` prints.
 
+### macOS
+
+macOS blocks a downloaded app until Apple has checked it, which Apple calls notarizing, and Apple checks only apps signed with a Developer ID certificate.
+
+1. Join the [Apple Developer Program](https://developer.apple.com/programs/enroll/), 99 USD a year. Users see the name of the member: GRANDE Robots for an organization, which needs a D-U-N-S number and a website of its own, or your legal name for a person.
+2. Make a [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/), which only the account holder can do. Open it on the Mac that made the request, then export it with its private key from Keychain Access as a `.p12` file with a password.
+3. In App Store Connect, under Users and Access > Integrations > App Store Connect API > Team Keys, make a key with the access Developer. Its `.p8` file can be downloaded only once.
+4. Add these secrets:
+
+   | Secret | Value |
+   | --- | --- |
+   | `MACOS_CERTIFICATE` | What `base64 < certificate.p12` prints |
+   | `MACOS_CERTIFICATE_PASSWORD` | The password of the `.p12` file |
+   | `MACOS_NOTARY_KEY` | The text of the `.p8` file |
+   | `MACOS_NOTARY_KEY_ID` | The ID of that key |
+   | `MACOS_NOTARY_ISSUER` | The issuer ID shown above the team keys |
+
+5. Start the Release workflow. In both macOS builds, the step "Notarize the disk image" must show the status `Accepted`, and "Check disk image" the line `source=Notarized Developer ID`.
+
 ## File Structure
 
 | File | Relevance | Dependencies | Used by |
 | --- | --- | --- | --- |
 | [`app_icon.py`](app_icon.py) | Renders the application icon into the icon file of Windows (`.ico`) or macOS (`.icns`). | PySide6, `scripts/autopcb/autopcb.svg` | `build_desktop.py`, `scripts/verification/test_build_desktop.py` |
 | [`autopcb.spec`](autopcb.spec) | What PyInstaller bundles: the command-line program, the program without a console on Windows, the data files and the engine's sources without their tests. On Linux it leaves out the system libraries. | PyInstaller, `hooks/` | `build_desktop.py` |
-| [`build_desktop.py`](build_desktop.py) | Builds the bundle, then a platform installer on the host system: Inno Setup on Windows, a disk image on macOS and a Debian package on Linux. The Debian package depends on KiCad 10 and on the system libraries that `dpkg-shlibdeps` finds the bundle needs. | `app_icon.py`, `autopcb.spec`, `third_party.py`, PyInstaller, Inno Setup 6 on Windows, `dpkg-dev` on Linux | `.github/workflows/installers.yml`, manual builds, `scripts/verification/test_build_desktop.py` |
+| [`build_desktop.py`](build_desktop.py) | Builds the bundle, then a platform installer on the host system: Inno Setup on Windows, a disk image on macOS and a Debian package on Linux. Signs every program and library in the macOS app, then the app and the image. The Debian package depends on KiCad 10 and on the system libraries that `dpkg-shlibdeps` finds the bundle needs. | `app_icon.py`, `autopcb.spec`, `third_party.py`, PyInstaller, Inno Setup 6 on Windows, `codesign` on macOS, `dpkg-dev` on Linux | `.github/workflows/installers.yml`, manual builds, `scripts/verification/test_build_desktop.py` |
 | [`check_installed.py`](check_installed.py) | Checks an installed program. `start` checks the help, the license texts, `doctor` and that the desktop window opens, and saves a screenshot. `qualify` runs both reference projects, checks their boards and draft packages, and starts an edit campaign. | An installed AutoPCB, KiCad 10, a display, ImageMagick on Linux | `check_linux_release.sh`, `.github/workflows/installers.yml` |
 | [`check_linux_release.sh`](check_linux_release.sh) | Three-phase check of the Debian package on an Ubuntu system with KiCad 10: `install` checks the files, the desktop entry and the start, `qualify` runs both reference projects, `remove` checks that nothing is left. | A built `.deb`, `check_installed.py` | `.github/workflows/installers.yml`, manual qualification |
 | [`check_windows_release.ps1`](check_windows_release.ps1) | Two-phase check of the Windows installer on a clean Windows 11 x64 VM. Phase Install checks setup, the Start menu entry and the missing-KiCad diagnostic. Phase Qualify, after installing KiCad 10, runs both reference projects from the installed executable, guides a person through the desktop and checks uninstall. | A built installer, KiCad 10 | Manual qualification on a VM |

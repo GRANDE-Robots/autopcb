@@ -95,6 +95,59 @@ class DiskImageTests(unittest.TestCase):
             self.attempts(4)
 
 
+class MacSigningTests(unittest.TestCase):
+    """Each program and library of the app is signed, and the app after them."""
+
+    def commands(self, signer: str) -> list[list[str]]:
+        """Return the packaging commands of a small app, with paths below its Resources."""
+        module = packaging_module("build_desktop")
+        with (
+            tempfile.TemporaryDirectory(prefix="autopcb-mac-") as folder,
+            patch.object(module.InstallerBuilder, "run") as run,
+            patch.dict(module.os.environ, {"AUTOPCB_CODESIGN_IDENTITY": signer}),
+        ):
+            bundle = Path(folder) / "dist" / "AutoPCB"
+            for name, start in (
+                ("AutoPCB", b"\xcf\xfa\xed\xfe"),
+                ("_internal/Qt.framework/Versions/A/Qt", b"\xcf\xfa\xed\xfe"),
+                ("_internal/Qt.framework/Versions/A/Resources/Info.plist", b"<?xml"),
+                ("_internal/lib/one.so", b"\xcf\xfa\xed\xfe"),
+                ("engine/run.py", b"import sys"),
+            ):
+                path = bundle / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(start)
+            icon = Path(folder) / "icon.icns"
+            icon.write_bytes(b"icns")
+            module.InstallerBuilder.macos(bundle, Path(folder), "1.2.3", icon)
+            app = Path(folder) / "dist" / "image" / "AutoPCB.app"
+            inside = app / "Contents" / "Resources" / "AutoPCB"
+            return [
+                [
+                    part.relative_to(inside).as_posix()
+                    if isinstance(part, Path) and part.is_relative_to(inside)
+                    else getattr(part, "suffix", part)
+                    for part in call.args
+                ]
+                for call in run.call_args_list
+            ]
+
+    CODE = ["AutoPCB", "_internal/Qt.framework", "_internal/lib/one.so", ".app"]
+
+    def test_an_identity_signs_all_code_and_the_image_for_notarization(self):
+        sign, verify, image, seal = self.commands("Developer ID")
+        identity = ["codesign", "--force", "--sign", "Developer ID", "--timestamp"]
+        self.assertEqual(sign, [*identity, "--options", "runtime", *self.CODE])
+        self.assertEqual(verify, ["codesign", "--verify", "--strict", *self.CODE])
+        self.assertEqual((image[0], image[-1]), ("hdiutil", ".dmg"))
+        self.assertEqual(seal, [*identity, ".dmg"])
+
+    def test_without_an_identity_the_code_gets_an_ad_hoc_signature(self):
+        sign, _, image = self.commands("")
+        self.assertEqual(sign, ["codesign", "--force", "--sign", "-", *self.CODE])
+        self.assertEqual(image[0], "hdiutil")
+
+
 class ThirdPartyLicensesTests(unittest.TestCase):
     """Every bundled file needs an owner, and every owner but AutoPCB a license text."""
 

@@ -235,8 +235,8 @@ The manual [Release workflow](.github/workflows/release.yml) runs the rules, tes
 | --- | --- | --- |
 | Windows installer | Built on `windows-2022`, the desktop tests run, installed, its Start menu entry and desktop window checked, both reference designs routed with it, and removed. | A clean Windows 11 PC without developer tools, which is the manual check below. Not code-signed. |
 | Linux package | Built, installed, its desktop window opened, both reference designs routed with it, and removed. | Other distributions than Ubuntu 24.04. |
-| macOS disk images | Built on `macos-15` for Apple silicon and `macos-15-intel` for Intel, the desktop tests run, installed, the desktop window opened, and both reference designs routed with them. | A downloaded copy, which macOS blocks until the user allows it. Not notarized. |
-| Android APK | Unit tests, and pairing over HTTP and HTTPS and the choice of language on an emulator. Signed with a debug key. | A device, the translations, the camera QR scan, and a store signing key. |
+| macOS disk images | Built on `macos-15` for Apple silicon and `macos-15-intel` for Intel, the desktop tests run, installed, the desktop window opened, and both reference designs routed with them. | A downloaded copy, which macOS blocks until the user allows it, unless the app is [notarized](packaging/README.md#signing). |
+| Android APK | Unit tests, and pairing over HTTP and HTTPS and the choice of language on an emulator, all with the debug build. | A device, the translations, the camera QR scan, and an update of a [signed](packaging/README.md#signing) app. |
 | iOS app | Unit tests, and pairing over HTTPS and the choice of language on a simulator. No build is released. | The translations, and a real iPhone, which needs an Apple Developer account. |
 
 Hardware evidence stays pending until the bench bring-up of the reference boards is run.

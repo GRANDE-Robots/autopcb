@@ -1,6 +1,6 @@
 # packaging
 
-Builds and checks the desktop distribution of AutoPCB. Building needs Python 3.12, whose license text the bundle carries. On macOS, set `AUTOPCB_CODESIGN_IDENTITY` to a signing identity to sign the app and the disk image; without it both get an ad-hoc signature, which names nobody.
+Builds and checks the desktop distribution of AutoPCB. Building needs Python 3.12, whose license text the bundle carries. On macOS, set `AUTOPCB_CODESIGN_IDENTITY` to a signing identity to sign the app and the disk image; without it the app gets an ad-hoc signature, which names nobody, and the image none.
 
 `build_desktop.py` runs PyInstaller with `autopcb.spec`, collects the license texts with `third_party.py`, and wraps the program folder in the installer of the system it runs on. `check_installed.py` then checks the installed program the same way on every system.
 
@@ -18,15 +18,15 @@ Android installs an update only when it has the same key as the app on the phone
    keytool -genkeypair -storetype PKCS12 -keystore autopcb.keystore -alias autopcb -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=GRANDE Robots"
    ```
 
-2. Add the secret `ANDROID_KEYSTORE` with the text that `base64 < autopcb.keystore` prints, and `ANDROID_KEYSTORE_PASSWORD` with the password.
+2. Add the secret `ANDROID_KEYSTORE` with the text that `base64 < autopcb.keystore` prints, on Windows in Git Bash, and `ANDROID_KEYSTORE_PASSWORD` with the password.
 3. Start the Release workflow. The draft then has `AutoPCB-<version>-android.apk` in place of the `-android-debug.apk`. Compare the certificate's SHA-256 digest in the log of the Android build with the one that `keytool -list -keystore autopcb.keystore` prints; `keytool` writes it in capitals with colons.
-4. From 2027 Google plans to let phones everywhere install only apps of a [verified developer](https://developer.android.com/developer-verification), also from outside its store, unless the user has unlocked other apps, which takes a day. Register `org.granderobots.autopcb` with that digest in the [Android Developer Console](https://developer.android.com/developer-verification/guides/android-developer-console), 25 USD.
+4. From 2027 Google plans to let phones everywhere install only apps of a [verified developer](https://developer.android.com/developer-verification), also from outside its store, unless the user has unlocked other apps, which takes a day. Register `org.granderobots.autopcb` with that digest in the [Android Developer Console](https://developer.android.com/developer-verification/guides/android-developer-console), 25 USD. Do it soon: when 50 phones have the app, Google also asks for an APK that is signed with the key and holds a text from the console.
 
 ### macOS
 
 macOS blocks a downloaded app until Apple has checked it, which Apple calls notarizing, and Apple checks only apps signed with a Developer ID certificate.
 
-1. Join the [Apple Developer Program](https://developer.apple.com/programs/enroll/), 99 USD a year. Users see the name of the member: GRANDE Robots for an organization, which needs a D-U-N-S number and a website of its own, or your legal name for a person.
+1. Join the [Apple Developer Program](https://developer.apple.com/programs/enroll/), 99 USD a year. Users see the name of the member: GRANDE Robots for an organization, which must be a legal entity with a D-U-N-S number and a website of its own, or your legal name for a person.
 2. Make a [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/), which only the account holder can do. Open it on the Mac that made the request, then export it with its private key from Keychain Access as a `.p12` file with a password.
 3. In App Store Connect, under Users and Access > Integrations > App Store Connect API > Team Keys, make a key with the access Developer. Its `.p8` file can be downloaded only once.
 4. Add these secrets:
@@ -39,7 +39,7 @@ macOS blocks a downloaded app until Apple has checked it, which Apple calls nota
    | `MACOS_NOTARY_KEY_ID` | The ID of that key |
    | `MACOS_NOTARY_ISSUER` | The issuer ID shown above the team keys |
 
-5. Start the Release workflow. In both macOS builds, the step "Notarize the disk image" must show the status `Accepted`, and "Check disk image" the line `source=Notarized Developer ID`.
+5. Start the Release workflow. In both macOS builds, the step "Notarize the disk image" must show the status `Accepted`, and "Check disk image" the line `source=Notarized Developer ID`. Apple can [hold the first submission](https://developer.apple.com/forums/thread/840373) of a new account for days. The macOS builds then stop after two hours and the draft stays as it was. Start the workflow again later, or remove `MACOS_NOTARY_KEY` to release an app that is signed but not notarized.
 
 ### Windows
 

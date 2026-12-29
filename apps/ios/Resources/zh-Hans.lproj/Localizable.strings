@@ -10,10 +10,10 @@
 "forget" = "忘记这台电脑";
 "status_bad_link" = "这不是 AutoPCB 配对链接。";
 "status_unreachable" = "无法连接到电脑。请确认 autopcb serve 正在运行，并且这部手机与电脑在同一网络或 Tailscale 上。";
-"status_untrusted" = "电脑出示的证书与配对时不同。如果您没有删除那台电脑上 AutoPCB 保存的证书，则可能有人正在拦截连接。请仅使用您自己屏幕上显示的链接重新配对。";
+"status_untrusted" = "电脑出示的证书与配对时不同。如果您没有删除那台电脑上 AutoPCB 保存的证书，则可能有人正在拦截连接。请仅使用您自己的电脑屏幕上显示的链接重新配对。";
 "status_not_autopcb" = "该地址不是受支持的 AutoPCB 服务器。";
 "status_token_rejected" = "电脑拒绝了访问令牌。请使用最新的链接重新配对。";
 "pair_title" = "与您的电脑配对";
 "link_field" = "配对链接";
 "camera_unavailable" = "相机不可用。请改为粘贴链接。";
-"keychain_failed" = "无法将配对保存到钥匙串。";
+"keychain_failed" = "无法将配对信息保存到钥匙串。";

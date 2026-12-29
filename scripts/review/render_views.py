@@ -8,12 +8,11 @@ import os
 import subprocess
 from pathlib import Path
 
-from core.paths import default_project, long_path
+from core.paths import default_project, library_directories, long_path
 
 import pcbnew
 
 from core.export_helpers import assert_current_inputs, require, sha, writejson
-from review.refresh_gallery import ReviewGallery
 from core.toolchain import kicad_cli
 
 
@@ -88,12 +87,9 @@ class ViewRender:
         schs = list(self.project.glob("*.kicad_sch"))
         require(len(boards) == len(schs) == 1, "One board and one schematic required")
         self.board, self.schematic = boards[0], schs[0]
-        # v4.1 now deliberately has one editable schematic source.  Validate the
-        # source itself rather than probing any retired/history folder beneath the
-        # synced project root.
         require(
             "\n\t(sheet\n" not in self.schematic.read_text(encoding="utf8"),
-            "One flattened v4.1 schematic source required; found hierarchy sheets",
+            "A schematic with one sheet is required; found hierarchical sheets",
         )
         self.sources = [self.board, self.schematic]
         self.cli = cli
@@ -102,18 +98,32 @@ class ViewRender:
         """Hash the board and schematic, keyed by their path inside the project."""
         return {p.relative_to(self.project).as_posix(): sha(p) for p in self.sources}
 
+    def library_hashes(self) -> dict:
+        """Hash the library files and tables, keyed by their path inside the project."""
+        root = long_path(self.project)
+        files = [
+            path
+            for directory in library_directories(root)
+            for path in directory.rglob("*")
+            if "__pycache__" not in path.parts
+        ]
+        files.extend((root / "fp-lib-table", root / "sym-lib-table"))
+        return {
+            path.relative_to(root).as_posix(): sha(path)
+            for path in files
+            if path.name.lower() not in {"desktop.ini", "thumbs.db", ".ds_store"}
+            and path.is_file()
+        }
+
     def render(self) -> None:
         """Render every view and write ``source.json``.
 
         Outputs: None. Raises RuntimeError when a KiCad command fails or the
-        source or a tracked dependency changed during rendering.
+        source or a library file changed during rendering.
         """
         source = self.source_hashes()
         run = ViewRunner(str(kicad_cli(self.cli)), self.folder)
-        dependencies = {
-            name: sha(path)
-            for name, path in ReviewGallery.dependency_paths(self.project).items()
-        }
+        dependencies = self.library_hashes()
         version = run(["version"])
         b = pcbnew.LoadBoard(str(self.board))
         layers = [

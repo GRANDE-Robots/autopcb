@@ -82,7 +82,6 @@ class RoutePayload:
         width: int,
         size: int,
         drill: int,
-        profile=None,
         segment_dimensions=None,
     ) -> dict:
         """Describe a route as a payload of segments and vias.
@@ -93,14 +92,12 @@ class RoutePayload:
             width: track width in nm, used when no per-segment dimensions apply.
             size: via diameter in nm.
             drill: via drill in nm.
-            profile: optional rule profile whose pieces give each segment's widths.
             segment_dimensions: optional callable returning (piece, width) pairs for a
-                segment; it takes precedence over the profile.
+                segment.
         Outputs:
             A mapping of net, length in mm, bends, via count, cost, segments (from and
             to in mm, layer, width in mm) and vias (position, size and drill in mm).
         """
-        dimensions = segment_dimensions or (profile.pieces if profile else None)
         return {
             "net": net,
             "length_mm": route.length_mm,
@@ -116,7 +113,9 @@ class RoutePayload:
                 }
                 for segment in route.segments
                 for s, segment_width in (
-                    dimensions(segment) if dimensions else ((segment, width),)
+                    segment_dimensions(segment)
+                    if segment_dimensions
+                    else ((segment, width),)
                 )
             ],
             "vias": [
@@ -1450,7 +1449,6 @@ class NativeBackend:
                         s.width,
                         s.size,
                         s.drill,
-                        s.profile,
                         plan_dimensions(plan, s),
                     )
                 )

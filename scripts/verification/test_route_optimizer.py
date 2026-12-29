@@ -23,7 +23,12 @@ from unittest import mock
 from core.campaign_cli import main as campaign_main
 from core.kicad_campaign import CampaignFile, CampaignPlanner, digest
 from pcb.move_scope import MoveScope
-from pcb.route_cli import main as route_main, plan, save_validated_campaign
+from pcb.route_cli import (
+    _obstacle,
+    main as route_main,
+    plan,
+    save_validated_campaign,
+)
 from pcb.route_batch import main as batch_main, plan_batch
 from core.pcb_io import ProjectSettings
 from core.toolchain import kicad_cli
@@ -3457,29 +3462,17 @@ class RouteOptimizerTests(unittest.TestCase):
             "clearance_mm": 0.2,
         }
 
-    def test_route_plan_obeys_a_shared_search_deadline(self):
-        def expired():
-            """Stand in for a budget check that has already expired."""
-            raise SearchBudgetExceeded("cleanup budget reached")
-
-        with self.assertRaisesRegex(SearchBudgetExceeded, "cleanup budget reached"):
-            plan(self.config(), Path("."), check_budget=expired)
-
-    def test_route_plan_checks_deadline_during_grid_search(self):
-        calls = 0
-
-        def expire_during_search():
-            """Stand in for the budget check; expire on the second call."""
-            nonlocal calls
-            calls += 1
-            if calls >= 2:
-                raise SearchBudgetExceeded("cleanup budget reached")
-
-        data = self.config()
-        data["start"]["at_mm"] = [2.03, 2.0]
-        result = plan(data, Path("."), check_budget=expire_during_search)
-        self.assertTrue(result["search_truncated"])
-        self.assertGreaterEqual(calls, 2)
+    def test_a_configured_obstacle_can_ask_for_its_own_clearances(self):
+        obstacle = _obstacle(
+            {
+                "bounds_mm": [0, 0, 1, 1],
+                "layers": ["F.Cu"],
+                "min_track_clearance_mm": 0.35,
+                "min_via_clearance_mm": 0.65,
+            }
+        )
+        self.assertEqual(obstacle.min_track_clearance, mm(0.35))
+        self.assertEqual(obstacle.min_via_clearance, mm(0.65))
 
     @staticmethod
     def electrical() -> dict:
@@ -3635,7 +3628,7 @@ class RouteOptimizerTests(unittest.TestCase):
                 plan(data, project)
 
     def test_proposal_is_read_only_and_only_emits_free_tracks(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-route-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-route-test-") as directory:
             project = Path(directory)
             board = project / "v4.1.kicad_pcb"
             original = (
@@ -3823,7 +3816,7 @@ class RouteOptimizerTests(unittest.TestCase):
         import pcbnew
 
         with tempfile.TemporaryDirectory(
-            prefix="jessie-route-native-test-"
+            prefix="autopcb-route-native-test-"
         ) as directory:
             project = Path(directory)
             source = self.make_board(project)
@@ -3890,7 +3883,9 @@ class RouteOptimizerTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), original)
 
     def test_routing_footprint_move_requires_explicit_permission(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-route-move-test-") as directory:
+        with tempfile.TemporaryDirectory(
+            prefix="autopcb-route-move-test-"
+        ) as directory:
             project = Path(directory)
             source = self.make_board(project)
             change = CampaignFile.move("pcb", "footprint", "J1", 2, 3)
@@ -3914,7 +3909,9 @@ class RouteOptimizerTests(unittest.TestCase):
     def test_routing_can_move_an_unlocked_bottom_smd_and_reconnect_it(self):
         import pcbnew
 
-        with tempfile.TemporaryDirectory(prefix="jessie-route-move-test-") as directory:
+        with tempfile.TemporaryDirectory(
+            prefix="autopcb-route-move-test-"
+        ) as directory:
             project = Path(directory)
             source = self.make_board(project)
             board = pcbnew.LoadBoard(str(source))
@@ -4070,7 +4067,7 @@ class RouteOptimizerTests(unittest.TestCase):
 
     def test_off_grid_endpoints_pass_native_connectivity_and_drc(self):
         with tempfile.TemporaryDirectory(
-            prefix="jessie-route-off-grid-test-"
+            prefix="autopcb-route-off-grid-test-"
         ) as directory:
             project = Path(directory)
             source = self.make_board(project)
@@ -4262,7 +4259,7 @@ class RouteOptimizerTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), original)
 
     def test_native_drc_rejects_a_new_short(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-route-drc-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-route-drc-test-") as directory:
             project = Path(directory)
             source = self.make_board(project, crossing=True)
             original = source.read_bytes()
@@ -4287,7 +4284,7 @@ class RouteOptimizerTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), original)
 
     def test_new_drc_violations_include_affected_item_locations(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-route-drc-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-route-drc-test-") as directory:
             project = Path(directory)
             source = self.make_board(project)
             original = source.read_bytes()
@@ -4326,7 +4323,7 @@ class RouteOptimizerTests(unittest.TestCase):
         import pcbnew
 
         with tempfile.TemporaryDirectory(
-            prefix="jessie-route-replace-test-"
+            prefix="autopcb-route-replace-test-"
         ) as directory:
             project = Path(directory)
             source = self.make_board(project)
@@ -4386,7 +4383,9 @@ class RouteOptimizerTests(unittest.TestCase):
     def test_campaign_includes_the_refilled_zone_and_can_be_applied_to_fixture(self):
         import pcbnew
 
-        with tempfile.TemporaryDirectory(prefix="jessie-route-zone-test-") as directory:
+        with tempfile.TemporaryDirectory(
+            prefix="autopcb-route-zone-test-"
+        ) as directory:
             project = Path(directory)
             source = self.make_board(project)
             board = pcbnew.LoadBoard(str(source))
@@ -4453,7 +4452,7 @@ class RouteOptimizerTests(unittest.TestCase):
             self.assertTrue(next(iter(reloaded.Zones())).IsFilled())
 
     def test_cli_saves_only_a_validated_source_bound_campaign(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-route-cli-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-route-cli-test-") as directory:
             project = Path(directory).resolve()
             source = self.make_board(project)
             original = source.read_bytes()
@@ -4510,7 +4509,7 @@ class RouteOptimizerTests(unittest.TestCase):
         from pcb import route_validation
 
         with tempfile.TemporaryDirectory(
-            prefix="jessie-route-batch-test-"
+            prefix="autopcb-route-batch-test-"
         ) as directory:
             project = Path(directory)
             source = self.make_board(project)

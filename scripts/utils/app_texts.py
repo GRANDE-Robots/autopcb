@@ -10,6 +10,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -160,8 +161,9 @@ class AppTextFiles:
 class AppTextCommand:
     """Command-line entry: bring the generated string files up to date."""
 
-    def __call__(self) -> int:
+    def __call__(self, argv: list[str] | None = None) -> int:
         """Write the stale files and print them as one JSON report."""
+        argparse.ArgumentParser(description=__doc__).parse_args(argv)
         json.dump({"status": "written", "files": AppTextFiles().write()}, sys.stdout)
         print()
         return 0

@@ -11,11 +11,33 @@ from pathlib import Path
 
 import pcbnew
 
-from pcb.net_routing.via_prune import CleanupCandidates
+from pcb.net_routing.via_prune import (
+    CleanupBaseline,
+    CleanupCandidates,
+)
 
 
 class ViaPruneTests(unittest.TestCase):
     """Tests for selecting redundant vias and dangling copper for cleanup."""
+
+    def test_parity_findings_need_identified_nets(self):
+        keys = [["net_conflict", "warning", ["pad-1"]]]
+        baseline = {
+            "parity_findings": 1,
+            "parity_keys": keys,
+            "parity_blocked_nets": ["ACTUAL", "EXPECTED"],
+        }
+        self.assertEqual(
+            CleanupBaseline.parity_protected_nets(baseline), ("ACTUAL", "EXPECTED")
+        )
+        missing_part = {
+            **baseline,
+            "parity_keys": [["missing_footprint", "warning", []]],
+            "parity_blocked_nets": [],
+        }
+        self.assertEqual(CleanupBaseline.parity_protected_nets(missing_part), ())
+        with self.assertRaises(RuntimeError):
+            CleanupBaseline.parity_protected_nets({**baseline, "parity_keys": []})
 
     def test_cleanup_can_defer_both_identified_parity_nets(self):
         from pcb.net_routing.prepare import parity_blocked_nets, summarize_drc

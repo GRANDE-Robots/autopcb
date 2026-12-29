@@ -43,7 +43,7 @@ class JointOptimizerTests(unittest.TestCase):
         )
 
     def test_search_moves_only_bottom_smd_and_never_writes_source(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-joint-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-joint-test-") as directory:
             project = Path(directory)
             source = route_tests.RouteOptimizerTests.make_board(project)
             board = pcbnew.LoadBoard(str(source))
@@ -81,7 +81,7 @@ class JointOptimizerTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), original)
 
     def test_rotation_is_native_guarded_and_compared_with_translation(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pose-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pose-test-") as directory:
             project = Path(directory)
             source = route_tests.RouteOptimizerTests.make_board(project)
             board = pcbnew.LoadBoard(str(source))
@@ -163,7 +163,7 @@ class JointOptimizerTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), original)
 
     def test_route_only_search_needs_no_dummy_footprint_move(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-joint-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-joint-test-") as directory:
             project = Path(directory)
             source = route_tests.RouteOptimizerTests.make_board(project)
             original = source.read_bytes()

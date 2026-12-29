@@ -229,7 +229,7 @@ class RouteConstraintTests(unittest.TestCase):
     def test_native_via_sizes_are_read_per_layer_without_default_width(self):
         import pcbnew
 
-        with tempfile.TemporaryDirectory(prefix="jessie-via-snapshot-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-via-snapshot-") as directory:
             project = Path(directory)
             source = fixtures.RouteOptimizerTests.make_board(project)
             board = pcbnew.LoadBoard(str(source))
@@ -271,7 +271,7 @@ class RouteConstraintTests(unittest.TestCase):
         import pcbnew
 
         with tempfile.TemporaryDirectory(
-            prefix="jessie-diagonal-obstacles-"
+            prefix="autopcb-diagonal-obstacles-"
         ) as directory:
             project = Path(directory)
             source = fixtures.RouteOptimizerTests.make_board(project)
@@ -483,7 +483,7 @@ class RouteConstraintTests(unittest.TestCase):
                 _configured_copper_thicknesses(source)
 
     def test_saved_stackup_cannot_be_thinner_than_assessed_copper(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-stackup-check-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-stackup-check-") as directory:
             project = Path(directory)
             source = fixtures.RouteOptimizerTests.make_board(project)
             data = self.config()
@@ -502,7 +502,7 @@ class RouteConstraintTests(unittest.TestCase):
 
     def test_cli_refuses_saving_without_electrical_limits(self):
         with tempfile.TemporaryDirectory(
-            prefix="jessie-route-constraints-"
+            prefix="autopcb-route-constraints-"
         ) as directory:
             project = Path(directory)
             fixtures.RouteOptimizerTests.make_board(project)

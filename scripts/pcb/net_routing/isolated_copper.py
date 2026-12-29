@@ -16,7 +16,7 @@ from collections import Counter
 import pcbnew
 
 from core.pcb_io import copper_width
-from pcb.freeroute_delta import Trace
+from pcb.board_copper import Trace
 
 MAX_FRAGMENT_NM = 50_000
 

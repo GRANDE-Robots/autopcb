@@ -9,14 +9,12 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import argparse
-import time
 from pathlib import Path
 
 from core.console import Console, ProgressHeartbeat, add_output_arguments
 from core.pcb_io import quiet_duplicate_image_handlers
 from pcb.net_routing.presentation import (
     RoutingDisplay,
-    show_pair_probe,
     show_preparation,
     show_run,
 )
@@ -30,7 +28,7 @@ class AutorouteCommand:
 
     @staticmethod
     def _parser() -> argparse.ArgumentParser:
-        """Build the parser with the prepare, run, status and pair-probe commands."""
+        """Build the parser with the prepare, run and status commands."""
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--project", type=Path, required=True)
         commands = parser.add_subparsers(dest="command", required=True)
@@ -106,77 +104,9 @@ class AutorouteCommand:
         )
         status = commands.add_parser("status", help="show a saved preview run")
         status.add_argument("--run", required=True, dest="run_id")
-        pair = commands.add_parser(
-            "pair-probe", help="test paired routing on a disposable board"
-        )
-        pair.add_argument(
-            "--seconds", type=int, default=45, help="paired router time budget"
-        )
-        pair.add_argument("--engine", choices=("fastroute", "krt"), default="fastroute")
-        pair.add_argument(
-            "--router-grid-mm", type=float, help="optional KRT search-grid spacing"
-        )
-        pair.add_argument(
-            "--pair-index",
-            type=int,
-            help="test one discovered pair by its one-based index",
-        )
-        pair.add_argument(
-            "--memory-gib",
-            type=float,
-            help="explicit aggregate memory budget, up to 6 GiB",
-        )
-        pair.add_argument(
-            "--run",
-            dest="run_id",
-            help="record diagnostic time on a current preview plot",
-        )
-        for command in (prepare, run, status, pair):
+        for command in (prepare, run, status):
             add_output_arguments(command, full_alias=True)
         return parser
-
-    @staticmethod
-    def _pair_probe(args, console: Console, display: RoutingDisplay) -> None:
-        """Run the paired-routing diagnostic in a worker and show its result.
-
-        Inputs:
-            args: Parsed pair-probe arguments.
-            console: Console that prints the result.
-            display: Progress display that also receives the worker's progress.
-        Outputs:
-            None. When a run ID was given, the measured search time is recorded on
-            that preview even if the diagnostic fails.
-        """
-        from pcb.net_routing.isolation import run_native
-        from pcb.net_routing.pair_probe import PairProbe
-
-        started = time.monotonic()
-        try:
-            with (
-                ProgressHeartbeat(display),
-                limit_resources(memory_gib=args.memory_gib, progress=display),
-            ):
-                result = run_native(
-                    PairProbe.probe,
-                    args.project,
-                    seconds=args.seconds,
-                    engine=args.engine,
-                    router_grid_mm=args.router_grid_mm,
-                    pair_index=args.pair_index,
-                    progress=display,
-                    forward_progress=True,
-                )
-        finally:
-            if args.run_id:
-                from pcb.net_routing.fast import record_unimproved_batch
-
-                record_unimproved_batch(
-                    args.project,
-                    args.run_id,
-                    time.monotonic() - started,
-                    progress=display,
-                )
-        console.result(result, show_pair_probe)
 
     @staticmethod
     def _run(args, console: Console, display: RoutingDisplay) -> int:
@@ -235,9 +165,6 @@ class AutorouteCommand:
         try:
             if args.command == "status":
                 console.result(read_status(args.project, args.run_id), show_run)
-                return 0
-            if args.command == "pair-probe":
-                AutorouteCommand._pair_probe(args, console, display)
                 return 0
             if args.command == "run":
                 return AutorouteCommand._run(args, console, display)

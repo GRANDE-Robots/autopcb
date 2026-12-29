@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable
 from copy import deepcopy
 from contextlib import ExitStack, contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -33,7 +33,7 @@ import pcbnew
 from core.kicad_campaign import CampaignPlanner
 from core.replace_file import replace_file
 from core.paths import asset_root, config_path, data_path, results_path, stored_result
-from pcb.checkpoints import read_config
+from pcb.policy_reader import read_config
 from pcb.net_routing.batch import _search, preview_round
 from pcb.net_routing.class_dimensions import board_policy
 from pcb.net_routing.controller import (
@@ -206,7 +206,11 @@ class RunLock:
 
     @contextmanager
     def __call__(self, path: Path, *, wait_seconds: float = 0, progress=None):
-        """Use an OS-owned lock that is released even when the process is killed."""
+        """Use an OS-owned lock that is released even when the process is killed.
+
+        The first run of a project makes the folder that holds the lock.
+        """
+        path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a+b") as handle:
             handle.seek(0, os.SEEK_END)
             if handle.tell() == 0:
@@ -286,7 +290,7 @@ class RunState:
         Outputs:
             A context manager. On any exception it saves status interrupted (Ctrl-C),
             resource_blocked (MemoryError) or failed with the failure text, keeps any
-            resource limits and progress-export error, and re-raises.
+            resource limits, and re-raises.
         """
         try:
             yield
@@ -308,13 +312,40 @@ class RunState:
             committed["failure"] = str(error) or type(error).__name__
             if state.get("resource_limits") is not None:
                 committed["resource_limits"] = state["resource_limits"]
-            if state.get("progress_export_error") is not None:
-                committed["progress_export_error"] = state["progress_export_error"]
             _save(path, committed)
             raise
 
 
 _save = RunState()
+
+
+@dataclass(frozen=True)
+class ProgressPoint:
+    """One native measurement of a run's retained preview.
+
+    Inputs:
+        checked_at: ISO 8601 time with an explicit time zone.
+        open_connections: Unconnected items reported by DRC.
+        other_errors: DRC violations of severity error.
+        other_warnings: DRC violations of severity warning.
+        schematic_parity: Schematic parity findings.
+        pcb_sha256: SHA-256 of the measured board.
+        track_length_mm: Total copper track length in mm.
+        via_count: Number of vias.
+        degree_two_joints: Two-segment joints.
+        routing_run_seconds: Recorded routing time in seconds.
+    """
+
+    checked_at: str
+    open_connections: int
+    other_errors: int
+    other_warnings: int
+    schematic_parity: int
+    pcb_sha256: str
+    track_length_mm: float
+    via_count: int
+    degree_two_joints: int
+    routing_run_seconds: float
 
 
 class ProgressSample:
@@ -324,8 +355,6 @@ class ProgressSample:
         self, state: dict, board_hash: str, counts: dict, geometry: dict, elapsed: float
     ) -> None:
         """Record native measurements, not search estimates or presumed improvements."""
-        from review.routing_progress import ProgressPoint
-
         point = ProgressPoint(
             datetime.now(timezone.utc).isoformat(),
             counts["open_connections"],
@@ -333,59 +362,15 @@ class ProgressSample:
             counts["warnings"],
             counts.get("parity_findings", 0),
             board_hash,
-            "",
-            "Validated private preview",
-            "Native candidate validation",
             geometry["track_length_mm"],
             geometry["via_count"],
             geometry["degree_two_joints"],
-            "Native candidate geometry",
-            routing_run_seconds=elapsed,
-            optimization_evidence="Measured run wall time; private preview",
+            elapsed,
         )
         state.setdefault("progress_samples", []).append(asdict(point))
 
 
 _progress_sample = ProgressSample()
-
-
-class ProgressPublish:
-    """Publishes a run's progress samples to the review views."""
-
-    def __call__(self, project: Path, inputs: dict, state: dict, progress=None) -> None:
-        """Publish the run's progress samples.
-
-        Inputs:
-            project: Project folder.
-            inputs: Input hashes of the run.
-            state: Run state; progress_export_error is set on failure and cleared on
-                success.
-            progress: Optional callback that receives a stage event on failure.
-        Outputs:
-            None. OSError, ValueError and RuntimeError are recorded in the state and
-            re-raised.
-        """
-        from review.routing_progress import publish_preview
-
-        try:
-            publish_preview(
-                project, inputs, state["run_id"], state.get("progress_samples", [])
-            )
-            state.pop("progress_export_error", None)
-        except (OSError, ValueError, RuntimeError) as error:
-            # Preserve the last validated checkpoint and stop before more search.
-            state["progress_export_error"] = str(error)
-            if progress:
-                progress(
-                    {
-                        "event": "stage",
-                        "message": f"Routing checkpoint retained; progress export needs retry: {error}",
-                    }
-                )
-            raise
-
-
-_publish_progress = ProgressPublish()
 
 
 class ProgressElapsed:
@@ -406,7 +391,6 @@ class ProgressElapsed:
                 **previous,
                 "checked_at": datetime.now(timezone.utc).isoformat(),
                 "routing_run_seconds": state["elapsed_seconds"],
-                "change": "Retained validated preview; search time updated",
             }
         )
 
@@ -2856,8 +2840,6 @@ class RunSession:
             self.measured["geometry"],
             state["elapsed_seconds"],
         )
-        with RunState.record_failures(self.state_path, state):
-            _publish_progress(self.project, self.inputs, state, self.progress)
         self.last_progress_update = time.monotonic()
         current_board = sha(self.snapshot.board_path)
         if state.get("attempted_board_sha256") != current_board:
@@ -2901,7 +2883,6 @@ class RunSession:
         ]
         self.check_sources()
         _progress_elapsed(state, sha(self.snapshot.board_path))
-        _publish_progress(self.project, self.inputs, state, self.progress)
         _save(self.state_path, state)
 
 
@@ -3404,7 +3385,6 @@ class SearchRound:
         _save(run.state_path, state)
         if self.accepted or time.monotonic() - run.last_progress_update >= 60:
             _progress_elapsed(state, sha(run.snapshot.board_path))
-            _publish_progress(run.project, run.inputs, state, run.progress)
             run.last_progress_update = time.monotonic()
         if run.progress:
             run.progress(

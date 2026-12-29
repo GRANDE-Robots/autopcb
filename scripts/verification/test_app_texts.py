@@ -8,12 +8,16 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import plistlib
 import re
 import unittest
+from unittest import mock
 from xml.etree import ElementTree
 
+from utils import app_texts
 from utils.app_texts import APPS, AppTextFiles, AppTexts
 
 
@@ -97,6 +101,15 @@ class AppTextTests(unittest.TestCase):
         self.assertEqual(
             asked, set(self.catalogue["shared"]) | set(self.catalogue["ios"])
         )
+
+    def test_asking_for_help_writes_nothing(self):
+        with (
+            mock.patch.object(app_texts.AppTextFiles, "write") as write,
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(SystemExit),
+        ):
+            app_texts.main(["--help"])
+        write.assert_not_called()
 
     def test_info_plist_carries_the_english_usage_descriptions(self):
         with (APPS / "ios" / "Resources" / "Info.plist").open("rb") as handle:

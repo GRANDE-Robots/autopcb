@@ -8,7 +8,6 @@ from __future__ import annotations
 import hashlib
 import re
 from pathlib import Path
-from collections import Counter
 from dataclasses import dataclass
 
 from core.kicad_sexpr import Form, parse
@@ -23,7 +22,7 @@ class WorkingScope:
     def __call__(self, board) -> frozenset[str] | None:
         """Read the explicit WIP scope; this never supplies electrical evidence."""
         from core.paths import config_path
-        from pcb.checkpoints import read_config
+        from pcb.policy_reader import read_config
 
         filename = board.GetFileName()
         if not isinstance(filename, str) or not filename:
@@ -146,20 +145,6 @@ class UnqualifiedWorkingNets:
 
 
 unqualified_working_nets = UnqualifiedWorkingNets()
-
-
-class ProtectedCopperUnchanged:
-    """Compares protected track and via geometry before and after a change."""
-
-    def __call__(self, before: list, after: list, excluded: tuple[str, ...]) -> bool:
-        """Compare protected track and via geometry without relying on object order."""
-        names = set(excluded)
-        return Counter(item for item in before if item.net in names) == Counter(
-            item for item in after if item.net in names
-        )
-
-
-protected_copper_unchanged = ProtectedCopperUnchanged()
 
 
 class ProtectedFootprintChanges:

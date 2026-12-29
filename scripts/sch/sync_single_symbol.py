@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""sync_single_symbol.py: copy one normalized embedded symbol back to its library.
+"""sync_single_symbol.py: copy one embedded symbol back to its library.
 
-KiCad embeds a copy of each placed symbol in a schematic.  A presentation
-normalizer may deliberately update that embedded definition (for example to
-apply the project-wide block width and 30 mil pin-text rules).  This helper
-copies exactly one such definition into the project symbol library so ERC does
-not leave a stale-library warning behind.  It only touches the named symbol,
-writes atomically, and defaults to a no-write comparison.
+KiCad embeds a copy of each placed symbol in a schematic.  A copy that was
+changed in the schematic differs from the library, which ERC reports.  This
+helper copies exactly one such definition into the project symbol library.  It
+only touches the named symbol, writes atomically, and defaults to a no-write
+comparison.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -17,7 +16,7 @@ import argparse
 import re
 from pathlib import Path
 
-from sch.schematic_io import FileDigest, SiblingTempWriter
+from sch.schematic_io import ExactText, FileDigest, SiblingTempWriter
 
 
 class SymbolForms:
@@ -57,15 +56,32 @@ class SymbolForms:
 
     @classmethod
     def find_symbol_form(cls, text: str, symbol_name: str) -> tuple[int, int]:
-        """Return [start, end) of the first ``(symbol "<symbol_name>" ...)`` form.
+        """Return [start, end) of the ``(symbol "<symbol_name>" ...)`` form.
 
-        Raises ValueError when no symbol has that exact name.
+        The units inside a symbol are not searched, as a unit may have the name of
+        another symbol. Raises ValueError when no symbol has that exact name.
         """
         pattern = re.compile(r'\(symbol\s+"((?:\\.|[^"\\])*)"')
-        for match in pattern.finditer(text):
+        end = 0
+        while match := pattern.search(text, end):
+            start, end = cls.balanced_form(text, match.start())
             if match.group(1) == symbol_name:
-                return cls.balanced_form(text, match.start())
+                return start, end
         raise ValueError(f"symbol {symbol_name!r} was not found")
+
+    @staticmethod
+    def renamed_units(form: str, old_name: str, new_name: str) -> str:
+        """Return a symbol form whose unit names follow its new name.
+
+        KiCad cannot load a library in which a unit such as ``R_1_1_1`` does not
+        start with the name of its symbol, ``R``.
+        """
+        old_plain = re.escape(old_name.rpartition(":")[2])
+        return re.sub(
+            rf'\(symbol\s+"{old_plain}(_\d+_\d+)"',
+            lambda match: f'(symbol "{new_name}{match.group(1)}"',
+            form,
+        )
 
 
 class SingleSymbolSyncCommand:
@@ -96,8 +112,8 @@ class SingleSymbolSyncCommand:
         if not schematic.is_file() or not library.is_file():
             parser.error("schematic and library must both exist")
 
-        source_text = schematic.read_text(encoding="utf-8")
-        library_text = library.read_text(encoding="utf-8")
+        source_text = ExactText.read(schematic)
+        library_text = ExactText.read(library)
         source_start, source_end = SymbolForms.find_symbol_form(
             source_text, args.embedded_name
         )
@@ -109,7 +125,9 @@ class SingleSymbolSyncCommand:
         replacement_prefix = f'(symbol "{args.library_name}"'
         if not normalized.startswith(expected_prefix):
             raise RuntimeError("embedded symbol name did not match the requested name")
-        replacement = replacement_prefix + normalized[len(expected_prefix) :]
+        replacement = replacement_prefix + SymbolForms.renamed_units(
+            normalized[len(expected_prefix) :], args.embedded_name, args.library_name
+        )
         changed = library_text[library_start:library_end] != replacement
         payload = {
             "schematic": str(schematic),

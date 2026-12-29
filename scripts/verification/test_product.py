@@ -488,19 +488,18 @@ assert os.environ["QML2_IMPORT_PATH"] == sys.argv[2]
             self.assertEqual(data_path(root, name), current / name)
             self.assertEqual(data_path(root, "OTHER.json"), current / "OTHER.json")
 
-    def test_current_release_input_folder_owns_its_manifest(self):
+    def test_the_current_folder_owns_a_whole_collection_of_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            historical = root / "design" / "release_inputs"
+            historical = root / "design" / "evidence"
             historical.mkdir(parents=True)
-            manifest = historical / "INPUT_MANIFEST.json"
-            manifest.write_text("{}", encoding="utf-8")
-            self.assertEqual(data_path(root, "release_inputs", manifest.name), manifest)
-            current = root / "data" / "release_inputs"
+            report = historical / "electrical-review.json"
+            report.write_text("{}", encoding="utf-8")
+            self.assertEqual(data_path(root, "evidence", report.name), report)
+            current = root / "data" / "evidence"
             current.mkdir(parents=True)
             self.assertEqual(
-                data_path(root, "release_inputs", manifest.name),
-                current / manifest.name,
+                data_path(root, "evidence", report.name), current / report.name
             )
 
 
@@ -830,8 +829,9 @@ class PausedRouterTests(unittest.TestCase):
     def command(self, **group) -> subprocess.Popen:
         """A command, in a process group or session of its own, whose router runs."""
         code = (
-            "import sys; from pathlib import Path; from unittest import mock\n"
+            "import signal, sys; from pathlib import Path; from unittest import mock\n"
             "from verification.test_product import MachineBudgetTests\n"
+            "signal.signal(signal.SIGHUP, signal.SIG_DFL)  # nohup ignores it\n"
             "with mock.patch('autopcb.layout.engine_path') as engine:\n"
             "    engine.return_value = Path(sys.argv[1])\n"
             "    print(MachineBudgetTests.layout(sys.argv[1])._invoke('router', []))"

@@ -51,7 +51,7 @@ class LibraryCampaignTests(unittest.TestCase):
         holds one change that replaces the size of pad 1 of the footprint.
         """
         self.temporary = tempfile.TemporaryDirectory(
-            prefix="jessie-library-campaign-test-"
+            prefix="autopcb-library-campaign-test-"
         )
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()

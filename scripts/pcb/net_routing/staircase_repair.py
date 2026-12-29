@@ -8,17 +8,14 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
+from decimal import Decimal
+from uuid import uuid4
 
-from core.kicad_sexpr import parse
+from core.kicad_sexpr import parse, quote
 from core.pcb_io import copper_width
-from pcb.freeroute_delta import (
-    Delta,
-    Trace,
-    changes,
-    native_anchor_checker,
-    simplify_terminal_chains,
-)
+from pcb.board_copper import Trace, TraceShape, Via
 from pcb.net_routing.controller import new_style_issues
+from pcb.net_routing.geometry import RouteGeometryError, intersection, on_segment
 from pcb.net_routing.rounding import _forms, _straight_tracks, _track_points
 from pcb.net_routing.style import audit_style, normalize_segment_identities
 from pcb.route_junctions import _contacts
@@ -122,6 +119,341 @@ class StaircaseTracks:
         return found == identifiers
 
 
+class SimplifyTerminalChains:
+    """Replaces unbranched new chains with shorter octilinear connections."""
+
+    def __call__(
+        self,
+        traces: tuple[Trace, ...],
+        original: list[Trace | Via],
+        is_anchor,
+        *,
+        shortcut_allowed=None,
+    ) -> tuple[Trace, ...]:
+        """Replace an unbranched new chain with a shorter octilinear connection."""
+        if not callable(is_anchor) or (
+            shortcut_allowed is not None and not callable(shortcut_allowed)
+        ):
+            raise ValueError("Valid anchor and clearance checks are required")
+        groups = defaultdict(list)
+        for item in traces:
+            groups[(item.net, item.layer, item.width)].append(item)
+        old = defaultdict(list)
+        for item in original:
+            if isinstance(item, Trace):
+                old[(item.net, item.layer)].append(item)
+        output = []
+        for (net, layer, width), items in sorted(groups.items()):
+            adjacency = defaultdict(list)
+            for item in items:
+                adjacency[item.start].append(item)
+                adjacency[item.end].append(item)
+            pending = set(items)
+            while pending:
+                seed = min(pending)
+                component = set()
+                stack = [seed]
+                while stack:
+                    item = stack.pop()
+                    if item in component:
+                        continue
+                    component.add(item)
+                    for point in (item.start, item.end):
+                        stack.extend(
+                            other
+                            for other in adjacency[point]
+                            if other not in component
+                        )
+                pending.difference_update(component)
+                degree = Counter(
+                    point for item in component for point in (item.start, item.end)
+                )
+                ends = sorted(point for point, count in degree.items() if count == 1)
+                if (
+                    len(component) < 3
+                    or len(ends) != 2
+                    or any(count > 2 for count in degree.values())
+                ):
+                    output.extend(component)
+                    continue
+                ordered = [ends[0]]
+                used = set()
+                while ordered[-1] != ends[1]:
+                    options = [
+                        item
+                        for item in adjacency[ordered[-1]]
+                        if item in component and item not in used
+                    ]
+                    if len(options) != 1:
+                        break
+                    item = options[0]
+                    used.add(item)
+                    ordered.append(
+                        item.end if item.start == ordered[-1] else item.start
+                    )
+                if len(used) != len(component):
+                    output.extend(component)
+                    continue
+                internal = set(ordered[1:-1])
+                if any(
+                    is_anchor(net, layer, point)
+                    or any(
+                        on_segment(Point(*point), TraceShape.segment(existing))
+                        for existing in old[(net, layer)]
+                    )
+                    for point in internal
+                ):
+                    output.extend(component)
+                    continue
+                # Existing copper or another proposed width touching the interior
+                # is an additional connection, not a movable intermediate bend.
+                contacts = [
+                    *old[(net, layer)],
+                    *(
+                        item
+                        for item in traces
+                        if item.net == net
+                        and item.layer == layer
+                        and item not in component
+                    ),
+                ]
+                unsafe = False
+                for item in component:
+                    for other in contacts:
+                        first, second = (
+                            TraceShape.segment(item),
+                            TraceShape.segment(other),
+                        )
+                        try:
+                            crossing = intersection(first, second)
+                        except RouteGeometryError:
+                            unsafe = True
+                            break
+                        points = {
+                            point
+                            for point in (item.start, item.end, other.start, other.end)
+                            if on_segment(Point(*point), first)
+                            and on_segment(Point(*point), second)
+                        }
+                        if crossing is not None:
+                            points.add((crossing.x, crossing.y))
+                        if points - set(ends):
+                            unsafe = True
+                            break
+                    if unsafe:
+                        break
+                if unsafe:
+                    output.extend(component)
+                    continue
+                start, end = ends
+                dx, dy = end[0] - start[0], end[1] - start[1]
+                sx, sy = (dx > 0) - (dx < 0), (dy > 0) - (dy < 0)
+                distance = min(abs(dx), abs(dy))
+                paths = [(start, end)]
+                if dx and dy and abs(dx) != abs(dy):
+                    paths = [
+                        (
+                            start,
+                            (start[0] + sx * distance, start[1] + sy * distance),
+                            end,
+                        ),
+                        (start, (end[0] - sx * distance, end[1] - sy * distance), end),
+                    ]
+
+                def endpoint_ok(point, other):
+                    """Whether a replacement end keeps its old-copper contact: anchors
+                    and mid-track branches pass, a single old track needs a bend that is
+                    neither collinear nor perpendicular to it.
+                    """
+                    if is_anchor(net, layer, point):
+                        return True
+                    touching = [
+                        item
+                        for item in old[(net, layer)]
+                        if on_segment(Point(*point), TraceShape.segment(item))
+                    ]
+                    # A contact in the middle of existing copper is a branch.
+                    if len(touching) != 1 or point not in (
+                        touching[0].start,
+                        touching[0].end,
+                    ):
+                        return True
+                    existing = (
+                        touching[0].end
+                        if touching[0].start == point
+                        else touching[0].start
+                    )
+                    a = existing[0] - point[0], existing[1] - point[1]
+                    b = other[0] - point[0], other[1] - point[1]
+                    dot = a[0] * b[0] + a[1] * b[1]
+                    cross = a[0] * b[1] - a[1] * b[0]
+                    return dot != 0 and cross != 0
+
+                choices = []
+                old_length = sum(
+                    math.hypot(item.end[0] - item.start[0], item.end[1] - item.start[1])
+                    for item in component
+                )
+
+                def consider(alternatives):
+                    """Add each alternative path that passes every check to the choices
+                    as (trace count, length, traces).
+                    """
+                    for path in alternatives:
+                        candidate = tuple(
+                            Trace(net, layer, width, a, b)
+                            for a, b in zip(path, path[1:])
+                        )
+                        length = sum(
+                            math.hypot(
+                                item.end[0] - item.start[0], item.end[1] - item.start[1]
+                            )
+                            for item in candidate
+                        )
+                        if (
+                            len(candidate) < len(component)
+                            and length <= old_length + 1e-6
+                            and all(TraceShape.octilinear(item) for item in candidate)
+                            and endpoint_ok(path[0], path[1])
+                            and endpoint_ok(path[-1], path[-2])
+                            and not any(
+                                TraceShape.collinear_overlap(item, other)
+                                for item in candidate
+                                for other in contacts
+                            )
+                            and (
+                                shortcut_allowed is None or shortcut_allowed(candidate)
+                            )
+                        ):
+                            choices.append((len(candidate), length, candidate))
+
+                consider(paths)
+                if (
+                    not choices
+                    and dx
+                    and dy
+                    and abs(dx) != abs(dy)
+                    and len(component) > 3
+                ):
+                    # Move the diagonal transition between its two shortest-path
+                    # extremes, refining between coarse samples when needed.
+                    # Length remains unchanged; every sample still has to pass
+                    # the supplied clearance check and later native validation.
+                    free = max(abs(dx), abs(dy)) - distance
+                    seen_offsets = {0, free}
+                    for divisions in (16, 32, 64, 128):
+                        if choices:
+                            break
+                        offsets = sorted(
+                            {free * index // divisions for index in range(1, divisions)}
+                            - seen_offsets
+                        )
+                        seen_offsets.update(offsets)
+                        for offset in offsets:
+                            if choices:
+                                break
+                            first = (
+                                (start[0] + sx * offset, start[1])
+                                if abs(dx) > abs(dy)
+                                else (start[0], start[1] + sy * offset)
+                            )
+                            second = (
+                                first[0] + sx * distance,
+                                first[1] + sy * distance,
+                            )
+                            consider(((start, first, second, end),))
+                output.extend(min(choices)[2] if choices else component)
+        return tuple(sorted(output))
+
+
+simplify_terminal_chains = SimplifyTerminalChains()
+
+
+class NativeAnchorChecker:
+    """Builds the test that a point touches a pad or a via and so must not move."""
+
+    @staticmethod
+    def pad_checker(board):
+        """Identify existing pad contacts without confusing them with via copper."""
+        import pcbnew
+
+        pads = defaultdict(list)
+        for pad in board.GetPads():
+            pads[pad.GetNetname()].append(pad)
+
+        def is_pad(net: str, layer: str, point: tuple[int, int]) -> bool:
+            """Whether a pad of the net on the layer contains the point."""
+            layer_id = board.GetLayerID(layer)
+            location = pcbnew.VECTOR2I(*point)
+            return any(
+                pad.IsOnLayer(layer_id) and pad.HitTest(location) for pad in pads[net]
+            )
+
+        return is_pad
+
+    def __call__(self, board):
+        """Preserve contacts with existing pads and vias."""
+        import pcbnew
+
+        is_pad = NativeAnchorChecker.pad_checker(board)
+        vias = defaultdict(list)
+        for item in board.GetTracks():
+            if isinstance(item, pcbnew.PCB_VIA):
+                vias[item.GetNetname()].append(item)
+
+        def is_anchor(net: str, layer: str, point: tuple[int, int]) -> bool:
+            """Whether a point on the layer touches a pad or via copper of the net."""
+            layer_id = board.GetLayerID(layer)
+            if is_pad(net, layer, point):
+                return True
+            for item in vias[net]:
+                if item.IsOnLayer(layer_id):
+                    at = item.GetPosition()
+                    radius = copper_width(item, layer=layer_id) / 2
+                    if (point[0] - at.x) ** 2 + (point[1] - at.y) ** 2 <= radius**2:
+                        return True
+            return False
+
+        return is_anchor
+
+
+native_anchor_checker = NativeAnchorChecker()
+
+
+class TraceInsertions:
+    """Converts traces into campaign changes that insert them."""
+
+    def __call__(self, traces: tuple[Trace, ...]) -> list[dict]:
+        """Create ordinary, unlocked PCB track changes for campaign planning."""
+        result = []
+        for item in traces:
+            x1, y1 = map(TraceInsertions._millimetres, item.start)
+            x2, y2 = map(TraceInsertions._millimetres, item.end)
+            expression = (
+                f"(segment (start {x1} {y1}) (end {x2} {y2}) "
+                f"(width {TraceInsertions._millimetres(item.width)}) (layer {quote(item.layer)}) "
+                f'(net {quote(item.net)}) (uuid "{uuid4()}"))'
+            )
+            result.append(
+                {
+                    "document": "pcb",
+                    "target": {"kind": "root"},
+                    "op": "insert",
+                    "path": [],
+                    "expression": expression,
+                }
+            )
+        return result
+
+    @staticmethod
+    def _millimetres(value: int) -> str:
+        """Format a length in nm as a decimal millimetre string."""
+        return format(Decimal(value) / Decimal(1_000_000), "f")
+
+
+trace_insertions = TraceInsertions()
+
+
 class StaircaseCandidateFinder:
     """Finds local staircase shortcuts on eligible nets."""
 
@@ -149,7 +481,7 @@ class StaircaseCandidateFinder:
             )
         tracks = _straight_tracks(board)
         counts = Counter(copper)
-        anchor = native_anchor_checker(board, ())
+        anchor = native_anchor_checker(board)
         result, seen = [], set()
         for issue in audit_style(board).staircases:
             identifiers = frozenset(issue.item_ids)
@@ -181,9 +513,9 @@ class StaircaseCandidateFinder:
                 continue
             if Counter(old) == Counter(new):
                 continue
-            proposal = copper_removal_changes(board, set(identifiers)) + changes(
-                Delta(new, (), (), 0)
-            )
+            proposal = copper_removal_changes(
+                board, set(identifiers)
+            ) + trace_insertions(new)
             result.append(
                 {
                     "net": issue.net,

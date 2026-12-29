@@ -34,7 +34,7 @@ class ToolchainTests(unittest.TestCase):
 
         Sets ``root`` to it and removes it after the test.
         """
-        self.temporary = tempfile.TemporaryDirectory(prefix="jessie-toolchain-test-")
+        self.temporary = tempfile.TemporaryDirectory(prefix="autopcb-toolchain-test-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
         self.assertTrue(self.root.is_relative_to(Path(tempfile.gettempdir()).resolve()))
@@ -65,8 +65,6 @@ class ToolchainTests(unittest.TestCase):
     ) -> None:
         cli = self.root / "kicad-cli.exe"
         cli.write_text("placeholder", encoding="utf-8")
-        jar = self.root / "freerouting.jar"
-        jar.write_text("placeholder", encoding="utf-8")
 
         def run(executable, args):
             """Stand in for running a KiCad command line query.
@@ -91,8 +89,7 @@ class ToolchainTests(unittest.TestCase):
                 "core.toolchain.ToolchainInspector.installed",
                 side_effect=lambda name: name == "pcbnew",
             ):
-                with mock.patch("core.toolchain.shutil.which", return_value="java.exe"):
-                    result = toolchain.inspect_toolchain(cli=cli, freerouting_jar=jar)
+                result = toolchain.inspect_toolchain(cli=cli)
         self.assertEqual(result["status"], "ok")
         self.assertTrue(result["kicad_cli"]["pcb_schematic_parity_option"])
         self.assertTrue(result["kicad_cli"]["pcb_refill_zones_option"])
@@ -105,8 +102,6 @@ class ToolchainTests(unittest.TestCase):
                 "skidl": False,
             },
         )
-        self.assertTrue(result["freerouting"]["jar_exists"])
-        self.assertFalse(result["freerouting"]["execution_checked"])
 
     def test_unavailable_cli_returns_clear_status_and_no_subprocess(self) -> None:
         with mock.patch("core.toolchain.subprocess.run") as runner:
@@ -146,41 +141,16 @@ class ToolchainTests(unittest.TestCase):
             for p in self.root.rglob("*")
             if p.is_file()
         }
-        result = toolchain.inspect_toolchain(
-            cli=CLI, freerouting_jar=self.root / "not-installed.jar"
-        )
+        result = toolchain.inspect_toolchain(cli=CLI)
         self.assertEqual(result["status"], "ok")
         self.assertTrue(result["kicad_cli"]["pcb_drc_help"])
         self.assertTrue(result["kicad_cli"]["schematic_erc_help"])
-        self.assertFalse(result["freerouting"]["jar_exists"])
         after = {
             p.relative_to(self.root): p.read_bytes()
             for p in self.root.rglob("*")
             if p.is_file()
         }
         self.assertEqual(before, after)
-
-
-class RouterCacheTests(unittest.TestCase):
-    """Checks the cache locations of the external router binaries."""
-
-    def test_external_router_binaries_are_named_for_the_host(self):
-        name = "fastroute.exe" if os.name == "nt" else "fastroute"
-        with (
-            tempfile.TemporaryDirectory() as home,
-            mock.patch.object(toolchain.Path, "home", return_value=Path(home)),
-        ):
-            self.assertEqual(
-                toolchain.RouterCache.fastroute(),
-                Path(home) / ".kicad-mcp" / "fastroute-0.1.14" / name,
-            )
-            self.assertEqual(
-                toolchain.RouterCache.freerouting().name, "freerouting-2.5.0.jar"
-            )
-            report = toolchain.inspect_toolchain(cli=Path(home) / "kicad-cli")
-            self.assertEqual(
-                report["freerouting"]["jar"], str(toolchain.RouterCache.freerouting())
-            )
 
 
 class NativeDiscoveryTests(unittest.TestCase):
@@ -235,11 +205,10 @@ class EngineImportTests(unittest.TestCase):
     def test_routing_loads_without_the_optional_packages(self) -> None:
         code = (
             "import sys\n"
-            "for name in ('PIL', 'psutil', 'segno', 'cryptography', 'PySide6'):\n"
+            "for name in ('psutil', 'segno', 'cryptography', 'PySide6'):\n"
             "    sys.modules[name] = None\n"
             "sys.modules['pcbnew'] = type(sys)('pcbnew')\n"
             "import autopcb.native_worker, pcb.net_routing.runner\n"
-            "import review.routing_progress\n"
         )
         result = subprocess.run(
             [sys.executable, "-B", "-c", code],

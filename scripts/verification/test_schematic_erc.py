@@ -78,7 +78,7 @@ class ReadOnlyErcTests(unittest.TestCase):
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     def test_audit_uses_saved_schematic_and_preserves_all_project_files(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-erc-test-") as work:
+        with tempfile.TemporaryDirectory(prefix="autopcb-erc-test-") as work:
             project = self.project(Path(work))
             before = SourceSnapshot.capture(project)
             with mock.patch(
@@ -103,7 +103,7 @@ class ReadOnlyErcTests(unittest.TestCase):
             )
 
     def test_changed_source_rejects_result(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-erc-test-") as work:
+        with tempfile.TemporaryDirectory(prefix="autopcb-erc-test-") as work:
             project = self.project(Path(work))
 
             def change_source(command, **kwargs):
@@ -124,7 +124,7 @@ class ReadOnlyErcTests(unittest.TestCase):
                     audit(project, Path("kicad-cli"))
 
     def test_missing_violation_list_is_not_reported_as_clean(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-erc-test-") as work:
+        with tempfile.TemporaryDirectory(prefix="autopcb-erc-test-") as work:
             project = self.project(Path(work))
 
             def malformed(command, **_kwargs):
@@ -139,7 +139,7 @@ class ReadOnlyErcTests(unittest.TestCase):
                     audit(project, Path("kicad-cli"))
 
     def test_project_internal_report_path_is_rejected_before_audit(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-erc-test-") as work:
+        with tempfile.TemporaryDirectory(prefix="autopcb-erc-test-") as work:
             project = self.project(Path(work))
             args = [
                 "erc",
@@ -159,7 +159,7 @@ class ReadOnlyErcTests(unittest.TestCase):
             self.assertFalse((project.root / "extra.json").exists())
 
     def test_unknown_severity_is_not_reported_as_success(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-erc-test-") as work:
+        with tempfile.TemporaryDirectory(prefix="autopcb-erc-test-") as work:
             project = self.project(Path(work))
             result = ErcAudit(
                 {}, "test", [], 0, [{"description": "unspecified severity"}]

@@ -1,10 +1,10 @@
 """audit_pcb_power_terminals.py: read-only terminal and power-domain audit of a PCB.
 
 This tool deliberately does not route, refill zones, modify board settings, or
-write project files.  It checks the actual J1 2x7 inlet mapping and the power
-domain terminal assignments that must remain separate while the board is
-routed. A JSON contract can replace those project-specific defaults. When
-supplied a native KiCad DRC JSON report, it also reports open edges by net.
+write project files.  A JSON contract names the net that each power terminal must
+have and the terminals whose nets must differ; the tool checks the saved board
+against it. When supplied a native KiCad DRC JSON report, it also reports open
+edges by net.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -19,41 +19,6 @@ from collections import Counter
 from pathlib import Path
 
 import pcbnew
-
-EXPECTED_J1 = {
-    "1": "EXT5_CONV_RAW",
-    "2": "LIGHTS_12_RAW",
-    "3": "LIGHTS_12_RAW",
-    "4": "LIGHTS_12_RAW",
-    "5": "LIDAR_12_RAW",
-    "6": "LIDAR_12_RAW",
-    "7": "LIDAR_12_RAW",
-    "8": "GND",
-    "9": "GND",
-    "10": "GND",
-    "11": "GND",
-    "12": "GND",
-    "13": "GND",
-    "14": "GND",
-}
-
-# These are static pin/pad contracts, not a claim that routing is complete.
-REQUIRED_TERMINALS = {
-    "EXT5_CONV_RAW": [("J1", "1"), ("U23", "1")],
-    "LIGHTS_12_RAW": [("J1", "2"), ("J1", "3"), ("J1", "4"), ("U22", "1"), ("Q7", "5")],
-    "LIGHTS_12V": [("U22", "7"), ("Q8", "5"), ("F3", "1"), ("F4", "1")],
-    "LIDAR_12_RAW": [("J1", "5"), ("J1", "6"), ("J1", "7"), ("U21", "1"), ("Q5", "5")],
-    "LIDAR_12_PROT": [
-        ("U21", "7"),
-        ("Q6", "5"),
-        ("F5", "1"),
-        ("F6", "1"),
-        ("F7", "1"),
-        ("F8", "1"),
-    ],
-    "TOP_LAMP_MINUS": [("J12", "2"), ("Q2", "5")],
-    "FRONT_LAMP_MINUS": [("J12", "4"), ("Q3", "5")],
-}
 
 
 class PadNets:
@@ -211,40 +176,12 @@ drc_open_counts = DrcOpenEdges()
 class PowerTerminalAudit:
     """Check the terminal and power-domain contract of a saved board."""
 
-    @staticmethod
-    def builtin_separations() -> list[dict]:
-        """Return the separation rules of the built-in Jessie contract."""
-        return [
-            {
-                "name": "top_minus_is_not_ground",
-                "first": ("J12", "2"),
-                "other_net": "GND",
-            },
-            {
-                "name": "front_minus_is_not_ground",
-                "first": ("J12", "4"),
-                "other_net": "GND",
-            },
-            {
-                "name": "lamp_minus_domains_are_distinct",
-                "first": ("J12", "2"),
-                "second": ("J12", "4"),
-            },
-            {
-                "name": "raw_lamp_and_lidar_domains_are_distinct",
-                "first": ("J1", "2"),
-                "second": ("J1", "5"),
-            },
-        ]
-
-    def __call__(
-        self, board_path: Path, contract: Path | None, drc_json: Path | None
-    ) -> dict:
+    def __call__(self, board_path: Path, contract: Path, drc_json: Path | None) -> dict:
         """Audit one saved board against a terminal contract.
 
         Inputs:
             board_path: Saved ``.kicad_pcb`` file.
-            contract: JSON contract that replaces the built-in Jessie contract.
+            contract: JSON contract with the expected terminals and separations.
             drc_json: Native KiCad JSON DRC report whose open edges are counted.
         Outputs:
             The report with the file hashes, the terminal mismatches, the domain
@@ -259,23 +196,8 @@ class PowerTerminalAudit:
         pads = pad_map(board)
         failures: list[str] = []
 
-        contract_hash = None
-        if contract:
-            contract_hash = hashlib.sha256(contract.read_bytes()).hexdigest()
-            terminals, separations = TerminalContract.load(contract)
-            j1 = {}
-        else:
-            terminals = {
-                net: list(points) for net, points in REQUIRED_TERMINALS.items()
-            }
-            j1 = {pin: pads.get(("J1", pin)) for pin in EXPECTED_J1}
-            for pin, expected in EXPECTED_J1.items():
-                actual = j1[pin]
-                if actual != expected:
-                    failures.append(
-                        f"J1.{pin}: expected {expected or 'NC'}, found {actual or 'NC'}"
-                    )
-            separations = self.builtin_separations()
+        contract_hash = hashlib.sha256(contract.read_bytes()).hexdigest()
+        terminals, separations = TerminalContract.load(contract)
 
         terminal_check: dict[str, list[str]] = {}
         for net, net_terminals in terminals.items():
@@ -307,9 +229,8 @@ class PowerTerminalAudit:
         report = {
             "pcb": str(board_path),
             "source_sha256": board_hash,
-            "contract": str(contract.resolve()) if contract else "Jessie built-in",
+            "contract": str(contract.resolve()),
             "contract_sha256": contract_hash,
-            "j1_mapping": j1,
             "terminal_contract_mismatches": terminal_check,
             "domain_separation": domain_separation,
             "native_drc_open_edges_by_power_domain": (
@@ -329,10 +250,7 @@ class PowerTerminalAudit:
                 "or routing/manufacturing readiness."
             ),
         }
-        if (
-            contract
-            and hashlib.sha256(contract.read_bytes()).hexdigest() != contract_hash
-        ):
+        if hashlib.sha256(contract.read_bytes()).hexdigest() != contract_hash:
             raise RuntimeError(
                 "Terminal contract changed during audit; discard the result"
             )
@@ -357,14 +275,16 @@ class PowerTerminalCommand:
         parser = argparse.ArgumentParser(
             description=__doc__,
             epilog=(
-                'Example --contract JSON: {"terminals": {"VCC": [["J1", "1"]], '
+                'Example JSON for --contract: {"terminals": {"VCC": [["J1", "1"]], '
                 '"GND": [["J1", "2"]]}, "separations": [{"name": "supply_vs_ground", '
                 '"first": ["J1", "1"], "second": ["J1", "2"]}]}'
             ),
         )
         parser.add_argument("pcb", type=Path, help="live .kicad_pcb source")
         parser.add_argument(
-            "--contract", type=Path, help="JSON terminal and separation contract"
+            "--contract",
+            type=Path,
+            help="absolute path of the JSON terminal and separation contract",
         )
         parser.add_argument(
             "--drc-json",
@@ -375,8 +295,18 @@ class PowerTerminalCommand:
             "--json", action="store_true", help="emit machine-readable output"
         )
         args = parser.parse_args(argv)
+        if args.contract is None:
+            parser.error(
+                "name the expected power terminals in a JSON file and give its absolute "
+                "path with --contract; --help shows an example"
+            )
 
-        report = PowerTerminalAudit()(args.pcb.resolve(), args.contract, args.drc_json)
+        try:
+            report = PowerTerminalAudit()(
+                args.pcb.resolve(), args.contract, args.drc_json
+            )
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
         failures = report["static_contract_failures"]
         if args.json:
             print(json.dumps(report, indent=2, sort_keys=True))

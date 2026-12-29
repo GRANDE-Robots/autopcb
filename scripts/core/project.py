@@ -269,11 +269,6 @@ class ProjectPaths:
         return self.entry.with_suffix(".kicad_dru")
 
     @property
-    def review(self) -> Path:
-        """The folder review deliverables are written to."""
-        return self.root / "deliverables" / "review"
-
-    @property
     def sources(self) -> tuple[Path, ...]:
         """The schematic, board, settings and rules paths, whether or not they exist."""
         return self.schematic, self.board, self.settings, self.rules

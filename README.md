@@ -22,20 +22,20 @@ Each board was stripped of its tracks and vias, kept its ground pour, and was ro
 
 | Board | Parts | Pads | Open connections before | after | Search time |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| ecc83 | 15 | 33 | 14 | 0 | 6 s |
+| ecc83 | 15 | 33 | 14 | 0 | 6 to 7 s |
 | sonde xilinx | 25 | 108 | 48 | 0 | 10 to 12 s |
-| complex_hierarchy | 68 | 165 | 87 | 0 | 29 to 32 s |
-| pic_programmer, with VCC and VPP kept and locked | 63 | 247 | 70 | 0 | 37 to 44 s |
-| interf_u | 25 | 379 | 164 | 7 and 15 | 29 and 25 min |
+| complex_hierarchy | 68 | 165 | 87 | 0 | 29 to 35 s, or 88 to 114 s |
+| pic_programmer, with VCC and VPP kept and locked | 63 | 247 | 70 | 0 | 37 to 50 s |
+| interf_u | 25 | 379 | 164 | 7, 15 and 15 | 29, 25 and 38 min |
 
-The first four were routed three times each, and every run ended at 0; interf_u was routed twice. Apart from the connections left open on interf_u, KiCad's rule check, with each project's own settings, finds no more problems of any kind on the routed boards than on the original ones. The search time leaves out reading the board and the checks before and after the search. In the film, made while the screen was being recorded, the search took 66 s and the whole preview 79 s. `python scripts/run.py --project . demo record BOARD.kicad_pro FOLDER` repeats a row; add `--keep VCC --keep VPP` for pic_programmer ([demo tools](scripts/demo/README.md)).
+Every run of the first four ended at 0: four runs each of ecc83 and sonde xilinx, 18 of complex_hierarchy and ten of pic_programmer. In eight of its runs, complex_hierarchy reached a time limit with one connection open and needed a second round, which gives the longer times. Some runs, among them the 38 minutes of interf_u, shared the computer with other work. Apart from the connections left open on interf_u, KiCad's rule check, with each project's own settings, finds no more problems of any kind on the routed boards than on the original ones. The search time leaves out reading the board and the checks before and after the search. In the film, made while the screen was being recorded, the search took 66 s and the whole preview 79 s. `python scripts/run.py --project . demo record BOARD.kicad_pro FOLDER` repeats a row; add `--keep VCC --keep VPP` for pic_programmer ([demo tools](scripts/demo/README.md)).
 
 ### What it does not do
 
 - It does not calculate the impedance of a differential pair or make its two tracks equally long. It draws them side by side with the pair width and gap of their net class or custom rule, which you set in KiCad, and reports both lengths.
 - It does not know every differential pair. Give the two nets a net class of their own. KiCad knows them as a pair when their names end in + and -, or in upper-case P and N; [declare](#evidence-for-a-checked-export) a pair with other names, such as CANH and CANL. A pair in the Default class becomes ordinary tracks unless you declare it. The preview names such a pair only when its names end in + and -, P and N, or P and M; it cannot recognise names such as CANH and CANL. A pair that already has tracks or a pour when a run begins stays as it is.
 - It starts no pair tracks at fine-pitch pads that are turned by an angle other than a multiple of 45 degrees. The report of `route` says why a pair stays open.
-- It does not finish every crowded board: on interf_u, two default runs of ten rounds left 7 and 15 connections open. Its searches are limited by time, so two runs on such a board end differently. AutoPCB marks the connections that stay open, and you can apply what it has or resume the search.
+- It does not finish every crowded board: on interf_u, three default runs of ten rounds left 7, 15 and 15 connections open. Its searches are limited by time, so two runs on such a board end differently. AutoPCB marks the connections that stay open, and you can apply what it has or resume the search.
 - It does not follow every custom rule of KiCad while it searches. It follows those for track width, clearance and pair gap, and around unplated holes those for hole clearance. The others, such as rules for plated holes, board edges and forbidden items, are applied by KiCad's check, which refuses tracks that break them. Connections near them can stay open. A run stops when KiCad cannot read the rules file.
 - It does not know your analog, power or antenna layout rules. Draw such tracks yourself and lock them.
 - No board routed with it has been built and measured yet. Review the result as you would review your own.
@@ -69,7 +69,7 @@ With an installer you need only KiCad 10. From the source tree:
   | Manual Windows installer check (`packaging/check_windows_release.ps1`) | Any KiCad 10 release; the check records the version it found. |
 
   On Linux, set `KICAD10_FOOTPRINT_DIR` if the footprint libraries are not in KiCad's standard location.
-- Optional extras in `pyproject.toml`: `desktop` (PySide6), `phone` (segno, cryptography), `benchmark` (psutil), `review` (Pillow, pypdfium2, markdown-it-py) and `desktop-build` (PySide6-Essentials, PyInstaller, segno, cryptography).
+- Optional extras in `pyproject.toml`: `desktop` (PySide6), `phone` (segno, cryptography), `benchmark` (psutil), `docs` (markdown-it-py) and `desktop-build` (PySide6-Essentials, PyInstaller, segno, cryptography).
 - Building an installer needs Python 3.12, and Inno Setup 6 on Windows.
 
 ## Installation
@@ -95,7 +95,7 @@ The installers contain the command line of the [Usage](#usage) section too. On L
 /Applications/AutoPCB.app/Contents/Resources/AutoPCB/AutoPCB --help
 ```
 
-To run from this source tree, install it in a virtual environment, because the wheel also installs top-level packages named `core`, `utils`, `release` and `review`:
+To run from this source tree, install it in a virtual environment, because the wheel also installs top-level packages named `core`, `utils` and `review`:
 
 ```bash
 python -m pip install ".[desktop,benchmark]"
@@ -252,7 +252,7 @@ python packaging/build_desktop.py --output results/distribution --bundle-only
 autopcb qualify --output results/host-qualification
 ```
 
-Pull requests that change code run the full suite with KiCad 10 on Windows, macOS and Linux, in two parallel shards per system (`.github/workflows/tests.yml`). `--shard K/N` runs every N-th test module by file name, starting at the K-th; `test test_serve` runs one module alone. The manual [Installers workflow](.github/workflows/installers.yml) builds the Windows installer, a Debian package and two macOS disk images from the selected commit and uploads each with its SHA-256. Every job then installs KiCad 10 and what it built, and runs [the installed-program check](packaging/check_installed.py): `start` checks the license texts and `doctor`, opens the desktop window and saves a screenshot, and `qualify` runs both reference projects. On Linux [a script](packaging/check_linux_release.sh) wraps it in three phases, `install`, `qualify` and `remove`, the last of which checks that nothing is left behind. Set `CHECK_KICAD_PYTHON` when the system `python3` is not the interpreter that imports `pcbnew`. Run `qualify` from a fresh install on each target system. It creates both reference designs, verifies every guarded Apply against the saved PCB, and starts another preview when opens fall and rounds remain. A preview with no improvement ends that case's routing search. The report records the host, outline, toolchain, per-pass budget, saved opens and release blockers. The output directory retains the native projects, checks and draft packages. A run in which both boards reach zero open connections and pass KiCad's checks ends with `reference_checks_passed` and status 0. Its checked export stays blocked, because only a person can make the electrical review. An incomplete qualification exits with status 2. Use `autopcb benchmark --baseline PATH` for a measured comparison under equal rule and resource budgets. The `--refinement` benchmark compares greedy routing with negotiated recovery under equal budgets. The original `scripts/run.py` commands remain available for existing KiCad projects, also as `autopcb legacy`; some of them were written for one earlier board and stop on others.
+Pull requests that change code run the full suite with KiCad 10 on Windows, macOS and Linux, in two parallel shards per system (`.github/workflows/tests.yml`). `--shard K/N` runs every N-th test module by file name, starting at the K-th; `test test_serve` runs one module alone. The manual [Installers workflow](.github/workflows/installers.yml) builds the Windows installer, a Debian package and two macOS disk images from the selected commit and uploads each with its SHA-256. Every job then installs KiCad 10 and what it built, and runs [the installed-program check](packaging/check_installed.py): `start` checks the license texts and `doctor`, opens the desktop window and saves a screenshot, and `qualify` runs both reference projects. On Linux [a script](packaging/check_linux_release.sh) wraps it in three phases, `install`, `qualify` and `remove`, the last of which checks that nothing is left behind. Set `CHECK_KICAD_PYTHON` when the system `python3` is not the interpreter that imports `pcbnew`. Run `qualify` from a fresh install on each target system. It creates both reference designs, verifies every guarded Apply against the saved PCB, and starts another preview when opens fall and rounds remain. A preview with no improvement ends that case's routing search. The report records the host, outline, toolchain, per-pass budget, saved opens and release blockers. The output directory retains the native projects, checks and draft packages. A run in which both boards reach zero open connections and pass KiCad's checks ends with `reference_checks_passed` and status 0. Its checked export stays blocked, because only a person can make the electrical review. An incomplete qualification exits with status 2. Use `autopcb benchmark --baseline PATH` for a measured comparison under equal rule and resource budgets. The `--refinement` benchmark compares greedy routing with negotiated recovery under equal budgets. The original `scripts/run.py` commands remain available for existing KiCad projects, also as `autopcb legacy`; some of them need a file with the project's own rules or data and name it when it is missing. The `schematic` actions format a saved schematic and tidy its labels and no-connect markers ([guide](scripts/sch/README.md)).
 
 `python scripts/run.py --project . check code` audits the class, header, docstring and README rules, including that each folder README's File Structure table lists the files Git tracks in that folder and that this README has the sections above in order. Its baseline of older breaches, `scripts/verification/code_rules_baseline.json`, may only shrink.
 
@@ -274,7 +274,6 @@ Before building an installer, run the desktop tests from the source tree on a ma
 
 | File | Relevance | Dependencies | Used by |
 | --- | --- | --- | --- |
-| [`.gitattributes`](.gitattributes) | Keeps the controlled release inputs byte-exact. | None | Git |
 | [`.github/`](.github/workflows/README.md) | GitHub Actions workflows for the rules audit, tests, installers, the release and the phone apps. | GitHub Actions | GitHub pull requests |
 | [`.gitignore`](.gitignore) | Keeps KiCad editor state, Python caches, `results/`, `config/campaigns/` and local snapshots out of Git. | None | Git |
 | [`AGENTS.md`](AGENTS.md) | The working rules for code, documentation, checks and Git. | None | Contributors and coding assistants |

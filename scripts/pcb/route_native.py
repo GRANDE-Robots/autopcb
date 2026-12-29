@@ -20,7 +20,6 @@ from typing import ClassVar
 
 from core.kicad_sexpr import parse, select_direct_children
 from core.pcb_io import copper_width
-from core.project import PROFILE_NAME
 from pcb.convex_pieces import convex_pieces
 from pcb.route_constraints import ExistingVia
 from pcb.route_optimizer import COPPER_LAYERS, Obstacle, Point, convex_hull, mm
@@ -41,7 +40,6 @@ class NativeSnapshot:
             project_rules_missing, local_reservations_only or
             unmodeled_inner_high_speed.
         reference_corridor_count: Reference corridor obstacles added to obstacles.
-        reference_unmodeled_ids: Items whose reference plane could not be modeled.
         enabled_layers: Copper layer names enabled on the saved board.
     """
 
@@ -52,79 +50,7 @@ class NativeSnapshot:
     copper_thicknesses: tuple[tuple[str, int], ...] = ()
     reference_status: str = "project_rules_missing"
     reference_corridor_count: int = 0
-    reference_unmodeled_ids: tuple[str, ...] = ()
     enabled_layers: tuple[str, ...] = ()
-
-
-class NativeObstacleCache:
-    """Reuse one immutable obstacle model only while its exact inputs match."""
-
-    def __init__(self) -> None:
-        """Start with no cached model."""
-        self._entry: tuple[tuple, NativeSnapshot] | None = None
-
-    @staticmethod
-    def _fingerprint(source: Path) -> tuple[str | None, ...]:
-        """Digest the saved board, its project rules and the AutoPCB profile.
-
-        Outputs:
-            The SHA-256 hex digests of the board file and of the .kicad_pro file and
-            the profile beside it (None for one that is missing). Raises ValueError
-            unless source is an existing .kicad_pcb file.
-        """
-        if source.suffix.lower() != ".kicad_pcb" or not source.is_file():
-            raise ValueError("Expected an existing saved KiCad PCB snapshot")
-        files = source, source.with_suffix(".kicad_pro"), source.parent / PROFILE_NAME
-        return tuple(
-            hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
-            for path in files
-        )
-
-    def load(
-        self,
-        path: Path,
-        net: str,
-        *,
-        assume_refill: bool = False,
-        removals: list[dict[str, str]] | None = None,
-    ) -> NativeSnapshot:
-        """Read the obstacle model of a saved board, reusing the last one while its inputs match.
-
-        Inputs:
-            path: Saved .kicad_pcb file.
-            net: Target net name.
-            assume_refill: Leave out copper zones, as if they were refilled.
-            removals: Existing copper (kind and UUID) to leave out. These reads are
-                never cached.
-        Outputs:
-            The snapshot. Raises ValueError for an empty net, a non-boolean option or a
-            missing board file, and RuntimeError when the board or its rules change
-            during the read.
-        """
-        if not isinstance(net, str) or not net or not isinstance(assume_refill, bool):
-            raise ValueError("A target net and boolean refill option are required")
-        source = Path(path).resolve()
-        # Removals are infrequent and require native UUID validation each time.
-        if removals:
-            return read_native_obstacles(
-                source, net, assume_refill=assume_refill, removals=removals
-            )
-        fingerprint = self._fingerprint(source)
-        key = (source, net, assume_refill, fingerprint)
-        if self._entry is not None and self._entry[0] == key:
-            result = self._entry[1]
-        else:
-            result = read_native_obstacles(source, net, assume_refill=assume_refill)
-        if (
-            self._fingerprint(source) != fingerprint
-            or result.source_sha256 != fingerprint[0]
-        ):
-            self._entry = None
-            raise RuntimeError(
-                "PCB or project rules changed during obstacle inspection"
-            )
-        self._entry = (key, result)
-        return result
 
 
 class ConfiguredCopperThicknesses:
@@ -1046,7 +972,6 @@ class NativeObstacleReader:
             copper_thicknesses,
             reference_status,
             reference_count,
-            reference_unmodeled,
             enabled_layers,
         )
 

@@ -217,10 +217,7 @@ One folder outlives the run. `autopcb-cut-relief/` in the system temporary folde
 
 The tools run through `scripts/run.py` do not use the workspace folders. When no workspace is bound to the process they use the legacy layout, which is `autopcb/` beside the KiCad files if that folder exists, otherwise the project folder itself, followed by `results/`. They write, for example:
 
-- `results/autoroute/<run_id>.json` and `results/autoroute/preimages/` from the autoroute, rework and repair tools.
-- `results/autopcb/<YYYYmmdd_HHMMSS_ffffff>/plan.json` and `checkpoints/NNNN.json` from `run.py pcb checkpoints plan` and `run`. A sequential preview adds `sequence_preview.json` beside `plan.json` ([`checkpoints.py`](../scripts/pcb/checkpoints.py), [`sequence.py`](../scripts/pcb/net_routing/sequence.py)).
+- `results/autoroute/<run_id>.json` and `results/autoroute/preimages/` from the autoroute, cleanup and repair tools.
 - `results/width_repair.json` from `run.py pcb repair-widths`.
 
 Reading an earlier result checks the workspace folder first and uses the legacy folder only when it alone has the file.
-
-The release tools in [`scripts/release/`](../scripts/release/) write to a path you pass. `run.py release build --out FOLDER` needs a new or empty folder outside the project and creates `jlcpcb/` in it with `gerbers`, `assembly`, `evidence`, `sourcing` and `views` folders. `run.py release technical --out FILE` writes a new archive and `FILE` with the suffix replaced by `.receipt.json`. `run.py release stage-inputs` writes `data/release_inputs/` under the project's asset folder.

@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """repair_no_connects.py: repair no-connect markers displaced one grid cell from a pin.
 
-The one-sided symbol formatter deliberately rebuilds pin geometry.  If a
-symbol is subsequently nudged in KiCad, a retained no-connect cross can be
-left one native grid cell away from its intended pin.  This utility derives
-every live pin endpoint from the embedded schematic libraries and moves only
-such unambiguous one-grid stale markers onto their actual pins.  It never
-deletes no-connect markers or changes a net, pin, symbol, page setting, PCB,
-or library.
+Moving or redrawing a symbol can leave a no-connect cross one grid cell away
+from its pin.  This utility derives every live pin endpoint from the symbols
+embedded in the schematic and moves only such unambiguous one-grid stale markers
+onto their pins.  Markers on a pin, a wire end or a sheet pin stay, as KiCad
+accepts them there.  It never deletes no-connect markers or changes a net, pin,
+symbol, page setting, PCB, or library.
 
 Run ``--check`` before ``--apply``.  Writes are atomic.
 
@@ -19,20 +18,23 @@ from __future__ import annotations
 import argparse
 import math
 import re
+import sys
+from collections import Counter
 from pathlib import Path
 
-from sch.schematic_io import AtomicTextWriter
-from sch.standardize_block_symbols import (
-    NATIVE_GRID,
+from sch.deduplicate_labels import PhysicalWires
+from sch.schematic_io import AtomicTextWriter, ExactText
+from sch.schematic_reader import (
     SheetPoints,
-    balanced_end,
     fmt,
     point_key,
+    schematic_root,
     top_level,
     top_level_points,
 )
 
 EPSILON = 1e-6
+NATIVE_GRID = 1.27
 TEMP_SUFFIX = ".no-connect-repair.tmp"
 
 
@@ -52,6 +54,30 @@ pin_endpoints = PinEndpoints()
 
 class NoConnectRepair:
     """Finds no-connect markers one grid cell from their pin and moves them."""
+
+    @staticmethod
+    def joined_pins(
+        root: str, endpoints: dict[tuple[float, float], list[tuple[str, str]]]
+    ) -> set[tuple[float, float]]:
+        """Return the pin endpoints that wires or contact join to another pin.
+
+        KiCad renames the net of such a pin when it gets a no-connect marker. Pins of
+        one symbol that end at the same point count as one pin.
+
+        Inputs:
+            root: Text of the ``(kicad_sch ...)`` root.
+            endpoints: The symbol pins of the sheet by endpoint, in mm.
+        """
+        conductors = PhysicalWires.physical_components(root, set())
+        attached = list(SheetPoints.sheet_pins(root))
+        for endpoint, pins in endpoints.items():
+            attached += [endpoint] * len({reference for reference, _number in pins})
+        pin_counts = Counter(conductors.find(point) for point in attached)
+        return {
+            endpoint
+            for endpoint in endpoints
+            if pin_counts[conductors.find(endpoint)] > 1
+        }
 
     @staticmethod
     def stale_no_connects(
@@ -76,10 +102,18 @@ class NoConnectRepair:
         Outputs:
             For each stale marker its start, end, text, current point, pin
             endpoint and the pins there; and the number of markers already on a
-            pin. Raises ValueError for a marker without exactly one coordinate,
-            one near several pins, or neither on nor one grid cell from a pin.
+            pin, a wire end or a sheet pin. Raises ValueError for a marker without
+            exactly one coordinate, one near several pins, one near a pin that is
+            joined to another pin, or one that is neither on such a point nor one
+            grid cell from a pin.
         """
         endpoints = pin_endpoints(root)
+        anchors = (
+            endpoints.keys()
+            | SheetPoints.wire_ends(root)
+            | SheetPoints.sheet_pins(root)
+        )
+        joined = NoConnectRepair.joined_pins(root, endpoints)
         stale = []
         valid = 0
         for start, end, block in top_level(root, "no_connect"):
@@ -87,7 +121,7 @@ class NoConnectRepair:
             if len(points) != 1:
                 raise ValueError("no-connect marker lacks exactly one coordinate")
             point = point_key(*points[0])
-            if point in endpoints:
+            if point in anchors:
                 valid += 1
                 continue
             candidates = []
@@ -97,12 +131,18 @@ class NoConnectRepair:
                     candidates.append((endpoint, pins))
             if len(candidates) == 1:
                 endpoint, pins = candidates[0]
+                if endpoint in joined:
+                    raise ValueError(
+                        f"the pin next to the no-connect at {point} is connected "
+                        "to another pin; leave it for manual electrical review"
+                    )
                 stale.append((start, end, block, point, endpoint, pins))
                 continue
             if candidates:
                 raise ValueError(f"ambiguous stale no-connect at {point}: {candidates}")
             raise ValueError(
-                f"no-connect at {point} is not on a pin or exactly one grid cell from one; "
+                f"no-connect at {point} is not on a pin, wire end or sheet pin, "
+                "or exactly one grid cell from a pin; "
                 "leave it for manual electrical review"
             )
         return stale, valid
@@ -134,9 +174,10 @@ class NoConnectRepairCommand:
         Inputs:
             argv: Command-line arguments; the process arguments when None.
         Outputs:
-            Exit status 0 after printing the marker counts and each move.
-            ``--apply`` replaces the schematic atomically and prints the move
-            count. Exactly one of ``--check`` and ``--apply`` is required.
+            Exit status 0 after printing the marker counts and each move, or 2
+            after one message, with the file untouched, when a marker needs a
+            person. ``--apply`` replaces the schematic atomically and prints the
+            move count. Exactly one of ``--check`` and ``--apply`` is required.
         """
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("schematic", type=Path)
@@ -146,10 +187,16 @@ class NoConnectRepairCommand:
         if args.check == args.apply:
             parser.error("choose exactly one of --check or --apply")
 
-        source = args.schematic.read_text(encoding="utf-8")
-        root_end = balanced_end(source, source.find("(kicad_sch"))
-        root = source[:root_end]
-        stale, valid = NoConnectRepair.stale_no_connects(root)
+        source = ExactText.read(args.schematic)
+        try:
+            stale, valid = NoConnectRepair.stale_no_connects(schematic_root(source))
+            replacements = [
+                (start, end, NoConnectRepair.moved_block(block, old, new))
+                for start, end, block, old, new, _pins in stale
+            ]
+        except ValueError as error:
+            print(f"no file changed: {error}", file=sys.stderr)
+            return 2
         print(f"valid_no_connects={valid}")
         print(f"stale_no_connects={len(stale)}")
         for _start, _end, _block, old, new, pins in stale:
@@ -160,10 +207,6 @@ class NoConnectRepairCommand:
         if args.check:
             return 0
 
-        replacements = [
-            (start, end, NoConnectRepair.moved_block(block, old, new))
-            for start, end, block, old, new, _pins in stale
-        ]
         result = source
         for start, end, replacement in reversed(replacements):
             result = result[:start] + replacement + result[end:]

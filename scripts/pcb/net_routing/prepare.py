@@ -354,7 +354,7 @@ class ProjectPreparation:
             margin = 8.0
             routing_policy = {}
             if config.is_file():
-                from pcb.checkpoints import read_config
+                from pcb.policy_reader import read_config
 
                 routing_policy, _ = read_config(config)
                 priorities = routing_policy.get("priorities", {})

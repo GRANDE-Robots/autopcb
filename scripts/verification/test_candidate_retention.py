@@ -1,43 +1,25 @@
-"""test_freeroute_external.py: check that external results stay private and do not
+"""test_candidate_retention.py: check that checked candidates stay private and do not
 overwrite prior run state.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
 import unittest
-from contextlib import nullcontext, redirect_stdout
-from io import StringIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
-from pcb.net_routing.external import (
+from pcb.board_copper import Trace, Via
+from pcb.net_routing.candidate_retention import (
     CheckedBoards,
     PreviewState,
     PreviewQualification,
     retain_candidate,
 )
-from pcb.freeroute_delta import Trace, Via
 from pcb.net_routing.runner import _verify_resume_connectivity
 
 
-class ExternalRunStateTests(unittest.TestCase):
-    """Checks which external router results qualify and how run state is retained."""
-
-    def test_multi_router_provenance_requires_the_actual_final_tool(self):
-        from pcb.net_routing.external import RouterProvenance
-
-        fingerprint = "a" * 64
-        stages = (("fastroute", None), ("krt", fingerprint))
-        evidence = RouterProvenance.router_stage_evidence(stages, "krt", fingerprint)
-        self.assertEqual([item["engine"] for item in evidence], ["fastroute", "krt"])
-        self.assertEqual(evidence[-1]["router_fingerprint"], fingerprint)
-        with self.assertRaises(ValueError):
-            RouterProvenance.router_stage_evidence(stages, "fastroute", None)
-        with self.assertRaises(ValueError):
-            RouterProvenance.router_stage_evidence(
-                (("fastroute", None), ("krt", "invalid")), "krt", "invalid"
-            )
+class CandidateRetentionTests(unittest.TestCase):
+    """Checks which candidates qualify and how run state is retained."""
 
     def test_keeps_prior_state_and_never_claims_completion(self):
         old = {
@@ -70,7 +52,6 @@ class ExternalRunStateTests(unittest.TestCase):
         self.assertEqual(state["best_preview_opens"], 250)
         self.assertEqual(state["accepted_preview_batches"], 23)
         self.assertEqual(state["status"], "paused")
-        self.assertEqual(state["renewed_from"], old["run_id"])
         optimized = PreviewState.accepted_state(
             old,
             "c" * 32,
@@ -118,7 +99,7 @@ class ExternalRunStateTests(unittest.TestCase):
             )
         )
         for engine, objective in (
-            ("fastroute", "minimize-vias"),
+            ("native-zone-stitch", "minimize-vias"),
             ("native-via-prune", "reduce-opens"),
         ):
             with (
@@ -200,7 +181,7 @@ class ExternalRunStateTests(unittest.TestCase):
     def test_dangling_cleanup_cannot_use_the_routing_or_via_objective(self):
         for engine, objective in (
             ("native-dangling-prune", "reduce-opens"),
-            ("fastroute", "reduce-warnings"),
+            ("native-zone-stitch", "reduce-warnings"),
         ):
             with (
                 self.subTest(engine=engine),
@@ -217,7 +198,7 @@ class ExternalRunStateTests(unittest.TestCase):
     def test_staircase_cleanup_requires_matching_provenance(self):
         for engine, objective in (
             ("native-staircase-repair", "reduce-opens"),
-            ("fastroute", "repair-staircase"),
+            ("native-zone-stitch", "repair-staircase"),
         ):
             with (
                 self.subTest(engine=engine),
@@ -232,8 +213,6 @@ class ExternalRunStateTests(unittest.TestCase):
                 )
 
     def test_junction_cleanup_requires_the_exact_local_chamfer_and_fewer_warnings(self):
-        from pcb.net_routing.external import PreviewQualification
-
         def trace(start, end, *, net="A", layer="B.Cu", width=200_000):
             """Build a trace between two points.
 
@@ -322,122 +301,10 @@ class ExternalRunStateTests(unittest.TestCase):
             )
         )
 
-    def test_rejects_unknown_router_provenance_before_reading_inputs(self):
+    def test_rejects_unknown_provenance_before_reading_inputs(self):
         with self.assertRaisesRegex(ValueError, "provenance"):
             retain_candidate(
                 Path("missing"), "a" * 32, Path("missing"), engine="unknown"
-            )
-
-    def test_krt_provenance_records_equal_layer_costs_and_requires_identity(self):
-        from pcb.net_routing import external
-
-        self.assertEqual(
-            external.RouterProvenance.layer_cost_evidence("krt"),
-            "native_router_equal_costs_configured",
-        )
-        with self.assertRaisesRegex(ValueError, "fingerprint"):
-            retain_candidate(Path("missing"), "a" * 32, Path("missing"), engine="krt")
-
-    def test_krt_retention_cli_binds_the_verified_installation_identity(self):
-        from pcb.net_routing import external
-
-        outcome = {
-            "saved_board_opens": 189,
-            "preview_opens": 188,
-            "errors": 2,
-            "warnings": 26,
-            "run_id": "b" * 32,
-        }
-        with (
-            patch(
-                "pcb.net_routing.krt_adapter.KrtInstallation.validate_installation",
-                return_value="a" * 64,
-            ),
-            patch.object(
-                external, "quiet_duplicate_image_handlers", return_value=nullcontext()
-            ),
-            patch.object(external, "retain_candidate", return_value=outcome) as retain,
-            redirect_stdout(StringIO()),
-        ):
-            status = external.main(
-                [
-                    "--project",
-                    ".",
-                    "--run",
-                    "a" * 32,
-                    "--candidate",
-                    "candidate.kicad_pcb",
-                    "--engine",
-                    "krt",
-                ]
-            )
-        self.assertEqual(status, 0)
-        self.assertEqual(retain.call_args.kwargs["router_fingerprint"], "a" * 64)
-
-    def test_tracemaker_requires_identity_without_claiming_layer_cost_proof(self):
-        from pcb.net_routing import external
-
-        self.assertEqual(
-            external.RouterProvenance.layer_cost_evidence("TraceMaker"),
-            "session_layer_costs_not_independently_verified",
-        )
-        with self.assertRaisesRegex(ValueError, "fingerprint"):
-            retain_candidate(
-                Path("missing"), "a" * 32, Path("missing"), engine="TraceMaker"
-            )
-        stages = (("fastroute", None), ("TraceMaker", "c" * 64))
-        self.assertEqual(
-            external.RouterProvenance.router_stage_evidence(
-                stages, "TraceMaker", "c" * 64
-            )[-1]["engine"],
-            "TraceMaker",
-        )
-        with self.assertRaisesRegex(ValueError, "fingerprint"):
-            external.RouterProvenance.router_stage_evidence(
-                (("fastroute", None), ("TraceMaker", None)), "TraceMaker", None
-            )
-
-    def test_tracemaker_cli_binds_the_binary_used(self):
-        from pcb.net_routing import external
-
-        outcome = {
-            "saved_board_opens": 134,
-            "preview_opens": 133,
-            "errors": 212,
-            "warnings": 69,
-            "run_id": "b" * 32,
-        }
-        with TemporaryDirectory() as directory:
-            binary = Path(directory) / "tracemaker"
-            binary.write_bytes(b"example router binary")
-            with (
-                patch.object(
-                    external,
-                    "quiet_duplicate_image_handlers",
-                    return_value=nullcontext(),
-                ),
-                patch.object(
-                    external, "retain_candidate", return_value=outcome
-                ) as retain,
-                redirect_stdout(StringIO()),
-            ):
-                status = external.main(
-                    [
-                        "--project",
-                        ".",
-                        "--run",
-                        "a" * 32,
-                        "--candidate",
-                        "candidate.kicad_pcb",
-                        "--engine",
-                        "TraceMaker",
-                        "--router",
-                        str(binary),
-                    ]
-                )
-            self.assertEqual(status, 0)
-            self.assertEqual(
-                retain.call_args.kwargs["router_fingerprint"], external.sha(binary)
             )
 
     def test_native_zone_stitch_has_its_own_provenance(self):
@@ -465,8 +332,11 @@ class ExternalRunStateTests(unittest.TestCase):
         }
         candidate = {"drc": {**baseline["drc"], "open_connections": 4}}
         with (
-            patch("pcb.net_routing.external.run_native") as native,
-            patch("pcb.net_routing.external.stable_connection_items", return_value={}),
+            patch("pcb.net_routing.candidate_retention.run_native") as native,
+            patch(
+                "pcb.net_routing.candidate_retention.stable_connection_items",
+                return_value={},
+            ),
         ):
             CheckedBoards.compare_checked_board(
                 snapshot, baseline, candidate, 4, b"saved"
@@ -478,42 +348,17 @@ class ExternalRunStateTests(unittest.TestCase):
 
         candidate["drc"]["violation_keys"] = [("shorting_items", "error", ("new",))]
         with (
-            patch("pcb.net_routing.external.run_native") as native,
-            patch("pcb.net_routing.external.stable_connection_items", return_value={}),
+            patch("pcb.net_routing.candidate_retention.run_native") as native,
+            patch(
+                "pcb.net_routing.candidate_retention.stable_connection_items",
+                return_value={},
+            ),
         ):
             with self.assertRaisesRegex(RuntimeError, "violations"):
                 CheckedBoards.compare_checked_board(
                     snapshot, baseline, candidate, 4, b"saved"
                 )
         native.assert_not_called()
-
-    def test_saved_drc_cache_is_reused_only_for_identical_sources_and_tools(self):
-        cache = {}
-        reports = [{"drc": {"errors": n}} for n in range(4)]
-        with patch(
-            "pcb.net_routing.external.run_native", side_effect=reports
-        ) as native:
-            first = CheckedBoards.saved_checks(
-                Path("project"), {"board": "v1"}, {"cli": "v1"}, "policy", cache
-            )
-            first["drc"]["errors"] = 99
-            second = CheckedBoards.saved_checks(
-                Path("project"), {"board": "v1"}, {"cli": "v1"}, "policy", cache
-            )
-            changed = CheckedBoards.saved_checks(
-                Path("project"), {"board": "v2"}, {"cli": "v1"}, "policy", cache
-            )
-            changed_tool = CheckedBoards.saved_checks(
-                Path("project"), {"board": "v2"}, {"cli": "v2"}, "policy", cache
-            )
-            changed_policy = CheckedBoards.saved_checks(
-                Path("project"), {"board": "v2"}, {"cli": "v2"}, "new", cache
-            )
-        self.assertEqual(second["drc"]["errors"], 0)
-        self.assertEqual(changed["drc"]["errors"], 1)
-        self.assertEqual(changed_tool["drc"]["errors"], 2)
-        self.assertEqual(changed_policy["drc"]["errors"], 3)
-        self.assertEqual(native.call_count, 4)
 
 
 if __name__ == "__main__":

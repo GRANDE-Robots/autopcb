@@ -13,8 +13,195 @@ import pcbnew
 
 from core.kicad_campaign import CampaignPlanner
 from core.kicad_sexpr import parse
-from pcb.freeroute_delta import read_copper
+from pcb.board_copper import Trace, TraceShape, read_copper
+from pcb.copper_clearance import shortcut_clearance_checker
+from pcb.net_routing.staircase_repair import simplify_terminal_chains
 from pcb.net_routing.style import audit_style
+from pcb.route_optimizer import Obstacle, Point
+
+
+class TerminalChainTests(unittest.TestCase):
+    """Checks the shortcuts that replace an unbranched chain of tracks."""
+
+    def test_simplifies_a_staircase_between_existing_copper_contacts(self):
+        old = [
+            Trace("A", "F.Cu", 200_000, (0, 200_000), (200_000, 0)),
+            Trace(
+                "A", "F.Cu", 200_000, (4_700_000, -4_400_000), (4_700_000, -3_200_000)
+            ),
+        ]
+        path = (
+            Trace("A", "F.Cu", 200_000, (200_000, 0), (1_538_000, 0)),
+            Trace("A", "F.Cu", 200_000, (1_538_000, 0), (1_924_800, -386_800)),
+            Trace("A", "F.Cu", 200_000, (1_924_800, -386_800), (2_810_800, -386_800)),
+            Trace("A", "F.Cu", 200_000, (2_810_800, -386_800), (4_700_000, -2_276_000)),
+            Trace(
+                "A", "F.Cu", 200_000, (4_700_000, -2_276_000), (4_700_000, -3_200_000)
+            ),
+        )
+        result = simplify_terminal_chains(path, old, lambda *_: False)
+        self.assertEqual(
+            set(result),
+            {
+                Trace("A", "F.Cu", 200_000, (200_000, 0), (1_500_000, 0)),
+                Trace("A", "F.Cu", 200_000, (1_500_000, 0), (4_700_000, -3_200_000)),
+            },
+        )
+        self.assertEqual(
+            simplify_terminal_chains(path, old, lambda *_: True), tuple(sorted(path))
+        )
+
+    def test_shortcut_avoids_foreign_copper_and_uses_clear_alternative(self):
+        blocker = Obstacle(
+            Point(800_000, -100_000), Point(1_000_000, 100_000), ("F.Cu",), "B", "pad"
+        )
+        check = shortcut_clearance_checker((blocker,))
+        path = (
+            Trace("A", "F.Cu", 200_000, (200_000, 0), (1_538_000, 0)),
+            Trace("A", "F.Cu", 200_000, (1_538_000, 0), (1_924_800, -386_800)),
+            Trace("A", "F.Cu", 200_000, (1_924_800, -386_800), (2_810_800, -386_800)),
+            Trace("A", "F.Cu", 200_000, (2_810_800, -386_800), (4_700_000, -2_276_000)),
+            Trace(
+                "A", "F.Cu", 200_000, (4_700_000, -2_276_000), (4_700_000, -3_200_000)
+            ),
+        )
+        result = simplify_terminal_chains(
+            path, [], lambda *_: False, shortcut_allowed=check
+        )
+        self.assertEqual(
+            set(result),
+            {
+                Trace("A", "F.Cu", 200_000, (200_000, 0), (3_400_000, -3_200_000)),
+                Trace(
+                    "A",
+                    "F.Cu",
+                    200_000,
+                    (3_400_000, -3_200_000),
+                    (4_700_000, -3_200_000),
+                ),
+            },
+        )
+        self.assertEqual(
+            simplify_terminal_chains(
+                path, [], lambda *_: False, shortcut_allowed=lambda _: False
+            ),
+            tuple(sorted(path)),
+        )
+
+    def test_shortcut_avoids_overlapping_untouched_same_net_copper(self):
+        points = (
+            (0, 0),
+            (1_000_000, 1_000_000),
+            (2_000_000, 1_000_000),
+            (3_000_000, 2_000_000),
+        )
+        path = tuple(
+            Trace("A", "F.Cu", 200_000, a, b) for a, b in zip(points, points[1:])
+        )
+        existing = [
+            Trace("A", "F.Cu", 200_000, (1_200_000, 200_000), (1_800_000, 800_000))
+        ]
+        result = simplify_terminal_chains(path, existing, lambda *_: False)
+        self.assertEqual(
+            set(result),
+            {
+                Trace("A", "F.Cu", 200_000, (0, 0), (2_000_000, 2_000_000)),
+                Trace(
+                    "A", "F.Cu", 200_000, (2_000_000, 2_000_000), (3_000_000, 2_000_000)
+                ),
+            },
+        )
+
+    def test_shortcut_shifts_a_chamfer_between_two_blocked_extremes(self):
+        blockers = (
+            Obstacle(
+                Point(450_000, 450_000), Point(550_000, 550_000), ("F.Cu",), "B", "pad"
+            ),
+            Obstacle(
+                Point(2_450_000, -50_000),
+                Point(2_550_000, 50_000),
+                ("F.Cu",),
+                "B",
+                "pad",
+            ),
+        )
+        points = (
+            (0, 0),
+            (900_000, 0),
+            (1_900_000, 1_000_000),
+            (2_800_000, 1_000_000),
+            (3_800_000, 2_000_000),
+            (5_000_000, 2_000_000),
+        )
+        path = tuple(
+            Trace("A", "F.Cu", 200_000, a, b) for a, b in zip(points, points[1:])
+        )
+        check = shortcut_clearance_checker(blockers)
+        result = simplify_terminal_chains(
+            path, [], lambda *_: False, shortcut_allowed=check
+        )
+        self.assertEqual(len(result), 3)
+        self.assertTrue(check(result))
+        self.assertTrue(all(TraceShape.octilinear(item) for item in result))
+
+    def test_shortcut_refines_a_gap_between_coarse_chamfer_samples(self):
+        points = (
+            (0, 0),
+            (900_000, 0),
+            (1_900_000, 1_000_000),
+            (2_800_000, 1_000_000),
+            (3_800_000, 2_000_000),
+            (5_000_000, 2_000_000),
+        )
+        path = tuple(
+            Trace("A", "F.Cu", 200_000, a, b) for a, b in zip(points, points[1:])
+        )
+
+        def allowed(pieces):
+            # The first 16-way samples are 187,500 nm apart.  This gap is
+            # halfway between them and cannot be found by the coarse pass.
+            """Accept only three pieces whose first piece ends at x = 93750 nm.
+
+            That point lies between the coarse samples, so only the refining pass
+            reaches it.
+            """
+            return len(pieces) == 3 and pieces[0].end == (93_750, 0)
+
+        result = simplify_terminal_chains(
+            path, [], lambda *_: False, shortcut_allowed=allowed
+        )
+        self.assertEqual(len(result), 3)
+        self.assertTrue(allowed(result))
+        self.assertEqual((result[0].start, result[-1].end), (points[0], points[-1]))
+
+    def test_a_chain_without_an_allowed_shortcut_is_kept(self):
+        points = (
+            (0, 0),
+            (1_000_000, 0),
+            (2_000_000, 1_000_000),
+            (3_000_000, 1_000_000),
+            (4_000_000, 2_000_000),
+            (5_000_000, 2_000_000),
+            (6_000_000, 3_000_000),
+        )
+        path = tuple(
+            Trace("A", "F.Cu", 200_000, a, b) for a, b in zip(points, points[1:])
+        )
+
+        # Represent a clearance screen that permits only short local changes.
+        def allowed(pieces):
+            """Accept only pieces that span at most 2000000 nm in x and in y."""
+            return all(
+                max(abs(t.end[0] - t.start[0]), abs(t.end[1] - t.start[1])) <= 2_000_000
+                for t in pieces
+            )
+
+        self.assertEqual(
+            simplify_terminal_chains(
+                path, [], lambda *_: False, shortcut_allowed=allowed
+            ),
+            tuple(sorted(path)),
+        )
 
 
 class StaircaseRepairTests(unittest.TestCase):

@@ -55,7 +55,7 @@ class CampaignTests(unittest.TestCase):
 
     def setUp(self):
         """Create a temporary project with a board, a schematic and a planner."""
-        self.tmp = tempfile.TemporaryDirectory(prefix="jessie-campaign-test-")
+        self.tmp = tempfile.TemporaryDirectory(prefix="autopcb-campaign-test-")
         self.addCleanup(self.tmp.cleanup)
         self.project = Path(self.tmp.name)
         self.board = self.project / "v4.1.kicad_pcb"

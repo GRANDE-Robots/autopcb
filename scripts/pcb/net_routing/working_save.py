@@ -23,16 +23,16 @@ from core.paths import asset_root, config_path, data_path, results_path, stored_
 from core.kicad_sexpr import parse
 from core.kicad_editor import ONE_KICAD
 from core.pcb_io import BoardSaveGuard, quiet_duplicate_image_handlers
-from pcb.checkpoints import read_config
-from pcb.freeroute_delta import read_copper
+from pcb.board_copper import read_copper
+from pcb.policy_reader import read_config
 from pcb.move_scope import MoveScope, moved_parts
 from pcb.open_editor import OpenEditor
+from pcb.net_routing.candidate_retention import PreviewQualification
 from pcb.net_routing.controller import (
     decode_checkpoint,
     rebind_exact_saved_checkpoint,
 )
 from pcb.net_routing.coupled_pairs import CoupledPairs, drawn_pairs, remeasured_pair
-from pcb.net_routing.external import PreviewQualification
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.native import Snapshot, sha
 from pcb.net_routing.prepare import prepare_project, verify_parity_copper_unchanged
@@ -688,7 +688,6 @@ class SavedPreview:
             attempted_board_sha256=result["checkpoint"]["candidate_sha256"],
             last_saved_utc=datetime.now(timezone.utc).isoformat(),
         )
-        result.pop("fast_retry", None)
         if policy is not None:
             from pcb.net_routing.controller import conflict_policy, make_work_plan
             from pcb.net_routing.recovery import RecoveryPolicy

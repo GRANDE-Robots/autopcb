@@ -19,12 +19,12 @@ import re
 from pathlib import Path
 
 from sch.deduplicate_labels import PhysicalWires
-from sch.schematic_io import AtomicTextWriter
-from sch.standardize_block_symbols import (
-    balanced_end,
+from sch.schematic_io import AtomicTextWriter, ExactText
+from sch.schematic_reader import (
     instances,
-    library_units,
+    library_pins,
     point_key,
+    schematic_root,
     source_lib_definitions,
     top_level,
 )
@@ -39,21 +39,40 @@ class PassiveLabelOrientation:
     @staticmethod
     def horizontal_passive_right_pins(root: str) -> set[tuple[float, float]]:
         """Return right-side endpoints of current horizontal two-terminal R/Cs."""
-        _start, _end, definitions = source_lib_definitions(root)
+        definitions = source_lib_definitions(root)
         result = set()
         for instance in instances(root):
             if not instance.reference.startswith(("R", "C")):
                 continue
-            definition = definitions.get(instance.lib_id)
+            definition = definitions.get(instance.definition)
             if definition is None:
                 continue
-            unit = library_units(definition[2]).get(instance.unit)
-            if unit is None or len(unit[1]) != 2:
+            pins = library_pins(definition, instance.unit, instance.body_style)
+            if len(pins) != 2:
                 continue
-            points = [instance.pin_point(pin) for pin in unit[1]]
+            points = [instance.pin_point(pin) for pin in pins]
             if abs(points[0][1] - points[1][1]) <= EPSILON:
                 result.add(max(points, key=lambda point: point[0]))
         return result
+
+    @staticmethod
+    def at_left_end(
+        point: tuple[float, float],
+        wires: list[tuple[tuple[float, float], tuple[float, float]]],
+    ) -> bool:
+        """Whether a horizontal wire leaves ``point`` to the right and none to the left.
+
+        A left-facing label there already points away from its conductor.
+        """
+        x, y = point
+        spans = [
+            sorted((first[0], second[0]))
+            for first, second in wires
+            if first[1] == second[1] == y
+        ]
+        return any(left <= x < right for left, right in spans) and not any(
+            left < x <= right for left, right in spans
+        )
 
     @staticmethod
     def label_at_angle(block: str) -> tuple[tuple[float, float], int]:
@@ -98,28 +117,29 @@ class PassiveLabelOrientation:
             source: Complete schematic text.
         Outputs:
             For each label on the conductor of a horizontal passive's right pin
-            that now faces left, its start, end, rewritten text and net name.
+            that now faces left, its start, end, rewritten text and net name. A
+            label at the left end of a wire counts only when it is on that pin.
             Raises ValueError when the source is not a KiCad schematic or a
             label lacks a position or name.
         """
-        root_start = source.find("(kicad_sch")
-        if root_start < 0:
-            raise ValueError("not a KiCad schematic")
-        root_end = balanced_end(source, root_start)
-        root = source[root_start:root_end]
+        root = schematic_root(source)
         labels = []
         for start, end, block in top_level(root, "global_label"):
             point, angle = cls.label_at_angle(block)
             labels.append((start, end, block, point, angle))
+        right_pins = cls.horizontal_passive_right_pins(root)
         dsu = PhysicalWires.physical_components(
-            root, {item[3] for item in labels} | cls.horizontal_passive_right_pins(root)
+            root, {item[3] for item in labels} | right_pins
         )
-        right_components = {
-            dsu.find(point) for point in cls.horizontal_passive_right_pins(root)
-        }
+        right_components = {dsu.find(point) for point in right_pins}
+        wires = PhysicalWires.segments(root)
         updates = []
         for start, end, block, point, angle in labels:
-            if angle != 180 or dsu.find(point) not in right_components:
+            if (
+                angle != 180
+                or dsu.find(point) not in right_components
+                or (point not in right_pins and cls.at_left_end(point, wires))
+            ):
                 continue
             name = re.match(r'\(global_label\s+"((?:[^"\\]|\\.)*)"', block)
             if not name:
@@ -154,7 +174,7 @@ class PassiveLabelCommand:
         args = parser.parse_args(argv)
         if args.output and not args.apply:
             parser.error("--output requires --apply")
-        source = args.schematic.read_text(encoding="utf-8")
+        source = ExactText.read(args.schematic)
         updates = PassiveLabelOrientation.plan(source)
         print(f"right_facing_labels={len(updates)}")
         for _start, _end, _replacement, name in updates:

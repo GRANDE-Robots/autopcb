@@ -1093,7 +1093,8 @@ class ShiftedWidening:
             come first within a rank.
         """
         import pcbnew
-        from pcb.freeroute_delta import Trace, native_clearance_checker
+        from pcb.board_copper import Trace
+        from pcb.copper_clearance import native_clearance_checker
         from pcb.net_routing.rules import RoutingRules
 
         path = native_path(project, ".kicad_pcb")
@@ -2168,7 +2169,7 @@ class WidthBatches:
         Outputs:
             (accepted widths, deferred uuids).
         """
-        accepted, pending = {}, deque([dict(targets)])
+        accepted, pending = {}, deque([dict(targets)] if targets else [])
         for iteration in range(max_checks):
             if not pending:
                 break
@@ -2328,7 +2329,8 @@ class WidthRepair:
         self.dependencies[self.policy_path] = file_sha256(self.policy_path)
         for name in ("POWER_LOAD_BUDGET.csv", "STACKUP_CURRENT.json"):
             path = data_path(self.project, name)
-            self.dependencies[path] = file_sha256(path)
+            if path.is_file():
+                self.dependencies[path] = file_sha256(path)
         self.guard = BoardSaveGuard(snapshot.source, tuple(self.dependencies.items()))
         self.guard.verify_editor_unlocked()
         self.schematic = snapshot.source.with_suffix(".kicad_sch").read_bytes()
@@ -2557,10 +2559,10 @@ class WidthRepair:
             adds copper that is not ground.
         """
         from pcb.branch_widths import WidthRules
-        from pcb.net_routing.fast_rework import prepare_ground_access
         from pcb.net_routing.isolation import run_native
         from pcb.net_routing.native import load_board
         from pcb.net_routing.style import audit_style
+        from pcb.net_routing.zone_stitch import prepare_ground_access
         from pcb.route_validation import _drc
 
         snapshot = self.snapshot

@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 from core.project import PROFILE_NAME, SNAPSHOT_ENTRY
 from core.toolchain import kicad_cli
 
@@ -1384,6 +1385,15 @@ class WidthRepairTests(unittest.TestCase):
         )
         self.assertEqual(selected, {})
         self.assertEqual(deferred, {"a", "b"})
+
+    def test_nothing_is_checked_without_a_candidate(self):
+        from pcb.width_repair import WidthBatches
+
+        check = mock.Mock()
+        self.assertEqual(
+            WidthBatches.select({}, {"a": 500000}, check, max_checks=1), ({}, set())
+        )
+        check.assert_not_called()
 
     def test_native_width_inventory_exceeds_kicads_199_per_type_reporting_limit(self):
         import pcbnew

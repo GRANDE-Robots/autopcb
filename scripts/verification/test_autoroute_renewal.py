@@ -40,6 +40,17 @@ class RenewalTests(unittest.TestCase):
             self.assertEqual(saved["queue"], committed["queue"])
             self.assertEqual(saved["checkpoint"], committed["checkpoint"])
 
+    def test_search_time_advances_only_for_the_measured_board(self):
+        sample = {"pcb_sha256": "a", "open_connections": 281, "routing_run_seconds": 10}
+        state = {"elapsed_seconds": 70, "progress_samples": [sample]}
+        runner._progress_elapsed(state, "a")
+        first, last = state["progress_samples"]
+        self.assertEqual(first, sample)
+        self.assertEqual(last["open_connections"], 281)
+        self.assertEqual(last["routing_run_seconds"], 70)
+        with self.assertRaisesRegex(RuntimeError, "retained preview"):
+            runner._progress_elapsed(state, "changed")
+
     def test_only_code_changes_are_eligible_for_renewal(self):
         checkpoint = encode_checkpoint(
             b"board", {"source": "a"}, {"code": "old"}, "policy"
@@ -94,7 +105,6 @@ class RenewalTests(unittest.TestCase):
                         "max_pins": 3,
                         "route": config["shared"],
                         "search": config["search"],
-                        "include_nets": ["SIGNAL"],
                     }
                 )
             )
@@ -123,9 +133,10 @@ class RenewalTests(unittest.TestCase):
             failed["queue"] = [[{"old_request": "never execute"}]]
             # Records of earlier versions have these keys as well.
             failed["publication_enabled"] = False
+            failed["progress_export_error"] = "export failed"
             failed["baseline_blockers"].append("electrical model: not verified")
             for sample in failed["progress_samples"]:
-                sample["symmetry_score"] = None
+                sample.update(symmetry_score=None, source_signature="")
             old_path.write_text(json.dumps(failed))
             previous_bytes = old_path.read_bytes()
             with self.assertRaisesRegex(RuntimeError, "tools changed"):

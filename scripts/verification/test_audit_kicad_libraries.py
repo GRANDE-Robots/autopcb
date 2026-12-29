@@ -27,7 +27,7 @@ class LibraryAuditTests(unittest.TestCase):
         symbol and footprint library tables, a schematic and a board. ``project`` is the
         resolved project folder, which is removed after the test.
         """
-        self.temporary = tempfile.TemporaryDirectory(prefix="jessie-lib-test-")
+        self.temporary = tempfile.TemporaryDirectory(prefix="autopcb-lib-test-")
         self.addCleanup(self.temporary.cleanup)
         self.project = Path(self.temporary.name).resolve()
         self.assertTrue(

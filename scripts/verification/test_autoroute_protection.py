@@ -7,6 +7,10 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import unittest
+from unittest.mock import MagicMock
+
+from core.compat import strict_zip
+from pcb.net_routing.protection import protection_nets
 
 
 BOARD = """(kicad_pcb
@@ -137,6 +141,121 @@ class ProtectedBoardTests(unittest.TestCase):
         rewritten = BOARD.replace("(at 1 2)", "(at 1.000 2.0)")
         self.assertEqual(
             self.capture().differences(rewritten.encode(), b"schematic"), ()
+        )
+
+
+class ProtectedNetTests(unittest.TestCase):
+    """Checks which nets a run without a working scope must leave alone."""
+
+    def test_power_mux_configuration_nets_are_protected(self):
+        board, mux = MagicMock(), MagicMock()
+        mux.GetReference.return_value = "U5"
+        mux.GetValue.return_value = "TPS2121RUXR | POWER MUX"
+        mux.GetFieldsText.return_value = {"Description": "Power-path selector"}
+        pads = [MagicMock(), MagicMock()]
+        pads[0].GetNetname.return_value = "TPS_ILM"
+        pads[1].GetNetname.return_value = "TPS_SS"
+        mux.Pads.return_value = pads
+        board.GetFootprints.return_value = [mux]
+        board.GetNetsByName.return_value = {}
+        self.assertEqual(protection_nets(board), {"TPS_ILM", "TPS_SS"})
+
+    def test_power_monitor_regulator_and_motor_enable_nets_are_protected(self):
+        for value, description, net in (
+            ("TLV75801PDBVR", "500 mA adjustable timing LDO", "TIMING_LDO_FB"),
+            ("TPS3702AX33DDCR", "3V3 window monitor", "FIELD_VALID"),
+            ("SN74AHCT1G126DCKR", "Independent motor L_EN buffer", "FIELD_VALID"),
+            ("TLV76033DBZR", "USB-derived control supply", "USB_CTRL_3V3"),
+            ("INA180A2IDBVR", "Current Sense Amplifier", "SENSE_RAW"),
+            ("SN74AHCT244PWR | 8-CH 5V DRIVER", "Timing buffer", "MTI_CLOCKSYNC_DRV"),
+            ("SN74AHCT126PWR | 4-CH 5V DRIVER", "Timing buffer", "MTI_SYNCIN_DRV"),
+            ("PART | 3.3 V DRIVER", "Field buffer", "TIMING_OUT"),
+            ("TUSB320IRWBR | CC SINK", "USB-C UFP controller", "USB_VBUS_DET"),
+            ("TS3USB221ARSER", "480 Mbps USB2 data disconnect", "USB_HOST_OE_N"),
+            ("TMUX1511PWR", "four SPST switches", "BTS_R_IS_FILT"),
+        ):
+            with self.subTest(description=description):
+                board, part, pad = MagicMock(), MagicMock(), MagicMock()
+                part.GetReference.return_value = "U99"
+                part.GetValue.return_value = value
+                part.GetFieldsText.return_value = {"Description": description}
+                pad.GetNetname.return_value = net
+                part.Pads.return_value = [pad]
+                board.GetFootprints.return_value = [part]
+                board.GetNetsByName.return_value = {}
+                self.assertIn(net, protection_nets(board))
+
+    def test_motor_encoder_feedback_nets_are_protected(self):
+        board = MagicMock()
+        board.GetFootprints.return_value = []
+        board.GetNetsByName.return_value = {"ENC_A_MCU": None, "ENC_B_RAW": None}
+        self.assertEqual(protection_nets(board), {"ENC_A_MCU", "ENC_B_RAW"})
+
+    def test_transistor_terminal_nets_are_protected_without_relying_on_their_names(
+        self,
+    ):
+        board, transistor = MagicMock(), MagicMock()
+        transistor.GetReference.return_value = "Q1"
+        transistor.GetValue.return_value = "BSS138K"
+        transistor.GetFieldsText.return_value = {"Description": "N-channel MOSFET"}
+        pads = [MagicMock(), MagicMock(), MagicMock()]
+        for pad, name in strict_zip(pads, ("FIELD_VALID", "GND", "U3_OE_N")):
+            pad.GetNetname.return_value = name
+        transistor.Pads.return_value = pads
+        board.GetFootprints.return_value = [transistor]
+        board.GetNetsByName.return_value = {}
+        self.assertEqual(protection_nets(board), {"FIELD_VALID", "GND", "U3_OE_N"})
+
+    def test_nets_of_esd_efuse_and_supervisor_parts_are_protected(self):
+        board = MagicMock()
+        diode, efuse, supervisor, ordinary = (
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+        )
+        diode.GetReference.return_value, diode.GetValue.return_value = "D5", "ESD"
+        efuse.GetReference.return_value, efuse.GetValue.return_value = (
+            "U1",
+            "INPUT EFUSE",
+        )
+        supervisor.GetReference.return_value, supervisor.GetValue.return_value = (
+            "U29",
+            "TPS3702",
+        )
+        supervisor.GetFieldsText.return_value = {"Description": "Host VBUS monitor"}
+        ordinary.GetReference.return_value, ordinary.GetValue.return_value = (
+            "U2",
+            "LOGIC DRIVER",
+        )
+        for part, net in (
+            (diode, "CAM3_OPTOIN"),
+            (efuse, "EFUSE_OVLO"),
+            (supervisor, "USB_HOST_OE_N"),
+            (ordinary, "OTHER"),
+        ):
+            pad = MagicMock()
+            pad.GetNetname.return_value = net
+            part.Pads.return_value = [pad]
+        board.GetFootprints.return_value = [diode, efuse, supervisor, ordinary]
+        board.GetNetsByName.return_value = {
+            "BTS_R_EN": 1,
+            "FRONT_PWM_IN": 2,
+            "LIMIT_MCU_INV": 3,
+            "ORDINARY_SIGNAL": 4,
+            "TOP_CURRENT_RAW": 5,
+        }
+        self.assertEqual(
+            protection_nets(board),
+            {
+                "CAM3_OPTOIN",
+                "EFUSE_OVLO",
+                "USB_HOST_OE_N",
+                "BTS_R_EN",
+                "FRONT_PWM_IN",
+                "LIMIT_MCU_INV",
+                "TOP_CURRENT_RAW",
+            },
         )
 
 

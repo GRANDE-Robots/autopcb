@@ -365,7 +365,7 @@ class TakeBackTurnsTests(unittest.TestCase):
             {"queue": [joint]},
             {"best_preview_opens": 0},
             {"accepted_preview_batches": 0},
-            {"external_provenance": {"router": "krt"}},
+            {"external_provenance": {"engine": "native-via-prune"}},
             {"take_back": None},
         ):
             with self.subTest(other=other):

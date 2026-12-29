@@ -14,23 +14,158 @@ from __future__ import annotations
 from core.project import native_path
 
 import argparse
-from collections import Counter
-from dataclasses import asdict, replace
+from collections import Counter, defaultdict
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from itertools import combinations
 import hashlib
 import json
+import math
 from pathlib import Path
 import time
 
 from core.kicad_campaign import CampaignPlanner
 from core.paths import asset_root, required_policy
 from core.toolchain import kicad_cli
-from core.pcb_io import BoardSaveGuard, copper_boundary, quiet_duplicate_image_handlers
+from core.pcb_io import (
+    BoardSaveGuard,
+    copper_boundary,
+    net_classes,
+    quiet_duplicate_image_handlers,
+)
 
 
 MAX_LOCAL_LAUNCH_MM = 3.0
 MAX_ADDED_LENGTH_MM = 0.25
+
+
+@dataclass(frozen=True)
+class PairSpec:
+    """One discovered differential pair.
+
+    Inputs:
+        positive: Name of the positive net.
+        negative: Name of the negative net.
+        gap_mm: Configured pair gap of the class in mm.
+    """
+
+    positive: str
+    negative: str
+    gap_mm: float
+
+
+class PairDiscovery:
+    """Finds complete differential pairs among the critical nets."""
+
+    @staticmethod
+    def discover_pairs(
+        critical: set[str], endpoints: dict, classes: dict, gaps: dict
+    ) -> tuple[PairSpec, ...]:
+        """Require matching names, shared component endpoints and explicit polarity.
+
+        Inputs:
+            critical: The nonempty set of high-speed net names.
+            endpoints: For each net, the pin functions it reaches on each component.
+            classes: Net class of each net.
+            gaps: Pair gap in mm of each net class.
+        Outputs:
+            One PairSpec per pair, ordered by positive net name. Raises ValueError when
+            a mate is missing or unsupported, endpoint or polarity evidence is missing,
+            the classes differ or the gap is missing or not positive and finite.
+        """
+        if not critical or any(
+            not isinstance(name, str)
+            or not name
+            or any(char.isspace() or char in '#"' for char in name)
+            for name in critical
+        ):
+            raise ValueError("An explicit nonempty set of critical nets is required")
+        result = []
+        seen = set()
+        for name in sorted(critical):
+            if name in seen:
+                continue
+            suffix = (
+                "_DP" if name.endswith("_DP") else "_P" if name.endswith("_P") else None
+            )
+            if suffix is None:
+                continue
+            mate = name[: -len(suffix)] + ("_DM" if suffix == "_DP" else "_N")
+            if mate not in critical:
+                raise ValueError(f"Differential mate is missing for {name}")
+            if name not in endpoints or mate not in endpoints:
+                raise ValueError(f"Pair endpoint evidence is missing for {name}")
+            shared = set(endpoints[name]) & set(endpoints[mate])
+            if len(shared) < 2:
+                raise ValueError(f"Pair endpoint evidence is insufficient for {name}")
+            if not any(
+                any("+" in pin for pin in endpoints[name][ref])
+                and any("-" in pin for pin in endpoints[mate][ref])
+                for ref in shared
+            ):
+                raise ValueError(f"Pair polarity evidence is missing for {name}")
+            netclass = classes.get(name)
+            if (
+                not isinstance(netclass, str)
+                or not netclass
+                or classes.get(mate) != netclass
+            ):
+                raise ValueError(f"Pair class differs or is missing for {name}")
+            gap = gaps.get(netclass)
+            if (
+                isinstance(gap, bool)
+                or not isinstance(gap, (float, int))
+                or not math.isfinite(gap)
+                or gap <= 0
+            ):
+                raise ValueError(f"Pair gap is missing or invalid for {name}")
+            result.append(PairSpec(name, mate, float(gap)))
+            seen.update((name, mate))
+        if seen != critical:
+            raise ValueError("Differential mate is missing or has an unsupported name")
+        return tuple(result)
+
+
+class BoardPairs:
+    """Discovers the differential pairs on a loaded board."""
+
+    def __call__(
+        self, board, project_bytes: bytes
+    ) -> tuple[tuple[PairSpec, ...], set[str]]:
+        """Collect endpoints, classes and gaps from a board and discover its pairs.
+
+        Inputs:
+            board: The loaded KiCad board.
+            project_bytes: Project file bytes that define the high-speed nets.
+        Outputs:
+            The discovered pairs and the set of high-speed net names.
+        """
+        from pcb.net_routing.reference import high_speed_nets
+
+        names = {str(name) for name in board.GetNetsByName().keys()}
+        critical = high_speed_nets(project_bytes, names)
+        endpoints = defaultdict(lambda: defaultdict(set))
+        for footprint in board.GetFootprints():
+            for pad in footprint.Pads():
+                name = str(pad.GetNetname())
+                if name in critical:
+                    endpoints[name][str(footprint.GetReference())].add(
+                        str(pad.GetPinFunction())
+                    )
+        classes = {
+            name: str(board.FindNet(name).GetNetClassName()) for name in critical
+        }
+        definitions = net_classes(board)
+        gaps = {
+            name: definition.GetDiffPairGap() / 1e6
+            for name, definition in definitions.items()
+        }
+        return PairDiscovery.discover_pairs(
+            critical, endpoints, classes, gaps
+        ), critical
+
+
+board_pairs = BoardPairs()
 
 
 class ContactRepair:
@@ -296,7 +431,6 @@ class KeepoutRepair:
             ``keepouts_repaired`` of 1.
         """
         import pcbnew
-        from pcb.net_routing.pair_probe import _pairs
         from pcb.net_routing.reference import (
             launch_reference_layer,
             reference_corridors,
@@ -325,7 +459,9 @@ class KeepoutRepair:
         }
         if not targets:
             return original, {"keepouts_repaired": 0}
-        pairs, critical = _pairs(board, path.with_suffix(".kicad_pro").read_bytes())
+        pairs, critical = board_pairs(
+            board, path.with_suffix(".kicad_pro").read_bytes()
+        )
         by_net = {net: pair for pair in pairs for net in (pair.positive, pair.negative)}
         rules = RoutingRules.from_board(board, path.with_suffix(".kicad_dru"))
         for track in board.GetTracks():

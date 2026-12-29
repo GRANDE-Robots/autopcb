@@ -664,7 +664,6 @@ class AutoControllerTests(unittest.TestCase):
                 "max_pins": 3,
                 "route": config["shared"],
                 "search": config["search"],
-                "include_nets": ["SIGNAL"],
             }
             (project / "config" / "autopcb.json").write_text(
                 json.dumps(policy), encoding="utf-8"
@@ -737,6 +736,8 @@ class AutoControllerTests(unittest.TestCase):
                     "route": config["shared"],
                     "search": config["search"],
                     "include_nets": names,
+                    "max_nets": 1,
+                    "max_checkpoints": 1,
                 }
                 (project / "config" / "autopcb.json").write_text(json.dumps(policy))
                 result = run_project(project, max_rounds=0, workers=1)

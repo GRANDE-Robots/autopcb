@@ -36,9 +36,6 @@ class ProjectMigrationTests(unittest.TestCase):
                 ProjectPaths(project).board, project / "New project.kicad_pcb"
             )
             self.assertEqual(
-                ProjectPaths(project).review, project / "deliverables/review"
-            )
-            self.assertEqual(
                 default_project(
                     str(project / "autopcb/scripts/review/render_views.py")
                 ),

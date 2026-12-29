@@ -1,4 +1,4 @@
-"""test_drc_cleanup.py: check endpoint cleanup of routed copper.
+"""test_drc_cleanup.py: check endpoint cleanup of routed copper and pair discovery.
 
 Endpoint cleanup preserves exact routing headings and electrical connectivity.
 
@@ -6,6 +6,8 @@ Copyright: GRANDE Robots and Aaron John Sabu
 """
 
 import unittest
+
+from pcb.drc_cleanup import PairDiscovery
 
 
 class DrcCleanupTests(unittest.TestCase):
@@ -54,6 +56,62 @@ class DrcCleanupTests(unittest.TestCase):
                 300000,
             )
         )
+
+
+class PairDiscoveryTests(unittest.TestCase):
+    """Tests that pairs are found only with complete evidence."""
+
+    def setUp(self):
+        """Define the pair inputs.
+
+        The critical nets are USB_DP and USB_DM, with their endpoints, the class
+        USB_DATA and a gap of 0.24 for that class.
+        """
+        self.critical = {"USB_DP", "USB_DM"}
+        self.endpoints = {
+            "USB_DP": {"J1": {"D+"}, "U1": {"1D+"}},
+            "USB_DM": {"J1": {"D-"}, "U1": {"1D-"}},
+        }
+        self.classes = {"USB_DP": "USB_DATA", "USB_DM": "USB_DATA"}
+        self.gaps = {"USB_DATA": 0.24}
+
+    def test_pair_has_matching_class_endpoints_polarity_and_gap(self):
+        result = PairDiscovery.discover_pairs(
+            self.critical, self.endpoints, self.classes, self.gaps
+        )
+        self.assertEqual(len(result), 1)
+        self.assertEqual(
+            (result[0].positive, result[0].negative, result[0].gap_mm),
+            ("USB_DP", "USB_DM", 0.24),
+        )
+
+    def test_similar_names_without_endpoint_or_polarity_evidence_are_rejected(self):
+        self.endpoints["USB_DM"] = {"OTHER": {"D-"}, "U1": {"1D-"}}
+        with self.assertRaisesRegex(ValueError, "endpoint"):
+            PairDiscovery.discover_pairs(
+                self.critical, self.endpoints, self.classes, self.gaps
+            )
+        self.endpoints["USB_DM"] = {"J1": {"IO1"}, "U1": {"IO2"}}
+        with self.assertRaisesRegex(ValueError, "polarity"):
+            PairDiscovery.discover_pairs(
+                self.critical, self.endpoints, self.classes, self.gaps
+            )
+
+    def test_missing_mate_class_or_gap_cannot_be_silently_ignored(self):
+        with self.assertRaisesRegex(ValueError, "mate"):
+            PairDiscovery.discover_pairs(
+                {"USB_DP"}, self.endpoints, self.classes, self.gaps
+            )
+        self.classes["USB_DM"] = "OTHER"
+        with self.assertRaisesRegex(ValueError, "class"):
+            PairDiscovery.discover_pairs(
+                self.critical, self.endpoints, self.classes, self.gaps
+            )
+        self.classes["USB_DM"] = "USB_DATA"
+        with self.assertRaisesRegex(ValueError, "gap"):
+            PairDiscovery.discover_pairs(
+                self.critical, self.endpoints, self.classes, {"USB_DATA": float("nan")}
+            )
 
 
 if __name__ == "__main__":

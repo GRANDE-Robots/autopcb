@@ -11,6 +11,7 @@ import multiprocessing
 import os
 import shutil
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import ExitStack
@@ -655,6 +656,34 @@ class TakeBackRoundTests(unittest.TestCase):
                 self.assertEqual(progress.called, count > 1)
                 told = {one.progress for one in round_.tries}
                 self.assertEqual(told, {progress if count == 1 else None})
+
+    def test_a_worker_stays_open_until_the_thread_that_stops_it_is_done(self):
+        join, closed = multiprocessing.process.BaseProcess.join, []
+
+        def sleep() -> dict:
+            """Keep a worker busy for longer than the test may last."""
+            return runner.run_native(time.sleep, 600)
+
+        def fail() -> dict:
+            """Run out of memory once that worker is there."""
+            while not multiprocessing.active_children():
+                time.sleep(0.1)
+            raise MemoryError("no memory")
+
+        def slowly(process, timeout=None) -> None:
+            """Join a worker, and give the thread of its step time to close it."""
+            join(process, timeout)
+            if threading.current_thread() is threading.main_thread():
+                time.sleep(2)
+                closed.append(process._closed)
+
+        with (
+            patch.object(multiprocessing.process.BaseProcess, "join", slowly),
+            self.assertRaisesRegex(MemoryError, "no memory"),
+        ):
+            runner.side_by_side([sleep, fail])
+        # Windows refuses the closed handle of a worker, which would hide the error.
+        self.assertEqual(closed, [False])
 
     def test_an_error_of_one_try_ends_the_others(self):
         def sleep() -> dict:

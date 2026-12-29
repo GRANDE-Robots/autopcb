@@ -27,7 +27,8 @@ from core.native_command import (
 from pcb.net_routing.steps import tell_step
 
 
-_SPAWN_LOCK = threading.RLock()
+# Windows refuses the handle of a worker that another thread has just closed.
+_WORKERS_LOCK = threading.RLock()
 
 
 class ParentWatch:
@@ -70,7 +71,7 @@ class NativeRun:
         root = str(Path(__file__).resolve().parents[2])
         main = sys.modules["__main__"]
         missing = object()
-        with _SPAWN_LOCK:
+        with _WORKERS_LOCK:
             spec, filename = (
                 getattr(main, "__spec__", missing),
                 getattr(main, "__file__", missing),
@@ -143,6 +144,13 @@ class NativeRun:
             if process.is_alive():
                 process.kill()
                 process.join(timeout=5)
+
+    @staticmethod
+    def stop_all() -> None:
+        """Stop the workers of all threads, which close their own afterwards."""
+        with _WORKERS_LOCK:
+            for process in multiprocessing.active_children():
+                NativeRun.stop(process)
 
     def __call__(
         self,
@@ -232,7 +240,7 @@ class NativeRun:
                     last_update = time.monotonic()
             process.join(timeout=10)
             # A thread that starts another worker may be collecting this one.
-            with _SPAWN_LOCK:
+            with _WORKERS_LOCK:
                 alive = process.is_alive()
             if alive or process.exitcode != 0:
                 detail = (
@@ -266,8 +274,9 @@ class NativeRun:
             incoming.close()
             outgoing.close()
             if started:
-                NativeRun.stop(process)
-                process.close()
+                with _WORKERS_LOCK:
+                    NativeRun.stop(process)
+                    process.close()
 
 
 run_native = NativeRun()

@@ -5,7 +5,7 @@
       "value": "4-pin header",
       "mpn": "TSW-104-07-G-S",
       "manufacturer": "Samtec",
-      "source": "https://www.samtec.com/products/tsw-104-07-g-s",
+      "source": "https://suddendocs.samtec.com/catalog_english/tsw_th.pdf",
       "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
       "pins": {
         "1": [
@@ -77,7 +77,7 @@
       "value": "4.7 kΩ",
       "mpn": "RC0805FR-074K7L",
       "manufacturer": "Yageo",
-      "source": "https://www.yageo.com/en/Product/Index/pd_R-Chip-Resistors_R_General-Purpose_RC",
+      "source": "https://yageogroup.com/component-documentation/download/specsheet/RC0805FR-074K7L",
       "footprint": "Resistor_SMD:R_0805_2012Metric",
       "pins": {
         "1": [

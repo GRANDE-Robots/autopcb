@@ -16,15 +16,15 @@ Build a two-layer I2C temperature sensor powered by regulated 3.3 V. Use a 35 x 
 autopcb propose
 ```
 
-The proposal goes to `results/proposals/e04ee377….json`, named by its SHA-256. It selects the catalog `temperature` design: 3.3 V, two copper layers, 35 x 25 mm, power flags on VDD and GND, and no differential pair. It lists no unresolved requirement and states two assumptions for the reviewer: the host supplies regulated power and is the I²C controller, and the sensor uses address 0x18, 4.7 kΩ pull-ups and leaves ALERT open.
+The proposal goes to `results/proposals/e0220b78….json`, named by its SHA-256. It selects the catalog `temperature` design: 3.3 V, two copper layers, 35 x 25 mm, power flags on VDD and GND, and no differential pair. It lists no unresolved requirement and states two assumptions for the reviewer: the host supplies regulated power and is the I²C controller, and the sensor uses address 0x18, 4.7 kΩ pull-ups and leaves ALERT open.
 
 Read the proposal before approving it. Approving means passing its full ID to `create`.
 
 ## 2. Create
 
 ```bash
-autopcb create results/proposals/e04ee377f6016fa5c85537ec613ff81a51e2e2b2465cc8a2b67d878300f31463.json \
-  --approve e04ee377f6016fa5c85537ec613ff81a51e2e2b2465cc8a2b67d878300f31463 \
+autopcb create results/proposals/e0220b7841405d25348ce81c05dfff1f834e29ee3c43953f22c026847b375071.json \
+  --approve e0220b7841405d25348ce81c05dfff1f834e29ee3c43953f22c026847b375071 \
   --name "Temperature Sensor"
 ```
 

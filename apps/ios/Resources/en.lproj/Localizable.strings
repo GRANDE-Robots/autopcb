@@ -10,7 +10,7 @@
 "forget" = "Forget this computer";
 "status_bad_link" = "That is not an AutoPCB pairing link.";
 "status_unreachable" = "Cannot reach the computer. Check that autopcb serve is running and that this phone is on the same network or Tailscale.";
-"status_untrusted" = "The computer presented a different certificate than when you paired. If you did not delete AutoPCB's saved certificate on that computer, someone may be intercepting the connection. Pair again only with a link from your own screen.";
+"status_untrusted" = "The computer presented a different certificate than when you paired. If you did not delete AutoPCB's saved certificate on that computer, someone may be intercepting the connection. Pair again only with a link shown on your own computer's screen.";
 "status_not_autopcb" = "That address is not a supported AutoPCB server.";
 "status_token_rejected" = "The computer rejected the access token. Pair again with the newest link.";
 "pair_title" = "Pair with your computer";

@@ -262,7 +262,8 @@ class CommandParser:
         serve.add_argument(
             "--host",
             default="127.0.0.1",
-            help="address to listen on; use a LAN or Tailscale address for a phone",
+            help="address to listen on; for a phone use a LAN or Tailscale address, or "
+            "0.0.0.0 for every address of this computer",
         )
         serve.add_argument(
             "--port",

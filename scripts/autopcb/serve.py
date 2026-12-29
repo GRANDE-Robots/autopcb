@@ -21,6 +21,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import ssl
 import subprocess
 import sys
@@ -698,6 +699,26 @@ class Server:
             )
             self.pin = certificate.pin()
 
+    @staticmethod
+    def reachable(host: str) -> str:
+        """The address to open for a server that listens on an address.
+
+        Inputs:
+            host: Numeric address that the server listens on.
+        Outputs:
+            The same address, or for ``0.0.0.0``, which no phone can open, the one that
+            this computer uses on its network. Without a network it stays ``0.0.0.0``.
+        """
+        if ipaddress.ip_address(host).is_unspecified:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                try:
+                    # Sends nothing; it only makes the system choose its own address.
+                    probe.connect(("198.51.100.1", 9))
+                    return probe.getsockname()[0]
+                except OSError:
+                    pass
+        return host
+
     @property
     def url(self) -> str:
         """The pairing link: the address with the token, and any pin, in the fragment.
@@ -707,6 +728,7 @@ class Server:
         fingerprint, which the apps require the server to present.
         """
         host, port = self.http.server_address[:2]
+        host = self.reachable(host)
         if self.pin:
             return f"https://{host}:{port}/#token={self.app.token}&pin={self.pin}"
         return f"http://{host}:{port}/#token={self.app.token}"

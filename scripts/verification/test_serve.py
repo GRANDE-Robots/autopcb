@@ -232,6 +232,15 @@ class ServeTests(unittest.TestCase):
         self.addCleanup(server.http.server_close)
         self.assertRegex(server.url, r"^http://127\.0\.0\.1:\d+/#token=secret$")
 
+    def test_a_server_on_every_address_links_to_one_that_a_phone_can_open(self):
+        server = Server(self.app, "0.0.0.0", 0)
+        threading.Thread(target=server.run, daemon=True).start()
+        self.addCleanup(server.http.shutdown)
+        host, port = urllib.parse.urlsplit(server.url).netloc.split(":")
+        self.assertNotEqual(host, "0.0.0.0")
+        with socket.create_connection((host, int(port)), timeout=5):
+            pass
+
     @unittest.skipUnless(importlib.util.find_spec("segno"), "needs autopcb[phone]")
     def test_pairing_code_draws_the_link(self):
         drawn = PairingCode.draw("http://127.0.0.1:8765/#token=secret")

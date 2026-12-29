@@ -25,6 +25,7 @@ from pathlib import Path
 import re
 import tempfile
 
+from core.console import RefusalMessage
 from core.kicad_campaign import CampaignPlanner
 from core.kicad_sexpr import Form, parse, quote
 from core.paths import asset_root, required_policy
@@ -1368,7 +1369,7 @@ class SilkscreenCommand:
         return 0
 
 
-main = SilkscreenCommand()
+main = RefusalMessage("Silkscreen cleanup", SilkscreenCommand())
 
 if __name__ == "__main__":
     raise SystemExit(main())

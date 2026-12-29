@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pcbnew
 
+from core.console import RefusalMessage
 from core.pcb_io import BoardSaveGuard
 
 
@@ -318,7 +319,7 @@ class ConnectorReplaceCommand:
         return 0
 
 
-main = ConnectorReplaceCommand()
+main = RefusalMessage("Connector replacement", ConnectorReplaceCommand())
 
 
 if __name__ == "__main__":

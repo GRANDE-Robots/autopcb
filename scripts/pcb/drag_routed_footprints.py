@@ -38,6 +38,7 @@ from pathlib import Path
 
 import pcbnew
 
+from core.console import RefusalMessage
 from core.pcb_io import BoardSaveGuard, copper_width
 from core.compat import strict_zip
 
@@ -415,7 +416,7 @@ class FootprintDragCommand:
         return 0
 
 
-main = FootprintDragCommand()
+main = RefusalMessage("Footprint move", FootprintDragCommand())
 
 
 if __name__ == "__main__":

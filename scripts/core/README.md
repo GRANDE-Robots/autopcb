@@ -9,7 +9,7 @@ The helpers the other packages share: finding a native KiCad project and its sup
 | [`__init__.py`](__init__.py) | The helpers every other package shares. | None | None |
 | [`campaign_cli.py`](campaign_cli.py) | Create, preview, and apply source-bound KiCad edit campaigns. | `kicad_campaign`, `paths`, `pcb/route_validation`, `pcb_io`, `project`, `replace_file`, `toolchain`, `pcbnew` | `launcher`, `verification` |
 | [`compat.py`](compat.py) | Stand-ins for Python 3.10+ features, since KiCad's macOS bundle ships Python 3.9. | None | `launcher`, `library_campaign_cli`, `library_edits`, `pcb_io`, `autopcb`, `pcb`, `pcb/net_routing`, `utils`, `verification` |
-| [`console.py`](console.py) | Readable, bounded terminal output; raw records are an explicit opt-in. | None | `launcher`, `pcb/net_routing`, `utils`, `verification` |
+| [`console.py`](console.py) | Readable, bounded terminal output; raw records are an explicit opt-in. Ends a command that refuses with one message. | None | `launcher`, `pcb`, `pcb/net_routing`, `utils`, `verification` |
 | [`export_helpers.py`](export_helpers.py) | Small helpers for exports: file hashes, JSON records and input checks. | None | `project`, `autopcb`, `review`, `verification` |
 | [`kicad_campaign.py`](kicad_campaign.py) | Plan precise, source-preserving edits described by JSON campaigns. | `kicad_sexpr`, `paths`, `project`, `replace_file` | `campaign_cli`, `library_campaign_cli`, `library_edits`, `library_validation`, `pcb`, `pcb/net_routing`, `verification` |
 | [`kicad_editor.py`](kicad_editor.py) | Find a board that is open in KiCad's PCB editor, read it and let KiCad load it again. | `kicad_ipc`, `paths` | `pcb`, `verification`, `autopcb`, `pcb/net_routing` |

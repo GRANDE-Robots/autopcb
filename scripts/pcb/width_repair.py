@@ -13,7 +13,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-from core.project import PROFILE_NAME, native_path
+from core.project import PROFILE_NAME, ProjectProfile, native_path
 
 import argparse
 from collections import Counter, defaultdict, deque
@@ -29,6 +29,7 @@ import time
 
 from core.kicad_campaign import CampaignPlanner
 from core.compat import file_sha256
+from core.console import RefusalMessage
 from core.kicad_sexpr import parse
 from core.paths import asset_root, data_path, required_policy
 from core.toolchain import kicad_cli
@@ -2383,20 +2384,25 @@ class WidthRepair:
         self.minima = DrcFindings.required_widths(self.baseline)
         self.board = board = load_board(snapshot.board_path)
         self.bound_rules, _ = WidthRules.compile(board, self.policy)
-        saved_rules = snapshot.board_path.with_suffix(".kicad_dru").read_text(
-            encoding="utf-8"
-        )
+        rules = snapshot.board_path.with_suffix(".kicad_dru")
+        saved_rules = rules.read_text(encoding="utf-8") if rules.is_file() else ""
         if RuleText.replace_managed(saved_rules, self.bound_rules) != saved_rules:
             raise RuntimeError(
                 "Branch proofs are stale; run pcb branch-widths --apply first"
             )
         self.tracks = {track.m_Uuid.AsString(): track for track in board.GetTracks()}
+        design = snapshot.board_path.with_suffix(".kicad_pro")
         self.critical = project_high_speed_nets(
-            snapshot.board_path.with_suffix(".kicad_pro"),
-            {str(net) for net in board.GetNetsByName() if str(net)},
+            design, {str(net) for net in board.GetNetsByName() if str(net)}
         )
-        if not self.critical:
-            raise RuntimeError("USB/Ethernet classification is unavailable")
+        if not self.critical and not ProjectProfile.reviewed(design):
+            raise RuntimeError(
+                "This project does not say which nets carry USB or Ethernet data, and "
+                "their tracks must keep their width. In KiCad, give those nets the net "
+                f"class USB_DATA or ETH_DATA. Or list the pairs in {PROFILE_NAME} with "
+                "high_speed_reviewed set to true; an empty list says that there are none. "
+                "Then run this again."
+            )
         if any(self.tracks[uid].GetNetname() in self.critical for uid in self.minima):
             raise RuntimeError(
                 "High-speed width changes require impedance-qualified pair routing"
@@ -3276,6 +3282,8 @@ class WidthRepairCommand:
         parser.add_argument("--seconds-per-route", type=float, default=5)
         args = parser.parse_args(argv)
         required_policy(parser, args.project, "branch_widths.json")
+        if args.ground_stitch:
+            required_policy(parser, args.project, "autopcb.json")
         with quiet_duplicate_image_handlers():
             result = WidthRepair(
                 args.project,
@@ -3316,7 +3324,7 @@ class WidthRepairCommand:
         return 0
 
 
-main = WidthRepairCommand()
+main = RefusalMessage("Width repair", WidthRepairCommand())
 
 if __name__ == "__main__":
     raise SystemExit(main())

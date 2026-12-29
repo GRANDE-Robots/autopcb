@@ -37,6 +37,7 @@ from pathlib import Path
 
 import pcbnew
 
+from core.console import RefusalMessage
 from core.native_command import run_checked
 from core.pcb_io import BoardSaveGuard
 from core.toolchain import kicad_cli
@@ -358,7 +359,7 @@ class ReconcileCommand:
         return 0
 
 
-main = ReconcileCommand()
+main = RefusalMessage("Net reconciliation", ReconcileCommand())
 
 
 if __name__ == "__main__":

@@ -136,6 +136,9 @@ class PrepareTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="autopcb-missing-schematic-") as tmp:
             source = route_fixtures.RouteOptimizerTests.make_board(Path(tmp))
             cli = kicad_cli()
+            with self.assertRaisesRegex(RuntimeError, "project has no v4.1.kicad_sch"):
+                _drc(cli, source, Path(tmp) / "drc.json", schematic_parity=True)
+            source.with_suffix(".kicad_sch").write_text("not a schematic")
             # KiCad 10 can exit successfully and emit an empty parity array
             # even though it failed to fetch the schematic netlist.
             with self.assertRaisesRegex(RuntimeError, "(?i)parity|schematic"):

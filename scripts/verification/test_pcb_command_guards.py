@@ -1,5 +1,5 @@
 """test_pcb_command_guards.py: check that PCB editing commands require explicit,
-source-bound in-place writes.
+source-bound in-place writes, and end a refusal with one message.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -16,11 +16,32 @@ from unittest import mock
 
 import pcbnew
 
+from core.console import RefusalMessage
 from pcb import (
     drag_routed_footprints,
     reconcile_named_nets,
     replace_connector_footprint,
 )
+
+
+class RefusalMessageTests(unittest.TestCase):
+    """Checks how a command that refuses its work ends."""
+
+    @staticmethod
+    def ending(error: Exception) -> tuple[int, str]:
+        """The status and the error output of a command that raises an error."""
+        command = RefusalMessage("Width repair", mock.Mock(side_effect=error))
+        with contextlib.redirect_stderr(io.StringIO()) as printed:
+            return command(["--apply"]), printed.getvalue()
+
+    def test_a_refusal_is_one_message_and_a_failure_status(self):
+        for error in (RuntimeError("why"), ValueError("why"), OSError("why")):
+            with self.subTest(error=error):
+                self.assertEqual(self.ending(error), (1, "Width repair stopped: why\n"))
+
+    def test_a_fault_of_the_program_keeps_its_traceback(self):
+        with self.assertRaises(KeyError):
+            self.ending(KeyError("name"))
 
 
 class PcbCommandGuardTests(unittest.TestCase):

@@ -23,6 +23,7 @@ from pathlib import Path
 import tempfile
 
 from core.compat import file_sha256
+from core.console import RefusalMessage
 from core.paths import required_policy
 from core.replace_file import replace_file
 from core.toolchain import kicad_cli
@@ -1015,7 +1016,11 @@ class BranchWidthsCommand:
             )
             board = pcbnew.LoadBoard(str(snapshot.board_path))
             block, counts = WidthRules.compile(board, config)
-            original = target.read_text(encoding="utf-8")
+            original = (
+                target.read_text(encoding="utf-8")
+                if target.is_file()
+                else "(version 1)\n"
+            )
             candidate = RuleText.replace_managed(original, block)
             if candidate == original:
                 print("Branch-width rules already match the current terminal topology")
@@ -1059,7 +1064,7 @@ class BranchWidthsCommand:
         return 0
 
 
-main = BranchWidthsCommand()
+main = RefusalMessage("Branch-width check", BranchWidthsCommand())
 
 if __name__ == "__main__":
     raise SystemExit(main())

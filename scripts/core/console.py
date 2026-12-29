@@ -111,6 +111,25 @@ duration = Duration()
 add_output_arguments = OutputArguments()
 
 
+class RefusalMessage:
+    """Ends a command that refuses with its reason in one message, not with a traceback.
+
+    Any other error is a fault of the program and keeps its traceback.
+    """
+
+    def __init__(self, title: str, command: Callable[[list[str] | None], int]):
+        """Set the words that name the work in the message and the command to run."""
+        self.title, self.command = title, command
+
+    def __call__(self, argv: list[str] | None = None) -> int:
+        """The exit status of the command, or 1 after its reason went to standard error."""
+        try:
+            return self.command(argv)
+        except (OSError, RuntimeError, ValueError) as error:
+            print(f"{self.title} stopped: {error}", file=sys.stderr)
+            return 1
+
+
 class Console:
     """Keep one coherent output stream across worker and heartbeat messages."""
 

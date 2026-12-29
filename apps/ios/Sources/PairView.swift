@@ -1,6 +1,6 @@
 // PairView.swift
 // Responsibility: the pair screen: scan the QR code or paste the link, then
-// pair and show the result message.
+// pair and show the result message; its toolbar opens the license.
 //
 // Copyright: GRANDE Robots and Aaron John Sabu
 
@@ -42,6 +42,11 @@ struct PairView: View {
             }
         }
         .padding()
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                AboutLink()
+            }
+        }
         .sheet(isPresented: $isScanning) {
             ScannerView(
                 onCode: { code in

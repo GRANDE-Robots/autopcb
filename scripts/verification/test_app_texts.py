@@ -94,7 +94,7 @@ class AppTextTests(unittest.TestCase):
         )
         asked = set(
             re.findall(
-                r'(?:\b(?:Text|Button|TextField)\(|String\(localized: |return )"(\w+)"',
+                r'(?:\b(?:Text|Button|TextField|Label)\(|String\(localized: |return )"(\w+)"',
                 swift,
             )
         )

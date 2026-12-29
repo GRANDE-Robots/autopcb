@@ -279,7 +279,7 @@ Before building an installer, run the desktop tests from the source tree on a ma
 | [`.github/`](.github/workflows/README.md) | GitHub Actions workflows for the rules audit, tests, installers, the release and the phone apps. | GitHub Actions | GitHub pull requests |
 | [`.gitignore`](.gitignore) | Keeps KiCad editor state, Python caches, `results/`, `config/campaigns/` and local snapshots out of Git. | None | Git |
 | [`AGENTS.md`](AGENTS.md) | The working rules for code, documentation, checks and Git. | None | Contributors and coding assistants |
-| [`LICENSE`](LICENSE) | The GNU General Public License, version 3. | None | Everyone who uses the repository, `packaging/third_party.py` |
+| [`LICENSE`](LICENSE) | The GNU General Public License, version 3. | None | Everyone who uses the repository, `packaging/third_party.py`, the builds of both phone apps |
 | [`apps/`](apps/README.md) | Native Android and iOS shells that pair with `autopcb serve`. | `scripts/autopcb/serve.py` | `.github/workflows/android.yml`, `.github/workflows/ios.yml` |
 | [`config/`](config/README.md) | Routing defaults and the PDF build list. | None | `scripts/autopcb`, `scripts/utils` |
 | [`data/`](data/README.md) | Project inputs: requirements, catalog and engineering evidence. | None | `scripts/autopcb`, `scripts/core` |

@@ -15,7 +15,7 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
 /** Pairs the app with an `autopcb serve` instance. */
-class PairActivity : LocalizedActivity() {
+class PairActivity : MenuActivity() {
 
     private val parse = PairingLinkParser()
     private val message = StatusMessage()

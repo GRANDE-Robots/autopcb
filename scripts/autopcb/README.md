@@ -8,7 +8,7 @@ The product: the installed `autopcb` command, the Qt desktop app, and a small se
 | --- | --- | --- | --- |
 | [`__init__.py`](__init__.py) | The AutoPCB package, shared desktop and command-line workflows. | None | other modules here |
 | [`__main__.py`](__main__.py) | Run the AutoPCB command with ``python -m autopcb``. | `cli` | None |
-| [`about.py`](about.py) | The copyright, license and source code of this AutoPCB, and where its license texts are. | `version` | `cli`, `desktop`, `verification/test_about.py`, `verification/test_desktop.py` |
+| [`about.py`](about.py) | The copyright, license and source code of this AutoPCB, and where its license texts are. | `version` | `cli`, `desktop`, `verification` |
 | [`autopcb.svg`](autopcb.svg) | The application icon: a gold octilinear trace with three pads on a green board. | None | `desktop`, `demo` (1), `packaging/build_desktop.py` |
 | [`benchmark.py`](benchmark.py) | Measure routing arms on isolated copies of one design. | `core/paths`, `core/project`, `layout`, `native`, `pcb/net_routing/autoroute_cli`, `private_copy`, `run`, `psutil` | `cli`, `verification` |
 | [`board_claim.py`](board_claim.py) | Which desktop window shows a board, so that the button in KiCad calls that window instead of opening a second one. | `PySide6` | `desktop`, `verification/test_board_claim.py` |

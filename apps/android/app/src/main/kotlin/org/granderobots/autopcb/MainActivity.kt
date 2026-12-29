@@ -19,7 +19,7 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 
 /** Shows the paired AutoPCB page, or an overlay when the server cannot be used. */
-class MainActivity : LocalizedActivity() {
+class MainActivity : MenuActivity() {
 
     private val message = StatusMessage()
     private val infoClient = InfoClient()
@@ -96,10 +96,10 @@ class MainActivity : LocalizedActivity() {
         super.onDestroy()
     }
 
-    /** Adds the Forget this computer item. */
+    /** Adds the Forget this computer item before the one of every menu. */
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.main, menu)
-        return true
+        return super.onCreateOptionsMenu(menu)
     }
 
     /** Clears the pairing and returns to the pair screen. */

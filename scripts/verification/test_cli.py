@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from autopcb import cli
+from autopcb.about import About
 from autopcb.native import Native
 from autopcb.qualification import ReferenceDesign
 from autopcb.version import VERSION
@@ -107,13 +108,16 @@ class CommandLineTests(unittest.TestCase):
             ["Copyright", "License", "This", "There"],
         )
 
-    def test_the_program_the_package_and_the_ios_app_have_one_version(self):
+    def test_the_program_the_package_and_the_apps_have_one_version(self):
         project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
         package = re.search(r'^version = "(.+)"', project, re.MULTILINE).group(1)
         plist = plistlib.loads((ROOT / "apps/ios/Resources/Info.plist").read_bytes())
         self.assertEqual(
             (VERSION, plist["CFBundleShortVersionString"]), (package, package)
         )
+        for text in ("android/app/licenses.txt", "ios/Resources/about.txt"):
+            lines = (ROOT / "apps" / text).read_text(encoding="utf-8").splitlines()
+            self.assertIn(About.SOURCE, lines, text)
 
     def test_a_proposal_that_is_not_an_object_is_reported(self):
         proposal = self.folder / "proposal.json"

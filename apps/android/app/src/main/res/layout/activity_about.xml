@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  activity_about.xml: layout of the licenses: one long text that can be selected.
+
+  Copyright: GRANDE Robots and Aaron John Sabu
+-->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/about_scroll"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <TextView
+        android:id="@+id/about_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="16dp"
+        android:textColor="?android:attr/textColorPrimary"
+        android:textIsSelectable="true" />
+</ScrollView>

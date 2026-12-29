@@ -39,7 +39,7 @@ import pcbnew
 
 from core.console import RefusalMessage
 from core.native_command import run_checked
-from core.pcb_io import BoardSaveGuard
+from core.pcb_io import BoardSaveGuard, saved_board
 from core.toolchain import kicad_cli
 
 
@@ -303,7 +303,7 @@ class ReconcileCommand:
             if args.apply
             else None
         )
-        board = pcbnew.LoadBoard(str(args.board))
+        board = saved_board(args.board)
         expected, expected_values = export_schematic_data(args.schematic)
         candidates, ambiguous, non_actionable = collect_candidates(
             board, expected, args.include_auto_aliases

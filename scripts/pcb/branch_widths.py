@@ -30,6 +30,7 @@ from core.toolchain import kicad_cli
 from core.pcb_io import (
     BoardSaveGuard,
     quiet_duplicate_image_handlers,
+    saved_board,
     typed_copper,
 )
 from pcb.net_routing.native import Snapshot
@@ -995,8 +996,6 @@ class BranchWidthsCommand:
         Outputs:
             Exit status 0.
         """
-        import pcbnew
-
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--project", type=Path, required=True)
         parser.add_argument("--apply", action="store_true")
@@ -1014,7 +1013,7 @@ class BranchWidthsCommand:
                 snapshot.source,
                 tuple(snapshot.fingerprints.items()) + ((policy, policy_hash),),
             )
-            board = pcbnew.LoadBoard(str(snapshot.board_path))
+            board = saved_board(snapshot.board_path)
             block, counts = WidthRules.compile(board, config)
             original = (
                 target.read_text(encoding="utf-8")

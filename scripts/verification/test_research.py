@@ -10,6 +10,7 @@ import unittest
 from hashlib import sha256
 from pathlib import Path
 from unittest import mock
+from urllib.error import HTTPError
 
 from autopcb import research
 from autopcb.research import SourceLookup
@@ -109,6 +110,16 @@ class SourceLookupTests(unittest.TestCase):
                 self.assert_refused(
                     "download limit", "https://a.example/1", content=content
                 )
+
+    def test_a_failed_download_names_its_source(self):
+        source = "https://a.example/1"
+        refusal = HTTPError(source, 429, "Too Many Requests", None, None)
+        with (
+            mock.patch.object(research, "urlopen", side_effect=refusal),
+            self.assertRaisesRegex(OSError, f"{source}: HTTP Error 429"),
+        ):
+            SourceLookup.run({"components": {"U1": {"source": source}}}, self.output)
+        self.assertFalse(self.output.exists())
 
     def test_a_proposal_names_between_one_and_24_sources(self):
         self.assert_refused("between one and 24")

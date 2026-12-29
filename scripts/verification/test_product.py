@@ -11,6 +11,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 
 from core.compat import strict_zip
 import signal
@@ -21,6 +22,7 @@ import time
 import types
 import unittest
 from unittest import mock
+import zlib
 
 from autopcb import cli, design, jobs, qualification
 from autopcb.layout import Layout, MachineBudget
@@ -1095,7 +1097,7 @@ class ElectricalEvidenceTests(unittest.TestCase):
             }
             self.assertIsNone(evidence()[1])
             project.board.write_text("(kicad_pcb (version 1))", encoding="utf-8")
-            self.assertIn("exact sources", evidence()[1])
+            self.assertIn("other versions of: Board.kicad_pcb.", evidence()[1])
 
     def test_a_drafted_review_filled_in_and_attached_is_accepted(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -1155,8 +1157,12 @@ class ElectricalEvidenceTests(unittest.TestCase):
                 )[1]
 
             self.assertIsNone(blocker())
+            # KiCad writes the project file when it closes a board, unsaved or not.
             board.write_text("(kicad_pcb (version 1))", encoding="utf-8")
-            self.assertIn("exact sources", blocker())
+            board.with_suffix(".kicad_pro").write_text("{}", encoding="utf-8")
+            self.assertIn(
+                "other versions of: Board.kicad_pcb, Board.kicad_pro.", blocker()
+            )
             with self.assertRaisesRegex(RuntimeError, "verify again"):
                 path.unlink()
                 jobs.ReviewDraft.draft(project, storage)
@@ -1374,6 +1380,20 @@ class NativeProductTests(unittest.TestCase):
                             f"{project.board.stem}-{kind}.drl"
                             for kind in ("PTH", "NPTH")
                         },
+                    )
+                    drawing = (fabrication / "assembly.pdf").read_bytes()
+                    self.assertEqual(
+                        {
+                            color
+                            for stream in re.findall(
+                                rb"stream\r?\n(.*?)\nendstream", drawing, re.DOTALL
+                            )
+                            for color in re.findall(
+                                rb"([\d.]+ [\d.]+ [\d.]+) (?:rg|RG)\b",
+                                zlib.decompress(stream),
+                            )
+                        },
+                        {b"0 0 0", b"1 1 1"},
                     )
                     self.assertEqual(
                         report,

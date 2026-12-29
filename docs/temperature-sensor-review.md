@@ -49,15 +49,15 @@ Heat from a host or cable enters the board at J1, which is 13.2 mm from U1, cent
 
 ## Bench bring-up
 
-Use a magnifier, a DMM, a 3.3 V supply with current limit and current measurement, an I²C host with 3.3 V logic (for example a USB-to-I²C adapter) and a reference thermometer with a stated uncertainty. An oscilloscope of at least 100 MHz is optional. The generated board prints no signal names beside J1: J1.1 (VDD) is the pin with the square pad, followed by GND, SDA and SCL. The triangle beside U1 marks its pin 1.
+Use a magnifier, a DMM with a µA range, a 3.3 V supply with current limit, an I²C host with 3.3 V logic (for example a USB-to-I²C adapter) and a reference thermometer with a stated uncertainty. An oscilloscope of at least 100 MHz is optional. The generated board prints no signal names beside J1: J1.1 (VDD) is the pin with the square pad, followed by GND, SDA and SCL. The triangle beside U1 marks its pin 1.
 
 | Step | Method | Pass |
 | --- | --- | --- |
 | 1. Inspect | Check U1 pins, the 0805 parts and J1 for bridges, voids and orientation. | No defect |
 | 2. Continuity | Unpowered, measure J1.1 to U1.8, R1.1, R2.1 and C1.1 (VDD), J1.2 to U1.4, U1.5, U1.6, U1.7 and C1.2 (GND), J1.3 to U1.1 (SDA) and J1.4 to U1.2 (SCL). Subtract the resistance of the leads. | Each below 1 Ω |
 | 3. Resistance between nets | Unpowered and with nothing on J1, measure VDD to SDA, VDD to SCL and SDA to SCL, then with the red lead on the first point VDD, SDA and SCL to GND and U1.3 to U1.2 and U1.4. | VDD to SDA and VDD to SCL about 4.7 kΩ, SDA to SCL about 9.4 kΩ, all others above 1 kΩ |
-| 4. Idle supply | Limit the supply to 10 mA. With nothing on J1.3 and J1.4, apply +3.3 V to J1.1 and 0 V to J1.2 and measure the supply current. | At most 400 µA |
-| 5. Identify | Connect the host. Scan the bus, then read registers 0x06 and 0x07. | One device at 0x18, 0x0054 in register 0x06 and 0x04 in the upper byte of register 0x07 |
+| 4. Idle supply | Limit the supply to 10 mA. With nothing on J1.3 and J1.4, apply +3.3 V to J1.1 and 0 V to J1.2, with the DMM on its µA range in series with +3.3 V. | At most 400 µA |
+| 5. Identify | Power off and take the DMM out of the supply line. Connect only SDA, SCL and GND of the host, then power on, so that two supplies never meet. Scan the bus, then read registers 0x06 and 0x07. | One device at 0x18, 0x0054 in register 0x06 and 0x04 in the upper byte of register 0x07 |
 | 6. Read temperature | After 10 minutes at steady room temperature, read register 0x05 and compare it with the reference thermometer placed next to U1. Above 0 °C the temperature is the lower 12 bits divided by 16. | Difference within 0.5 °C plus the reference uncertainty |
 | 7. Bus edges, optional | Probe SDA and SCL at J1 at 400 kHz. | Rise time between 30 % and 70 % at most 300 ns |
 | 8. Repeat reads | Read the ambient register 1000 times. | No NACK or bus error |

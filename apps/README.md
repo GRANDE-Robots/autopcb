@@ -1,6 +1,6 @@
 # apps
 
-Native phone shells for AutoPCB. A phone cannot run KiCad, so each app pairs with `autopcb serve` on a computer that has it and shows that server's page in a view locked to the paired address. Pair by scanning the QR code that `autopcb serve` draws, or by pasting its link.
+Native phone shells for AutoPCB. A phone cannot run KiCad, so each app pairs with `autopcb serve` on a computer that has it and shows that server's page in a view locked to the paired address. Pair by scanning the QR code that `autopcb serve` draws, or by pasting its link. CI tests both apps without a real phone; the [phone test](../docs/phone-test.md) is the part that a person does.
 
 To change a text, edit `texts.json`, run `python scripts/run.py --project . apps texts`, and commit the string files it writes. Each phone shows the first of its languages that the app has, otherwise English. When a native speaker has reviewed a language, update its `review` entry.
 

@@ -330,6 +330,12 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(job.status, "paused")
         self.assertEqual(job.report, {"status": "paused", "best_preview_opens": 2})
 
+    def test_a_job_s_report_leaves_out_the_list_of_findings(self):
+        counted = {"passed": False, "open_connections": 2}
+        report = {"status": "blocked", "native": {**counted, "findings": [{}, {}]}}
+        job = self.run_command(f"print({json.dumps(report)!r})")
+        self.assertEqual(job.report, {"status": "blocked", "native": counted})
+
     def test_a_running_preview_tells_how_far_it_is(self):
         seen = []
 

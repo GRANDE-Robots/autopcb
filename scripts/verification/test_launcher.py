@@ -204,6 +204,23 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("--project", command)
         self.assertNotIn("--apply", command)
 
+    def test_schematic_actions_default_to_check(self):
+        for group in ("schematic", "sch"):
+            command = run.command_for(self.args(group, "format"), [])
+            self.assertEqual(command[3], "sch.normalize_indentation")
+            self.assertTrue(command[4].endswith(".kicad_sch"))
+            self.assertIn("--check", command)
+            self.assertNotIn("--apply", command)
+            command = run.command_for(self.args(group, "format"), ["--apply"])
+            self.assertIn("--apply", command)
+            self.assertNotIn("--check", command)
+
+    def test_symbol_sync_receives_no_mode_because_it_checks_by_default(self):
+        arguments = ["Parts.kicad_sym", "--embedded-name", "L:R", "--library-name", "R"]
+        command = run.command_for(self.args("schematic", "sync-one"), arguments)
+        self.assertEqual(command[3], "sch.sync_single_symbol")
+        self.assertEqual(command[5:], arguments)
+
     def test_project_after_action_resolves_from_caller_for_router_and_review(self):
         with tempfile.TemporaryDirectory(prefix="autopcb-cwd-") as tmp:
             caller = Path(tmp).resolve()

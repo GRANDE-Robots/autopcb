@@ -119,6 +119,8 @@ class ActionSpec:
     runtime: Literal["python", "kicad"]
     mode: Literal[
         "board",
+        "schematic",
+        "schematic_check",
         "project",
         "check_nets",
         "pcb_nets",
@@ -132,6 +134,8 @@ class ActionSpec:
             raise ValueError(f"Unsupported action runtime: {self.runtime}")
         if self.mode not in {
             "board",
+            "schematic",
+            "schematic_check",
             "project",
             "check_nets",
             "pcb_nets",
@@ -178,6 +182,19 @@ ACTIONS = {
     },
     "review": {
         "render": ActionSpec("review.render_views", "kicad", "project"),
+    },
+    "schematic": {
+        "labels-deduplicate": ActionSpec(
+            "sch.deduplicate_labels", "python", "schematic_check"
+        ),
+        "labels-orient": ActionSpec(
+            "sch.orient_passive_labels", "python", "schematic_check"
+        ),
+        "no-connects": ActionSpec(
+            "sch.repair_no_connects", "python", "schematic_check"
+        ),
+        "format": ActionSpec("sch.normalize_indentation", "python", "schematic_check"),
+        "sync-one": ActionSpec("sch.sync_single_symbol", "python", "schematic"),
     },
     "pcb": {
         "branch-widths": ActionSpec("pcb.branch_widths", "kicad", "project"),
@@ -313,6 +330,7 @@ and campaign hashes from its preview and refuses to overwrite an open KiCad docu
 Library campaigns use library preview FILE --document PATH --diff; applying one
 requires the preview hash. Validation uses temporary KiCad exports.
 Freerouting previews use a temporary saved-file copy and are never applied automatically.
+Schematic actions change nothing without --apply.
 """,
         )
         parser.add_argument(
@@ -376,7 +394,10 @@ Freerouting previews use a temporary saved-file copy and are never applied autom
                     ),
                 )
             else:
-                group_parser = groups.add_parser(group, help=f"{group} actions")
+                aliases = ["sch"] if group == "schematic" else []
+                group_parser = groups.add_parser(
+                    group, aliases=aliases, help=f"{group} actions"
+                )
             actions = group_parser.add_subparsers(dest="action", required=True)
             for name in entries:
                 actions.add_parser(name, add_help=False)
@@ -422,7 +443,8 @@ class CommandFor:
             the forwarded arguments. Raises ValueError for a check action given
             ``--apply`` or an unsupported mode.
         """
-        action = ACTIONS[args.group][args.action]
+        group = "schematic" if args.group == "sch" else args.group
+        action = ACTIONS[group][args.action]
         module, runtime, mode = action.module, action.runtime, action.mode
         if forwarded and forwarded[0] == "--":
             forwarded = forwarded[1:]
@@ -464,11 +486,18 @@ class CommandFor:
             forwarded = self.caller_relative_configs(forwarded, Path.cwd())
         if args.group == "check" and "--apply" in forwarded:
             raise ValueError(
-                "Check actions are read-only; use the corresponding pcb action "
-                "for an explicit edit."
+                "Check actions are read-only; use the corresponding pcb or "
+                "schematic action for an explicit edit."
             )
         if mode == "board":
             defaults = [board]
+        elif mode in ("schematic", "schematic_check"):
+            defaults = [schematic]
+            if mode == "schematic_check" and not any(
+                x in forwarded
+                for x in ("--check", "--apply", "--output", "--help", "-h")
+            ):
+                defaults.append("--check")
         elif mode == "project":
             defaults = ["--project", str(project)]
         elif mode == "campaign":

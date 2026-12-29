@@ -1382,7 +1382,7 @@ class NativeProductTests(unittest.TestCase):
                         {
                             color
                             for stream in re.findall(
-                                rb"stream\r?\n(.*?)\r?\nendstream", drawing, re.DOTALL
+                                rb"stream\r?\n(.*?)\nendstream", drawing, re.DOTALL
                             )
                             for color in re.findall(
                                 rb"([\d.]+ [\d.]+ [\d.]+) (?:rg|RG)\b",

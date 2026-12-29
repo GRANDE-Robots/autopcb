@@ -1093,7 +1093,8 @@ class ShiftedWidening:
             come first within a rank.
         """
         import pcbnew
-        from pcb.freeroute_delta import Trace, native_clearance_checker
+        from pcb.board_copper import Trace
+        from pcb.copper_clearance import native_clearance_checker
         from pcb.net_routing.rules import RoutingRules
 
         path = native_path(project, ".kicad_pcb")
@@ -2557,10 +2558,10 @@ class WidthRepair:
             adds copper that is not ground.
         """
         from pcb.branch_widths import WidthRules
-        from pcb.net_routing.fast_rework import prepare_ground_access
         from pcb.net_routing.isolation import run_native
         from pcb.net_routing.native import load_board
         from pcb.net_routing.style import audit_style
+        from pcb.net_routing.zone_stitch import prepare_ground_access
         from pcb.route_validation import _drc
 
         snapshot = self.snapshot

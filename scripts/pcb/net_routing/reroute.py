@@ -547,30 +547,8 @@ class RerouteCompiler:
             )
             if len(requests) >= recovery.rip_up_candidates:
                 break
-        from pcb.net_routing.relocation import AnchorRequests, placement_requests
+        from pcb.net_routing.relocation import placement_requests
 
-        if policy.get("_ground_anchor_candidates"):
-            anchored, anchored_descriptions = AnchorRequests.ground(
-                board,
-                request,
-                policy,
-                recovery,
-                choice.anchors,
-                tuple(sorted(protected_nets)),
-            )
-            requests.extend(anchored)
-            descriptions.extend(anchored_descriptions)
-        if policy.get("_protected_anchor_candidates"):
-            anchored, anchored_descriptions = AnchorRequests.protected(
-                board,
-                request,
-                policy,
-                recovery,
-                choice.anchors,
-                tuple(sorted(protected_nets)),
-            )
-            requests.extend(anchored)
-            descriptions.extend(anchored_descriptions)
         moved, move_descriptions = placement_requests(
             board,
             request,

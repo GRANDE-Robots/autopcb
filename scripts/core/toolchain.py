@@ -1,7 +1,7 @@
 """toolchain.py: discover installed KiCad-related capabilities without opening a design.
 
-Finds the KiCad command-line program, the Python runtimes that can import
-``pcbnew``, and the optional external routers, and reports what is observed.
+Finds the KiCad command-line program and the Python runtimes that can import
+``pcbnew``, and reports what is observed.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -103,34 +103,6 @@ class NativePythonCandidates:
         )
 
 
-class RouterCache:
-    """Optional external routers kept under ~/.kicad-mcp, named for this OS."""
-
-    @staticmethod
-    def root() -> Path:
-        """The folder that holds the external routers."""
-        return Path.home() / ".kicad-mcp"
-
-    @classmethod
-    def fastroute(cls) -> Path:
-        """The FastRoute executable."""
-        return (
-            cls.root()
-            / "fastroute-0.1.14"
-            / ("fastroute.exe" if os.name == "nt" else "fastroute")
-        )
-
-    @classmethod
-    def krt(cls) -> Path:
-        """The kicad-routing-tools folder."""
-        return cls.root() / "kicad-routing-tools-0.23.7"
-
-    @classmethod
-    def freerouting(cls) -> Path:
-        """The Freerouting jar."""
-        return cls.root() / "freerouting-2.5.0.jar"
-
-
 class ToolchainInspector:
     """Reports the installed tools, never design readiness or untested capabilities."""
 
@@ -165,19 +137,15 @@ class ToolchainInspector:
         except (ImportError, ValueError, AttributeError):
             return False
 
-    def __call__(
-        self, *, cli: Path | None = None, freerouting_jar: Path | None = None
-    ) -> dict[str, Any]:
+    def __call__(self, *, cli: Path | None = None) -> dict[str, Any]:
         """Report observed tools, not design readiness or untested capabilities.
 
         Inputs:
             cli: ``kicad-cli`` path to inspect, or None to search.
-            freerouting_jar: Jar to check, or the default in the router cache.
         Outputs:
             A report with ``status`` ``ok`` or ``kicad_cli_unavailable``, the
             CLI version and the help options found, the importable Python
-            modules, the Freerouting jar and Java paths, and a ``scope`` note
-            saying what was not tested.
+            modules, and a ``scope`` note saying what was not tested.
         """
         candidate = kicad_cli.locate(cli)
         usable = candidate is not None and candidate.is_file()
@@ -193,12 +161,6 @@ class ToolchainInspector:
         sch_ok = (
             self.run(candidate, ["sch", "erc", "--help"])[0] if version_ok else False
         )
-        jar = (
-            freerouting_jar.resolve()
-            if freerouting_jar is not None
-            else RouterCache.freerouting()
-        )
-        java = shutil.which("java")
         return {
             "status": "ok" if version_ok else "kicad_cli_unavailable",
             "python_runtime": sys.executable,
@@ -219,12 +181,6 @@ class ToolchainInspector:
                 "pcbnew": self.installed("pcbnew"),
                 "kipy": self.installed("kipy"),
                 "skidl": self.installed("skidl"),
-            },
-            "freerouting": {
-                "jar": str(jar),
-                "jar_exists": jar.is_file(),
-                "java_path": java,
-                "execution_checked": False,
             },
             "scope": (
                 "Installed paths and CLI help only; editor IPC, routing quality, "

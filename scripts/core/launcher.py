@@ -247,12 +247,6 @@ ACTIONS = {
         "checkpoints": ActionSpec("pcb.checkpoints", "kicad", "project"),
         "move-text": ActionSpec("pcb.footprint_text", "kicad", "project"),
         "optimize": ActionSpec("pcb.joint_optimizer", "kicad", "project"),
-        "freeroute-preview": ActionSpec("pcb.freeroute_preview", "kicad", "project"),
-        "freeroute-retain": ActionSpec("pcb.net_routing.external", "kicad", "project"),
-        "freeroute-fast": ActionSpec("pcb.net_routing.fast", "kicad", "project"),
-        "freeroute-rework": ActionSpec(
-            "pcb.net_routing.fast_rework", "kicad", "project"
-        ),
         "sync-net-aliases": ActionSpec(
             "pcb.net_routing.alias_reconcile", "kicad", "project"
         ),
@@ -456,7 +450,6 @@ class LauncherParser:
   python run.py pcb plan-route --config path/to/route.json
   python run.py pcb plan-batch --config path/to/routes.json --validate
   python run.py pcb plan-nets --config path/to/nets.json --validate
-  python run.py pcb freeroute-preview --passes 1 --timeout 600
   python run.py test
 
 Use an action followed by --help for its arguments, for example:
@@ -469,7 +462,6 @@ Campaign JSON files live in config/campaigns. Applying one requires the source
 and campaign hashes from its preview and refuses to overwrite an open KiCad document.
 Library campaigns use library preview FILE --document PATH --diff; applying one
 requires the preview hash. Validation uses temporary KiCad exports.
-Freerouting previews use a temporary saved-file copy and are never applied automatically.
 
 Presentation helpers default to --check.
 """,

@@ -1,8 +1,8 @@
-"""external.py: independently verify and retain an external router's private candidate.
+"""candidate_retention.py: check a private candidate and record what a search brought.
 
-A retained candidate becomes a new private routing preview only after native
-DRC, connectivity, protected-item, style and reference checks pass. The live PCB
-is never changed.
+A candidate becomes the new private preview of its run only after native DRC,
+connectivity, protected-item, style and reference checks pass. A search that found
+none adds its time to the preview. The live PCB is never changed.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -11,10 +11,8 @@ from __future__ import annotations
 
 from core.project import native_path
 
-import argparse
 import json
 import math
-import sys
 import time
 from collections import Counter
 from copy import deepcopy
@@ -24,9 +22,8 @@ from pathlib import Path
 from core.toolchain import kicad_cli
 
 from core.paths import asset_root, config_path, results_path
-from core.pcb_io import quiet_duplicate_image_handlers
+from pcb.board_copper import Trace, read_copper
 from pcb.checkpoints import read_config
-from pcb.freeroute_delta import Trace, read_copper
 from pcb.net_routing.class_dimensions import board_policy
 from pcb.net_routing.controller import (
     conflict_policy,
@@ -41,6 +38,7 @@ from pcb.net_routing.protection import ProtectedState
 from pcb.net_routing.runner import (
     _check_sources,
     _exclusive,
+    _progress_elapsed,
     _progress_sample,
     _publish_progress,
     _reference_repairs_native,
@@ -55,79 +53,6 @@ from pcb.net_routing.runner import (
     verify_resume_reports,
 )
 from pcb.route_validation import _drc, stable_connection_items
-from core.toolchain import RouterCache
-
-
-class RouterProvenance:
-    """Validates and records which external router produced a retained proposal."""
-
-    @staticmethod
-    def layer_cost_evidence(engine: str) -> str:
-        """Describe how a retained proposal's layer-cost setting was established.
-
-        Inputs:
-            engine: Router or native operation name.
-        Outputs:
-            The evidence label for that engine. Raises ValueError for an unsupported engine.
-        """
-        evidence = {
-            "Freerouting": "router_log",
-            "fastroute": "dsn_and_pinned_source_only",
-            "TraceMaker": "session_layer_costs_not_independently_verified",
-            "krt": "native_router_equal_costs_configured",
-            "native-zone-stitch": "not_applicable_native_stitch",
-            "native-via-prune": "not_applicable_native_prune",
-            "native-dangling-prune": "not_applicable_native_prune",
-            "native-dangling-chamfer": "not_applicable_native_repair",
-            "native-staircase-repair": "not_applicable_native_repair",
-            "native-rounding-repair": "not_applicable_native_repair",
-        }
-        if engine not in evidence:
-            raise ValueError("Unsupported external router provenance")
-        return evidence[engine]
-
-    @staticmethod
-    def router_stage_evidence(
-        stages: tuple[tuple[str, str | None], ...], engine: str, fingerprint: str | None
-    ) -> list[dict]:
-        """Record every external engine used by one independently checked proposal.
-
-        Inputs:
-            stages: Two to eight (engine, tool fingerprint or None) pairs in order.
-            engine: The final router's name.
-            fingerprint: The final router's tool fingerprint, or None.
-        Outputs:
-            One record per stage with its engine, layer-cost evidence and, when known,
-            its fingerprint. Raises ValueError for an invalid stage, a missing krt or
-            TraceMaker fingerprint, or stages that do not end with the final router.
-        """
-        if not isinstance(stages, tuple) or not 2 <= len(stages) <= 8:
-            raise ValueError("Mixed-router provenance requires two to eight stages")
-        records = []
-        for stage in stages:
-            if not isinstance(stage, tuple) or len(stage) != 2:
-                raise ValueError("Invalid mixed-router stage")
-            name, tool = stage
-            if name not in {"Freerouting", "fastroute", "krt", "TraceMaker"}:
-                raise ValueError("Unsupported mixed-router engine")
-            if tool is not None and (
-                not isinstance(tool, str)
-                or len(tool) != 64
-                or any(char not in "0123456789abcdef" for char in tool)
-            ):
-                raise ValueError("Invalid mixed-router fingerprint")
-            if name in {"krt", "TraceMaker"} and tool is None:
-                raise ValueError(f"{name} stage requires its fingerprint")
-            record = {
-                "engine": name,
-                "layer_cost_evidence": RouterProvenance.layer_cost_evidence(name),
-            }
-            if tool is not None:
-                record["router_fingerprint"] = tool
-            records.append(record)
-        if stages[-1] != (engine, fingerprint):
-            raise ValueError("Mixed-router provenance must end with the final router")
-        return records
 
 
 class PreviewState:
@@ -172,9 +97,7 @@ class PreviewState:
             or opens > old["best_preview_opens"]
             or (opens == old["best_preview_opens"] and not allow_equal)
         ):
-            raise ValueError(
-                "A retained external preview must show a strict improvement"
-            )
+            raise ValueError("A retained preview must show a strict improvement")
         if not math.isfinite(elapsed) or elapsed < 0:
             raise ValueError("Elapsed time must be nonnegative")
         state = deepcopy(old)
@@ -545,42 +468,23 @@ class CheckedBoards:
         run_native(_verify_resume_connectivity, snapshot.directory, original)
         snapshot.check()
 
-    @staticmethod
-    def saved_checks(
-        project: Path, inputs: dict, tools: dict, policy_hash: str, cache: dict | None
-    ) -> dict:
-        """Reuse only a saved-board DRC measured with identical inputs and tools.
-
-        Inputs:
-            project: Project directory.
-            inputs: Hashes of the source files.
-            tools: Hashes of the routing tools.
-            policy_hash: Hash of the routing policy.
-            cache: Optional dictionary that holds the last measured checks and its key.
-        Outputs:
-            A dictionary with the board's DRC summary, copied from the cache when its key
-            matches and otherwise measured in a worker and stored in the cache.
-        """
-        key = (
-            str(project),
-            tuple(sorted(inputs.items())),
-            tuple(sorted(tools.items())),
-            policy_hash,
-        )
-        if cache is not None and cache.get("key") == key:
-            return {"drc": deepcopy(cache["drc"])}
-        result = run_native(prepare_project, project)
-        if cache is not None:
-            cache.clear()
-            cache.update(key=key, drc=deepcopy(result["drc"]))
-        return result
-
 
 class CandidateRetention:
-    """Retains an independently checked external candidate as a new private preview.
+    """Retains an independently checked candidate as a new private preview.
 
     The module-level instance retain_candidate is the callable used across the package.
     """
+
+    ENGINES = frozenset(
+        {
+            "native-zone-stitch",
+            "native-via-prune",
+            "native-dangling-prune",
+            "native-dangling-chamfer",
+            "native-staircase-repair",
+            "native-rounding-repair",
+        }
+    )
 
     def __call__(
         self,
@@ -588,30 +492,24 @@ class CandidateRetention:
         previous_run: str,
         candidate_path: Path,
         *,
+        engine: str,
         routing_seconds: float = 0.0,
         progress=None,
         expected_previous: bytes | None = None,
-        engine: str = "Freerouting",
-        saved_checks_cache: dict | None = None,
         objective: str = "reduce-opens",
-        router_fingerprint: str | None = None,
-        router_stages: tuple[tuple[str, str | None], ...] | None = None,
     ) -> dict:
         """Retain an independently checked improvement, never the live PCB.
 
         Inputs:
             project: Project directory.
             previous_run: Run identifier of the source preview.
-            candidate_path: Candidate board file produced by the router or cleanup.
+            candidate_path: Candidate board file.
+            engine: Native operation that produced the candidate.
             routing_seconds: Seconds the producer spent on the candidate.
             progress: Optional callable that receives status messages.
             expected_previous: Bytes the source preview state must still have.
-            engine: Router or native operation that produced the candidate.
-            saved_checks_cache: Optional cache of the saved board's checks.
             objective: Preview objective (reduce-opens, minimize-vias, reduce-warnings,
                 repair-rounding or repair-staircase); it must match the engine.
-            router_fingerprint: Required tool fingerprint for krt and TraceMaker.
-            router_stages: Optional two to eight stage engines for mixed-router provenance.
         Outputs:
             A dictionary with status private_preview_retained, the run, saved and preview
             opens, errors, warnings and reference comparison. Raises ValueError for invalid
@@ -633,20 +531,8 @@ class CandidateRetention:
             or routing_seconds < 0
         ):
             raise ValueError("Routing time must be a nonnegative number")
-        layer_evidence = RouterProvenance.layer_cost_evidence(engine)
-        if engine in {"krt", "TraceMaker"} and (
-            not isinstance(router_fingerprint, str)
-            or len(router_fingerprint) != 64
-            or any(char not in "0123456789abcdef" for char in router_fingerprint)
-        ):
-            raise ValueError(f"{engine} provenance requires its tool fingerprint")
-        stages = (
-            RouterProvenance.router_stage_evidence(
-                router_stages, engine, router_fingerprint
-            )
-            if router_stages is not None
-            else None
-        )
+        if engine not in self.ENGINES:
+            raise ValueError("Unsupported candidate provenance")
         if objective not in {
             "reduce-opens",
             "minimize-vias",
@@ -684,7 +570,7 @@ class CandidateRetention:
         ):
             previous_bytes = previous_path.read_bytes()
             if expected_previous is not None and previous_bytes != expected_previous:
-                raise RuntimeError("The source preview changed during external routing")
+                raise RuntimeError("The source preview changed during the search")
             old = json.loads(previous_bytes)
             if old.get("schema") != 1 or old.get("run_id") != previous_id:
                 raise ValueError("Invalid source routing run")
@@ -701,14 +587,10 @@ class CandidateRetention:
             if protected.differences(retained, schematic) or protected.differences(
                 candidate, schematic
             ):
-                raise RuntimeError(
-                    "The external candidate changed protected design items"
-                )
+                raise RuntimeError("The candidate changed protected design items")
             snapshot.board_path.write_bytes(retained)
             stage("Rechecking the previous private preview")
-            saved_checks = CheckedBoards.saved_checks(
-                project, inputs, snapshot.tool_hashes, policy_hash, saved_checks_cache
-            )
+            saved_checks = run_native(prepare_project, project)
             baseline = run_native(prepare_project, snapshot.directory)
             CheckedBoards.compare_checked_board(
                 snapshot,
@@ -717,7 +599,7 @@ class CandidateRetention:
                 old["best_preview_opens"],
                 snapshot.original,
             )
-            prior = snapshot.directory / "external-prior.kicad_pcb"
+            prior = snapshot.directory / "candidate-prior.kicad_pcb"
             prior.write_bytes(retained)
             critical = tuple(baseline["reference_copper"]["high_speed_nets"])
             if not critical:
@@ -735,7 +617,7 @@ class CandidateRetention:
             _drc(
                 cli,
                 snapshot.board_path,
-                snapshot.directory / "external-refill.json",
+                snapshot.directory / "candidate-refill.json",
                 save_refill=True,
                 schematic_parity=True,
             )
@@ -751,7 +633,7 @@ class CandidateRetention:
             if Counter(item for item in before_copper if item.net in paired) != Counter(
                 item for item in after_copper if item.net in paired
             ):
-                raise RuntimeError("External routing changed a differential pair")
+                raise RuntimeError("The candidate changed a differential pair")
             verified = run_native(prepare_project, snapshot.directory)
             opens = verified["drc"]["open_connections"]
             verify_resume_reports(
@@ -849,7 +731,7 @@ class CandidateRetention:
                 critical,
             )
             if reference["status"] == "degraded":
-                raise RuntimeError("External routing degraded sampled reference copper")
+                raise RuntimeError("The candidate degraded sampled reference copper")
             stage("Comparing the candidate with the saved board")
             CheckedBoards.compare_checked_board(
                 snapshot, saved_checks, verified, opens, snapshot.original
@@ -903,15 +785,10 @@ class CandidateRetention:
             )
             state["external_provenance"] = {
                 "engine": engine,
-                "layer_cost_evidence": layer_evidence,
                 "reference_comparison": reference["status"],
                 "electrical_verification": "not complete",
                 "objective": objective,
             }
-            if router_fingerprint is not None:
-                state["external_provenance"]["router_fingerprint"] = router_fingerprint
-            if stages is not None:
-                state["external_provenance"]["router_stages"] = stages
             if rounding_proof is not None:
                 state["external_provenance"]["rounding_proof"] = rounding_proof
             if staircase_proof is not None:
@@ -956,93 +833,96 @@ class CandidateRetention:
 retain_candidate = CandidateRetention()
 
 
-class RetainCommand:
-    """Command line that verifies and retains an external router's candidate."""
+class UnimprovedBatchRecord:
+    """Records a search batch's measured time on a preview that did not improve.
 
-    def __call__(self, argv: list[str] | None = None) -> int:
-        """Retain a candidate board against a source preview and print the outcome.
+    The module-level instance record_unimproved_batch is the callable used across the package.
+    """
+
+    @staticmethod
+    def _publish_recorded_progress(
+        project: Path, inputs: dict, state_path: Path, state: dict
+    ) -> None:
+        """Keep an already saved measurement when a progress export fails.
 
         Inputs:
-            argv: Command-line arguments; the process arguments when None.
+            project: Project directory.
+            inputs: Hashes of the source files.
+            state_path: Path of the preview state file.
+            state: The updated preview run state.
         Outputs:
-            Exit status 0 after a retained preview is reported, and 1 when an OSError,
-            RuntimeError or ValueError rejects it (the message goes to standard error).
+            None. Raises RuntimeError that names the recovery command when the plot cannot
+            be updated.
         """
-        parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument("--project", type=Path, required=True)
-        parser.add_argument("--run", required=True, help="source private preview run")
-        parser.add_argument("--candidate", type=Path, required=True)
-        parser.add_argument("--routing-seconds", type=float, default=0)
-        parser.add_argument(
-            "--engine",
-            choices=(
-                "Freerouting",
-                "fastroute",
-                "krt",
-                "TraceMaker",
-                "native-zone-stitch",
-                "native-via-prune",
-                "native-dangling-prune",
-                "native-dangling-chamfer",
-                "native-rounding-repair",
-                "native-staircase-repair",
-            ),
-            default="Freerouting",
-        )
-        parser.add_argument(
-            "--router", type=Path, help="pinned krt directory or TraceMaker binary"
-        )
-        parser.add_argument(
-            "--objective",
-            choices=(
-                "reduce-opens",
-                "minimize-vias",
-                "reduce-warnings",
-                "repair-rounding",
-                "repair-staircase",
-            ),
-            default="reduce-opens",
-        )
-        args = parser.parse_args(argv)
         try:
-            if args.router is not None and args.engine not in {"krt", "TraceMaker"}:
-                raise ValueError(
-                    "--router is only used with --engine krt or TraceMaker"
-                )
-            fingerprint = None
-            if args.engine == "krt":
-                from pcb.net_routing.krt_adapter import KrtInstallation
-
-                root = args.router or RouterCache.krt()
-                fingerprint = KrtInstallation.validate_installation(root)
-            elif args.engine == "TraceMaker":
-                if args.router is None or not args.router.is_file():
-                    raise ValueError("TraceMaker retention requires its router binary")
-                fingerprint = sha(args.router)
-            with quiet_duplicate_image_handlers():
-                result = retain_candidate(
-                    args.project,
-                    args.run,
-                    args.candidate,
-                    routing_seconds=args.routing_seconds,
-                    engine=args.engine,
-                    objective=args.objective,
-                    router_fingerprint=fingerprint,
-                    progress=lambda message: print(message, flush=True),
-                )
-            print(
-                f"Private preview: {result['saved_board_opens']} saved / {result['preview_opens']} preview opens"
-            )
-            print(f"Native errors: {result['errors']}; warnings: {result['warnings']}")
-            print(f"Run: {result['run_id']}")
-            return 0
+            _publish_progress(project, inputs, state)
         except (OSError, RuntimeError, ValueError) as error:
-            print(f"External preview rejected: {error}", file=sys.stderr)
-            return 1
+            try:
+                _save(
+                    state_path, state
+                )  # Preserve the export error when the drive is available.
+            except (OSError, RuntimeError, ValueError):
+                pass
+            raise RuntimeError(
+                f"The search-time measurement was saved, but the progress plot could not be updated. "
+                f"When the project is available, run python run.py review progress --preview-run {state['run_id']}."
+            ) from error
+
+    def __call__(self, project: Path, run_id: str, elapsed: float) -> None:
+        """Update the existing preview's measured search time without inventing routes.
+
+        Inputs:
+            project: Project directory.
+            run_id: Preview run to update.
+            elapsed: Search seconds to add; nonnegative and finite.
+        Outputs:
+            None. Raises ValueError for an invalid time or preview and RuntimeError when
+            protected items or the preview change.
+        """
+        if (
+            isinstance(elapsed, bool)
+            or not isinstance(elapsed, (int, float))
+            or not math.isfinite(elapsed)
+            or elapsed < 0
+        ):
+            raise ValueError("Batch time must be nonnegative and finite")
+        project = project.resolve()
+        assets = asset_root(project)
+        policy_path = config_path(project, "autopcb.json")
+        _, policy_hash = read_config(policy_path)
+        state_path = results_path(project, "autoroute") / f"{_run_id(run_id)}.json"
+        with (
+            _exclusive(state_path.parent / "active.lock", wait_seconds=55),
+            Snapshot(native_path(project, ".kicad_pcb")) as snapshot,
+        ):
+            before = state_path.read_bytes()
+            state = json.loads(before)
+            if state.get("schema") != 1 or state.get("run_id") != run_id:
+                raise ValueError("Invalid source preview")
+            inputs = _source_hashes(snapshot, project, assets)
+            candidate = decode_checkpoint(
+                state["checkpoint"],
+                inputs,
+                snapshot.tool_hashes,
+                policy_hash,
+                allow_tool_changes=True,
+            )
+            schematic = (native_path(snapshot.directory, ".kicad_sch")).read_bytes()
+            if ProtectedState.capture(snapshot.original, schematic).differences(
+                candidate, schematic
+            ):
+                raise RuntimeError(
+                    "The retained preview changed protected design items"
+                )
+            state["elapsed_seconds"] += elapsed
+            _progress_elapsed(state, state["checkpoint"]["candidate_sha256"])
+            _check_sources(snapshot, project, assets, inputs, policy_path, policy_hash)
+            if state_path.read_bytes() != before:
+                raise RuntimeError("The preview changed during progress recording")
+            _save(state_path, state)
+            UnimprovedBatchRecord._publish_recorded_progress(
+                project, inputs, state_path, state
+            )
 
 
-main = RetainCommand()
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+record_unimproved_batch = UnimprovedBatchRecord()

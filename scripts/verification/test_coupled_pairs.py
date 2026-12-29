@@ -19,7 +19,7 @@ from pcb.net_routing.controller import (
     make_work_plan,
 )
 from pcb.net_routing.coupled_pairs import CoupledPairs, coupled_pairs, drawn_pairs
-from pcb.net_routing.external import retain_candidate
+from pcb.net_routing.candidate_retention import retain_candidate
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.prepare import prepare_project
 from pcb.net_routing.rules import RoutingRules
@@ -564,11 +564,11 @@ class ReportedPairTests(PairBoardCase):
         with self.assertRaisesRegex(RuntimeError, r"changed nets: D\+, D-"):
             save_working(project, run_id, progress=lambda _: None)
 
-    def test_a_candidate_of_another_router_keeps_the_tracks_of_a_pair(self):
+    def test_a_retained_candidate_keeps_the_tracks_of_a_pair(self):
         project, run_id, _ = self.drafted(*PAIR)
         (saved,) = project.glob("*.kicad_pcb")
         with self.assertRaisesRegex(RuntimeError, "changed a differential pair"):
-            retain_candidate(project, run_id, saved)
+            retain_candidate(project, run_id, saved, engine="native-zone-stitch")
 
     def test_a_renewed_run_keeps_the_pairs_that_it_drew(self):
         project, run_id, state = self.drafted(*PAIR, claimed=[PAIR, ("X1", "X2")])

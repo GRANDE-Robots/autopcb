@@ -3,6 +3,8 @@
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+import json
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,9 +25,8 @@ class ZoneStitchGeometryTests(unittest.TestCase):
     """Checks zone stitch geometry and clearance."""
 
     def test_native_shapes_accept_exact_clearance_without_changing_the_rules(self):
-        from pcb.freeroute_delta import (
-            Trace,
-            Via,
+        from pcb.board_copper import Trace, Via
+        from pcb.copper_clearance import (
             native_clearance_checker,
             native_shortcut_obstacles,
             shortcut_clearance_checker,
@@ -314,6 +315,96 @@ class ZoneStitchGeometryTests(unittest.TestCase):
         ):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 StitchDimensions(*values)
+
+    def test_ground_first_reconnects_a_native_island_without_moving_footprints(self):
+        from core.kicad_sexpr import parse
+        from pcb.route_validation import _canonical
+        from pcb.route_optimizer import mm
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "v4.1.kicad_pcb"
+            board = pcbnew.BOARD()
+            board.SetCopperLayerCount(6)
+            for name in ("GND", "USB_DP"):
+                board.Add(pcbnew.NETINFO_ITEM(board, name))
+            for ref, x, y, net, through in (
+                ("J1", 5, 5, "GND", False),
+                ("J2", 10, 5, "GND", True),
+                ("J3", 15, 15, "USB_DP", False),
+            ):
+                fp = pcbnew.FOOTPRINT(board)
+                fp.SetReference(ref)
+                pad = pcbnew.PAD(fp)
+                pad.SetNumber("1")
+                pad.SetPosition(pcbnew.VECTOR2I(mm(x), mm(y)))
+                pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
+                pad.SetSize(
+                    pcbnew.VECTOR2I(
+                        mm(1.5 if through else 1), mm(1.5 if through else 1)
+                    )
+                )
+                pad.SetAttribute(
+                    pcbnew.PAD_ATTRIB_PTH if through else pcbnew.PAD_ATTRIB_SMD
+                )
+                pad.SetLayerSet(
+                    pcbnew.LSET.AllCuMask() if through else pcbnew.LSET.FrontMask()
+                )
+                if through:
+                    pad.SetDrillSize(pcbnew.VECTOR2I(mm(0.8), mm(0.8)))
+                pad.SetNetCode(board.FindNet(net).GetNetCode())
+                fp.Add(pad)
+                board.Add(fp)
+            corners = ((0, 0), (20, 0), (20, 20), (0, 20))
+            for first, last in zip(corners, (*corners[1:], corners[0])):
+                edge = pcbnew.PCB_SHAPE(board)
+                edge.SetShape(pcbnew.SHAPE_T_SEGMENT)
+                edge.SetLayer(pcbnew.Edge_Cuts)
+                edge.SetStart(pcbnew.VECTOR2I(mm(first[0]), mm(first[1])))
+                edge.SetEnd(pcbnew.VECTOR2I(mm(last[0]), mm(last[1])))
+                board.Add(edge)
+            zone = pcbnew.ZONE(board)
+            zone.SetLayer(pcbnew.In1_Cu)
+            zone.SetNetCode(board.FindNet("GND").GetNetCode())
+            zone.Outline().NewOutline()
+            for x, y in corners:
+                zone.Outline().Append(mm(x), mm(y))
+            board.Add(zone)
+            pcbnew.SaveBoard(str(path), board)
+            path.with_suffix(".kicad_pro").write_text(
+                json.dumps(
+                    {
+                        "net_settings": {
+                            "netclass_patterns": [
+                                {"netclass": "USB_DATA", "pattern": "USB_DP"}
+                            ]
+                        }
+                    }
+                )
+            )
+            footprints = tuple(
+                _canonical(fp) for fp in parse(path.read_text()).children("footprint")
+            )
+            policy = {
+                "working_scope": {
+                    "kind": "connectivity",
+                    "classes": ["Default"],
+                    "manufacturing_approved": False,
+                }
+            }
+            result = zone_stitch.prepare_ground_access(root, policy)
+            self.assertGreater(result["before"], result["after"])
+            self.assertGreater(result["proposed_stitches"], 0)
+            self.assertFalse(result["electrically_verified"])
+            self.assertEqual(
+                footprints,
+                tuple(
+                    _canonical(fp)
+                    for fp in parse(path.read_text()).children("footprint")
+                ),
+            )
+            with self.assertRaisesRegex(ValueError, "explicit working"):
+                zone_stitch.prepare_ground_access(root, {})
 
 
 if __name__ == "__main__":

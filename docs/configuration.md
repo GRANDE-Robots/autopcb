@@ -90,7 +90,7 @@ The keys below are the only ones `read_config` accepts. Any other key fails with
 | `max_checkpoints` | integer, 1 or more | checkpoints | `5000` | Checkpoint planner only: the most checkpoints it keeps. | [`checkpoints.py`](../scripts/pcb/checkpoints.py) |
 | `recovery` | object | see below | `{}`, meaning the defaults of every `recovery` key | How a failed search escalates. | [`recovery.py`](../scripts/pcb/net_routing/recovery.py) |
 | `rework` | object | see below | `{}`, meaning the defaults of every `rework` key | Prices of changes to existing copper and parts. | [`rework.py`](../scripts/pcb/net_routing/rework.py) |
-| `working_scope` | object | see below | `{}`, meaning no scope | Which net classes a run may change. | [`protection.py`](../scripts/pcb/net_routing/protection.py), [`fast_rework.py`](../scripts/pcb/net_routing/fast_rework.py) |
+| `working_scope` | object | see below | `{}`, meaning no scope | Which net classes a run may change. | [`protection.py`](../scripts/pcb/net_routing/protection.py), [`zone_stitch.py`](../scripts/pcb/net_routing/zone_stitch.py) |
 | `placement` | object | see the placement section | all parts may move | Which parts may move. | [`move_scope.py`](../scripts/pcb/move_scope.py) |
 
 ### route and net_overrides
@@ -278,7 +278,7 @@ When the object is not empty, all three keys are required and checked.
 | `classes` | array of strings | none | no default | Net class names the run may change. Not empty, each name non-empty and unique. |
 | `manufacturing_approved` | boolean | none | no default | Must be `false`. Any other value fails with "Connectivity scope requires named classes and an explicit manufacturing hold". |
 
-Also read by [`fast_rework.py`](../scripts/pcb/net_routing/fast_rework.py), which needs a `connectivity` scope for ground-island repair and raises "Ground-first repair requires an explicit working-connectivity scope" without one.
+Also read by [`zone_stitch.py`](../scripts/pcb/net_routing/zone_stitch.py), which needs a `connectivity` scope for ground-island repair and raises "Ground-first repair requires an explicit working-connectivity scope" without one.
 
 ### placement
 
@@ -292,7 +292,7 @@ Also read by [`fast_rework.py`](../scripts/pcb/net_routing/fast_rework.py), whic
 
 ### Names that are not policy keys
 
-Keys the engine builds from the policy, such as `shared`, `nets`, `max_islands`, `checkpoint_offset`, `checkpoint_margin_mm`, `recovery_stage`, `recovery_bounds_mm`, `rip_up`, `movable` and `orders`, belong to the net-planner request in [`workflow.py`](../scripts/pcb/net_routing/workflow.py) and are not policy keys. The `shared` object of that request takes the same keys as `route`. `read_config` also refuses `_ground_anchor_candidates` and `_protected_anchor_candidates`, which `fast_rework.py` sets on a copy of the policy in memory.
+Keys the engine builds from the policy, such as `shared`, `nets`, `max_islands`, `checkpoint_offset`, `checkpoint_margin_mm`, `recovery_stage`, `recovery_bounds_mm`, `rip_up`, `movable` and `orders`, belong to the net-planner request in [`workflow.py`](../scripts/pcb/net_routing/workflow.py) and are not policy keys. The `shared` object of that request takes the same keys as `route`.
 
 ## Validation
 

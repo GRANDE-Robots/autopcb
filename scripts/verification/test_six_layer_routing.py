@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pcbnew
 
-from pcb.net_routing import krt_adapter, reference
+from pcb.net_routing import reference
 from pcb.net_routing.protection import ProtectedState
 from pcb.route_native import read_native_obstacles
 from pcb.route_optimizer import COPPER_LAYERS, mm
@@ -87,21 +87,9 @@ class SixLayerRoutingTests(unittest.TestCase):
         self.assertEqual(sampled.unsupported_items, ())
         self.assertEqual(len(sampled.tracks), 2)
 
-    def test_known_layers_and_external_adapter_accept_the_six_layer_stack(self):
+    def test_known_layers_include_the_six_layer_stack(self):
         layers = ("F.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "B.Cu")
         self.assertTrue(set(layers) <= set(COPPER_LAYERS))
-        command = krt_adapter.KrtRouterProcess.build_command(
-            Path("python"),
-            Path("router"),
-            Path("in"),
-            Path("out"),
-            ("A",),
-            layers=layers,
-        )
-        start = command.index("--layers") + 1
-        self.assertEqual(command[start : start + 6], list(layers))
-        start = command.index("--layer-costs") + 1
-        self.assertEqual(command[start : start + 6], ["1"] * 6)
 
     def test_strict_placement_guard_rejects_bottom_moves(self):
         state = ProtectedState.capture(BOARD.encode(), b"sch")

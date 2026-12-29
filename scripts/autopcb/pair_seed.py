@@ -9,6 +9,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 import json
 import math
@@ -18,7 +19,6 @@ import pcbnew as pcb
 
 from autopcb.native import Native
 from core.project import ProjectPaths, ProjectProfile
-from pcb.freeroute_delta import native_item_nets, unconnected_by_net
 from pcb.net_routing.pair_geometry import segments_near
 from pcb.net_routing.protection import ProtectedState
 from pcb.net_routing.reference import adjacent_reference_layers, sample_reference
@@ -31,6 +31,47 @@ from pcb.route_optimizer import (
     mm,
 )
 from core.compat import strict_zip
+
+
+class UnconnectedByNet:
+    """Counts DRC missing-connection pairs per net."""
+
+    def __call__(self, report: dict, item_nets: dict[str, str]) -> dict[str, int]:
+        """Summarize DRC missing-connection pairs using native item net identities."""
+        entries = report.get("unconnected_items")
+        if not isinstance(entries, list) or not isinstance(item_nets, dict):
+            raise ValueError(
+                "Complete DRC items and native net identities are required"
+            )
+        counts = Counter()
+        for entry in entries:
+            items = entry.get("items", ()) if isinstance(entry, dict) else ()
+            names = {
+                item_nets.get(item.get("uuid"))
+                for item in items
+                if isinstance(item, dict)
+            } - {None, ""}
+            counts[next(iter(names)) if len(names) == 1 else "<unknown>"] += 1
+        return dict(counts)
+
+
+unconnected_by_net = UnconnectedByNet()
+
+
+class NativeItemNets:
+    """Maps KiCad item UUIDs to net names."""
+
+    def __call__(self, board) -> dict[str, str]:
+        """Map KiCad item UUIDs to nets for attributing native DRC open pairs."""
+        items = (*board.GetPads(), *board.GetTracks(), *board.Zones())
+        return {
+            item.m_Uuid.AsString(): str(item.GetNetname())
+            for item in items
+            if item.GetNetname()
+        }
+
+
+native_item_nets = NativeItemNets()
 
 
 @dataclass(frozen=True)

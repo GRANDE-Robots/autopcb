@@ -26,17 +26,18 @@ import pcbnew
 
 from core.paths import asset_root, config_path, results_path
 from core.pcb_io import net_classes, quiet_duplicate_image_handlers
+from pcb.board_copper import Trace, Via
 from pcb.checkpoints import read_config
-from pcb.freeroute_delta import (
-    Trace,
-    Via,
+from pcb.copper_clearance import (
     native_clearance_checker,
     native_shortcut_obstacles,
     shortcut_clearance_checker,
 )
+from pcb.net_routing.candidate_retention import (
+    record_unimproved_batch,
+    retain_candidate,
+)
 from pcb.net_routing.controller import decode_checkpoint
-from pcb.net_routing.external import retain_candidate
-from pcb.net_routing.fast import record_unimproved_batch
 from pcb.net_routing.inventory import inventory_board
 from pcb.net_routing.native import Snapshot, load_board
 from pcb.net_routing.protection import (
@@ -936,6 +937,62 @@ class ZoneStitchSearch:
             "new_vias": len(planned),
             "unassessed_pads": blocked,
         }
+
+
+class GroundAccessPreparation:
+    """Reconnects permitted ground islands on a private repair board.
+
+    The module-level instance prepare_ground_access is the callable the width repair runs.
+    """
+
+    def __call__(self, directory: Path, policy: dict) -> dict:
+        """Reconnect permitted ground islands inside a private repair transaction.
+
+        This writes only the disposable transaction board. All original required
+        connections, native rules and protected items are checked after rerouting.
+
+        Inputs:
+            directory: Private board directory.
+            policy: The routing policy; it must declare a connectivity working scope.
+        Outputs:
+            The stitch counts with the unconnected counts before and after and
+            electrically_verified false. Raises ValueError outside the working scope and
+            RuntimeError when the proposal cannot be saved.
+        """
+        scope = policy.get("working_scope")
+        if not isinstance(scope, dict) or scope.get("kind") != "connectivity":
+            raise ValueError(
+                "Ground-first repair requires an explicit working-connectivity scope"
+            )
+        classes = frozenset(name.upper() for name in scope.get("classes", ()))
+        path = native_path(directory, ".kicad_pcb")
+        board = load_board(path, refill_zones=True)
+        net = board.FindNet("GND")
+        if net is None or not WorkingScope.covers(net, classes):
+            raise ValueError(
+                "Ground-first repair is outside the permitted working scope"
+            )
+        before = board.GetConnectivity().GetUnconnectedCount(False)
+        rules = RoutingRules.from_board(board, path.with_suffix(".kicad_dru"))
+        result = ZoneStitchSearch.propose(
+            board,
+            {"unconnected_items": []},
+            path.with_suffix(".kicad_pro"),
+            rules,
+            eligible=StitchAllowances.working_stitch_allowances(board, classes),
+            compact_vias=True,
+        )
+        if not pcbnew.SaveBoard(str(path), board):
+            raise RuntimeError("Cannot save the private ground-first proposal")
+        return {
+            **result,
+            "before": before,
+            "after": board.GetConnectivity().GetUnconnectedCount(False),
+            "electrically_verified": False,
+        }
+
+
+prepare_ground_access = GroundAccessPreparation()
 
 
 class ZoneStitchRun:

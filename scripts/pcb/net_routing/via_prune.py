@@ -27,11 +27,12 @@ from core.kicad_campaign import CampaignPlanner
 from core.paths import asset_root, config_path, results_path
 from core.pcb_io import copper_width, quiet_duplicate_image_handlers
 from pcb.checkpoints import read_config
-from pcb.freeroute_delta import router_class
+from pcb.net_routing.candidate_retention import (
+    record_unimproved_batch,
+    retain_candidate,
+)
 from pcb.net_routing.class_dimensions import class_dimensions
 from pcb.net_routing.controller import decode_checkpoint
-from pcb.net_routing.external import retain_candidate
-from pcb.net_routing.fast import record_unimproved_batch
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.native import Snapshot
 from pcb.net_routing.prepare import parity_blocked_nets, summarize_drc
@@ -52,6 +53,17 @@ from pcb.route_validation import (
     _segment_identities,
 )
 from core.compat import strict_zip
+
+
+class NetClassKey:
+    """Lets a command name KiCad's default net class Default or kicad_default."""
+
+    def __call__(self, name: str) -> str:
+        """The name under which both spellings of the default class are equal."""
+        return "kicad_default" if name == "Default" else name
+
+
+net_class_key = NetClassKey()
 
 
 class CleanupCandidates:
@@ -815,14 +827,14 @@ class ViaPruneRun:
                 board = pcbnew.LoadBoard(str(snapshot.board_path))
                 if board is None:
                     raise RuntimeError("KiCad could not open the private preview")
-                requested = {router_class(name) for name in classes}
+                requested = {net_class_key(name) for name in classes}
                 all_names = {
                     str(name) for name in board.GetNetsByName().keys() if str(name)
                 }
                 eligible = {
                     name
                     for name in all_names
-                    if router_class(str(board.FindNet(name).GetNetClassName()))
+                    if net_class_key(str(board.FindNet(name).GetNetClassName()))
                     in requested
                 }
                 if not eligible:
@@ -882,6 +894,40 @@ class CleanupBaseline:
     """Checks that a source preview is a clean baseline for copper cleanup."""
 
     @staticmethod
+    def parity_protected_nets(summary: dict) -> tuple[str, ...]:
+        """Require identified parity findings before attempting unrelated cleanup.
+
+        Inputs:
+            summary: Native checks with the parity finding count, nets and keys.
+        Outputs:
+            The sorted nets the schematic contradicts, or an empty tuple without any.
+            Raises RuntimeError for incomplete or unidentified parity evidence.
+        """
+        count = summary.get("parity_findings")
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise RuntimeError("Incomplete schematic parity evidence")
+        if not count:
+            return ()
+        nets, keys = summary.get("parity_blocked_nets"), summary.get("parity_keys")
+        if (
+            not isinstance(nets, list)
+            or any(not isinstance(name, str) or not name for name in nets)
+            or not isinstance(keys, list)
+            or len(keys) != count
+            or any(
+                not isinstance(key, (list, tuple))
+                or len(key) != 3
+                or not isinstance(key[0], str)
+                or not isinstance(key[1], str)
+                or not isinstance(key[2], (list, tuple))
+                or any(not isinstance(uid, str) or not uid for uid in key[2])
+                for key in keys
+            )
+        ):
+            raise RuntimeError("Unidentified schematic parity nets prevent cleanup")
+        return tuple(sorted(set(nets)))
+
+    @staticmethod
     def verify_cleanup_baseline(
         baseline: dict, *, expected_opens: int
     ) -> tuple[str, ...]:
@@ -895,15 +941,13 @@ class CleanupBaseline:
             RuntimeError when the baseline has exclusions, ignored checks, unidentified
             parity findings or unattributable native errors.
         """
-        from pcb.net_routing.fast_rework import RepairChecks
-
         if (
             not isinstance(baseline, dict)
             or baseline.get("exclusions") != 0
             or baseline.get("ignored_checks") != []
         ):
             raise RuntimeError("The cleanup baseline has exclusions or ignored checks")
-        parity_nets = RepairChecks.parity_protected_nets(baseline)
+        parity_nets = CleanupBaseline.parity_protected_nets(baseline)
         # This validates the detailed native identities even when a prior error is
         # present. Candidate retention later compares against this same baseline.
         verify_resume_reports(baseline, baseline, expected_opens=expected_opens)
@@ -999,11 +1043,11 @@ class DanglingPruneRun:
                 all_names = {
                     str(name) for name in board.GetNetsByName().keys() if str(name)
                 }
-                requested = {router_class(name) for name in classes}
+                requested = {net_class_key(name) for name in classes}
                 eligible = {
                     name
                     for name in all_names
-                    if router_class(str(board.FindNet(name).GetNetClassName()))
+                    if net_class_key(str(board.FindNet(name).GetNetClassName()))
                     in requested
                 }
                 if not eligible:
@@ -1235,7 +1279,7 @@ class RoundingRepairRun:
                 if board is None:
                     raise RuntimeError("KiCad could not open the private preview")
                 names = {str(name) for name in board.GetNetsByName() if str(name)}
-                requested = {router_class(name) for name in classes}
+                requested = {net_class_key(name) for name in classes}
                 critical = project_high_speed_nets(
                     native_path(snapshot.directory, ".kicad_pro"), names
                 )
@@ -1247,7 +1291,7 @@ class RoundingRepairRun:
                 eligible = {
                     name
                     for name in names - blocked
-                    if router_class(str(board.FindNet(name).GetNetClassName()))
+                    if net_class_key(str(board.FindNet(name).GetNetClassName()))
                     in requested
                 }
                 progress(
@@ -1316,9 +1360,9 @@ class StaircaseRepairRun:
             source preview and RuntimeError when protected items, high-speed classification
             or the source preview change.
         """
-        from pcb.freeroute_delta import (
+        from pcb.board_copper import read_copper
+        from pcb.copper_clearance import (
             native_shortcut_obstacles,
-            read_copper,
             shortcut_clearance_checker,
         )
         from pcb.net_routing.reference import reference_corridors
@@ -1400,11 +1444,11 @@ class StaircaseRepairRun:
                     )
                     | set(parity_nets)
                 )
-                requested = {router_class(name) for name in classes}
+                requested = {net_class_key(name) for name in classes}
                 eligible = {
                     name
                     for name in names - blocked
-                    if router_class(str(board.FindNet(name).GetNetClassName()))
+                    if net_class_key(str(board.FindNet(name).GetNetClassName()))
                     in requested
                 }
                 rules = RoutingRules.from_board(

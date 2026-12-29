@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from pcb.freeroute_delta import Trace, Via
+from pcb.board_copper import Trace, Via
 from pcb.net_routing.protection import protected_footprint_changes
 from pcb.net_routing.working_save import save_working, WorkingQualification
 

@@ -23,7 +23,12 @@ from unittest import mock
 from core.campaign_cli import main as campaign_main
 from core.kicad_campaign import CampaignFile, CampaignPlanner, digest
 from pcb.move_scope import MoveScope
-from pcb.route_cli import main as route_main, plan, save_validated_campaign
+from pcb.route_cli import (
+    _obstacle,
+    main as route_main,
+    plan,
+    save_validated_campaign,
+)
 from pcb.route_batch import main as batch_main, plan_batch
 from core.pcb_io import ProjectSettings
 from core.toolchain import kicad_cli
@@ -3457,29 +3462,17 @@ class RouteOptimizerTests(unittest.TestCase):
             "clearance_mm": 0.2,
         }
 
-    def test_route_plan_obeys_a_shared_search_deadline(self):
-        def expired():
-            """Stand in for a budget check that has already expired."""
-            raise SearchBudgetExceeded("cleanup budget reached")
-
-        with self.assertRaisesRegex(SearchBudgetExceeded, "cleanup budget reached"):
-            plan(self.config(), Path("."), check_budget=expired)
-
-    def test_route_plan_checks_deadline_during_grid_search(self):
-        calls = 0
-
-        def expire_during_search():
-            """Stand in for the budget check; expire on the second call."""
-            nonlocal calls
-            calls += 1
-            if calls >= 2:
-                raise SearchBudgetExceeded("cleanup budget reached")
-
-        data = self.config()
-        data["start"]["at_mm"] = [2.03, 2.0]
-        result = plan(data, Path("."), check_budget=expire_during_search)
-        self.assertTrue(result["search_truncated"])
-        self.assertGreaterEqual(calls, 2)
+    def test_a_configured_obstacle_can_ask_for_its_own_clearances(self):
+        obstacle = _obstacle(
+            {
+                "bounds_mm": [0, 0, 1, 1],
+                "layers": ["F.Cu"],
+                "min_track_clearance_mm": 0.35,
+                "min_via_clearance_mm": 0.65,
+            }
+        )
+        self.assertEqual(obstacle.min_track_clearance, mm(0.35))
+        self.assertEqual(obstacle.min_via_clearance, mm(0.65))
 
     @staticmethod
     def electrical() -> dict:

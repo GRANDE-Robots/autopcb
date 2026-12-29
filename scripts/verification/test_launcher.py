@@ -224,7 +224,7 @@ class LauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="autopcb-cwd-") as tmp:
             caller = Path(tmp).resolve()
             with mock.patch.object(Path, "cwd", return_value=caller):
-                for group, action in (("pcb", "freeroute-fast"), ("review", "refresh")):
+                for group, action in (("pcb", "zone-stitch"), ("review", "refresh")):
                     for option in (["--project", "."], ["--project=."]):
                         with self.subTest(group=group, option=option):
                             command = run.command_for(self.args(group, action), option)

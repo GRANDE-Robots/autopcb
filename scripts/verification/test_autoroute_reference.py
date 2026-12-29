@@ -266,7 +266,7 @@ class ReferenceCorridorTests(unittest.TestCase):
         self.assertEqual({item.layers for item in guards}, {("In1.Cu",), ("B.Cu",)})
 
     def test_native_obstacles_reserve_the_local_reference_of_high_speed_nets(self):
-        from pcb.route_native import NativeObstacleCache
+        from pcb.route_native import read_native_obstacles
 
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
@@ -280,7 +280,6 @@ class ReferenceCorridorTests(unittest.TestCase):
             self.track(board, "GND", pcbnew.B_Cu, (2, 6), (4, 6))
             pcbnew.SaveBoard(str(source), board)
             rules, profile = source.with_suffix(".kicad_pro"), project / PROFILE_NAME
-            obstacles = NativeObstacleCache()
 
             def reserved(*patterns: dict) -> bool:
                 """Whether a corridor is reserved with some net-class patterns."""
@@ -288,7 +287,7 @@ class ReferenceCorridorTests(unittest.TestCase):
                 rules.write_text(json.dumps(settings), encoding="utf-8")
                 return any(
                     item.layers == ("In1.Cu",) and item.net == "GND" and item.centerline
-                    for item in obstacles.load(
+                    for item in read_native_obstacles(
                         source, "OTHER", assume_refill=True
                     ).obstacles
                 )
@@ -316,7 +315,7 @@ class ReferenceCorridorTests(unittest.TestCase):
                 ("OTHER", ("In1.Cu",)),
                 {
                     (item.net, item.layers)
-                    for item in obstacles.load(
+                    for item in read_native_obstacles(
                         source, "SIGNAL", assume_refill=True
                     ).obstacles
                     if item.centerline

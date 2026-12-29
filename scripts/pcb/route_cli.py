@@ -59,13 +59,13 @@ import sys
 import uuid
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from core.kicad_campaign import CampaignFile, digest
 from core.kicad_sexpr import parse, quote
 from core.pcb_io import quiet_duplicate_image_handlers
 from pcb.route_constraints import ElectricalConstraints
-from pcb.route_native import NativeObstacleCache, read_native_obstacles
+from pcb.route_native import read_native_obstacles
 from pcb.route_validation import validate_route, verify_validation_evidence
 from pcb.route_optimizer import (
     NM_PER_MM,
@@ -358,9 +358,6 @@ class RoutePlanner:
         *,
         include_changes: bool = False,
         validate: bool = False,
-        check_budget: Callable[[], None] | None = None,
-        native_cache: NativeObstacleCache | None = None,
-        candidate_check: Callable[[Route], bool] | None = None,
     ) -> dict[str, Any]:
         """Plan one route from a JSON configuration.
 
@@ -369,26 +366,12 @@ class RoutePlanner:
             project: Project folder; a board_snapshot of "pcb" names its board.
             include_changes: Add the unvalidated campaign changes to the result.
             validate: Validate the candidate with KiCad on temporary copies.
-            check_budget: Called before and during the search; raising
-                SearchBudgetExceeded ends it.
-            native_cache: Reuses the saved-board obstacle model between calls.
-            candidate_check: Accepts or rejects each complete candidate route.
         Outputs:
             The report of the geometric candidate, its electrical screening and, when
             requested, its validation. Raises ValueError for an invalid configuration,
             NoGridRoute or SearchLimitReached from the search, and OSError or
             RuntimeError from the saved board or its validation.
         """
-        if native_cache is not None and not isinstance(
-            native_cache, NativeObstacleCache
-        ):
-            raise ValueError("The native obstacle cache must be a NativeObstacleCache")
-        if check_budget is not None:
-            if not callable(check_budget):
-                raise ValueError("The shared search budget must be callable")
-            check_budget()
-        if candidate_check is not None and not callable(candidate_check):
-            raise ValueError("The candidate check must be callable")
         _fields(
             data,
             {
@@ -475,10 +458,9 @@ class RoutePlanner:
             if not path.is_absolute():
                 path = project / path
             snapshot_path = path.resolve()
-            reader = (
-                native_cache.load if native_cache is not None else read_native_obstacles
+            native = read_native_obstacles(
+                path, net, assume_refill=assume_refill, removals=removals
             )
-            native = reader(path, net, assume_refill=assume_refill, removals=removals)
             disabled = [
                 layer
                 for layer in requested_layers
@@ -594,12 +576,9 @@ class RoutePlanner:
             enforce_endpoint_spacing,
             data.get("topology_heuristic", False),
             data.get("heuristic_weight", 1.0),
-            check_budget=check_budget,
             first_feasible=data.get("first_feasible", False),
         )
-        route = optimizer.route(
-            start, start_layer, end, end_layer, candidate_check=candidate_check
-        )
+        route = optimizer.route(start, start_layer, end, end_layer)
         electrical = {
             "status": "not_assessed",
             "reason": "No electrical constraints supplied",

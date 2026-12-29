@@ -1,4 +1,4 @@
-"""inspect_kicad_toolchain.py: report locally available KiCad and routing tools.
+"""inspect_kicad_toolchain.py: report the locally available KiCad tools.
 
 The report never opens a design.
 
@@ -15,7 +15,7 @@ from core.toolchain import inspect_toolchain
 
 
 class ToolchainCommand:
-    """Command-line entry: print the located KiCad and Freerouting tools as JSON."""
+    """Command-line entry: print the located KiCad tools as JSON."""
 
     def __call__(self, argv: list[str] | None = None) -> int:
         """Run the inspection.
@@ -28,11 +28,8 @@ class ToolchainCommand:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--project", type=Path, required=True)
         parser.add_argument("--cli", type=Path, help="KiCad CLI executable to inspect")
-        parser.add_argument(
-            "--freerouting-jar", type=Path, help="Freerouting JAR to locate"
-        )
         args = parser.parse_args(argv)
-        result = inspect_toolchain(cli=args.cli, freerouting_jar=args.freerouting_jar)
+        result = inspect_toolchain(cli=args.cli)
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
         return 0 if result["status"] == "ok" else 1
 

@@ -72,8 +72,8 @@ class TakeBackTurns:
         """Whether the next round takes copper back.
 
         The rounds that plan the whole board come first. An empty queue holds no other
-        round that could have the turn. The copper of a preview that another router
-        drew stays.
+        round that could have the turn. The copper of a preview that a cleanup command
+        changed stays.
         """
         state = self.state
         return bool(

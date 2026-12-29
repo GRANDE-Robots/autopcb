@@ -94,7 +94,6 @@ class RenewalTests(unittest.TestCase):
                         "max_pins": 3,
                         "route": config["shared"],
                         "search": config["search"],
-                        "include_nets": ["SIGNAL"],
                     }
                 )
             )

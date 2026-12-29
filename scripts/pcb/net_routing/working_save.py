@@ -24,7 +24,7 @@ from core.kicad_sexpr import parse
 from core.kicad_editor import ONE_KICAD
 from core.pcb_io import BoardSaveGuard, quiet_duplicate_image_handlers
 from pcb.board_copper import read_copper
-from pcb.checkpoints import read_config
+from pcb.policy_reader import read_config
 from pcb.move_scope import MoveScope, moved_parts
 from pcb.open_editor import OpenEditor
 from pcb.net_routing.candidate_retention import PreviewQualification

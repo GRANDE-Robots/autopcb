@@ -737,7 +737,7 @@ class PreviewComparison:
         from autopcb.layout import Layout
         from core.paths import asset_root, config_path, stored_result
         from core.project import ProjectPaths
-        from pcb.checkpoints import read_config
+        from pcb.policy_reader import read_config
         from pcb.move_scope import moved_parts
         from pcb.net_routing.controller import decode_checkpoint
         from pcb.net_routing.coupled_pairs import drawn_pairs

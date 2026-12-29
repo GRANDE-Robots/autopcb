@@ -77,7 +77,7 @@ class ToolInputs:
             "pcb/drc_cleanup.py",
             "pcb/board_copper.py",
             "pcb/copper_clearance.py",
-            "pcb/checkpoints.py",
+            "pcb/policy_reader.py",
             "pcb/route_constraints.py",
             "pcb/route_native.py",
             "pcb/route_optimizer.py",

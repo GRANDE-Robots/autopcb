@@ -26,7 +26,7 @@ import pcbnew
 from core.kicad_campaign import CampaignPlanner
 from core.paths import asset_root, config_path, results_path
 from core.pcb_io import copper_width, quiet_duplicate_image_handlers
-from pcb.checkpoints import read_config
+from pcb.policy_reader import read_config
 from pcb.net_routing.candidate_retention import (
     record_unimproved_batch,
     retain_candidate,

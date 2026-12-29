@@ -27,7 +27,7 @@ import pcbnew
 from core.paths import asset_root, config_path, results_path
 from core.pcb_io import net_classes, quiet_duplicate_image_handlers
 from pcb.board_copper import Trace, Via
-from pcb.checkpoints import read_config
+from pcb.policy_reader import read_config
 from pcb.copper_clearance import (
     native_clearance_checker,
     native_shortcut_obstacles,

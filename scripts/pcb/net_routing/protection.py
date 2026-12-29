@@ -22,7 +22,7 @@ class WorkingScope:
     def __call__(self, board) -> frozenset[str] | None:
         """Read the explicit WIP scope; this never supplies electrical evidence."""
         from core.paths import config_path
-        from pcb.checkpoints import read_config
+        from pcb.policy_reader import read_config
 
         filename = board.GetFileName()
         if not isinstance(filename, str) or not filename:

@@ -244,7 +244,6 @@ ACTIONS = {
         "plan-batch": ActionSpec("pcb.route_batch", "kicad", "project"),
         "plan-nets": ActionSpec("pcb.net_routing.cli", "kicad", "project"),
         "autoroute": ActionSpec("pcb.net_routing.autoroute_cli", "kicad", "project"),
-        "checkpoints": ActionSpec("pcb.checkpoints", "kicad", "project"),
         "move-text": ActionSpec("pcb.footprint_text", "kicad", "project"),
         "optimize": ActionSpec("pcb.joint_optimizer", "kicad", "project"),
         "sync-net-aliases": ActionSpec(

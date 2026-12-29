@@ -69,7 +69,7 @@ With an installer you need only KiCad 10. From the source tree:
   | Manual Windows installer check (`packaging/check_windows_release.ps1`) | Any KiCad 10 release; the check records the version it found. |
 
   On Linux, set `KICAD10_FOOTPRINT_DIR` if the footprint libraries are not in KiCad's standard location.
-- Optional extras in `pyproject.toml`: `desktop` (PySide6), `phone` (segno, cryptography), `benchmark` (psutil), `review` (Pillow, pypdfium2, markdown-it-py) and `desktop-build` (PySide6-Essentials, PyInstaller, segno, cryptography).
+- Optional extras in `pyproject.toml`: `desktop` (PySide6), `phone` (segno, cryptography), `benchmark` (psutil), `docs` (markdown-it-py) and `desktop-build` (PySide6-Essentials, PyInstaller, segno, cryptography).
 - Building an installer needs Python 3.12, and Inno Setup 6 on Windows.
 
 ## Installation
@@ -95,7 +95,7 @@ The installers contain the command line of the [Usage](#usage) section too. On L
 /Applications/AutoPCB.app/Contents/Resources/AutoPCB/AutoPCB --help
 ```
 
-To run from this source tree, install it in a virtual environment, because the wheel also installs top-level packages named `core`, `utils`, `release` and `review`:
+To run from this source tree, install it in a virtual environment, because the wheel also installs top-level packages named `core`, `utils` and `review`:
 
 ```bash
 python -m pip install ".[desktop,benchmark]"
@@ -274,7 +274,6 @@ Before building an installer, run the desktop tests from the source tree on a ma
 
 | File | Relevance | Dependencies | Used by |
 | --- | --- | --- | --- |
-| [`.gitattributes`](.gitattributes) | Keeps the controlled release inputs byte-exact. | None | Git |
 | [`.github/`](.github/workflows/README.md) | GitHub Actions workflows for the rules audit, tests, installers, the release and the phone apps. | GitHub Actions | GitHub pull requests |
 | [`.gitignore`](.gitignore) | Keeps KiCad editor state, Python caches, `results/`, `config/campaigns/` and local snapshots out of Git. | None | Git |
 | [`AGENTS.md`](AGENTS.md) | The working rules for code, documentation, checks and Git. | None | Contributors and coding assistants |

@@ -190,26 +190,6 @@ class DataPath:
         return ProjectStorage.bound(project).data_file(*relative)
 
 
-class DataReference:
-    """Resolves a saved evidence reference to an input file."""
-
-    def __call__(self, project: Path, name: str) -> Path:
-        """Resolve a reference across historical and current input paths.
-
-        Outputs:
-            The file path. Raises ValueError when the name is absolute, climbs
-            out with ``..``, or names ``data`` or ``design`` without a file.
-        """
-        reference = Path(name.replace("\\", "/"))
-        if not reference.parts or reference.anchor or ".." in reference.parts:
-            raise ValueError(f"Expected a relative evidence path: {name}")
-        if reference.parts[0] in {"data", "design"}:
-            if len(reference.parts) < 2:
-                raise ValueError(f"Expected an evidence file: {name}")
-            return data_path(project, *reference.parts[1:])
-        return asset_root(project) / reference
-
-
 class ConfigPath:
     """Resolves a configuration file for a project."""
 
@@ -317,7 +297,6 @@ class RequiredPolicy:
 
 required_policy = RequiredPolicy()
 data_path = DataPath()
-data_reference = DataReference()
 config_path = ConfigPath()
 results_path = ResultsPath()
 stored_result = StoredResult()

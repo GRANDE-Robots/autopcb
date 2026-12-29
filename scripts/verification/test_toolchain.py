@@ -34,7 +34,7 @@ class ToolchainTests(unittest.TestCase):
 
         Sets ``root`` to it and removes it after the test.
         """
-        self.temporary = tempfile.TemporaryDirectory(prefix="jessie-toolchain-test-")
+        self.temporary = tempfile.TemporaryDirectory(prefix="autopcb-toolchain-test-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
         self.assertTrue(self.root.is_relative_to(Path(tempfile.gettempdir()).resolve()))
@@ -205,11 +205,10 @@ class EngineImportTests(unittest.TestCase):
     def test_routing_loads_without_the_optional_packages(self) -> None:
         code = (
             "import sys\n"
-            "for name in ('PIL', 'psutil', 'segno', 'cryptography', 'PySide6'):\n"
+            "for name in ('psutil', 'segno', 'cryptography', 'PySide6'):\n"
             "    sys.modules[name] = None\n"
             "sys.modules['pcbnew'] = type(sys)('pcbnew')\n"
             "import autopcb.native_worker, pcb.net_routing.runner\n"
-            "import review.routing_progress\n"
         )
         result = subprocess.run(
             [sys.executable, "-B", "-c", code],

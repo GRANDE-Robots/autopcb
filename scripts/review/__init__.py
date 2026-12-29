@@ -1,4 +1,4 @@
-"""__init__.py: the review package, which renders, records and publishes the review gallery and routing progress.
+"""__init__.py: the review package: rendered views and routing geometry.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """

@@ -27,7 +27,7 @@ class PcbCommandGuardTests(unittest.TestCase):
     """Checks the write guards of the PCB editing commands."""
 
     def test_reconcile_requires_board_hash_before_loading(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-args-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-args-") as directory:
             root = Path(directory)
             board, schematic = root / "board.kicad_pcb", root / "board.kicad_sch"
             board.write_bytes(b"original")
@@ -51,7 +51,7 @@ class PcbCommandGuardTests(unittest.TestCase):
             self.assertEqual(board.read_bytes(), b"original")
 
     def test_drag_in_place_requires_board_hash_before_loading(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-args-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-args-") as directory:
             board = Path(directory) / "board.kicad_pcb"
             board.write_bytes(b"original")
             args = [
@@ -75,7 +75,7 @@ class PcbCommandGuardTests(unittest.TestCase):
             self.assertEqual(board.read_bytes(), b"original")
 
     def test_connector_in_place_requires_board_hash_before_loading(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-args-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-args-") as directory:
             root = Path(directory)
             board = root / "board.kicad_pcb"
             board.write_bytes(b"original")
@@ -106,7 +106,7 @@ class PcbCommandGuardTests(unittest.TestCase):
             self.assertEqual(board.read_bytes(), b"original")
 
     def test_existing_output_is_not_overwritten(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-args-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-args-") as directory:
             root = Path(directory)
             board, output = root / "board.kicad_pcb", root / "existing.kicad_pcb"
             board.write_bytes(b"original")

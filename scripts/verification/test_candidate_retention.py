@@ -6,11 +6,9 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
 from pcb.board_copper import Trace, Via
-from pcb.net_routing import candidate_retention
 from pcb.net_routing.candidate_retention import (
     CheckedBoards,
     PreviewState,
@@ -362,33 +360,6 @@ class CandidateRetentionTests(unittest.TestCase):
                     snapshot, baseline, candidate, 4, b"saved"
                 )
         native.assert_not_called()
-
-    def test_failed_plot_update_keeps_the_already_saved_measurement(self):
-        with TemporaryDirectory() as directory:
-            state_path = Path(directory) / "run.json"
-            state_path.write_text('{"elapsed_seconds": 12}', encoding="utf-8")
-            state = {"run_id": "a" * 32, "elapsed_seconds": 12}
-            with (
-                patch.object(
-                    candidate_retention,
-                    "_publish_progress",
-                    side_effect=OSError("drive unavailable"),
-                ),
-                patch.object(
-                    candidate_retention,
-                    "_save",
-                    side_effect=OSError("drive unavailable"),
-                ),
-            ):
-                with self.assertRaisesRegex(
-                    RuntimeError, "measurement was saved.*plot"
-                ):
-                    candidate_retention.UnimprovedBatchRecord._publish_recorded_progress(
-                        Path(directory), {}, state_path, state
-                    )
-            self.assertEqual(
-                state_path.read_text(encoding="utf-8"), '{"elapsed_seconds": 12}'
-            )
 
 
 if __name__ == "__main__":

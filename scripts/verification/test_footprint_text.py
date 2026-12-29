@@ -21,7 +21,7 @@ class FootprintTextTests(unittest.TestCase):
     """Checks silkscreen text moves on bottom-side footprints."""
 
     def test_rotated_bottom_field_uses_native_coordinates_without_touching_source(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-text-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-text-test-") as directory:
             project = Path(directory)
             source = fixtures.RouteOptimizerTests.make_board(project)
             board = pcbnew.LoadBoard(str(source))

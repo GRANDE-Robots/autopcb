@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from pcb.policy_reader import read_config
 from pcb.net_routing.protection import unqualified_working_nets
 from pcb.net_routing.controller import encode_checkpoint, rebind_exact_saved_checkpoint
-from review.refresh_gallery import ReviewGallery
 
 
 class WorkingScopeTests(unittest.TestCase):
@@ -116,14 +115,6 @@ class WorkingScopeTests(unittest.TestCase):
             config.write_text(json.dumps(policy))
             with self.assertRaises(ValueError):
                 read_config(config)
-
-    def test_six_layer_gallery_requires_both_added_layer_views(self):
-        layers = ["F.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "B.Cu"]
-        pdfs, pngs, active = ReviewGallery.required_outputs(layers)
-        self.assertEqual((len(pdfs), len(pngs)), (9, 13))
-        self.assertTrue(
-            {"PCB_In3.pdf", "PCB_In4.pdf", "PCB_In3.png", "PCB_In4.png"} <= active
-        )
 
 
 if __name__ == "__main__":

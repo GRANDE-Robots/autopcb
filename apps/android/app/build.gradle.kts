@@ -1,5 +1,7 @@
 /*
- * app/build.gradle.kts: builds the AutoPCB Android application and its tests.
+ * app/build.gradle.kts: builds the AutoPCB Android application and its tests. The version
+ * is the one in pyproject.toml. A release APK is signed when the environment names the
+ * keystore, AUTOPCB_KEYSTORE, and its password, AUTOPCB_KEYSTORE_PASSWORD.
  *
  * Copyright: GRANDE Robots and Aaron John Sabu
  */
@@ -13,17 +15,32 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val (version, major, minor, patch) =
+    Regex("""^version = "((\d+)\.(\d+)\.(\d+).*)"""", RegexOption.MULTILINE)
+        .find(rootDir.resolve("../../pyproject.toml").readText())!!.destructured
+val keystore: String? = System.getenv("AUTOPCB_KEYSTORE")
+
 android {
-    namespace = "com.grande.autopcb"
+    namespace = "org.granderobots.autopcb"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.grande.autopcb"
+        applicationId = "org.granderobots.autopcb"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = major.toInt() * 1_000_000 + minor.toInt() * 1_000 + patch.toInt()
+        versionName = version
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    if (keystore != null) {
+        val release = signingConfigs.create("release") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("AUTOPCB_KEYSTORE_PASSWORD")
+            keyAlias = "autopcb"
+            keyPassword = storePassword
+        }
+        buildTypes.named("release") { signingConfig = release }
     }
 
     androidResources {

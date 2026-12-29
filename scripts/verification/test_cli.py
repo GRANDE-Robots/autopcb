@@ -102,16 +102,11 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(stopped.exception.code, 0)
         self.assertEqual(printed.getvalue(), f"AutoPCB {installed_version()}\n")
 
-    def test_the_package_and_both_phone_apps_have_one_version(self):
-        def recorded(path, pattern):
-            """The version that a pattern finds in a repository file."""
-            text = (ROOT / path).read_text(encoding="utf-8")
-            return re.search(pattern, text, re.MULTILINE).group(1)
-
-        package = recorded("pyproject.toml", r'^version = "(.+)"')
-        gradle = recorded("apps/android/app/build.gradle.kts", r'versionName = "(.+)"')
+    def test_the_package_and_the_ios_app_have_one_version(self):
+        project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        version = re.search(r'^version = "(.+)"', project, re.MULTILINE).group(1)
         plist = plistlib.loads((ROOT / "apps/ios/Resources/Info.plist").read_bytes())
-        self.assertEqual((gradle, plist["CFBundleShortVersionString"]), (package,) * 2)
+        self.assertEqual(plist["CFBundleShortVersionString"], version)
 
     def test_a_proposal_that_is_not_an_object_is_reported(self):
         proposal = self.folder / "proposal.json"

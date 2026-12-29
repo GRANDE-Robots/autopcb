@@ -6,9 +6,15 @@ name: Android
 
 on:
   pull_request:
-    paths: ["apps/android/**", "apps/pairing_servers.sh", "scripts/autopcb/serve.py", "scripts/autopcb/serve.html", "scripts/autopcb/cli.py", "apps/texts.json", "scripts/utils/app_texts.py", "scripts/verification/test_app_texts.py", ".github/workflows/android.yml"]
+    paths: ["apps/android/**", "pyproject.toml", "apps/pairing_servers.sh", "scripts/autopcb/serve.py", "scripts/autopcb/serve.html", "scripts/autopcb/cli.py", "apps/texts.json", "scripts/utils/app_texts.py", "scripts/verification/test_app_texts.py", ".github/workflows/android.yml"]
   workflow_dispatch:
   workflow_call:
+    # No repository secret has these names, so a pull request finds them empty.
+    secrets:
+      keystore:
+        description: The release keystore in base64. Without it the APK has a debug key.
+      keystore_password:
+        description: Its password.
 
 permissions:
   contents: read
@@ -36,15 +42,31 @@ jobs:
       - name: String files match apps/texts.json
         run: cd scripts && python3 -B -m unittest verification.test_app_texts
       - name: Build and unit test
-        run: cd apps/android && ./gradlew assembleDebug testDebugUnitTest
-      - name: Checksum
-        run: cd apps/android/app/build/outputs/apk/debug && sha256sum app-debug.apk > app-debug.apk.sha256
+        env:
+          KEYSTORE: ${{ secrets.keystore }}
+          AUTOPCB_KEYSTORE_PASSWORD: ${{ secrets.keystore_password }}
+        run: |
+          build=debug
+          if [ -n "$KEYSTORE" ]; then
+            build=release
+            export AUTOPCB_KEYSTORE="$RUNNER_TEMP/release.keystore"
+            base64 --decode <<< "$KEYSTORE" > "$AUTOPCB_KEYSTORE"
+          fi
+          echo "BUILD=$build" >> "$GITHUB_ENV"
+          (cd apps/android && ./gradlew "assemble${build^}" testDebugUnitTest)
+          rm -f "$RUNNER_TEMP/release.keystore"
+      - name: Check the signature and write the checksum
+        run: |
+          cd "apps/android/app/build/outputs/apk/$BUILD"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "app-$BUILD.apk"
+          sha256sum "app-$BUILD.apk" | tee "app-$BUILD.apk.sha256"
       - uses: actions/upload-artifact@v6
         with:
-          name: autopcb-debug-apk
+          name: autopcb-android-apk
           path: |
-            apps/android/app/build/outputs/apk/debug/app-debug.apk
-            apps/android/app/build/outputs/apk/debug/app-debug.apk.sha256
+            apps/android/app/build/outputs/apk/${{ env.BUILD }}/app-${{ env.BUILD }}.apk
+            apps/android/app/build/outputs/apk/${{ env.BUILD }}/app-${{ env.BUILD }}.apk.sha256
+          if-no-files-found: error
 
   emulator:
     needs: build
@@ -80,7 +102,7 @@ jobs:
             -Pandroid.testInstrumentationRunnerArguments.autopcbTokenA=$AUTOPCB_TOKEN_A
             -Pandroid.testInstrumentationRunnerArguments.autopcbPinA=$AUTOPCB_PIN_A
             -Pandroid.testInstrumentationRunnerArguments.autopcbPortB=$AUTOPCB_PORT_B
-            || { adb logcat -b crash -d; adb logcat -d | grep "Killing .*com.grande.autopcb"; exit 1; }
+            || { adb logcat -b crash -d; adb logcat -d | grep "Killing .*org.granderobots.autopcb"; exit 1; }
       - name: Print the test counts, the failures and the server logs
         if: always()
         run: |

@@ -2,7 +2,7 @@
 
 ## Overview
 
-A phone cannot run KiCad, so this app is a thin shell that controls `autopcb serve` running on your computer. It pairs with the server once, keeps the pairing in encrypted storage, and shows the server's web page in a WebView that cannot leave the paired address. Plain Android Views, Kotlin, no Jetpack Compose. Application id `com.grande.autopcb`, minSdk 26, compileSdk and targetSdk 35, Java 17.
+A phone cannot run KiCad, so this app is a thin shell that controls `autopcb serve` running on your computer. It pairs with the server once, keeps the pairing in encrypted storage, and shows the server's web page in a WebView that cannot leave the paired address. Plain Android Views, Kotlin, no Jetpack Compose. Application id `org.granderobots.autopcb`, minSdk 26, compileSdk and targetSdk 35, Java 17.
 
 ## Pairing
 
@@ -28,11 +28,13 @@ The first two build the debug APK (`app/build/outputs/apk/debug/app-debug.apk`),
 - `PairFlowTest` pairs over HTTP with an in-process fake server on 127.0.0.1.
 - `BackTest` opens a dialog in the page, as an enlarged board is one. The dialog stays when the phone turns. Back closes it, and the next press leaves the app.
 - `RendererTest` kills the process that renders the page, as Android does when memory runs out, and expects the page back.
-- `TlsPairFlowTest` pairs over HTTPS with two real `autopcb serve` servers on the computer that runs the emulator. Start them with `bash ../pairing_servers.sh FOLDER` and pass four of the printed values as `-Pandroid.testInstrumentationRunnerArguments.autopcbPortA=...`, `autopcbTokenA`, `autopcbPinA` and `autopcbPortB`. Add `-Pandroid.testInstrumentationRunnerArguments.class=com.grande.autopcb.PairFlowTest` to run only the tests that need no server.
+- `TlsPairFlowTest` pairs over HTTPS with two real `autopcb serve` servers on the computer that runs the emulator. Start them with `bash ../pairing_servers.sh FOLDER` and pass four of the printed values as `-Pandroid.testInstrumentationRunnerArguments.autopcbPortA=...`, `autopcbTokenA`, `autopcbPinA` and `autopcbPortB`. Add `-Pandroid.testInstrumentationRunnerArguments.class=org.granderobots.autopcb.PairFlowTest` to run only the tests that need no server.
 
 They run only in CI (`.github/workflows/android.yml`, API 34 emulator); they have not been run on a developer machine or a real phone.
 
 The emulator image has no Google Play services. Where they are present, the WebView loads fonts from them for a few seconds after it starts, and Android closes the app if they restart in that time, as they do about a minute after a new device's first boot. The same could happen on a phone if Play services restart at that moment, but this has not been tried. The app cannot prevent it, and it keeps the pairing.
+
+The version comes from `pyproject.toml`. `./gradlew assembleRelease` builds the APK of a release, signed when `AUTOPCB_KEYSTORE` names the keystore and `AUTOPCB_KEYSTORE_PASSWORD` holds its password, and unsigned without them. [Signing](../../packaging/README.md#signing) says how to make the key. The instrumented tests run on the debug build.
 
 `app/src/main/assets/licenses.txt` holds the licenses of AutoPCB and of the libraries in the app. The build stops when the app contains a library group that the file does not name; add the group and, for another license, its text.
 

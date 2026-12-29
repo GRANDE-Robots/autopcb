@@ -27,9 +27,18 @@ jobs:
 
   installers:
     uses: ./.github/workflows/installers.yml
+    secrets:
+      certificate: ${{ secrets.MACOS_CERTIFICATE }}
+      certificate_password: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      notary_key: ${{ secrets.MACOS_NOTARY_KEY }}
+      notary_key_id: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+      notary_issuer: ${{ secrets.MACOS_NOTARY_ISSUER }}
 
   android:
     uses: ./.github/workflows/android.yml
+    secrets:
+      keystore: ${{ secrets.ANDROID_KEYSTORE }}
+      keystore_password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
 
   publish:
     # always(): a newer run does not stop an upload that has begun.
@@ -57,7 +66,11 @@ jobs:
           # GitHub may count the installers as built although one of them got no machine.
           cp "artifacts/AutoPCB-$version-windows.exe" "artifacts/autopcb_${version}_amd64.deb" \
             "artifacts/AutoPCB-$version-macos-arm64.dmg" "artifacts/AutoPCB-$version-macos-x86_64.dmg" release/
-          cp artifacts/app-debug.apk "release/AutoPCB-$version-android-debug.apk"
+          if [ -e artifacts/app-release.apk ]; then
+            cp artifacts/app-release.apk "release/AutoPCB-$version-android.apk"
+          else
+            cp artifacts/app-debug.apk "release/AutoPCB-$version-android-debug.apk"
+          fi
           (cd release && sha256sum * > SHA256SUMS)
           cat release/SHA256SUMS
           if draft=$(gh release view "v$version" --json isDraft --jq .isDraft 2>/dev/null); then

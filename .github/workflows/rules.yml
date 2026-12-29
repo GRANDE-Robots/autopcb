@@ -1,5 +1,5 @@
 # rules.yml: audits the code and documentation rules on every pull request, and checks
-# the links between the guides and the versions of the package and the apps.
+# the links between the guides and the versions of the package and the iOS app.
 #
 # Copyright: GRANDE Robots and Aaron John Sabu
 

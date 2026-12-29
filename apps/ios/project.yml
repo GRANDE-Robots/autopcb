@@ -20,6 +20,8 @@ targets:
       - path: Resources
         excludes:
           - Info.plist
+      - path: ../../LICENSE
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.granderobots.autopcb

@@ -2,7 +2,7 @@
 
 Everything here comes from real runs of AutoPCB with KiCad 10.0.9 on a 4-core computer (Intel Xeon, 2.1 GHz), with default settings. Parts that are shown faster say so, with the real time beside it. `kicad-session` was recorded from the screen; [`scripts/demo`](../../scripts/demo/README.md) makes films and pictures of any board without one.
 
-The boards are KiCad demo boards by J-P Charras and the KiCad developers, from <https://gitlab.com/kicad/code/kicad>, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Their tracks were removed and routed again with AutoPCB, apart from those of VCC and VPP on pic_programmer, which are the original ones. The pictures and films of these boards are under the same license, not under the GPL of the code. KiCad® is a registered trademark of LF Projects, LLC.
+The boards are KiCad demo boards by J-P Charras and the KiCad developers, from <https://gitlab.com/kicad/code/kicad>, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Their tracks were removed and routed again with AutoPCB, apart from those of VCC and VPP on pic_programmer, which are the original ones. The pictures and films of these boards are copyright (C) 2026 GRANDE Robots and Aaron John Sabu and under the same license, not under the GPL of the code. KiCad® is a registered trademark of LF Projects, LLC.
 
 ## File Structure
 

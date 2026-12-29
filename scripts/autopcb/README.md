@@ -8,15 +8,16 @@ The product: the installed `autopcb` command, the Qt desktop app, and a small se
 | --- | --- | --- | --- |
 | [`__init__.py`](__init__.py) | The AutoPCB package, shared desktop and command-line workflows. | None | other modules here |
 | [`__main__.py`](__main__.py) | Run the AutoPCB command with ``python -m autopcb``. | `cli` | None |
+| [`about.py`](about.py) | The copyright, license and source code of this AutoPCB, and where its license texts are. | `version` | `cli`, `desktop`, `verification` |
 | [`autopcb.svg`](autopcb.svg) | The application icon: a gold octilinear trace with three pads on a green board. | None | `desktop`, `demo` (1), `packaging/build_desktop.py` |
 | [`benchmark.py`](benchmark.py) | Measure routing arms on isolated copies of one design. | `core/paths`, `core/project`, `layout`, `native`, `pcb/net_routing/autoroute_cli`, `private_copy`, `run`, `psutil` | `cli`, `verification` |
 | [`board_claim.py`](board_claim.py) | Which desktop window shows a board, so that the button in KiCad calls that window instead of opening a second one. | `PySide6` | `desktop`, `verification/test_board_claim.py` |
 | [`board_picture.py`](board_picture.py) | A board drawn as an SVG image for the phone page, and the colors of every drawn board. | None | `board_view`, `serve`, `verification` |
 | [`board_view.py`](board_view.py) | A zoomable drawing of a board for the desktop window. | `board_picture`, `PySide6` | `desktop`, `demo`, `verification/test_desktop.py` |
 | [`catalog.json`](catalog.json) | The offline engineering component catalog that `design.py` reads when a workspace has no `data/catalog.json`. | None | `design` |
-| [`cli.py`](cli.py) | The installed AutoPCB command and its machine-readable job interface. | `benchmark`, `core/launcher`, `core/project`, `design`, `desktop`, `jobs`, `layout`, `native`, `placement_study`, and others | `__main__`, `verification` |
+| [`cli.py`](cli.py) | The installed AutoPCB command and its machine-readable job interface. | `about`, `benchmark`, `core/launcher`, `core/project`, `design`, `desktop`, `jobs`, `layout`, `native`, `placement_study`, and others | `__main__`, `verification` |
 | [`design.py`](design.py) | Turn requirements and a local engineering catalog into a reviewable proposal. | `core/compat`, `core/kicad_sexpr` | `cli`, `jobs`, `qualification`, `verification` |
-| [`desktop.py`](desktop.py) | Local desktop surface for the jobs that the AutoPCB command runs. | `board_claim`, `board_view`, `core/kicad_editor`, `core/paths`, `findings`, `kicad_button`, `native`, `run_outcome`, `workspace`, `PySide6` | `cli`, `demo`, `verification/test_desktop.py` |
+| [`desktop.py`](desktop.py) | Local desktop surface for the jobs that the AutoPCB command runs. | `about`, `board_claim`, `board_view`, `core/kicad_editor`, `core/paths`, `findings`, `kicad_button`, `native`, `run_outcome`, `version`, `workspace`, `PySide6` | `cli`, `demo`, `verification/test_desktop.py` |
 | [`findings.py`](findings.py) | Turn a verification report into the rows that the desktop lists. | None | `desktop`, `demo`, `verification/test_findings.py` |
 | [`jobs.py`](jobs.py) | Source-bound jobs shared by the desktop app and the terminal. | `core/compat`, `core/export_helpers`, `core/kicad_sexpr`, `core/paths`, `core/project`, `core/replace_file`, `design`, `native`, `policy`, and others | other modules here, `demo`, `verification` |
 | [`kicad_button.py`](kicad_button.py) | Add an AutoPCB button to KiCad's PCB editor and take it out again. | `native`, `PySide6` | `desktop`, `verification/test_desktop.py` |
@@ -33,5 +34,5 @@ The product: the installed `autopcb` command, the Qt desktop app, and a small se
 | [`serve.html`](serve.html) | The page that `serve.py` serves to a phone or browser, with its texts in English, Spanish, Hindi and Simplified Chinese. | None | `serve` |
 | [`run_outcome.py`](run_outcome.py) | Say what a routing run reached and what its user can do next. | None | `desktop`, `verification/test_run_outcome.py` |
 | [`serve.py`](serve.py) | Serve AutoPCB to a phone or any browser that can reach this computer, over TLS with a kept self-signed certificate beyond this computer, and with an access token kept between runs. | `board_picture`, `native`, `version`, `workspace`, optional `cryptography` and `segno` | `cli`, `verification/test_serve.py` |
-| [`version.py`](version.py) | The version of AutoPCB, the same as in `pyproject.toml`. | None | `cli`, `serve`, `demo`, `verification/test_cli.py`, `verification/test_serve.py` |
+| [`version.py`](version.py) | The version of AutoPCB, the same as in `pyproject.toml`. | None | `about`, `desktop`, `serve`, `demo`, `verification/test_cli.py`, `verification/test_serve.py` |
 | [`workspace.py`](workspace.py) | Standard locations for AutoPCB inputs, policy and generated projects, and the per-user AutoPCB folder. | `core/paths`, `core/project` | `cli`, `desktop`, `qualification`, `serve`, `demo`, `verification` |

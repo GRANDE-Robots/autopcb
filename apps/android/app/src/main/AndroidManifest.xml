@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  AndroidManifest.xml: declares the AutoPCB app, its two screens and the network configuration.
+  AndroidManifest.xml: declares the AutoPCB app, its three screens and the network configuration.
 
   Copyright: GRANDE Robots and Aaron John Sabu
 -->
@@ -27,6 +27,10 @@
 
         <activity
             android:name=".PairActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".AboutActivity"
             android:exported="false" />
     </application>
 </manifest>

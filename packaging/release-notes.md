@@ -7,7 +7,9 @@ Installers for Windows, Linux and macOS, and an Android APK. `SHA256SUMS` lists 
 - macOS: install KiCad 10, then open the `.dmg` for your Mac, `arm64` for Apple silicon or `x86_64` for Intel, and drag AutoPCB to Applications. If macOS blocks the first start because the app is not notarized, allow it under System Settings, Privacy & Security, Open Anyway.
 - Android: install the APK. On the computer run `autopcb serve --host ADDRESS`, with the computer's LAN or Tailscale address, and scan the QR code. Allow AutoPCB if the computer's firewall asks. On Windows and macOS, the [README](https://github.com/GRANDE-Robots/autopcb#installation) gives the program's path to use in place of `autopcb`. An APK named `-android-debug.apk` has a debug key that changes with every build: to update from or to one, remove the old app first and pair again.
 
-AutoPCB is free software under the GNU General Public License, version 3 or later, and the source code of this version is attached. Every installer has a `licenses` folder, and the APK a `licenses.txt`, with the licenses of the software in it.
+**License**
+
+AutoPCB is free software under the GNU General Public License, version 3 or later, with the additional permissions in the [README](https://github.com/GRANDE-Robots/autopcb#license), and comes without any warranty. Its source code is attached. The installers contain Qt and PySide6 6.12.1 under the GNU Lesser General Public License, version 3, with their source code at <https://download.qt.io/archive/qt/6.12/6.12.1/single/> and <https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/>. The licenses of all software in an installer are in its `licenses` folder, and those of the APK in its `licenses.txt`, which the app shows under "About and licenses".
 
 **Routing**
 

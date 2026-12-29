@@ -42,6 +42,7 @@ final class TlsPairingUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "PinnedBoard")).firstMatch
         // One look into the web view can take half a minute on a busy simulator.
         XCTAssertTrue(project.waitForExistence(timeout: 120), screen.app.debugDescription)
+        XCTAssertTrue(screen.app.buttons["aboutButton"].firstMatch.exists)
         screen.app.buttons["Forget this computer"].tap()
         XCTAssertTrue(screen.app.buttons["pairButton"].waitForExistence(timeout: 10))
     }

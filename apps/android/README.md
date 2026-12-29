@@ -10,7 +10,7 @@ A phone cannot run KiCad, so this app is a thin shell that controls `autopcb ser
 2. In the app tap Scan QR code, or paste the link into the text field and tap Pair.
 3. The app calls `/api/info` with the token. Only an AutoPCB API level 1 server that accepts the token is stored; every other answer shows a message (cannot reach the computer, different certificate, not a supported AutoPCB server, token rejected).
 
-The main screen checks the server whenever the app comes to the front. A lost connection or a rejected token then covers the page with a message, Retry (lost connection only) and Pair again. While the app stays in front, the page itself tells that the computer is out of reach and recovers. A rejected token means the computer's token was replaced with `autopcb serve --new-token`; the app keeps the old pairing until a new link is accepted. The menu item Forget this computer deletes the pairing and returns to the pair screen.
+The main screen checks the server whenever the app comes to the front. A lost connection or a rejected token then covers the page with a message, Retry (lost connection only) and Pair again. While the app stays in front, the page itself tells that the computer is out of reach and recovers. A rejected token means the computer's token was replaced with `autopcb serve --new-token`; the app keeps the old pairing until a new link is accepted. The menu item Forget this computer deletes the pairing and returns to the pair screen. About and licenses, also in the menu of the pair screen, shows the copyright, the licenses and where the source code is.
 
 ## Build and test
 
@@ -25,6 +25,7 @@ Needs JDK 17 or newer and the Android SDK (`ANDROID_HOME`, platform `android-35`
 The first two build the debug APK (`app/build/outputs/apk/debug/app-debug.apk`), run the JVM unit tests (link parser, origin check, certificate pin, `/api/info` classifier) and compile the instrumented tests. The third runs the instrumented tests and needs an emulator:
 
 - `LanguageTest` checks that the phone's language list chooses the texts, also after a web view has added its own languages to the app's.
+- `AboutTest` opens the licenses from the menu of both screens and goes back.
 - `PairFlowTest` pairs over HTTP with an in-process fake server on 127.0.0.1.
 - `BackTest` opens a dialog in the page, as an enlarged board is one. The dialog stays when the phone turns. Back closes it, and the next press leaves the app.
 - `RendererTest` kills the process that renders the page, as Android does when memory runs out, and expects the page back.
@@ -36,7 +37,7 @@ The emulator image has no Google Play services. Where they are present, the WebV
 
 The version comes from `pyproject.toml`. `./gradlew assembleRelease` builds the APK of a release, signed when `AUTOPCB_KEYSTORE` names the keystore and `AUTOPCB_KEYSTORE_PASSWORD` holds its password, and unsigned without them. [Signing](../../packaging/README.md#signing) says how to make the key. The instrumented tests run on the debug build.
 
-`app/src/main/assets/licenses.txt` holds the licenses of AutoPCB and of the libraries in the app. The build stops when the app contains a library group that the file does not name; add the group and, for another license, its text.
+`app/licenses.txt` holds the copyright of AutoPCB, the address of its source code and the licenses of the libraries in the app. The build adds the GPL from the root `LICENSE` and puts both into the app as `assets/licenses.txt`. It stops when the app contains a library group that the file does not name; add the group and, for another license, its text. The address names the version, so it changes with `pyproject.toml`.
 
 ## Security notes
 

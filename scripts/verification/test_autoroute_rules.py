@@ -870,7 +870,7 @@ class RuleConsistencyTests(unittest.TestCase):
             float(parse(c["expression"]).children("width")[0].atoms()[1].value)
             for c in changes
         ]
-        payload = route_payload(route, "S", mm(0.25), mm(0.6), mm(0.3), profile)
+        payload = route_payload(route, "S", mm(0.25), mm(0.6), mm(0.3), profile.pieces)
         self.assertEqual(emitted, [0.15, 0.25])
         self.assertEqual(emitted, [s["width_mm"] for s in payload["segments"]])
 

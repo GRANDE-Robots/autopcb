@@ -55,17 +55,6 @@ from pcb.route_validation import (
 from core.compat import strict_zip
 
 
-class NetClassKey:
-    """Lets a command name KiCad's default net class Default or kicad_default."""
-
-    def __call__(self, name: str) -> str:
-        """The name under which both spellings of the default class are equal."""
-        return "kicad_default" if name == "Default" else name
-
-
-net_class_key = NetClassKey()
-
-
 class CleanupCandidates:
     """Selects vias and dead-end tracks that are candidates for removal."""
 
@@ -827,15 +816,14 @@ class ViaPruneRun:
                 board = pcbnew.LoadBoard(str(snapshot.board_path))
                 if board is None:
                     raise RuntimeError("KiCad could not open the private preview")
-                requested = {net_class_key(name) for name in classes}
+                requested = set(classes)
                 all_names = {
                     str(name) for name in board.GetNetsByName().keys() if str(name)
                 }
                 eligible = {
                     name
                     for name in all_names
-                    if net_class_key(str(board.FindNet(name).GetNetClassName()))
-                    in requested
+                    if str(board.FindNet(name).GetNetClassName()) in requested
                 }
                 if not eligible:
                     raise ValueError("No nets have the requested classes")
@@ -1043,12 +1031,11 @@ class DanglingPruneRun:
                 all_names = {
                     str(name) for name in board.GetNetsByName().keys() if str(name)
                 }
-                requested = {net_class_key(name) for name in classes}
+                requested = set(classes)
                 eligible = {
                     name
                     for name in all_names
-                    if net_class_key(str(board.FindNet(name).GetNetClassName()))
-                    in requested
+                    if str(board.FindNet(name).GetNetClassName()) in requested
                 }
                 if not eligible:
                     raise ValueError("No nets have the requested classes")
@@ -1279,7 +1266,7 @@ class RoundingRepairRun:
                 if board is None:
                     raise RuntimeError("KiCad could not open the private preview")
                 names = {str(name) for name in board.GetNetsByName() if str(name)}
-                requested = {net_class_key(name) for name in classes}
+                requested = set(classes)
                 critical = project_high_speed_nets(
                     native_path(snapshot.directory, ".kicad_pro"), names
                 )
@@ -1291,8 +1278,7 @@ class RoundingRepairRun:
                 eligible = {
                     name
                     for name in names - blocked
-                    if net_class_key(str(board.FindNet(name).GetNetClassName()))
-                    in requested
+                    if str(board.FindNet(name).GetNetClassName()) in requested
                 }
                 progress(
                     "Searching eligible signals for a bounded 0.05 mm joint alignment"
@@ -1444,12 +1430,11 @@ class StaircaseRepairRun:
                     )
                     | set(parity_nets)
                 )
-                requested = {net_class_key(name) for name in classes}
+                requested = set(classes)
                 eligible = {
                     name
                     for name in names - blocked
-                    if net_class_key(str(board.FindNet(name).GetNetClassName()))
-                    in requested
+                    if str(board.FindNet(name).GetNetClassName()) in requested
                 }
                 rules = RoutingRules.from_board(
                     board, native_path(snapshot.directory, ".kicad_dru")

@@ -829,8 +829,9 @@ class PausedRouterTests(unittest.TestCase):
     def command(self, **group) -> subprocess.Popen:
         """A command, in a process group or session of its own, whose router runs."""
         code = (
-            "import sys; from pathlib import Path; from unittest import mock\n"
+            "import signal, sys; from pathlib import Path; from unittest import mock\n"
             "from verification.test_product import MachineBudgetTests\n"
+            "signal.signal(signal.SIGHUP, signal.SIG_DFL)  # nohup ignores it\n"
             "with mock.patch('autopcb.layout.engine_path') as engine:\n"
             "    engine.return_value = Path(sys.argv[1])\n"
             "    print(MachineBudgetTests.layout(sys.argv[1])._invoke('router', []))"

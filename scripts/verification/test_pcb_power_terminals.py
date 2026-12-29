@@ -97,6 +97,29 @@ class PowerAuditTests(unittest.TestCase):
         self.assertEqual(stopped.exception.code, 2)
         self.assertIn("--contract", messages.getvalue().splitlines()[-1])
 
+    def test_an_unreadable_contract_is_named_without_a_traceback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = Path(folder) / "board.kicad_pcb"
+            board.write_text("(kicad_pcb)", encoding="utf-8")
+            contract = Path(folder) / "contract.json"
+            for text, reason in (
+                (None, "No such file"),
+                ('{"terminals": {}}', "terminals and separations"),
+            ):
+                if text:
+                    contract.write_text(text, encoding="utf-8")
+                messages = io.StringIO()
+                with (
+                    self.subTest(text=text),
+                    mock.patch.object(power.pcbnew, "LoadBoard", return_value=object()),
+                    mock.patch.object(power, "pad_map", return_value={}),
+                    contextlib.redirect_stderr(messages),
+                    self.assertRaises(SystemExit) as stopped,
+                ):
+                    power.main([str(board), "--contract", str(contract)])
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn(reason, messages.getvalue().splitlines()[-1])
+
     def test_supplied_report_is_counted_with_unverified_source(self):
         with tempfile.TemporaryDirectory(prefix="autopcb-power-test-") as td:
             report = Path(td) / "drc.json"

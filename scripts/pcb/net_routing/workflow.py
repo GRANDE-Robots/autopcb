@@ -1059,7 +1059,6 @@ class NetPlanner:
                         s.width,
                         s.size,
                         s.drill,
-                        s.profile,
                         plan_dimensions(plan, s),
                     )
                     if not details:

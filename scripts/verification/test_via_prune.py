@@ -14,16 +14,11 @@ import pcbnew
 from pcb.net_routing.via_prune import (
     CleanupBaseline,
     CleanupCandidates,
-    net_class_key,
 )
 
 
 class ViaPruneTests(unittest.TestCase):
     """Tests for selecting redundant vias and dangling copper for cleanup."""
-
-    def test_the_default_class_may_be_named_in_two_ways(self):
-        self.assertEqual(net_class_key("Default"), net_class_key("kicad_default"))
-        self.assertEqual(net_class_key("GROUND"), "GROUND")
 
     def test_parity_findings_need_identified_nets(self):
         keys = [["net_conflict", "warning", ["pad-1"]]]

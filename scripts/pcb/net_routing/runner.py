@@ -206,7 +206,11 @@ class RunLock:
 
     @contextmanager
     def __call__(self, path: Path, *, wait_seconds: float = 0, progress=None):
-        """Use an OS-owned lock that is released even when the process is killed."""
+        """Use an OS-owned lock that is released even when the process is killed.
+
+        The first run of a project makes the folder that holds the lock.
+        """
+        path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a+b") as handle:
             handle.seek(0, os.SEEK_END)
             if handle.tell() == 0:
@@ -326,14 +330,10 @@ class ProgressPoint:
         other_warnings: DRC violations of severity warning.
         schematic_parity: Schematic parity findings.
         pcb_sha256: SHA-256 of the measured board.
-        change: Short label of what changed.
-        evidence: How the counts were obtained.
         track_length_mm: Total copper track length in mm.
         via_count: Number of vias.
         degree_two_joints: Two-segment joints.
-        geometry_evidence: How the geometry was measured.
         routing_run_seconds: Recorded routing time in seconds.
-        optimization_evidence: Source-bound evidence for the routing time.
     """
 
     checked_at: str
@@ -342,14 +342,10 @@ class ProgressPoint:
     other_warnings: int
     schematic_parity: int
     pcb_sha256: str
-    change: str
-    evidence: str
     track_length_mm: float
     via_count: int
     degree_two_joints: int
-    geometry_evidence: str
     routing_run_seconds: float
-    optimization_evidence: str
 
 
 class ProgressSample:
@@ -366,14 +362,10 @@ class ProgressSample:
             counts["warnings"],
             counts.get("parity_findings", 0),
             board_hash,
-            "Validated private preview",
-            "Native candidate validation",
             geometry["track_length_mm"],
             geometry["via_count"],
             geometry["degree_two_joints"],
-            "Native candidate geometry",
-            routing_run_seconds=elapsed,
-            optimization_evidence="Measured run wall time; private preview",
+            elapsed,
         )
         state.setdefault("progress_samples", []).append(asdict(point))
 
@@ -399,7 +391,6 @@ class ProgressElapsed:
                 **previous,
                 "checked_at": datetime.now(timezone.utc).isoformat(),
                 "routing_run_seconds": state["elapsed_seconds"],
-                "change": "Retained validated preview; search time updated",
             }
         )
 

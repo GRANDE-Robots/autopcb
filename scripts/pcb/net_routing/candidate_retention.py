@@ -102,7 +102,6 @@ class PreviewState:
         state = deepcopy(old)
         state.update(
             run_id=_run_id(run_id),
-            renewed_from=old["run_id"],
             status="paused",
             best_preview_opens=opens,
             open_items=open_items,
@@ -119,7 +118,7 @@ class PreviewState:
             target_attempts={},
             last_result={
                 "nets": [],
-                "outcome": "accepted_external_preview",
+                "outcome": "accepted_cleanup",
                 "attempts": [],
             },
         )

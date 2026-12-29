@@ -40,7 +40,6 @@ class NativeSnapshot:
             project_rules_missing, local_reservations_only or
             unmodeled_inner_high_speed.
         reference_corridor_count: Reference corridor obstacles added to obstacles.
-        reference_unmodeled_ids: Items whose reference plane could not be modeled.
         enabled_layers: Copper layer names enabled on the saved board.
     """
 
@@ -51,7 +50,6 @@ class NativeSnapshot:
     copper_thicknesses: tuple[tuple[str, int], ...] = ()
     reference_status: str = "project_rules_missing"
     reference_corridor_count: int = 0
-    reference_unmodeled_ids: tuple[str, ...] = ()
     enabled_layers: tuple[str, ...] = ()
 
 
@@ -974,7 +972,6 @@ class NativeObstacleReader:
             copper_thicknesses,
             reference_status,
             reference_count,
-            reference_unmodeled,
             enabled_layers,
         )
 

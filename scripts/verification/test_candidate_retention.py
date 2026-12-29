@@ -52,7 +52,6 @@ class CandidateRetentionTests(unittest.TestCase):
         self.assertEqual(state["best_preview_opens"], 250)
         self.assertEqual(state["accepted_preview_batches"], 23)
         self.assertEqual(state["status"], "paused")
-        self.assertEqual(state["renewed_from"], old["run_id"])
         optimized = PreviewState.accepted_state(
             old,
             "c" * 32,

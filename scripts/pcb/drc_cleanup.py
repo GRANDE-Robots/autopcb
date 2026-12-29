@@ -46,13 +46,11 @@ class PairSpec:
     Inputs:
         positive: Name of the positive net.
         negative: Name of the negative net.
-        netclass: Net class both nets belong to.
         gap_mm: Configured pair gap of the class in mm.
     """
 
     positive: str
     negative: str
-    netclass: str
     gap_mm: float
 
 
@@ -121,7 +119,7 @@ class PairDiscovery:
                 or gap <= 0
             ):
                 raise ValueError(f"Pair gap is missing or invalid for {name}")
-            result.append(PairSpec(name, mate, netclass, float(gap)))
+            result.append(PairSpec(name, mate, float(gap)))
             seen.update((name, mate))
         if seen != critical:
             raise ValueError("Differential mate is missing or has an unsupported name")

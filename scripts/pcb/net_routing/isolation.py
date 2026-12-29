@@ -10,7 +10,6 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import multiprocessing
-import math
 import os
 import subprocess
 import sys
@@ -159,7 +158,6 @@ class NativeRun:
         progress=None,
         forward_progress: bool = False,
         heartbeat=None,
-        heartbeat_interval: float = 50.0,
         **kwargs,
     ):
         """Return plain records only after a fresh native worker exits successfully.
@@ -173,22 +171,16 @@ class NativeRun:
             progress: Parent-side callback for progress values the worker forwards and
                 for the steps it tells. Without one, a worker passes them to its parent.
             forward_progress: Pass a progress callback into the worker call.
-            heartbeat: Optional parent-side callable run when the worker is silent.
-            heartbeat_interval: Seconds of silence before the heartbeat runs.
+            heartbeat: Optional parent-side callable run after 50 s without a message
+                from the worker.
         Outputs:
             The callable's result. Raises ValueError for an invalid heartbeat and
             RuntimeError when the worker never becomes ready, exits abnormally or returns
             no result. A worker exception is re-raised as the matching known type, or as
             RuntimeError.
         """
-        if heartbeat is not None and (
-            not callable(heartbeat)
-            or isinstance(heartbeat_interval, bool)
-            or not isinstance(heartbeat_interval, (int, float))
-            or not math.isfinite(heartbeat_interval)
-            or heartbeat_interval <= 0
-        ):
-            raise ValueError("A heartbeat needs a callable and positive interval")
+        if heartbeat is not None and not callable(heartbeat):
+            raise ValueError("A heartbeat must be callable")
         context = multiprocessing.get_context("spawn")
         incoming, outgoing = context.Pipe(duplex=True)
         process = context.Process(
@@ -235,7 +227,7 @@ class NativeRun:
                     raise RuntimeError(
                         "Native worker did not become ready; no operation was sent"
                     )
-                if heartbeat and time.monotonic() - last_update >= heartbeat_interval:
+                if heartbeat and time.monotonic() - last_update >= 50:
                     heartbeat()
                     last_update = time.monotonic()
             process.join(timeout=10)

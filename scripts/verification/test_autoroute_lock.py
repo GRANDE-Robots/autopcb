@@ -62,6 +62,12 @@ class LockWaitTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 RunLock.acquire(lambda: None, wait_seconds=value)
 
+    def test_the_first_tool_in_a_project_makes_the_results_folder(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / "results" / "autoroute" / "active.lock"
+            with _exclusive(lock):
+                self.assertTrue(lock.is_file())
+
     def test_independent_processes_take_turns_on_the_real_lock(self):
         code = (
             "import sys; from pathlib import Path; "

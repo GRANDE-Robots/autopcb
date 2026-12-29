@@ -301,7 +301,12 @@ class PowerTerminalCommand:
                 "path with --contract; --help shows an example"
             )
 
-        report = PowerTerminalAudit()(args.pcb.resolve(), args.contract, args.drc_json)
+        try:
+            report = PowerTerminalAudit()(
+                args.pcb.resolve(), args.contract, args.drc_json
+            )
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
         failures = report["static_contract_failures"]
         if args.json:
             print(json.dumps(report, indent=2, sort_keys=True))

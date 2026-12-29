@@ -2169,7 +2169,7 @@ class WidthBatches:
         Outputs:
             (accepted widths, deferred uuids).
         """
-        accepted, pending = {}, deque([dict(targets)])
+        accepted, pending = {}, deque([dict(targets)] if targets else [])
         for iteration in range(max_checks):
             if not pending:
                 break
@@ -2329,7 +2329,8 @@ class WidthRepair:
         self.dependencies[self.policy_path] = file_sha256(self.policy_path)
         for name in ("POWER_LOAD_BUDGET.csv", "STACKUP_CURRENT.json"):
             path = data_path(self.project, name)
-            self.dependencies[path] = file_sha256(path)
+            if path.is_file():
+                self.dependencies[path] = file_sha256(path)
         self.guard = BoardSaveGuard(snapshot.source, tuple(self.dependencies.items()))
         self.guard.verify_editor_unlocked()
         self.schematic = snapshot.source.with_suffix(".kicad_sch").read_bytes()

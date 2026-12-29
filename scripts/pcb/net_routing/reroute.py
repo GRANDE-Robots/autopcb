@@ -17,12 +17,11 @@ from pcb.net_routing.checkpoint import choose_checkpoint
 from pcb.net_routing.model import Budget, Limits
 from pcb.net_routing.native import discover
 from pcb.net_routing.recovery import RecoveryPolicy
-from pcb.net_routing.rework import ReworkWeights, capture_removals
+from pcb.net_routing.rework import ReworkWeights
 from pcb.route_optimizer import (
     GridRouter,
     Obstacle,
     Point,
-    Route,
     Segment,
     is_staircase_triplet,
     is_standard_dogleg,
@@ -439,7 +438,6 @@ class RerouteCompiler:
             )
             patterns.append((selected, selection))
         requests, descriptions, seen = [], [], set()
-        empty = Route((), (), (), 0.0, 0, 0.0, 0)
         for selected, selection in (
             patterns if recovery.rip_up_candidates and not sealed else []
         ):
@@ -459,8 +457,6 @@ class RerouteCompiler:
                 checkpoint_offset=0,
                 rip_up={},
             )
-            removed = capture_removals(board, set(identifiers))
-            cost = 0.0
             for name, items in sorted(grouped.items()):
                 if name == target:
                     # Rework may include copper already on the target itself.
@@ -517,13 +513,6 @@ class RerouteCompiler:
                 candidate["rip_up"][name] = [
                     {"kind": item.kind, "uuid": item.uuid} for item in items
                 ]
-                cost += (
-                    removed[name]
-                    .score(
-                        empty, width=own_width, size=size, drill=drill, weights=weights
-                    )
-                    .cost
-                )
             bounds = board.GetBoardEdgesBoundingBox()
             candidate["shared"]["bounds_mm"] = [
                 bounds.GetX() / 1e6,
@@ -541,7 +530,6 @@ class RerouteCompiler:
                     "nets": sorted(grouped),
                     "uuids": sorted(identifiers),
                     "items": len(identifiers),
-                    "estimated_rework_cost": cost,
                     "selection": selection,
                 }
             )

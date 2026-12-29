@@ -11,7 +11,6 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import shutil
 import subprocess
@@ -21,13 +20,12 @@ from pathlib import Path
 
 from autopcb.native import engine_path
 from core.compat import file_sha256
-from core.paths import asset_root, data_path, default_project
+from core.paths import default_project
 from core.console import Console, add_output_arguments
 from typing import Iterable, Literal, TextIO
 
 from core.project import ENTRY_ENV, ProjectPaths
 from core.toolchain import kicad_cli, native_python_candidates
-from review.refresh_gallery import ACTIVE as REVIEW_FILES
 
 SCRIPTS = engine_path()
 DEFAULT_PROJECT = default_project(__file__)
@@ -121,10 +119,7 @@ class ActionSpec:
     runtime: Literal["python", "kicad"]
     mode: Literal[
         "board",
-        "schematic",
-        "schematic_check",
         "project",
-        "review",
         "check_nets",
         "pcb_nets",
         "campaign",
@@ -137,10 +132,7 @@ class ActionSpec:
             raise ValueError(f"Unsupported action runtime: {self.runtime}")
         if self.mode not in {
             "board",
-            "schematic",
-            "schematic_check",
             "project",
-            "review",
             "check_nets",
             "pcb_nets",
             "campaign",
@@ -179,55 +171,13 @@ ACTIONS = {
         "power": ActionSpec("verification.audit_pcb_power_terminals", "kicad", "board"),
         "placement": ActionSpec("verification.audit_pcb_courtyards", "kicad", "board"),
         "islands": ActionSpec("verification.audit_pcb_net_islands", "kicad", "board"),
-        "blocks": ActionSpec(
-            "verification.audit_schematic_blocks", "python", "schematic"
-        ),
         "nets": ActionSpec("pcb.reconcile_named_nets", "kicad", "check_nets"),
         "routing": ActionSpec("verification.audit_pcb_routing_style", "kicad", "board"),
         "conflicts": ActionSpec("verification.inspect_pcb_copper", "kicad", "board"),
         "erc": ActionSpec("verification.audit_schematic_erc", "python", "project"),
-        "board": ActionSpec("verification.audit_pcb_manufacturing", "kicad", "project"),
-        "board-paths": ActionSpec("verification.audit_pcb_paths", "kicad", "project"),
-        "release": ActionSpec(
-            "verification.audit_release_consistency", "python", "project"
-        ),
     },
     "review": {
-        "refresh": ActionSpec("review.refresh_gallery", "python", "review"),
-        "progress": ActionSpec("review.routing_progress", "kicad", "review"),
         "render": ActionSpec("review.render_views", "kicad", "project"),
-        "raster": ActionSpec("review.rasterize_gallery", "python", "none"),
-        "standalone": ActionSpec("review.build_standalone_gallery", "python", "none"),
-        "package": ActionSpec("review.package_review", "python", "project"),
-    },
-    "schematic": {
-        "style": ActionSpec("sch.normalize_presentation", "python", "schematic_check"),
-        "blocks": ActionSpec(
-            "sch.standardize_block_symbols", "python", "schematic_check"
-        ),
-        "names": ActionSpec("sch.normalize_pin_names", "python", "schematic_check"),
-        "sections": ActionSpec("sch.layout_sections", "python", "schematic_check"),
-        "labels-deduplicate": ActionSpec(
-            "sch.deduplicate_labels", "python", "schematic_check"
-        ),
-        "labels-orient": ActionSpec(
-            "sch.orient_passive_labels", "python", "schematic_check"
-        ),
-        "labels-restore": ActionSpec(
-            "sch.restore_endpoint_labels", "python", "schematic_check"
-        ),
-        "stubs": ActionSpec("sch.prune_dead_stubs", "python", "schematic_check"),
-        "no-connects": ActionSpec(
-            "sch.repair_no_connects", "python", "schematic_check"
-        ),
-        "collisions": ActionSpec(
-            "sch.resolve_label_collisions", "python", "schematic_check"
-        ),
-        "format": ActionSpec("sch.normalize_indentation", "python", "schematic_check"),
-        "sync-libraries": ActionSpec(
-            "sch.sync_symbol_libraries", "python", "schematic_check"
-        ),
-        "sync-one": ActionSpec("sch.sync_single_symbol", "python", "schematic"),
     },
     "pcb": {
         "branch-widths": ActionSpec("pcb.branch_widths", "kicad", "project"),
@@ -274,53 +224,25 @@ ACTIONS = {
         "turn": ActionSpec("demo.turntable", "python", "none"),
         "window": ActionSpec("demo.window_pictures", "python", "none"),
     },
-    "release": {
-        "build": ActionSpec("release.generate_factory_review", "kicad", "project"),
-        "stage-inputs": ActionSpec("release.stage_release_inputs", "python", "project"),
-        "technical": ActionSpec(
-            "release.build_technical_attachment", "python", "project"
-        ),
-    },
 }
 
 
-class MatchingHashes:
-    """Checks files against recorded hashes."""
-
-    def __call__(self, root: Path, values: object) -> bool:
-        """Accept only source-bound relative paths with matching file hashes."""
-        if not isinstance(values, dict):
-            return False
-        for name, expected in values.items():
-            if not isinstance(name, str) or not isinstance(expected, str):
-                return False
-            candidate = (root / name).resolve()
-            if not candidate.is_relative_to(root) or not candidate.is_file():
-                return False
-            if file_sha256(candidate).lower() != expected.lower():
-                return False
-        return True
-
-
-matching_hashes = MatchingHashes()
-
-
 class ProjectStatus:
-    """Reports the saved-source and release-input status of a project."""
+    """Reports whether a project's KiCad files are saved."""
 
     def __call__(
         self, project: Path, *, json_mode: bool = False, verbose: bool = False
     ) -> int:
-        """Print the saved-source and release-input status of a project.
+        """Print the status of a project's saved KiCad files.
 
         Inputs:
             project: Project folder or KiCad file.
-            json_mode: Print the raw record as JSON.
-            verbose: Also list the project path and each mismatched release input.
+            json_mode: Print the raw record as JSON, with the hash of each file.
+            verbose: Also print the project path.
         Outputs:
             Exit status 0, or 2 when the project lacks its native PCB or schematic.
-            The report covers source and file status only; it does not establish
-            electrical, physical or factory readiness.
+            The report covers the files only; it does not establish electrical,
+            physical or factory readiness.
         """
         paths = ProjectPaths(project)
         project = paths.root
@@ -332,99 +254,21 @@ class ProjectStatus:
             )
             return 2
         hashes = {path.name: file_sha256(path) for path in sources if path.is_file()}
-        manifest = data_path(project, "release_inputs", "INPUT_MANIFEST.json")
-        mismatches = []
-        manifest_status = "missing"
-        if manifest.is_file():
-            try:
-                record = json.loads(manifest.read_text(encoding="utf-8-sig"))
-                manifest_status = record.get("status", "not specified")
-                for name, expected in record["files"].items():
-                    if not matching_hashes(manifest.parent.resolve(), {name: expected}):
-                        mismatches.append(name)
-            except (OSError, ValueError, KeyError, TypeError) as error:
-                manifest_status = f"unreadable: {error}"
-        review = paths.review
-        view_status = "missing"
-        identity = review / "source.json"
-        if identity.is_file():
-            try:
-                record = json.loads(identity.read_text(encoding="utf-8-sig"))
-                expected = record.get("sha256", {})
-                dependencies = record.get("dependency_sha256", {})
-                files_present = all((review / name).is_file() for name in REVIEW_FILES)
-                matching_sources = (
-                    isinstance(expected, dict)
-                    and set(expected) == {paths.schematic.name, paths.board.name}
-                    and matching_hashes(project, expected)
-                )
-                matching_dependencies = (
-                    isinstance(dependencies, dict)
-                    and {
-                        (asset_root(project) / "scripts/core/export_helpers.py")
-                        .relative_to(project)
-                        .as_posix(),
-                        (asset_root(project) / "scripts/review/render_views.py")
-                        .relative_to(project)
-                        .as_posix(),
-                        (asset_root(project) / "scripts/review/refresh_gallery.py")
-                        .relative_to(project)
-                        .as_posix(),
-                        (asset_root(project) / "scripts/review/rasterize_gallery.py")
-                        .relative_to(project)
-                        .as_posix(),
-                        (
-                            asset_root(project)
-                            / "scripts/review/build_standalone_gallery.py"
-                        )
-                        .relative_to(project)
-                        .as_posix(),
-                    }
-                    <= dependencies.keys()
-                    and matching_hashes(project, dependencies)
-                )
-                view_status = (
-                    "current source hashes"
-                    if files_present and matching_sources and matching_dependencies
-                    else "missing or stale"
-                )
-            except (OSError, ValueError, TypeError):
-                view_status = "unreadable"
 
         def display(console: Console, record: dict) -> None:
             """Print the status heading and its rows."""
             console.heading("AutoPCB | Project status")
-            console.rows(
-                [
-                    ("Saved KiCad files", "Present"),
-                    (
-                        "Review files",
-                        "Current"
-                        if record["review_views"] == "current source hashes"
-                        else record["review_views"],
-                    ),
-                    ("Manufacturing manifest", record["release_manifest_status"]),
-                    (
-                        "Release input mismatches",
-                        len(record["release_input_mismatches"]),
-                    ),
-                ]
-            )
+            console.rows([("Saved KiCad files", "Present")])
             if console.verbose:
                 console.line("Project: " + record["project"])
-                for name in record["release_input_mismatches"]:
-                    console.line(name, prefix="  - ")
             console.line(record["note"])
 
         Console(json_mode=json_mode, verbose=verbose).result(
             {
                 "project": str(project),
                 "source_sha256": hashes,
-                "review_views": view_status,
-                "release_manifest_status": manifest_status,
-                "release_input_mismatches": mismatches,
                 "note": (
-                    "Source and file status only; electrical, physical, and "
+                    "File status only; electrical, physical, and "
                     "factory readiness are not established."
                 ),
             },
@@ -448,9 +292,9 @@ class LauncherParser:
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog="""Examples (from scripts):
   python run.py status
-  python run.py check power
+  python run.py check placement
   python run.py check nets
-  python run.py review refresh
+  python run.py review render --out path/to/new-folder
   python run.py campaign new --name "Test point grid"
   python run.py campaign preview 20261027_120000.json --diff
   python run.py pcb plan-route --config path/to/route.json
@@ -464,14 +308,11 @@ Use an action followed by --help for its arguments, for example:
 
 Choose a native project file with --project when a directory has multiple designs. PCB operations use
 KiCad's bundled Python; set KICAD_PYTHON or pass --kicad-python if needed.
-Review rasterization needs Pillow and either pypdfium2 or Poppler.
 Campaign JSON files live in config/campaigns. Applying one requires the source
 and campaign hashes from its preview and refuses to overwrite an open KiCad document.
 Library campaigns use library preview FILE --document PATH --diff; applying one
 requires the preview hash. Validation uses temporary KiCad exports.
 Freerouting previews use a temporary saved-file copy and are never applied automatically.
-
-Presentation helpers default to --check.
 """,
         )
         parser.add_argument(
@@ -488,7 +329,7 @@ Presentation helpers default to --check.
         )
         groups = parser.add_subparsers(dest="group", required=True)
         status = groups.add_parser(
-            "status", help="show saved-source and release-input status"
+            "status", help="show whether the project's KiCad files are saved"
         )
         add_output_arguments(status)
         test = groups.add_parser(
@@ -535,10 +376,7 @@ Presentation helpers default to --check.
                     ),
                 )
             else:
-                aliases = ["sch"] if group == "schematic" else []
-                group_parser = groups.add_parser(
-                    group, aliases=aliases, help=f"{group} actions"
-                )
+                group_parser = groups.add_parser(group, help=f"{group} actions")
             actions = group_parser.add_subparsers(dest="action", required=True)
             for name in entries:
                 actions.add_parser(name, add_help=False)
@@ -584,13 +422,12 @@ class CommandFor:
             the forwarded arguments. Raises ValueError for a check action given
             ``--apply`` or an unsupported mode.
         """
-        group = "schematic" if args.group == "sch" else args.group
-        action = ACTIONS[group][args.action]
+        action = ACTIONS[args.group][args.action]
         module, runtime, mode = action.module, action.runtime, action.mode
         if forwarded and forwarded[0] == "--":
             forwarded = forwarded[1:]
         selected_project = args.project
-        if mode in ("project", "review", "campaign"):
+        if mode in ("project", "campaign"):
             remaining = []
             index = 0
             while index < len(forwarded):
@@ -627,29 +464,13 @@ class CommandFor:
             forwarded = self.caller_relative_configs(forwarded, Path.cwd())
         if args.group == "check" and "--apply" in forwarded:
             raise ValueError(
-                "Check actions are read-only; use the corresponding pcb or "
-                "schematic action for an explicit edit."
+                "Check actions are read-only; use the corresponding pcb action "
+                "for an explicit edit."
             )
         if mode == "board":
             defaults = [board]
-        elif mode in ("schematic", "schematic_check"):
-            defaults = [schematic]
-            if mode == "schematic_check" and not any(
-                x in forwarded
-                for x in ("--check", "--apply", "--remove", "--output", "--help", "-h")
-            ):
-                defaults.append("--check")
         elif mode == "project":
             defaults = ["--project", str(project)]
-        elif mode == "review":
-            defaults = [
-                "--project",
-                str(project),
-                "--review",
-                str(paths.review),
-                "--kicad-python",
-                str(args.kicad_python),
-            ]
         elif mode == "campaign":
             defaults = ["--project", str(project), args.action]
         elif mode in ("check_nets", "pcb_nets"):

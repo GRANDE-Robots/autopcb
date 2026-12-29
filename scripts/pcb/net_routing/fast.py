@@ -50,7 +50,6 @@ from pcb.net_routing.runner import (
     _check_sources,
     _exclusive,
     _progress_elapsed,
-    _publish_progress,
     _run_id,
     _save,
     _source_hashes,
@@ -1047,35 +1046,6 @@ class UnimprovedBatchRecord:
     """
 
     @staticmethod
-    def _publish_recorded_progress(
-        project: Path, inputs: dict, state_path: Path, state: dict
-    ) -> None:
-        """Keep an already saved measurement when a progress export fails.
-
-        Inputs:
-            project: Project directory.
-            inputs: Hashes of the source files.
-            state_path: Path of the preview state file.
-            state: The updated preview run state.
-        Outputs:
-            None. Raises RuntimeError that names the recovery command when the plot cannot
-            be updated.
-        """
-        try:
-            _publish_progress(project, inputs, state)
-        except (OSError, RuntimeError, ValueError) as error:
-            try:
-                _save(
-                    state_path, state
-                )  # Preserve the export error when the drive is available.
-            except (OSError, RuntimeError, ValueError):
-                pass
-            raise RuntimeError(
-                f"The search-time measurement was saved, but the progress plot could not be updated. "
-                f"When the project is available, run python run.py review progress --preview-run {state['run_id']}."
-            ) from error
-
-    @staticmethod
     def _elapsed_evidence(approximate: bool, note: str | None) -> str | None:
         """Describe where an elapsed-time measurement came from, if needed.
 
@@ -1196,9 +1166,6 @@ class UnimprovedBatchRecord:
             if state_path.read_bytes() != before:
                 raise RuntimeError("The preview changed during progress recording")
             _save(state_path, state)
-            UnimprovedBatchRecord._publish_recorded_progress(
-                project, inputs, state_path, state
-            )
 
 
 record_unimproved_batch = UnimprovedBatchRecord()

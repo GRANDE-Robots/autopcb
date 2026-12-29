@@ -10,7 +10,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,21 +21,31 @@ from verification import audit_pcb_power_terminals as power
 class PowerAuditTests(unittest.TestCase):
     """Tests for the power terminal audit and its handling of missing evidence."""
 
-    def pads(self):
-        """Return a pad map that satisfies the audit.
+    CONTRACT = {
+        "terminals": {
+            "LAMP_MINUS": [["J2", "1"], ["Q1", "5"]],
+            "MOTOR_MINUS": [["J2", "2"]],
+        },
+        "separations": [
+            {"name": "lamp_is_not_ground", "first": ["J2", "1"], "other_net": "GND"},
+            {
+                "name": "lamp_and_motor_are_distinct",
+                "first": ["J2", "1"],
+                "second": ["J2", "2"],
+            },
+        ],
+    }
 
-        Outputs:
-            A dictionary from (reference, pin) to net holding every expected J1 pin and
-            every required terminal.
-        """
-        result = {("J1", pin): net for pin, net in power.EXPECTED_J1.items()}
-        for net, terminals in power.REQUIRED_TERMINALS.items():
-            for terminal in terminals:
-                result[terminal] = net
-        return result
+    def pads(self):
+        """Return a dictionary from (reference, pin) to net that satisfies CONTRACT."""
+        return {
+            tuple(terminal): net
+            for net, terminals in self.CONTRACT["terminals"].items()
+            for terminal in terminals
+        }
 
     def run_audit(self, pads, arguments=()):
-        """Run the audit's main on a temporary board file and parse its JSON.
+        """Run the audit's main on a temporary board and CONTRACT and parse its JSON.
 
         Board loading and the pad map are replaced, so the audit sees the given pads.
 
@@ -55,10 +64,11 @@ class PowerAuditTests(unittest.TestCase):
         ):
             board = Path(directory) / "board.kicad_pcb"
             board.write_text("saved board", encoding="utf-8")
-            with mock.patch.object(
-                sys, "argv", ["audit", str(board), "--json", *arguments]
-            ):
-                code = power.main()
+            contract = Path(directory) / "contract.json"
+            contract.write_text(json.dumps(self.CONTRACT), encoding="utf-8")
+            code = power.main(
+                [str(board), "--json", "--contract", str(contract), *arguments]
+            )
         return code, json.loads(output.getvalue())
 
     def test_no_drc_report_is_unknown(self):
@@ -67,22 +77,34 @@ class PowerAuditTests(unittest.TestCase):
         self.assertIsNone(data["native_drc_open_edges_by_power_domain"])
         self.assertEqual(data["drc_report_status"], "not supplied")
 
-    def test_missing_lamp_pad_cannot_pass_separation(self):
+    def test_a_missing_pad_cannot_pass_separation(self):
         pads = self.pads()
-        del pads[("J12", "2")]
+        del pads[("J2", "1")]
         code, data = self.run_audit(pads)
         self.assertEqual(code, 2)
-        self.assertFalse(data["domain_separation"]["top_minus_is_not_ground"])
-        self.assertFalse(data["domain_separation"]["lamp_minus_domains_are_distinct"])
+        self.assertEqual(
+            data["domain_separation"],
+            {"lamp_is_not_ground": False, "lamp_and_motor_are_distinct": False},
+        )
+
+    def test_an_audit_without_a_contract_says_what_is_missing(self):
+        messages = io.StringIO()
+        with (
+            contextlib.redirect_stderr(messages),
+            self.assertRaises(SystemExit) as stopped,
+        ):
+            power.main(["board.kicad_pcb"])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("--contract", messages.getvalue().splitlines()[-1])
 
     def test_supplied_report_is_counted_with_unverified_source(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-power-test-") as td:
+        with tempfile.TemporaryDirectory(prefix="autopcb-power-test-") as td:
             report = Path(td) / "drc.json"
             report.write_text(
                 json.dumps(
                     {
                         "unconnected_items": [
-                            {"items": [{"description": "Pad [TOP_LAMP_MINUS]"}]}
+                            {"items": [{"description": "Pad [LAMP_MINUS]"}]}
                         ]
                     }
                 )
@@ -90,14 +112,15 @@ class PowerAuditTests(unittest.TestCase):
             code, data = self.run_audit(self.pads(), ["--drc-json", str(report)])
             self.assertEqual(code, 0)
             self.assertEqual(
-                data["native_drc_open_edges_by_power_domain"]["TOP_LAMP_MINUS"], 1
+                data["native_drc_open_edges_by_power_domain"],
+                {"LAMP_MINUS": 1, "MOTOR_MINUS": 0},
             )
             self.assertEqual(
                 data["drc_report_status"], "supplied; source-board match not verified"
             )
 
     def test_missing_drc_open_list_is_not_zero(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-power-test-") as td:
+        with tempfile.TemporaryDirectory(prefix="autopcb-power-test-") as td:
             report = Path(td) / "drc.json"
             report.write_text("{}")
             with self.assertRaisesRegex(ValueError, "open connections are unknown"):

@@ -42,7 +42,6 @@ from pcb.net_routing.runner import (
     _check_sources,
     _exclusive,
     _progress_sample,
-    _publish_progress,
     _reference_repairs_native,
     _replan,
     _run_id,
@@ -937,11 +936,6 @@ class CandidateRetention:
                     "The current preview changed before checkpoint replacement"
                 )
             _save(state_path, state)
-            try:
-                _publish_progress(project, inputs, state)
-            except (OSError, RuntimeError, ValueError):
-                _save(state_path, state)
-                raise
             return {
                 "status": "private_preview_retained",
                 "run_id": run_id,

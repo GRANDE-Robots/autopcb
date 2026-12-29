@@ -142,27 +142,6 @@ class ExternalBatchTests(unittest.TestCase):
                 Path("."), "a" * 32, batches=1, items=-1, timeout=180
             )
 
-    def test_failed_plot_update_keeps_the_already_saved_measurement(self):
-        with tempfile.TemporaryDirectory() as directory:
-            state_path = Path(directory) / "run.json"
-            state_path.write_text('{"elapsed_seconds": 12}', encoding="utf-8")
-            state = {"run_id": "a" * 32, "elapsed_seconds": 12}
-            with (
-                patch.object(
-                    fast, "_publish_progress", side_effect=OSError("drive unavailable")
-                ),
-                patch.object(fast, "_save", side_effect=OSError("drive unavailable")),
-            ):
-                with self.assertRaisesRegex(
-                    RuntimeError, "measurement was saved.*plot"
-                ):
-                    fast.UnimprovedBatchRecord._publish_recorded_progress(
-                        Path(directory), {}, state_path, state
-                    )
-            self.assertEqual(
-                state_path.read_text(encoding="utf-8"), '{"elapsed_seconds": 12}'
-            )
-
     def test_focus_selects_only_unfinished_nets_and_preserves_blocks(self):
         members = {"OPEN", "CONNECTED", "POWER", "PAIR"}
         classes = {

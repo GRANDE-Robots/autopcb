@@ -1,7 +1,5 @@
 """test_launcher.py: check the single tools entry point.
 
-Focused tests for the Jessie tools launcher.
-
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
@@ -206,25 +204,11 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("--project", command)
         self.assertNotIn("--apply", command)
 
-    def test_schematic_actions_default_to_check(self):
-        command = run.command_for(self.args("schematic", "style"), [])
-        self.assertIn("--check", command)
-        self.assertNotIn("--apply", command)
-        command = run.command_for(self.args("schematic", "style"), ["--apply"])
-        self.assertIn("--apply", command)
-        self.assertNotIn("--check", command)
-
-    def test_review_targets_existing_project_gallery(self):
-        project = Path("example-project").resolve()
-        command = run.command_for(self.args("review", "refresh"), [])
-        self.assertIn(str(project / "deliverables" / "review"), command)
-        self.assertEqual(command[3], "review.refresh_gallery")
-
     def test_project_after_action_resolves_from_caller_for_router_and_review(self):
         with tempfile.TemporaryDirectory(prefix="autopcb-cwd-") as tmp:
             caller = Path(tmp).resolve()
             with mock.patch.object(Path, "cwd", return_value=caller):
-                for group, action in (("pcb", "freeroute-fast"), ("review", "refresh")):
+                for group, action in (("pcb", "freeroute-fast"), ("review", "render")):
                     for option in (["--project", "."], ["--project=."]):
                         with self.subTest(group=group, option=option):
                             command = run.command_for(self.args(group, action), option)
@@ -232,11 +216,6 @@ class LauncherTests(unittest.TestCase):
                             self.assertEqual(
                                 command[command.index("--project") + 1], str(caller)
                             )
-                            if group == "review":
-                                self.assertEqual(
-                                    command[command.index("--review") + 1],
-                                    str(caller / "deliverables" / "review"),
-                                )
 
     def test_route_configs_resolve_from_the_callers_current_directory(self):
         with tempfile.TemporaryDirectory(prefix="autopcb-cwd-") as tmp:
@@ -403,113 +382,25 @@ class LauncherTests(unittest.TestCase):
                 )
             suite.assert_not_called()
 
-    def test_held_release_manifest_blocks_even_matching_hashes(self):
-        from core.export_helpers import factory_input_dir, sha
-
-        with tempfile.TemporaryDirectory(prefix="jessie-release-test-") as tmp:
-            project = Path(tmp)
-            inputs = project / "design" / "release_inputs"
-            inputs.mkdir(parents=True)
-            item = inputs / "part.csv"
-            item.write_text("valid")
-            (inputs / "INPUT_MANIFEST.json").write_text(
-                json.dumps(
-                    {
-                        "status": "STALE - RELEASE BLOCKED PENDING FULL REVIEW",
-                        "files": {item.name: sha(item)},
-                    }
-                )
-            )
-            with self.assertRaisesRegex(RuntimeError, "on hold"):
-                factory_input_dir(project)
-
-    def test_review_status_requires_every_named_view(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-view-test-") as tmp:
+    def test_status_lists_the_saved_files_without_writing(self):
+        with tempfile.TemporaryDirectory(prefix="autopcb-status-test-") as tmp:
             project = Path(tmp)
             for suffix in (".kicad_sch", ".kicad_pcb", ".kicad_pro", ".kicad_dru"):
-                (project / ("v4.1" + suffix)).write_text("source")
-            review = project / "deliverables" / "review"
-            review.mkdir(parents=True)
-            for name in run.REVIEW_FILES:
-                (review / name).write_text("view")
-            sources = {
-                name: file_sha256(project / name)
-                for name in ("v4.1.kicad_sch", "v4.1.kicad_pcb")
-            }
-            (review / "source.json").write_text(
-                json.dumps({"sha256": sources, "dependency_sha256": {}})
-            )
-            (review / "PCB_In2.png").unlink()
-            output = io.StringIO()
-            with contextlib.redirect_stdout(output):
-                self.assertEqual(run.show_status(project, json_mode=True), 0)
-            self.assertEqual(
-                json.loads(output.getvalue())["review_views"], "missing or stale"
-            )
-
-    def test_review_status_requires_both_native_sources(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-view-test-") as tmp:
-            project = Path(tmp)
-            for suffix in (".kicad_sch", ".kicad_pcb", ".kicad_pro", ".kicad_dru"):
-                (project / ("v4.1" + suffix)).write_text("source")
-            review = project / "deliverables" / "review"
-            review.mkdir(parents=True)
-            for name in run.REVIEW_FILES:
-                (review / name).write_text("view")
-            renderer = project / "scripts" / "review" / "render_views.py"
-            renderer.parent.mkdir(parents=True)
-            renderer.write_text("renderer")
-            dependencies = {
-                renderer.relative_to(project).as_posix(): file_sha256(renderer)
-            }
-            source = {"v4.1.kicad_pcb": file_sha256(project / "v4.1.kicad_pcb")}
-            (review / "source.json").write_text(
-                json.dumps({"sha256": source, "dependency_sha256": dependencies})
-            )
-            output = io.StringIO()
-            with contextlib.redirect_stdout(output):
-                self.assertEqual(run.show_status(project, json_mode=True), 0)
-            self.assertEqual(
-                json.loads(output.getvalue())["review_views"], "missing or stale"
-            )
-
-    def test_external_dependency_path_is_rejected(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-view-test-") as tmp:
-            root = Path(tmp) / "project"
-            root.mkdir()
-            outside = Path(tmp) / "outside"
-            outside.write_text("outside")
-            self.assertFalse(
-                run.matching_hashes(root, {"../outside": file_sha256(outside)})
-            )
-
-    def test_status_reports_stale_release_without_writing(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-status-test-") as tmp:
-            project = Path(tmp)
-            for suffix in (".kicad_sch", ".kicad_pcb", ".kicad_pro", ".kicad_dru"):
-                (project / ("v4.1" + suffix)).write_text("test")
-            inputs = project / "design" / "release_inputs"
-            inputs.mkdir(parents=True)
-            (inputs / "held.csv").write_text("changed")
-            (inputs / "INPUT_MANIFEST.json").write_text(
-                json.dumps({"status": "STALE", "files": {"held.csv": "old"}})
-            )
-            before = {
-                p.relative_to(project): p.read_bytes()
-                for p in project.rglob("*")
-                if p.is_file()
-            }
+                (project / ("board" + suffix)).write_text("test")
+            before = {path: path.read_bytes() for path in project.iterdir()}
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 self.assertEqual(run.show_status(project, json_mode=True), 0)
-            data = json.loads(out.getvalue())
-            self.assertEqual(data["release_input_mismatches"], ["held.csv"])
-            after = {
-                p.relative_to(project): p.read_bytes()
-                for p in project.rglob("*")
-                if p.is_file()
-            }
-            self.assertEqual(before, after)
+            self.assertEqual(
+                json.loads(out.getvalue())["source_sha256"],
+                {path.name: file_sha256(path) for path in before},
+            )
+            self.assertEqual(
+                {path: path.read_bytes() for path in project.iterdir()}, before
+            )
+            (project / "board.kicad_sch").unlink()
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(run.show_status(project), 2)
 
 
 if __name__ == "__main__":

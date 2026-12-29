@@ -149,7 +149,7 @@ class BoardSaveGuardTests(unittest.TestCase):
         return True
 
     def test_in_place_save_is_atomic_and_source_bound(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:
             source = self.board_file(directory)
             guard = BoardSaveGuard.capture(source, self.digest(source))
             result = guard.save(object(), source, self.save_new)
@@ -167,7 +167,7 @@ class BoardSaveGuardTests(unittest.TestCase):
             self.assertEqual(source.stat().st_mode & 0o777, 0o664)
 
     def test_external_board_change_is_never_overwritten(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:
             source = self.board_file(directory)
             guard = BoardSaveGuard.capture(source, self.digest(source))
 
@@ -187,7 +187,7 @@ class BoardSaveGuardTests(unittest.TestCase):
             self.assertEqual(list(Path(directory).glob(".board-save-*")), [])
 
     def test_open_board_lock_blocks_in_place_save(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:
             source = self.board_file(directory)
             guard = BoardSaveGuard.capture(source, self.digest(source))
             lock = source.with_name(f"~{source.name}.lck")
@@ -198,7 +198,7 @@ class BoardSaveGuardTests(unittest.TestCase):
             self.assertEqual(lock.read_text(encoding="utf-8"), "editor open")
 
     def test_board_lock_appearing_during_serialization_blocks_save(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:
             source = self.board_file(directory)
             guard = BoardSaveGuard.capture(source, self.digest(source))
             lock = source.with_name(f"~{source.name}.lck")
@@ -237,7 +237,7 @@ class BoardSaveGuardTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), b"newer")
 
     def test_other_existing_destination_is_never_overwritten(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:
             source = self.board_file(directory)
             other = Path(directory) / "existing.kicad_pcb"
             other.write_bytes(b"unrelated")
@@ -248,7 +248,7 @@ class BoardSaveGuardTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), b"original")
 
     def test_failed_serialization_leaves_source_and_no_temp_file(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:
             source = self.board_file(directory)
             guard = BoardSaveGuard.capture(source, self.digest(source))
 
@@ -264,7 +264,7 @@ class BoardSaveGuardTests(unittest.TestCase):
     def test_kicad_can_save_and_reload_a_synthetic_board(self):
         import pcbnew
 
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:
             source = self.board_file(directory)
             guard = BoardSaveGuard.capture(source, self.digest(source))
             guard.save(pcbnew.BOARD(), source, pcbnew.SaveBoard, pcbnew.LoadBoard)
@@ -273,7 +273,7 @@ class BoardSaveGuardTests(unittest.TestCase):
             self.assertIsNotNone(pcbnew.LoadBoard(str(source)))
 
     def test_kicad_sidecars_are_isolated_from_the_project_folder(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:
             source = self.board_file(directory)
             guard = BoardSaveGuard.capture(source, self.digest(source))
 
@@ -300,7 +300,7 @@ class BoardSaveGuardTests(unittest.TestCase):
             self.assertEqual(list(Path(directory).glob(".board-write-*")), [])
 
     def test_failed_readback_removes_generated_project_sidecars(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:
             source = self.board_file(directory)
             guard = BoardSaveGuard.capture(source, self.digest(source))
 
@@ -322,7 +322,7 @@ class BoardSaveGuardTests(unittest.TestCase):
             self.assertEqual(list(Path(directory).glob(".board-save-*")), [])
 
     def test_unreadable_candidate_is_not_published(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:
             source = self.board_file(directory)
             guard = BoardSaveGuard.capture(source, self.digest(source))
             with self.assertRaisesRegex(RuntimeError, "could not reload"):
@@ -331,7 +331,7 @@ class BoardSaveGuardTests(unittest.TestCase):
             self.assertEqual(list(Path(directory).glob(".board-save-*")), [])
 
     def test_changed_schematic_dependency_blocks_board_save(self):
-        with tempfile.TemporaryDirectory(prefix="jessie-pcb-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:
             source = self.board_file(directory)
             schematic = Path(directory) / "source.kicad_sch"
             schematic.write_bytes(b"schematic")

@@ -28,12 +28,6 @@ from pathlib import Path
 
 import pcbnew
 
-# Optional Jessie module/socket pairs.  Reference names alone must not silently
-# waive overlaps on another board, so this preset is explicitly requested.
-JESSIE_SOCKET_PAIRS = frozenset(
-    {frozenset(("U3", "J16")), frozenset(("U3", "J17")), frozenset(("U9", "J18"))}
-)
-
 
 class ReferencePairType:
     """Argparse type that reads a ``REF:REF`` text into a pair of references."""
@@ -286,11 +280,6 @@ class CourtyardCommand:
             metavar="REF:REF",
             help="report this exact same-side pair as intentional; repeatable",
         )
-        parser.add_argument(
-            "--jessie-sockets",
-            action="store_true",
-            help="add the three Jessie module/socket pairs to the explicit exceptions",
-        )
         args = parser.parse_args(argv)
 
         board_path = args.board.resolve()
@@ -304,8 +293,6 @@ class CourtyardCommand:
             key=lambda item: item.reference,
         )
         allowed = set(args.allow_pair)
-        if args.jessie_sockets:
-            allowed.update(JESSIE_SOCKET_PAIRS)
         available = {part.reference for part in parts}
         missing = sorted(set().union(*allowed) - available) if allowed else []
         if missing:

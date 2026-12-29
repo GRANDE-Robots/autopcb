@@ -7,18 +7,16 @@ Keep requirements and reviewed engineering evidence in `data/`. Use `data/projec
 | Project brief | `data/requirements.txt`. See [example requirements](requirements.example.txt). |
 | Optional offline component catalog | `data/catalog.json` |
 | Stackup and branch load budget | `STACKUP_CURRENT.json` and `POWER_LOAD_BUDGET.csv` in the project's data folder |
-| Controlled release inputs | `release_inputs/` with its `INPUT_MANIFEST.json` and all files it lists |
-| Assembly decisions and qualifications | `ASSEMBLY_POLICY.json`, `ASSEMBLY_ROTATION_OFFSETS.json`, and the evidence named by those policies |
 
 For paired signals, use the [layer-specific geometry review](../docs/impedance-geometry.md).
 
-Record the operating conditions and evidence behind each requirement. Tie reviewed limits and release inputs to the exact native project. Keep generated BOMs, placement files, and fabrication packages in `results/`.
+Record the operating conditions and evidence behind each requirement. Tie reviewed limits to the exact native project. Keep generated BOMs, placement files, and fabrication packages in `results/`.
 
 A catalog design can enable area minimization by adding `compact_outline` with a positive `margin_mm` and a list of `movable_groups`. Each group lists parts that may translate together. All other parts retain their catalog poses. An empty list permits trimming around fixed placement. `minimum_mm` and `size_mm` give the lower and upper dimensions for each axis. A user-specified maximum can lower that ceiling. An exact size takes precedence.
 
 ## Older projects
 
-AutoPCB can read historical `design/` paths. Move each controlled collection, such as `release_inputs/`, as a unit with its manifest and evidence. `data/archive/` is reserved for local snapshots outside the active input search.
+AutoPCB can read historical `design/` paths. Move a folder of evidence as a unit. `data/archive/` is reserved for local snapshots outside the active input search.
 
 ## File Structure
 

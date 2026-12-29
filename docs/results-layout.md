@@ -222,5 +222,3 @@ The tools run through `scripts/run.py` do not use the workspace folders. When no
 - `results/width_repair.json` from `run.py pcb repair-widths`.
 
 Reading an earlier result checks the workspace folder first and uses the legacy folder only when it alone has the file.
-
-The release tools in [`scripts/release/`](../scripts/release/) write to a path you pass. `run.py release build --out FOLDER` needs a new or empty folder outside the project and creates `jlcpcb/` in it with `gerbers`, `assembly`, `evidence`, `sourcing` and `views` folders. `run.py release technical --out FILE` writes a new archive and `FILE` with the suffix replaced by `.receipt.json`. `run.py release stage-inputs` writes `data/release_inputs/` under the project's asset folder.

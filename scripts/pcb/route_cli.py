@@ -31,7 +31,7 @@ For electrical screening add a branch-specific object such as::
             "basis": "replace with a reviewed via assessment"}
   }
 
-The example values are placeholders, not Jessie design ratings. Current must
+The example values are placeholders, not design ratings. Current must
 cover the worst credible branch current including applicable transients;
 voltage difference must cover neighboring nets and applicable transients.
 

@@ -26,7 +26,7 @@ class ObjectInspectionTests(unittest.TestCase):
 
         The board has two footprints and one segment; the schematic has one symbol.
         """
-        self.temp = tempfile.TemporaryDirectory(prefix="jessie-object-test-")
+        self.temp = tempfile.TemporaryDirectory(prefix="autopcb-object-test-")
         self.addCleanup(self.temp.cleanup)
         self.project = Path(self.temp.name).resolve()
         self.assertTrue(

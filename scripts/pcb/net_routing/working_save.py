@@ -23,7 +23,7 @@ from core.paths import asset_root, config_path, data_path, results_path, stored_
 from core.kicad_sexpr import parse
 from core.kicad_editor import ONE_KICAD
 from core.pcb_io import BoardSaveGuard, quiet_duplicate_image_handlers
-from pcb.checkpoints import read_config
+from pcb.policy_reader import read_config
 from pcb.freeroute_delta import read_copper
 from pcb.move_scope import MoveScope, moved_parts
 from pcb.open_editor import OpenEditor

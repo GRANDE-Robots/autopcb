@@ -35,7 +35,7 @@ class LauncherTests(unittest.TestCase):
             with contextlib.redirect_stderr(messages):
                 try:
                     status = run.main(
-                        ["--kicad-python", sys.executable, "pcb", "checkpoints", "plan"]
+                        ["--kicad-python", sys.executable, "pcb", "plan-route"]
                     )
                 except KeyboardInterrupt:
                     self.fail("Launcher leaked KeyboardInterrupt")

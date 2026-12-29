@@ -26,7 +26,7 @@ import pcbnew
 
 from core.paths import asset_root, config_path, results_path
 from core.pcb_io import net_classes, quiet_duplicate_image_handlers
-from pcb.checkpoints import read_config
+from pcb.policy_reader import read_config
 from pcb.freeroute_delta import (
     Trace,
     Via,

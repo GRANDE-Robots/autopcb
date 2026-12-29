@@ -7,7 +7,7 @@ This page lists every key a user can set in the two routing configuration files,
 | File | Location | Written by | Read by |
 | --- | --- | --- | --- |
 | Routing defaults | `<workspace>/config/routing.defaults.json` | The user. The repository ships one at [`config/routing.defaults.json`](../config/routing.defaults.json). | [`policy.py`](../scripts/autopcb/policy.py), through [`cli.py`](../scripts/autopcb/cli.py) |
-| Project routing policy | `<workspace>/config/projects/<project>/autopcb.json` | The first `route`, `configure-layout` or `create`, then the user | [`checkpoints.py`](../scripts/pcb/checkpoints.py) `read_config`, then the routing engine |
+| Project routing policy | `<workspace>/config/projects/<project>/autopcb.json` | The first `route`, `configure-layout` or `create`, then the user | [`policy_reader.py`](../scripts/pcb/policy_reader.py) `read_config`, then the routing engine |
 
 The workspace is the folder given with `--workspace`, or the default folder that [results layout](results-layout.md#workspace) names. `<project>` is the board file name without its suffix when the board sits at `results/projects/<name>/`. For any other board it is the sanitized name, a hyphen and 16 hexadecimal digits of a hash of the board path, for example `My-Board-v2-2edcae959b804711` ([`paths.py`](../scripts/core/paths.py)).
 
@@ -69,25 +69,22 @@ The command fails with "A routing policy already exists" when the target file ex
 
 `create` writes the same sections through the same compiler, with three differences. `route` also holds `width_mm`, `clearance_mm` and `via` from the defaults file, and `classes` is `["Default"]`. `exclude_nets` lists the two nets of every differential pair in the proposal, each with a leading `/` (for example `/USB_N`). `route.assume_zone_refill` is `true` only when the proposal has a pair layout and `false` otherwise.
 
-Nothing writes `include_nets`, `priorities`, `net_overrides`, `search`, `max_nets`, `max_checkpoints`, `recovery` or `rework`. Add them by hand. Hand edits survive because `configure-layout` never replaces an existing policy.
+Nothing writes `priorities`, `net_overrides`, `search`, `recovery` or `rework`. Add them by hand. Hand edits survive because `configure-layout` never replaces an existing policy.
 
 ### Top-level keys
 
-The keys below are the only ones `read_config` accepts. Any other key fails with "Invalid AutoPCB configuration or unexpected fields".
+`read_config` accepts the keys below. Any other key fails with "Invalid AutoPCB configuration or unexpected fields", except three that older versions read: `include_nets`, `max_nets` and `max_checkpoints`. A file that holds them still works, but they have no effect: a run routes every net that the policy does not leave out. `route` says so when `include_nets` names a net. Use `exclude_nets` to leave nets out.
 
 | Key | Type | Unit | Default | What it does | Read by |
 | --- | --- | --- | --- | --- | --- |
-| `schema` | integer | none | no default, must be `1` | Version marker. | [`checkpoints.py`](../scripts/pcb/checkpoints.py) |
-| `max_pins` | integer, 1 to 20 | pins | no default, required. Written as `3`. | Most pins, as separate copper islands, that one checkpoint search joins. The board-wide router needs 2 to 20 and fails with "Routing checkpoints require a maximum of at least two islands" for 1. Only the checkpoint planner accepts 1. | [`checkpoints.py`](../scripts/pcb/checkpoints.py), [`controller.py`](../scripts/pcb/net_routing/controller.py), [`reroute.py`](../scripts/pcb/net_routing/reroute.py) |
-| `search_margin_mm` | number above 0, or `null` | mm | no default. When absent the board-wide router uses `8.0`. The checkpoint planner then searches the whole board. Written as `6.0`. | Margin added around the pads and copper of each unfinished net to form its search window, clipped to the board outline. | [`scheduler.py`](../scripts/pcb/net_routing/scheduler.py), [`runner.py`](../scripts/pcb/net_routing/runner.py), [`prepare.py`](../scripts/pcb/net_routing/prepare.py), [`reference_repair.py`](../scripts/pcb/net_routing/reference_repair.py), [`checkpoints.py`](../scripts/pcb/checkpoints.py) |
-| `include_nets` | array of strings | none | `[]` | Checkpoint planner only: when not empty, only these nets are planned, and a name absent from the board is an error. `route` ignores it and says so. Names are non-empty and unique. | [`checkpoints.py`](../scripts/pcb/checkpoints.py), [`runner.py`](../scripts/pcb/net_routing/runner.py) |
-| `exclude_nets` | array of strings | none | `[]` | Nets the router must leave alone. They are not scheduled (blocked as "excluded by routing policy"). Rework does not remove copper on them. A part with a pad on one of them is not a candidate for a move. The checkpoint planner skips them. Names are non-empty and unique and must match KiCad net names exactly. They are not checked against the board. | [`controller.py`](../scripts/pcb/net_routing/controller.py), [`protection.py`](../scripts/pcb/net_routing/protection.py), [`reroute.py`](../scripts/pcb/net_routing/reroute.py), [`relocation.py`](../scripts/pcb/net_routing/relocation.py), [`checkpoints.py`](../scripts/pcb/checkpoints.py), [`runner.py`](../scripts/pcb/net_routing/runner.py) |
-| `priorities` | object, net name to integer | rank | `{}`. A net not listed has rank `100`. | Scheduling rank. Lower ranks are scheduled first, and the rounds of one rank are placed before those of the next. Values are integers, not booleans. | [`scheduler.py`](../scripts/pcb/net_routing/scheduler.py), [`controller.py`](../scripts/pcb/net_routing/controller.py), [`checkpoints.py`](../scripts/pcb/checkpoints.py) |
+| `schema` | integer | none | no default, must be `1` | Version marker. | [`policy_reader.py`](../scripts/pcb/policy_reader.py) |
+| `max_pins` | integer, 1 to 20 | pins | no default, required. Written as `3`. | Most pins, as separate copper islands, that one checkpoint search joins. The board-wide router needs 2 to 20 and fails with "Routing checkpoints require a maximum of at least two islands" for 1. | [`controller.py`](../scripts/pcb/net_routing/controller.py), [`reroute.py`](../scripts/pcb/net_routing/reroute.py) |
+| `search_margin_mm` | number above 0, or `null` | mm | no default. When absent the board-wide router uses `8.0`. Written as `6.0`. | Margin added around the pads and copper of each unfinished net to form its search window, clipped to the board outline. | [`scheduler.py`](../scripts/pcb/net_routing/scheduler.py), [`runner.py`](../scripts/pcb/net_routing/runner.py), [`prepare.py`](../scripts/pcb/net_routing/prepare.py), [`reference_repair.py`](../scripts/pcb/net_routing/reference_repair.py) |
+| `exclude_nets` | array of strings | none | `[]` | Nets the router must leave alone. They are not scheduled (blocked as "excluded by routing policy"). Rework does not remove copper on them. A part with a pad on one of them is not a candidate for a move. Names are non-empty and unique and must match KiCad net names exactly. They are not checked against the board. | [`controller.py`](../scripts/pcb/net_routing/controller.py), [`protection.py`](../scripts/pcb/net_routing/protection.py), [`reroute.py`](../scripts/pcb/net_routing/reroute.py), [`relocation.py`](../scripts/pcb/net_routing/relocation.py), [`runner.py`](../scripts/pcb/net_routing/runner.py) |
+| `priorities` | object, net name to integer | rank | `{}`. A net not listed has rank `100`. | Scheduling rank. Lower ranks are scheduled first, and the rounds of one rank are placed before those of the next. Values are integers, not booleans. | [`scheduler.py`](../scripts/pcb/net_routing/scheduler.py), [`controller.py`](../scripts/pcb/net_routing/controller.py) |
 | `route` | object | see below | `{}` in the code. Written with the keys shown above. | Settings every net starts from. See the next section. | [`controller.py`](../scripts/pcb/net_routing/controller.py), [`backend.py`](../scripts/pcb/net_routing/backend.py) |
-| `net_overrides` | object, net name to object | see below | `{}` | Per-net settings. Each value takes the same keys as `route`. Names are non-empty and not checked against the board. | [`controller.py`](../scripts/pcb/net_routing/controller.py), [`checkpoints.py`](../scripts/pcb/checkpoints.py), [`relocation.py`](../scripts/pcb/net_routing/relocation.py), [`reroute.py`](../scripts/pcb/net_routing/reroute.py) |
+| `net_overrides` | object, net name to object | see below | `{}` | Per-net settings. Each value takes the same keys as `route`. Names are non-empty and not checked against the board. | [`controller.py`](../scripts/pcb/net_routing/controller.py), [`relocation.py`](../scripts/pcb/net_routing/relocation.py), [`reroute.py`](../scripts/pcb/net_routing/reroute.py) |
 | `search` | object | see below | `{}`, meaning the defaults of every `search` key | Search limits. | [`model.py`](../scripts/pcb/net_routing/model.py) |
-| `max_nets` | integer, 1 or more | nets | `1000` | Checkpoint planner only: the most nets it plans. The rest are listed as skipped. | [`checkpoints.py`](../scripts/pcb/checkpoints.py) |
-| `max_checkpoints` | integer, 1 or more | checkpoints | `5000` | Checkpoint planner only: the most checkpoints it keeps. | [`checkpoints.py`](../scripts/pcb/checkpoints.py) |
 | `recovery` | object | see below | `{}`, meaning the defaults of every `recovery` key | How a failed search escalates. | [`recovery.py`](../scripts/pcb/net_routing/recovery.py) |
 | `rework` | object | see below | `{}`, meaning the defaults of every `rework` key | Prices of changes to existing copper and parts. | [`rework.py`](../scripts/pcb/net_routing/rework.py) |
 | `working_scope` | object | see below | `{}`, meaning no scope | Which net classes a run may change. | [`protection.py`](../scripts/pcb/net_routing/protection.py), [`fast_rework.py`](../scripts/pcb/net_routing/fast_rework.py) |
@@ -103,7 +100,7 @@ The defaults below are those of [`backend.py`](../scripts/pcb/net_routing/backen
 
 | Key | Type | Unit | Default | What it does |
 | --- | --- | --- | --- | --- |
-| `bounds_mm` | array of 4 numbers `[x_min, y_min, x_max, y_max]` | mm | no default | Search window. The board-wide router replaces it with each net's scheduled window and rejects it in `net_overrides` ("Per-net bounds override the scheduled window"). The checkpoint planner keeps it as a fixed window. |
+| `bounds_mm` | array of 4 numbers `[x_min, y_min, x_max, y_max]` | mm | no default | Search window. The board-wide router replaces it with each net's scheduled window and rejects it in `net_overrides` ("Per-net bounds override the scheduled window"). |
 | `step_mm` | number above 0 | mm | `0.25` | Finest grid step of the search. The step used is the finest whole fraction of `width_mm` + `clearance_mm` that is not below this value and keeps the grid within `max_cells`. A step above that sum is used as it is. |
 | `layers` | array of distinct layer names | none | the copper layers the saved board defines, or `["F.Cu", "B.Cu"]` | Layers the search may use. Duplicates and unknown names are refused. |
 | `width_mm` | number above 0 | mm | the net class | Track width. |
@@ -146,7 +143,7 @@ Fallbacks used when a key is absent:
 
 - `step_mm`: `0.1` in [`obstructions.py`](../scripts/pcb/net_routing/obstructions.py) and [`reroute.py`](../scripts/pcb/net_routing/reroute.py).
 - `width_mm`: `0.25` in [`obstructions.py`](../scripts/pcb/net_routing/obstructions.py).
-- `layers`: `["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]` in [`controller.py`](../scripts/pcb/net_routing/controller.py), and all 32 copper layer names in [`checkpoints.py`](../scripts/pcb/checkpoints.py).
+- `layers`: `["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]` in [`controller.py`](../scripts/pcb/net_routing/controller.py).
 - `max_expansions`: `200000` in [`recovery.py`](../scripts/pcb/net_routing/recovery.py) and [`route_cli.py`](../scripts/pcb/route_cli.py).
 - `max_cells`: `1000000` in [`route_cli.py`](../scripts/pcb/route_cli.py).
 
@@ -256,7 +253,7 @@ All keys are optional. An unknown key, a boolean where a number is needed, a non
 
 ### rework
 
-All keys are optional. Each is a finite number that is not negative. An unknown key or a bad value fails with "Unknown rework weights" or "Rework weights must be finite and nonnegative". From [`rework.py`](../scripts/pcb/net_routing/rework.py) `ReworkWeights`, read by [`reroute.py`](../scripts/pcb/net_routing/reroute.py), [`relocation.py`](../scripts/pcb/net_routing/relocation.py), [`workflow.py`](../scripts/pcb/net_routing/workflow.py) and [`checkpoints.py`](../scripts/pcb/checkpoints.py). The weights price a change. They are a preference and not an electrical qualification.
+All keys are optional. Each is a finite number that is not negative. An unknown key or a bad value fails with "Unknown rework weights" or "Rework weights must be finite and nonnegative". From [`rework.py`](../scripts/pcb/net_routing/rework.py) `ReworkWeights`, read by [`reroute.py`](../scripts/pcb/net_routing/reroute.py), [`relocation.py`](../scripts/pcb/net_routing/relocation.py) and [`workflow.py`](../scripts/pcb/net_routing/workflow.py). The weights price a change. They are a preference and not an electrical qualification.
 
 | Key | Type | Unit | Default | What it does |
 | --- | --- | --- | --- | --- |
@@ -296,15 +293,14 @@ Keys the engine builds from the policy, such as `shared`, `nets`, `max_islands`,
 
 ## Validation
 
-Every consumer reads the policy through `read_config` in [`checkpoints.py`](../scripts/pcb/checkpoints.py). It does the following, in this order:
+Every consumer reads the policy through `read_config` in [`policy_reader.py`](../scripts/pcb/policy_reader.py). It does the following, in this order:
 
 1. Parses the file as JSON and refuses `NaN` and `Infinity`.
-2. Refuses any top-level key outside the list above, and any unknown key inside `working_scope`, `route` and each `net_overrides` entry.
+2. Refuses any unknown top-level key, drops `max_nets` and `max_checkpoints`, and refuses any unknown key inside `working_scope`, `route` and each `net_overrides` entry.
 3. Requires `schema` to be `1` and `max_pins` to be an integer from 1 to 20.
-4. Checks `working_scope`, `include_nets`, `exclude_nets`, `priorities`, `route.layers` and `search_margin_mm`.
+4. Checks `working_scope`, `exclude_nets`, `priorities`, `route.layers` and `search_margin_mm`.
 5. Builds `search`, `recovery`, `rework` and `placement` through their own readers, which check the keys, types and ranges listed in the tables.
-6. Checks `max_nets` and `max_checkpoints`.
-7. Hashes the file again and fails with "AutoPCB configuration changed while being read" if it changed during the read.
+6. Hashes the file again and fails with "AutoPCB configuration changed while being read" if it changed during the read.
 
 An invalid policy stops the command before any search. The command prints a JSON report with `status` `blocked` and the message in `error`, and exits with status 2. No board is changed.
 

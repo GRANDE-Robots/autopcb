@@ -25,7 +25,7 @@ from core.toolchain import kicad_cli
 
 from core.paths import asset_root, config_path, results_path
 from core.pcb_io import quiet_duplicate_image_handlers
-from pcb.checkpoints import read_config
+from pcb.policy_reader import read_config
 from pcb.freeroute_delta import Trace, read_copper
 from pcb.net_routing.class_dimensions import board_policy
 from pcb.net_routing.controller import (

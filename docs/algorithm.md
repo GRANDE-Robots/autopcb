@@ -36,7 +36,7 @@ Plans that leave fewer connections open come first, and among those the one with
 <div>Keep checkpoint</div>
 </div>
 
-$B_{\mathrm{saved}}$ is the source board. Checkpoint $q_t$ on board $B_t$ selects pin set $P_t$ and optional same-net copper. $k$ limits pins per checkpoint. Acceptance $A$ applies a validated route $r_t$.
+$B_{\mathrm{saved}}$ is the source board. An ordinary round $q_t$ on board $B_t$ selects a set $P_t$ of unconnected copper islands for each of its nets. $k$ (`max_pins`) limits the islands of a set. Acceptance $A$ applies the validated routes $r_t$ and keeps the board as the checkpoint of the run.
 
 $$
 B_0=B_{\mathrm{saved}},\qquad |P_t|\le k,\qquad B_{t+1}=A(B_t,q_t,r_t).

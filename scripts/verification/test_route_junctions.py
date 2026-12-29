@@ -7,7 +7,6 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import hashlib
-import json
 import tempfile
 import unittest
 from dataclasses import replace
@@ -19,7 +18,6 @@ import pcbnew
 from pcb.route_junctions import junction_changes
 from pcb.route_optimizer import Point, Route, Segment, Via, mm
 from pcb.route_validation import RouteContract, validate_routes
-from pcb import checkpoints
 from pcb.net_routing.model import NetPlan
 from pcb.net_routing.schedule import BoardPlan
 from pcb.net_routing import workflow
@@ -781,112 +779,6 @@ class JunctionTests(unittest.TestCase):
                 )
             self.assertEqual(source.read_bytes(), original)
 
-    def test_checkpoint_validates_a_branch_on_an_existing_track(self):
-        with tempfile.TemporaryDirectory(
-            prefix="autopcb-junction-checkpoint-"
-        ) as folder:
-            source, _, _ = self.board_with_track(folder)
-            original = source.read_bytes()
-            project = Path(folder)
-            options = net_tests.NativeNetRoutingTests.config()
-            config = project / "config" / "autopcb.json"
-            config.parent.mkdir()
-            config.write_text(
-                json.dumps(
-                    {
-                        "schema": 1,
-                        "max_pins": 3,
-                        "include_nets": ["SIGNAL"],
-                        "route": options["shared"],
-                        "search": options["search"],
-                    }
-                ),
-                encoding="utf-8",
-            )
-            plan, items = checkpoints.create_plan(project, config)
-            path = (
-                checkpoints.save_plan(project, plan, items).parent
-                / "checkpoints"
-                / "0001.json"
-            )
-            candidate = NetPlan(
-                "SIGNAL",
-                route(
-                    Segment(point(4, 2), point(7, 5), "F.Cu"),
-                    Segment(point(7, 5), point(8, 5), "F.Cu"),
-                ),
-            )
-            with mock.patch.object(checkpoints, "whole_net", return_value=(candidate,)):
-                result = checkpoints.attempt(project, path)
-            self.assertEqual(result["status"], "validated_candidate", result)
-            self.assertLess(
-                result["validation"]["candidate_unconnected"],
-                result["validation"]["baseline_unconnected"],
-            )
-            self.assertEqual(source.read_bytes(), original)
-
-    def test_checkpoint_prices_removed_tails_before_selecting(self):
-        with tempfile.TemporaryDirectory(prefix="autopcb-checkpoint-rework-") as folder:
-            source, _, _ = self.board_with_dangling_track(folder)
-            original = source.read_bytes()
-            project = Path(folder)
-            options = net_tests.NativeNetRoutingTests.config()
-            config = project / "config" / "autopcb.json"
-            config.parent.mkdir()
-            config.write_text(
-                json.dumps(
-                    {
-                        "schema": 1,
-                        "max_pins": 3,
-                        "include_nets": ["SIGNAL"],
-                        "route": options["shared"],
-                        "search": options["search"],
-                    }
-                ),
-                encoding="utf-8",
-            )
-            plan, items = checkpoints.create_plan(project, config)
-            path = (
-                checkpoints.save_plan(project, plan, items).parent
-                / "checkpoints"
-                / "0001.json"
-            )
-            pruning = NetPlan(
-                "SIGNAL",
-                replace(
-                    route(
-                        Segment(point(4, 2), point(7, 5), "F.Cu"),
-                        Segment(point(7, 5), point(8, 5), "F.Cu"),
-                    ),
-                    cost=1.0,
-                ),
-            )
-            retaining = NetPlan(
-                "SIGNAL",
-                replace(
-                    route(
-                        Segment(point(6, 2), point(8, 4), "F.Cu"),
-                        Segment(point(8, 4), point(8, 5), "F.Cu"),
-                    ),
-                    cost=2.0,
-                ),
-            )
-            with (
-                mock.patch.object(
-                    checkpoints, "whole_net", return_value=(pruning, retaining)
-                ),
-                mock.patch.object(
-                    checkpoints.NativeBackend,
-                    "refine_complete",
-                    side_effect=lambda net, prior, candidate: candidate,
-                ),
-            ):
-                result = checkpoints.attempt(project, path)
-            self.assertEqual(result["status"], "validated_candidate", result)
-            self.assertEqual(result["route"]["cost"], 2.0)
-            self.assertEqual(result["rework_cost"], 0.0)
-            self.assertEqual(source.read_bytes(), original)
-
     def test_whole_net_workflow_validates_an_existing_track_branch(self):
         with tempfile.TemporaryDirectory(prefix="autopcb-junction-net-") as folder:
             source, _, _ = self.board_with_track(folder)
@@ -914,45 +806,54 @@ class JunctionTests(unittest.TestCase):
             )
             self.assertEqual(source.read_bytes(), original)
 
-    def test_single_pin_checkpoint_keeps_a_surviving_island_anchor(self):
-        with tempfile.TemporaryDirectory(prefix="autopcb-junction-one-pin-") as folder:
+    def test_workflow_tries_the_next_candidate_after_a_native_rejection(self):
+        with tempfile.TemporaryDirectory(prefix="autopcb-next-candidate-") as folder:
             source, _, _ = self.board_with_track(folder)
             original = source.read_bytes()
-            project = Path(folder)
-            options = net_tests.NativeNetRoutingTests.config()
-            config = project / "config" / "autopcb.json"
-            config.parent.mkdir()
-            config.write_text(
-                json.dumps(
-                    {
-                        "schema": 1,
-                        "max_pins": 1,
-                        "include_nets": ["SIGNAL"],
-                        "route": options["shared"],
-                        "search": options["search"],
-                    }
+            choices = tuple(
+                BoardPlan(
+                    (
+                        NetPlan(
+                            "SIGNAL",
+                            replace(
+                                route(
+                                    Segment(point(x, 2), point(x + 3, 5), "F.Cu"),
+                                    Segment(point(x + 3, 5), point(8, 5), "F.Cu"),
+                                ),
+                                cost=cost,
+                            ),
+                        ),
+                    )
+                )
+                for x, cost in ((4, 1.0), (3, 2.0))
+            )
+            calls = []
+
+            def reject_first(*args, **kwargs):
+                """Validate as usual, but report new findings for the first candidate."""
+                evidence = validate_routes(*args, **kwargs)
+                calls.append(evidence)
+                if len(calls) == 1:
+                    evidence["status"] = "new_drc_violations"
+                return evidence
+
+            with (
+                mock.patch.object(
+                    workflow, "search_orders", return_value=(choices, ())
                 ),
-                encoding="utf-8",
-            )
-            plan, items = checkpoints.create_plan(project, config)
-            path = (
-                checkpoints.save_plan(project, plan, items).parent
-                / "checkpoints"
-                / "0001.json"
-            )
-            item = json.loads(path.read_text(encoding="utf-8"))
-            item["anchor"]["position_mm"] = [4, 2]
-            path.write_text(json.dumps(item), encoding="utf-8")
-            candidate = NetPlan(
-                "SIGNAL",
-                route(
-                    Segment(point(4, 2), point(7, 5), "F.Cu"),
-                    Segment(point(7, 5), point(8, 5), "F.Cu"),
+                mock.patch.object(
+                    workflow, "validate_routes", side_effect=reject_first
                 ),
-            )
-            with mock.patch.object(checkpoints, "whole_net", return_value=(candidate,)):
-                result = checkpoints.attempt(project, path)
-            self.assertEqual(result["status"], "validated_candidate", result)
+            ):
+                result = workflow.plan_nets(
+                    net_tests.NativeNetRoutingTests.config(),
+                    Path(folder),
+                    validate=True,
+                )
+            self.assertEqual(result["status"], "validated_sampled_candidate", result)
+            self.assertEqual(result["routing_cost"], 2.0)
+            self.assertEqual([r["cost"] for r in result["rejected_candidates"]], [1.0])
+            self.assertEqual(len(calls), 2)
             self.assertEqual(source.read_bytes(), original)
 
 

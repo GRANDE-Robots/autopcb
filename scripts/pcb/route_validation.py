@@ -77,7 +77,7 @@ class ToolInputs:
             "pcb/drc_cleanup.py",
             "pcb/freeroute_delta.py",
             "pcb/freeroute_preview.py",
-            "pcb/checkpoints.py",
+            "pcb/policy_reader.py",
             "pcb/route_constraints.py",
             "pcb/route_native.py",
             "pcb/route_optimizer.py",

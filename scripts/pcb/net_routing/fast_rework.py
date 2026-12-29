@@ -32,7 +32,7 @@ from core.pcb_io import (
     enabled_copper_layers,
     quiet_duplicate_image_handlers,
 )
-from pcb.checkpoints import read_config
+from pcb.policy_reader import read_config
 from pcb.freeroute_delta import Trace, Via, filter_proposal, read_copper, router_class
 from pcb.freeroute_preview import preview, routing_pass_budget
 from pcb.footprint_pose import native_pose_change

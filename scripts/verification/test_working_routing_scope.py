@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from pcb.checkpoints import read_config
+from pcb.policy_reader import read_config
 from pcb.net_routing.protection import unqualified_working_nets
 from pcb.net_routing.controller import encode_checkpoint, rebind_exact_saved_checkpoint
 from review.refresh_gallery import ReviewGallery

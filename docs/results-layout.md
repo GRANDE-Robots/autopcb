@@ -218,7 +218,6 @@ One folder outlives the run. `autopcb-cut-relief/` in the system temporary folde
 The tools run through `scripts/run.py` do not use the workspace folders. When no workspace is bound to the process they use the legacy layout, which is `autopcb/` beside the KiCad files if that folder exists, otherwise the project folder itself, followed by `results/`. They write, for example:
 
 - `results/autoroute/<run_id>.json` and `results/autoroute/preimages/` from the autoroute, rework and repair tools.
-- `results/autopcb/<YYYYmmdd_HHMMSS_ffffff>/plan.json` and `checkpoints/NNNN.json` from `run.py pcb checkpoints plan` and `run`. A sequential preview adds `sequence_preview.json` beside `plan.json` ([`checkpoints.py`](../scripts/pcb/checkpoints.py), [`sequence.py`](../scripts/pcb/net_routing/sequence.py)).
 - `results/width_repair.json` from `run.py pcb repair-widths`.
 
 Reading an earlier result checks the workspace folder first and uses the legacy folder only when it alone has the file.

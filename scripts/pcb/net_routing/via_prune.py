@@ -26,7 +26,7 @@ import pcbnew
 from core.kicad_campaign import CampaignPlanner
 from core.paths import asset_root, config_path, results_path
 from core.pcb_io import copper_width, quiet_duplicate_image_handlers
-from pcb.checkpoints import read_config
+from pcb.policy_reader import read_config
 from pcb.freeroute_delta import router_class
 from pcb.net_routing.class_dimensions import class_dimensions
 from pcb.net_routing.controller import decode_checkpoint

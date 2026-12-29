@@ -191,6 +191,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.addCleanup(window.close)
             self.assertFalse(window.windowIcon().pixmap(32).isNull())
             available = self.qt.QSize(1024, 728)
+            self.assertLess(window.minimumSizeHint().width(), available.width())
             with patch.object(self.widgets.QMainWindow, "screen") as screen:
                 screen.return_value.availableSize.return_value = available
                 window.open()

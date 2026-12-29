@@ -369,17 +369,17 @@ class Desktop(QMainWindow):
         split.addWidget(original)
         split.addWidget(candidate)
         box.addWidget(split, 1)
-        box.addWidget(
-            QLabel(
-                '<span style="color:#f08a68">●</span> Front tracks &nbsp; '
-                '<span style="color:#67c5df">●</span> Back tracks &nbsp; '
-                '<span style="color:#b7a1d8">●</span> Inner tracks &nbsp; '
-                '<span style="color:#c3a05b">●</span> Pads and vias &nbsp; '
-                '<span style="color:#d94fc0">●</span> Still open &nbsp; · &nbsp; '
-                "Copper fills hidden &nbsp; · &nbsp; Scroll to zoom, double-click or "
-                "press Home to see the whole board"
-            )
+        legend = QLabel(
+            '<span style="color:#f08a68">●</span>&nbsp;Front&nbsp;tracks &nbsp; '
+            '<span style="color:#67c5df">●</span>&nbsp;Back&nbsp;tracks &nbsp; '
+            '<span style="color:#b7a1d8">●</span>&nbsp;Inner&nbsp;tracks &nbsp; '
+            '<span style="color:#c3a05b">●</span>&nbsp;Pads&nbsp;and&nbsp;vias &nbsp; '
+            '<span style="color:#d94fc0">●</span>&nbsp;Still&nbsp;open &nbsp; · &nbsp; '
+            "Copper fills hidden &nbsp; · &nbsp; Scroll to zoom, double-click or "
+            "press Home to see the whole board"
         )
+        legend.setWordWrap(True)
+        box.addWidget(legend)
         self.tabs.addTab(page, "Layout")
 
     def _verify(self):

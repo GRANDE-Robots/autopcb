@@ -243,8 +243,17 @@ class ServeTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("segno"), "needs autopcb[phone]")
     def test_pairing_code_draws_the_link(self):
-        drawn = PairingCode.draw("http://127.0.0.1:8765/#token=secret")
+        drawn = PairingCode.draw("http://127.0.0.1:8765/#token=secret", colored=False)
         self.assertGreater(len(drawn.splitlines()), 10)
+
+    @unittest.skipUnless(importlib.util.find_spec("segno"), "needs autopcb[phone]")
+    def test_pairing_code_is_white_on_black_in_a_terminal_of_any_color(self):
+        link = "http://127.0.0.1:8765/#token=secret"
+        plain = PairingCode.draw(link, colored=False).splitlines()
+        self.assertEqual(
+            PairingCode.draw(link, colored=True).splitlines(),
+            [f"\033[38;5;231;48;5;16m{line}\033[0m" for line in plain],
+        )
 
     def test_jobs_are_limited_to_known_actions_workspace_projects_and_one_per_project(
         self,

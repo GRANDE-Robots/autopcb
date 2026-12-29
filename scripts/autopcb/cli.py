@@ -698,7 +698,9 @@ class AutoPcbCommand:
             )
         print(lifetime, flush=True)
         if not local:
-            code = PairingCode.draw(server.url)
+            # An older Windows console would print the escape codes; it is dark anyway.
+            colored = os.name == "posix" and sys.stdout.isatty()
+            code = PairingCode.draw(server.url, colored)
             # A redirected output on Windows cannot hold the code's block characters.
             with contextlib.suppress(UnicodeEncodeError):
                 print(

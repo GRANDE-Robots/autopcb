@@ -434,12 +434,18 @@ class ServeApp:
 class PairingCode:
     """Draw the pairing link as a QR code a phone camera or the AutoPCB app can read."""
 
-    @staticmethod
-    def draw(link: str) -> str | None:
+    # White on black, from the part of the 256 colors that no terminal theme changes.
+    COLORS, RESET = "\033[38;5;231;48;5;16m", "\033[0m"
+
+    @classmethod
+    def draw(cls, link: str, colored: bool) -> str | None:
         """Render the link as terminal text.
 
         Inputs:
             link: Pairing link from ``Server.url``.
+            colored: Whether to set the colors with escape codes. Without them a
+                terminal with dark text on a light background shows a negative, which
+                the scanner of the Android app does not read.
         Outputs:
             Lines of block characters, or None when the optional ``segno`` package
             (``pip install "autopcb[phone]"``) is not installed.
@@ -450,7 +456,10 @@ class PairingCode:
             return None
         buffer = io.StringIO()
         segno.make(link, error="m").terminal(out=buffer, compact=True)
-        return buffer.getvalue()
+        if not colored:
+            return buffer.getvalue()
+        lines = buffer.getvalue().splitlines()
+        return "".join(f"{cls.COLORS}{line}{cls.RESET}\n" for line in lines)
 
 
 class PrivateFile:

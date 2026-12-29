@@ -133,7 +133,14 @@ class MacSigningTests(unittest.TestCase):
                 for call in run.call_args_list
             ]
 
-    CODE = ["AutoPCB", "_internal/Qt.framework", "_internal/lib/one.so", ".app"]
+    # In the builder's order: Windows sorts paths without regard to capitals.
+    CODE = [
+        path.as_posix()
+        for path in sorted(
+            Path(name)
+            for name in ("AutoPCB", "_internal/Qt.framework", "_internal/lib/one.so")
+        )
+    ] + [".app"]
 
     def test_an_identity_signs_all_code_and_the_image_for_notarization(self):
         sign, verify, image, seal = self.commands("Developer ID")

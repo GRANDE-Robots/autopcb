@@ -66,14 +66,14 @@ autopcb --project "$P" review draft
 
 This writes `data/projects/Temperature Sensor/electrical-review.json` with the SHA-256 of every verified source, the digest of the project policy, an empty `reviewer` and a `pending` electrical check. It refuses to run if the saved files changed since the last `verify`, and it never replaces an existing report.
 
-The reviewer fills in their name, the method and the measurements of each check, and sets each check's `status` to `pass`. Then:
+The reviewer looks at the board in a copy of the project folder: when KiCad closes a board it can rewrite the `.kicad_pro` file, even if you save nothing, and the report then no longer fits. They fill in their name, the method and the measurements of each check, and set each check's `status` to `pass`. Then:
 
 ```bash
 autopcb --project "$P" review attach
 autopcb --project "$P" verify
 ```
 
-`review attach` records the report's file name and SHA-256 in `autopcb.project.json`. When the report was attached unfilled, Verify blocked it with "The electrical report lacks passing measurements for these exact sources and policy." Any later change to the board, schematic, rules or policy invalidates the review in the same way, and a change to the report after `attach` is refused because its SHA-256 no longer matches.
+`review attach` records the report's file name and SHA-256 in `autopcb.project.json`. When the report was attached unfilled, Verify blocked it with "The electrical report lacks passing measurements for these exact sources and policy." Any later change to the board, schematic, project settings or rules invalidates the review, and Verify names the changed files. A new policy invalidates it too, and a change to the report after `attach` is refused because its SHA-256 no longer matches.
 
 Verify only confirms that the files fit together; it cannot judge the review. No review of this board has been done.
 

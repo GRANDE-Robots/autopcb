@@ -190,14 +190,7 @@ class InstallerBuilder:
         hardened = []
         if signer:
             sign.append("--timestamp")
-            # Trial only: a self-signed certificate has no Team ID, and without one the
-            # hardened runtime refuses to load the app's own libraries.
-            trial = bundle.parent / "trial.plist"
-            with trial.open("wb") as handle:
-                plistlib.dump(
-                    {"com.apple.security.cs.disable-library-validation": True}, handle
-                )
-            hardened = ["--options", "runtime", "--entitlements", trial]
+            hardened = ["--options", "runtime"]
         InstallerBuilder.run(*sign, *hardened, *code)
         InstallerBuilder.run("codesign", "--verify", "--strict", *code)
         target = output / f"AutoPCB-{version}-macos-{platform.machine()}.dmg"

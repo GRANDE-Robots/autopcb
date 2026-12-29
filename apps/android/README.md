@@ -34,6 +34,8 @@ They run only in CI (`.github/workflows/android.yml`, API 34 emulator); they hav
 
 The emulator image has no Google Play services. Where they are present, the WebView loads fonts from them for a few seconds after it starts, and Android closes the app if they restart in that time, as they do about a minute after a new device's first boot. The same could happen on a phone if Play services restart at that moment, but this has not been tried. The app cannot prevent it, and it keeps the pairing.
 
+The version comes from `pyproject.toml`. `./gradlew assembleRelease` builds the APK of a release, signed when `AUTOPCB_KEYSTORE` names the keystore and `AUTOPCB_KEYSTORE_PASSWORD` holds its password, and unsigned without them. [Signing](../../packaging/README.md#signing) says how to make the key. The instrumented tests run on the debug build.
+
 `app/src/main/assets/licenses.txt` holds the licenses of AutoPCB and of the libraries in the app. The build stops when the app contains a library group that the file does not name; add the group and, for another license, its text.
 
 ## Security notes

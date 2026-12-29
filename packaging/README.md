@@ -4,6 +4,23 @@ Builds and checks the desktop distribution of AutoPCB. Building needs Python 3.1
 
 `build_desktop.py` runs PyInstaller with `autopcb.spec`, collects the license texts with `third_party.py`, and wraps the program folder in the installer of the system it runs on. `check_installed.py` then checks the installed program the same way on every system.
 
+## Signing
+
+The Release workflow signs what it has the secrets for and builds the rest as before. Add them in GitHub under Settings > Secrets and variables > Actions > New repository secret. Pull requests and the other workflows never receive them.
+
+### Android
+
+Android installs an update only when it has the same key as the app on the phone. If the key is lost, every user must remove the app, install it again and pair again, so keep the file and its password in two safe places outside GitHub.
+
+1. Make the key once, on your own computer, with the `keytool` of any JDK. It asks for a new password:
+
+   ```bash
+   keytool -genkeypair -storetype PKCS12 -keystore autopcb.keystore -alias autopcb -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=GRANDE Robots"
+   ```
+
+2. Add the secret `ANDROID_KEYSTORE` with the text that `base64 < autopcb.keystore` prints, and `ANDROID_KEYSTORE_PASSWORD` with the password.
+3. Start the Release workflow. The draft then has `AutoPCB-<version>-android.apk` in place of the `-android-debug.apk`. Compare the certificate's SHA-256 digest in the log of the Android build with the one that `keytool -list -keystore autopcb.keystore` prints.
+
 ## File Structure
 
 | File | Relevance | Dependencies | Used by |

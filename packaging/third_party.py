@@ -28,6 +28,7 @@ class ThirdPartyLicenses:
     ADDED = {
         "PySide6_Essentials": ("LGPL-3.0.txt", "qt.txt"),
         "shiboken6": ("LGPL-3.0.txt", "qt.txt"),
+        "cffi": ("libffi.txt",),
         "cryptography": ("cryptography.txt",),
     }
     TEXT = re.compile(

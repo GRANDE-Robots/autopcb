@@ -33,5 +33,5 @@ The product: the installed `autopcb` command, the Qt desktop app, and a small se
 | [`serve.html`](serve.html) | The page that `serve.py` serves to a phone or browser, with its texts in English, Spanish, Hindi and Simplified Chinese. | None | `serve` |
 | [`run_outcome.py`](run_outcome.py) | Say what a routing run reached and what its user can do next. | None | `desktop`, `verification/test_run_outcome.py` |
 | [`serve.py`](serve.py) | Serve AutoPCB to a phone or any browser that can reach this computer, over TLS with a kept self-signed certificate beyond this computer, and with an access token kept between runs. | `board_picture`, `native`, `version`, `workspace`, optional `cryptography` and `segno` | `cli`, `verification/test_serve.py` |
-| [`version.py`](version.py) | The version of the installed AutoPCB package. | None | `cli`, `serve`, `demo`, `verification/test_serve.py` |
+| [`version.py`](version.py) | The version of AutoPCB, the same as in `pyproject.toml`. | None | `cli`, `serve`, `demo`, `verification/test_cli.py`, `verification/test_serve.py` |
 | [`workspace.py`](workspace.py) | Standard locations for AutoPCB inputs, policy and generated projects, and the per-user AutoPCB folder. | `core/paths`, `core/project` | `cli`, `desktop`, `qualification`, `serve`, `demo`, `verification` |

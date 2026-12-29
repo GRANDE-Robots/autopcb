@@ -42,7 +42,7 @@ from autopcb.serve import (
     Server,
     TokenLockout,
 )
-from autopcb.version import installed_version
+from autopcb.version import VERSION
 from autopcb.workspace import UserData, Workspace
 
 
@@ -219,7 +219,7 @@ class ServeTests(unittest.TestCase):
         status, payload = self.call("GET", "/api/info", headers={})
         info = json.loads(payload)
         self.assertEqual((status, info["product"], info["api"]), (200, "AutoPCB", 1))
-        self.assertEqual(info["version"], installed_version())
+        self.assertEqual(info["version"], VERSION)
         self.assertFalse(info["authorized"])
         self.assertTrue(json.loads(self.call("GET", "/api/info")[1])["authorized"])
         wrong = {"Authorization": "Bearer wrong"}

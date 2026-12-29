@@ -19,7 +19,7 @@ from unittest import mock
 from autopcb import cli
 from autopcb.native import Native
 from autopcb.qualification import ReferenceDesign
-from autopcb.version import installed_version
+from autopcb.version import VERSION
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -100,9 +100,9 @@ class CommandLineTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as stopped:
                 cli.parser().parse_args(["--version"])
         self.assertEqual(stopped.exception.code, 0)
-        self.assertEqual(printed.getvalue(), f"AutoPCB {installed_version()}\n")
+        self.assertEqual(printed.getvalue(), f"AutoPCB {VERSION}\n")
 
-    def test_the_package_and_both_phone_apps_have_one_version(self):
+    def test_the_program_the_package_and_both_phone_apps_have_one_version(self):
         def recorded(path, pattern):
             """The version that a pattern finds in a repository file."""
             text = (ROOT / path).read_text(encoding="utf-8")
@@ -111,7 +111,9 @@ class CommandLineTests(unittest.TestCase):
         package = recorded("pyproject.toml", r'^version = "(.+)"')
         gradle = recorded("apps/android/app/build.gradle.kts", r'versionName = "(.+)"')
         plist = plistlib.loads((ROOT / "apps/ios/Resources/Info.plist").read_bytes())
-        self.assertEqual((gradle, plist["CFBundleShortVersionString"]), (package,) * 2)
+        self.assertEqual(
+            (VERSION, gradle, plist["CFBundleShortVersionString"]), (package,) * 3
+        )
 
     def test_a_proposal_that_is_not_an_object_is_reported(self):
         proposal = self.folder / "proposal.json"

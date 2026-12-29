@@ -14,11 +14,11 @@ plugins {
 }
 
 android {
-    namespace = "com.grande.autopcb"
+    namespace = "org.granderobots.autopcb"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.grande.autopcb"
+        applicationId = "org.granderobots.autopcb"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

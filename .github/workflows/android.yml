@@ -80,7 +80,7 @@ jobs:
             -Pandroid.testInstrumentationRunnerArguments.autopcbTokenA=$AUTOPCB_TOKEN_A
             -Pandroid.testInstrumentationRunnerArguments.autopcbPinA=$AUTOPCB_PIN_A
             -Pandroid.testInstrumentationRunnerArguments.autopcbPortB=$AUTOPCB_PORT_B
-            || { adb logcat -b crash -d; adb logcat -d | grep "Killing .*com.grande.autopcb"; exit 1; }
+            || { adb logcat -b crash -d; adb logcat -d | grep "Killing .*org.granderobots.autopcb"; exit 1; }
       - name: Print the test counts, the failures and the server logs
         if: always()
         run: |

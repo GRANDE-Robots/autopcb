@@ -42,6 +42,7 @@ button.act:disabled { opacity: .5; }
 .empty, .error { color: var(--muted); }
 .error { color: var(--bad); }
 header h1 { margin: 0; font-size: 17px; }
+footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-area-inset-bottom)); overflow-wrap: anywhere; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 </style>
 </head>
@@ -61,6 +62,7 @@ header h1 { margin: 0; font-size: 17px; }
   </section>
   <section aria-labelledby="jobs-title"><h2 id="jobs-title" data-text="jobs"></h2><div id="jobs" class="empty" role="status" aria-live="polite" data-text="no_jobs"></div></section>
 </main>
+<footer class="detail" data-text="notice"></footer>
 <dialog id="viewer"><img alt="" draggable="false"><button class="act" data-text="close"></button></dialog>
 <dialog id="message"><p></p><form method="dialog"><button class="act" data-text="close"></button></form></dialog>
 <!-- Every text the page shows. es, hi and zh-Hans are machine translations that no native speaker has reviewed. -->
@@ -112,6 +114,7 @@ header h1 { margin: 0; font-size: 17px; }
   "status_saved_work_in_progress": "Saved, work in progress",
   "status_draft": "Draft",
   "unreachable": "Cannot reach the computer. Check that autopcb serve is running and that this phone is on the same network or Tailscale.",
+  "notice": "Copyright (C) 2026 GRANDE Robots and Aaron John Sabu. AutoPCB is free software under the GNU General Public License, version 3 or later, and comes without any warranty: www.gnu.org/licenses/gpl-3.0.html",
   "error_wrong_token": "Missing or wrong access token. Open the newest link that autopcb serve prints.",
   "error_unknown_project": "That project is not in this workspace",
   "error_job_running": "A job is already running for this project",
@@ -163,6 +166,7 @@ header h1 { margin: 0; font-size: 17px; }
   "status_saved_work_in_progress": "Guardado; diseño sin terminar",
   "status_draft": "Borrador",
   "unreachable": "No se puede conectar con la computadora. Compruebe que autopcb serve esté en ejecución y que este teléfono esté en la misma red o en Tailscale.",
+  "notice": "Copyright (C) 2026 GRANDE Robots y Aaron John Sabu. AutoPCB es software libre bajo la Licencia Pública General de GNU, versión 3 o posterior, y se ofrece sin ninguna garantía: www.gnu.org/licenses/gpl-3.0.html",
   "error_wrong_token": "Falta el token de acceso o es incorrecto. Abra el enlace más reciente que muestra autopcb serve.",
   "error_unknown_project": "Ese proyecto no está en este espacio de trabajo",
   "error_job_running": "Ya hay una tarea en curso para este proyecto",
@@ -214,6 +218,7 @@ header h1 { margin: 0; font-size: 17px; }
   "status_saved_work_in_progress": "सहेजा गया, बोर्ड पर काम बाकी",
   "status_draft": "ड्राफ़्ट",
   "unreachable": "कंप्यूटर तक पहुँचा नहीं जा सका। जाँचें कि autopcb serve चल रहा है और यह फ़ोन उसी नेटवर्क या Tailscale पर है।",
+  "notice": "कॉपीराइट (C) 2026 GRANDE Robots और Aaron John Sabu। AutoPCB एक मुक्त सॉफ़्टवेयर है, जो GNU जनरल पब्लिक लाइसेंस (संस्करण 3 या उसके बाद) के अंतर्गत है और बिना किसी वारंटी के मिलता है: www.gnu.org/licenses/gpl-3.0.html",
   "error_wrong_token": "एक्सेस टोकन नहीं है या गलत है। autopcb serve का दिया हुआ सबसे नया लिंक खोलें।",
   "error_unknown_project": "वह प्रोजेक्ट इस कार्यक्षेत्र में नहीं है",
   "error_job_running": "इस प्रोजेक्ट के लिए एक जॉब पहले से चल रहा है",
@@ -265,6 +270,7 @@ header h1 { margin: 0; font-size: 17px; }
   "status_saved_work_in_progress": "已保存，设计尚未定稿",
   "status_draft": "草稿",
   "unreachable": "无法连接到电脑。请确认 autopcb serve 正在运行，并且这部手机与电脑在同一网络或 Tailscale 上。",
+  "notice": "版权所有 (C) 2026 GRANDE Robots 和 Aaron John Sabu。AutoPCB 是自由软件，按照 GNU 通用公共许可证第 3 版或更高版本发布，不提供任何担保：www.gnu.org/licenses/gpl-3.0.html",
   "error_wrong_token": "访问令牌缺失或错误。请打开 autopcb serve 输出的最新链接。",
   "error_unknown_project": "该工程不在此工作区中",
   "error_job_running": "此工程已有作业在运行",

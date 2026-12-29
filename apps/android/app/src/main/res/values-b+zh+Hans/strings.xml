@@ -17,6 +17,7 @@
     <string name="status_untrusted">电脑出示的证书与配对时不同。如果您没有删除那台电脑上 AutoPCB 保存的证书，则可能有人正在拦截连接。请仅使用您自己的电脑屏幕上显示的链接重新配对。</string>
     <string name="status_not_autopcb">该地址不是受支持的 AutoPCB 服务器。</string>
     <string name="status_token_rejected">电脑拒绝了访问令牌。请使用最新的链接重新配对。</string>
+    <string name="about">关于和许可证</string>
     <string name="scan_prompt">扫描 autopcb serve 显示的二维码</string>
     <string name="status_checking">正在检查电脑…</string>
     <string name="status_ready">已配对。</string>

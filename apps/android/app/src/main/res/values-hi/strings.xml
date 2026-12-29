@@ -17,6 +17,7 @@
     <string name="status_untrusted">कंप्यूटर ने जो प्रमाणपत्र दिखाया, वह पेयरिंग के समय वाले प्रमाणपत्र से अलग है। यदि आपने उस कंप्यूटर पर AutoPCB का सहेजा हुआ प्रमाणपत्र नहीं हटाया है, तो हो सकता है कि कोई बीच में आकर आपके कनेक्शन का डेटा पढ़ या बदल रहा हो। फिर से पेयर केवल उसी लिंक से करें जो आपके अपने कंप्यूटर की स्क्रीन पर दिख रहा हो।</string>
     <string name="status_not_autopcb">उस पते पर कोई समर्थित AutoPCB सर्वर नहीं है।</string>
     <string name="status_token_rejected">कंप्यूटर ने एक्सेस टोकन अस्वीकार कर दिया। सबसे नए लिंक से फिर से पेयर करें।</string>
+    <string name="about">ऐप के बारे में और लाइसेंस</string>
     <string name="scan_prompt">autopcb serve द्वारा दिखाया गया QR कोड स्कैन करें</string>
     <string name="status_checking">कंप्यूटर की जाँच हो रही है…</string>
     <string name="status_ready">पेयर हो गया।</string>

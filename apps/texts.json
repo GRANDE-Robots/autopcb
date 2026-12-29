@@ -76,6 +76,12 @@
       "es": "La computadora rechazó el token de acceso. Vuelva a emparejarla con el enlace más reciente.",
       "hi": "कंप्यूटर ने एक्सेस टोकन अस्वीकार कर दिया। सबसे नए लिंक से फिर से पेयर करें।",
       "zh-Hans": "电脑拒绝了访问令牌。请使用最新的链接重新配对。"
+    },
+    "about": {
+      "en": "About and licenses",
+      "es": "Acerca de y licencias",
+      "hi": "ऐप के बारे में और लाइसेंस",
+      "zh-Hans": "关于和许可证"
     }
   },
   "android": {

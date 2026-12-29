@@ -25,6 +25,7 @@ permissions:
 
 jobs:
   windows:
+    if: false  # Trial only.
     runs-on: windows-2022
     timeout-minutes: 90
     steps:
@@ -84,6 +85,7 @@ jobs:
           if-no-files-found: ignore
 
   linux:
+    if: false  # Trial only.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -140,10 +142,22 @@ jobs:
         # The newest cryptography for Intel is older than for Apple silicon. Without this,
         # pip would compile a newer one against an OpenSSL of the runner.
         run: python -m pip install --only-binary cryptography ".[desktop-build]"
+      - name: Trial only, make a self-signed certificate
+        run: |
+          cd "$RUNNER_TEMP"
+          printf '%s\n' '[req]' 'distinguished_name=dn' 'x509_extensions=ext' 'prompt=no' \
+            '[dn]' 'CN=AutoPCB self-signed trial' \
+            '[ext]' 'basicConstraints=critical,CA:false' 'keyUsage=critical,digitalSignature' \
+            'extendedKeyUsage=critical,codeSigning' > trial.cnf
+          # The system's own openssl, because Keychain cannot read a .p12 of OpenSSL 3.
+          /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 -config trial.cnf -keyout trial.key -out trial.pem
+          /usr/bin/openssl pkcs12 -export -inkey trial.key -in trial.pem -passout pass:trial -out trial.p12
+          echo "TRIAL_CERTIFICATE=$(base64 < trial.p12 | tr -d '\n')" >> "$GITHUB_ENV"
+          rm trial.key trial.p12
       - name: Import the signing certificate
         env:
-          CERTIFICATE: ${{ secrets.certificate }}
-          CERTIFICATE_PASSWORD: ${{ secrets.certificate_password }}
+          CERTIFICATE: ${{ env.TRIAL_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: trial
         run: |
           [ -n "$CERTIFICATE" ] || exit 0
           keychain="$RUNNER_TEMP/signing.keychain-db"
@@ -160,6 +174,20 @@ jobs:
           echo "AUTOPCB_CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Build disk image
         run: python packaging/build_desktop.py --output "$RUNNER_TEMP/installer"
+      - name: Trial only, count the signatures
+        run: |
+          image=$(ls "$RUNNER_TEMP"/installer/*.dmg)
+          hdiutil attach "$image" -mountpoint "$RUNNER_TEMP/trial"
+          find "$RUNNER_TEMP/trial/AutoPCB.app/Contents" -type f -print0 | xargs -0 file | grep 'Mach-O' | cut -d: -f1 | sort -u > "$RUNNER_TEMP/code.txt"
+          while read -r file; do codesign --display --verbose=2 "$file" 2>&1; done < "$RUNNER_TEMP/code.txt" > "$RUNNER_TEMP/signatures.txt"
+          echo "Mach-O files: $(grep -c . "$RUNNER_TEMP/code.txt")"
+          for found in 'Authority=AutoPCB self-signed trial' 'flags=0x10000(runtime)' 'Timestamp=' 'TeamIdentifier=not set'; do
+            echo "$found: $(grep -c -F "$found" "$RUNNER_TEMP/signatures.txt")"
+          done
+          grep '^Identifier=org.qt' "$RUNNER_TEMP/signatures.txt" | sort | uniq -c
+          codesign --display --verbose=2 "$RUNNER_TEMP/trial/AutoPCB.app"
+          codesign --display --verbose=2 "$image"
+          hdiutil detach "$RUNNER_TEMP/trial"
       - name: Notarize the disk image
         env:
           NOTARY_KEY: ${{ secrets.notary_key }}
@@ -192,7 +220,7 @@ jobs:
           hdiutil attach "$RUNNER_TEMP"/installer/*.dmg -mountpoint "$RUNNER_TEMP/image"
           cp -R "$RUNNER_TEMP/image/AutoPCB.app" /Applications/
           hdiutil detach "$RUNNER_TEMP/image"
-          codesign --verify --deep --strict /Applications/AutoPCB.app
+          codesign --verify --deep --strict --verbose=2 /Applications/AutoPCB.app || echo "Trial: the certificate is not trusted here."
           [ ! -e "$RUNNER_TEMP/notary.json" ] || spctl --assess --verbose /Applications/AutoPCB.app
           mkdir "$RUNNER_TEMP/evidence"
           open /Applications/AutoPCB.app

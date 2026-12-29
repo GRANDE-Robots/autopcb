@@ -12,6 +12,7 @@ The guides behind the [root README](../README.md), which covers the installation
 | [`cut-certificate.md`](cut-certificate.md) | The cut certificate: a checkable lower bound on the nets that cannot all be routed, why it is safe, and its limits. | None | Root `README.md` |
 | [`impedance-geometry.md`](impedance-geometry.md) | The layer-specific geometry review for paired signals. | None | [`data/README.md`](../data/README.md) |
 | [`media/`](media/README.md) | Films and pictures of real runs, with the credits of the boards in them. | None | Root `README.md` |
+| [`phone-test.md`](phone-test.md) | A test of the Android app and of the page in Safari that a person does on real phones, with a table for the result. | None | Root `README.md`, [`apps/README.md`](../apps/README.md) |
 | [`results-layout.md`](results-layout.md) | The folders and files AutoPCB writes under `results/`, and the command that writes each. | None | Root `README.md` |
 | [`temperature-sensor-review.md`](temperature-sensor-review.md) | Measured KiCad results, calculated supply, bus and self-heating figures, and a bench bring-up procedure for the catalog temperature sensor design. | None | Root `README.md` |
 | [`usb-breakout-review.md`](usb-breakout-review.md) | Launch dispositions and a bench bring-up procedure for the catalog USB breakout design. | None | Root `README.md` |

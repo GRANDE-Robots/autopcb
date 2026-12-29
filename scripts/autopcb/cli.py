@@ -260,7 +260,8 @@ class CommandParser:
         serve.add_argument(
             "--host",
             default="127.0.0.1",
-            help="address to listen on; use a LAN or Tailscale address for a phone",
+            help="address to listen on; for a phone use a LAN or Tailscale address, or "
+            "0.0.0.0 for every address of this computer",
         )
         serve.add_argument(
             "--port",
@@ -695,7 +696,9 @@ class AutoPcbCommand:
             )
         print(lifetime, flush=True)
         if not local:
-            code = PairingCode.draw(server.url)
+            # An older Windows console would print the escape codes; it is dark anyway.
+            colored = os.name == "posix" and sys.stdout.isatty()
+            code = PairingCode.draw(server.url, colored)
             # A redirected output on Windows cannot hold the code's block characters.
             with contextlib.suppress(UnicodeEncodeError):
                 print(

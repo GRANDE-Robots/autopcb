@@ -24,15 +24,19 @@ img.board { cursor: zoom-in; }
 #viewer { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: #101418; touch-action: pinch-zoom; }
 #viewer img { width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; cursor: grab; user-select: none; }
 #viewer button { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 12px; padding: 0 18px; }
-.actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+#message { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); }
+#message p { margin: 0 0 14px; overflow-wrap: anywhere; }
+#message button { width: 100%; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.actions .act { flex: 1 30%; }
 button.act { min-height: 44px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; }
 button.act:disabled { opacity: .5; }
 .job { padding: 10px 0; border-top: 1px solid var(--line); }
 .job:first-child { border-top: 0; }
 .job .board, .job .act { margin-top: 8px; }
 .job .act { width: 100%; }
-.row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-.pill { font-size: 13px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; }
+.row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: baseline; }
+.pill { font-size: 13px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
 .pill.ok { color: var(--ok); border-color: var(--ok); } .pill.bad { color: var(--bad); border-color: var(--bad); }
 .detail { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .empty, .error { color: var(--muted); }
@@ -58,6 +62,7 @@ header h1 { margin: 0; font-size: 17px; }
   <section aria-labelledby="jobs-title"><h2 id="jobs-title" data-text="jobs"></h2><div id="jobs" class="empty" role="status" aria-live="polite" data-text="no_jobs"></div></section>
 </main>
 <dialog id="viewer"><img alt="" draggable="false"><button class="act" data-text="close"></button></dialog>
+<dialog id="message"><p></p><form method="dialog"><button class="act" data-text="close"></button></form></dialog>
 <!-- Every text the page shows. es, hi and zh-Hans are machine translations that no native speaker has reviewed. -->
 <script id="texts" type="application/json">
 {
@@ -106,6 +111,7 @@ header h1 { margin: 0; font-size: 17px; }
   "status_cancelled": "Cancelled",
   "status_saved_work_in_progress": "Saved, work in progress",
   "status_draft": "Draft",
+  "unreachable": "Cannot reach the computer. Check that autopcb serve is running and that this phone is on the same network or Tailscale.",
   "error_wrong_token": "Missing or wrong access token. Open the newest link that autopcb serve prints.",
   "error_unknown_project": "That project is not in this workspace",
   "error_job_running": "A job is already running for this project",
@@ -156,6 +162,7 @@ header h1 { margin: 0; font-size: 17px; }
   "status_cancelled": "Cancelado",
   "status_saved_work_in_progress": "Guardado, trabajo en curso",
   "status_draft": "Borrador",
+  "unreachable": "No se puede conectar con la computadora. Compruebe que autopcb serve esté en ejecución y que este teléfono esté en la misma red o en Tailscale.",
   "error_wrong_token": "Falta el token de acceso o es incorrecto. Abra el enlace más reciente que imprime autopcb serve.",
   "error_unknown_project": "Ese proyecto no está en este espacio de trabajo",
   "error_job_running": "Ya hay una tarea en curso para este proyecto",
@@ -206,6 +213,7 @@ header h1 { margin: 0; font-size: 17px; }
   "status_cancelled": "रद्द किया गया",
   "status_saved_work_in_progress": "सहेजा गया, काम जारी",
   "status_draft": "ड्राफ़्ट",
+  "unreachable": "कंप्यूटर तक पहुँचा नहीं जा सका। जाँचें कि autopcb serve चल रहा है और यह फ़ोन उसी नेटवर्क या Tailscale पर है।",
   "error_wrong_token": "एक्सेस टोकन नहीं है या गलत है। autopcb serve का दिया हुआ सबसे नया लिंक खोलें।",
   "error_unknown_project": "वह प्रोजेक्ट इस कार्यक्षेत्र में नहीं है",
   "error_job_running": "इस प्रोजेक्ट के लिए एक जॉब पहले से चल रहा है",
@@ -256,6 +264,7 @@ header h1 { margin: 0; font-size: 17px; }
   "status_cancelled": "已取消",
   "status_saved_work_in_progress": "已保存，仍在进行",
   "status_draft": "草稿",
+  "unreachable": "无法连接到电脑。请确认 autopcb serve 正在运行，并且这部手机与电脑在同一网络或 Tailscale 上。",
   "error_wrong_token": "访问令牌缺失或错误。请打开 autopcb serve 输出的最新链接。",
   "error_unknown_project": "该工程不在此工作区中",
   "error_job_running": "此工程已有作业在运行",
@@ -410,23 +419,44 @@ const headers = { Authorization: "Bearer " + token, "Content-Type": "application
 let selected = null;
 const names = {};  // of the projects, by path
 let preview = {};  // the run whose board is shown among the jobs, and its picture once it is drawn
+let listed = false;  // whether the server has named its projects
+let refreshing = false;
 let poll = null;
 
-async function api(path, options = {}) {
-  const response = await fetch(path, { ...options, headers });
-  const body = await response.json();
+/** The body of the server's answer. What went wrong is told in the page's language. */
+async function ask(path, kind, options) {
+  let response, body;
+  try {
+    response = await fetch(path, { ...options, headers });
+    body = await response[response.ok ? kind : "json"]();
+  } catch (error) { throw new Error(local.text("unreachable")); }
   if (response.status === 401 || response.status === 429) clearInterval(poll);
   if (!response.ok) throw new Error(local.explain(body.error || response.statusText));
   return body;
 }
 
+/** Ask for something that the server answers at once; a computer that sleeps never does. */
+async function api(path, options = {}) {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), 10000);
+  try { return await ask(path, "json", { ...options, signal: limit.signal }); }
+  finally { clearTimeout(timer); }
+}
+
+/** Tell what went wrong. The phone apps show no alert() of a page. */
+function tell(error) {
+  const dialog = document.getElementById("message");
+  dialog.querySelector("p").textContent = error.message;
+  if (!dialog.open) dialog.showModal();
+}
+
 /** Load a board into an img element: the project's saved one, or that of a routing run. */
 async function draw(picture, board) {
   const asked = picture.asked = {};
-  const response = await fetch("/api/board.svg?" + new URLSearchParams({ ...board, t: Date.now() }), { headers });
-  const answer = await (response.ok ? response.blob() : response.json());
+  const query = new URLSearchParams({ ...board, t: Date.now() });
+  const answer = await ask("/api/board.svg?" + query, "blob").catch((error) => error);
   if (picture.asked !== asked) return;  // another board was chosen meanwhile
-  if (!response.ok) throw new Error(local.explain(answer.error || response.statusText));
+  if (answer instanceof Error) throw answer;
   URL.revokeObjectURL(picture.src);
   picture.src = URL.createObjectURL(answer);
 }
@@ -444,7 +474,7 @@ async function review(project, name, runId) {
     opened.picture = picture;
   } catch (error) {
     if (preview === opened) preview = {};
-    alert(error.message);
+    tell(error);
   }
   loadJobs();
 }
@@ -503,6 +533,7 @@ async function loadProjects() {
   const box = document.getElementById("projects");
   try {
     const { projects } = await api("/api/projects");
+    listed = true;
     box.replaceChildren();
     if (!projects.length) box.append(text("div", local.text("no_projects"), "empty"));
     for (const project of projects) {
@@ -530,7 +561,7 @@ function choose(project, button) {
 async function start(action, extra = {}, project = selected && selected.path) {
   if (!project) return;
   try { await api("/api/jobs", { method: "POST", body: JSON.stringify({ action, project, ...extra }) }); }
-  catch (error) { alert(error.message); }
+  catch (error) { tell(error); }
   loadJobs();
 }
 
@@ -541,10 +572,11 @@ async function loadJobs() {
     const saves = jobs.filter((job) => job.project === (selected || {}).path && job.status === "saved_work_in_progress").length;
     if (selected && selected.saves !== saves) {  // chosen now, or changed by an apply
       selected.saves = saves;
-      draw(document.getElementById("board"), { project: selected.path }).catch((error) => alert(error.message));
+      draw(document.getElementById("board"), { project: selected.path }).catch(tell);
     }
-    if (!jobs.length) return;
+    if (!jobs.length && box.textContent === local.text("no_jobs")) return;
     box.replaceChildren();
+    if (!jobs.length) box.append(text("div", local.text("no_jobs"), "empty"));
     const saved = new Set();
     for (const job of jobs) {  // newest first
       if (job.status === "saved_work_in_progress") saved.add(job.project);
@@ -575,8 +607,16 @@ document.querySelectorAll(".actions .act").forEach((button) => {
   button.textContent = local.text(button.dataset.action);
   button.onclick = () => start(button.dataset.action);
 });
-loadProjects().then(loadJobs);
-poll = setInterval(loadJobs, 3000);
+/** Show the jobs, and the projects until the server has named them. */
+async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
+  if (!listed) await loadProjects();
+  await loadJobs();
+  refreshing = false;
+}
+refresh();
+poll = setInterval(refresh, 3000);
 </script>
 </body>
 </html>

@@ -10,7 +10,7 @@ A phone cannot run KiCad, so this app is a thin shell that controls `autopcb ser
 2. In the app tap Scan QR code, or paste the link into the text field and tap Pair.
 3. The app calls `/api/info` with the token. Only an AutoPCB API level 1 server that accepts the token is stored; every other answer shows a message (cannot reach the computer, different certificate, not a supported AutoPCB server, token rejected).
 
-The main screen checks the server whenever the app comes to the front. A lost connection or a rejected token covers the page with a message, Retry (lost connection only) and Pair again. A rejected token means the computer's token was replaced with `autopcb serve --new-token`; the app keeps the old pairing until a new link is accepted. The menu item Forget this computer deletes the pairing and returns to the pair screen.
+The main screen checks the server whenever the app comes to the front. A lost connection or a rejected token then covers the page with a message, Retry (lost connection only) and Pair again. While the app stays in front, the page itself tells that the computer is out of reach and recovers. A rejected token means the computer's token was replaced with `autopcb serve --new-token`; the app keeps the old pairing until a new link is accepted. The menu item Forget this computer deletes the pairing and returns to the pair screen.
 
 ## Build and test
 
@@ -30,7 +30,7 @@ The first two build the debug APK (`app/build/outputs/apk/debug/app-debug.apk`),
 - `RendererTest` kills the process that renders the page, as Android does when memory runs out, and expects the page back.
 - `TlsPairFlowTest` pairs over HTTPS with two real `autopcb serve` servers on the computer that runs the emulator. Start them with `bash ../pairing_servers.sh FOLDER` and pass four of the printed values as `-Pandroid.testInstrumentationRunnerArguments.autopcbPortA=...`, `autopcbTokenA`, `autopcbPinA` and `autopcbPortB`. Add `-Pandroid.testInstrumentationRunnerArguments.class=org.granderobots.autopcb.PairFlowTest` to run only the tests that need no server.
 
-They run only in CI (`.github/workflows/android.yml`, API 34 emulator); they have not been run on a developer machine or a real phone.
+They run only in CI (`.github/workflows/android.yml`, API 34 emulator); they have not been run on a developer machine or a real phone. The [phone test](../../docs/phone-test.md) lists what to try on one.
 
 The emulator image has no Google Play services. Where they are present, the WebView loads fonts from them for a few seconds after it starts, and Android closes the app if they restart in that time, as they do about a minute after a new device's first boot. The same could happen on a phone if Play services restart at that moment, but this has not been tried. The app cannot prevent it, and it keeps the pairing.
 

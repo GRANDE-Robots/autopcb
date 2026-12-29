@@ -42,7 +42,7 @@ Unit tests cover the link parser, the certificate pin and the `/api/info` classi
 
 ## Limits
 
-The app is verified only by the CI simulator run; there is no hardware evidence. Two behaviors are not exercised: the main-screen message for a stored token that stops working, and a certificate refused only by the web view after the first check passed. The simulator has no camera, so QR scanning is untested until a real device is used. Installing on a real iPhone needs an Apple Developer account to sign the app.
+The app is verified only by the CI simulator run; there is no hardware evidence. The [phone test](../../docs/phone-test.md) covers the page in Safari on a real iPhone. Two behaviors are not exercised: the main-screen message for a stored token that stops working, and a certificate refused only by the web view after the first check passed. The simulator has no camera, so QR scanning is untested until a real device is used. Installing on a real iPhone needs an Apple Developer account to sign the app.
 
 ## File Structure
 

@@ -24,10 +24,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
         run: |
-          # A job that got no machine is cancelled without a single step.
+          # A job that got no machine is cancelled without a single step. The release then
+          # lacks a file, so its publish job fails, and runs again after that job.
           failed=$(gh api "$RUN/jobs?per_page=100" --jq '[.jobs[]
             | select(.conclusion != "success" and .conclusion != "skipped")
-            | select(.conclusion != "cancelled" or (.steps | length) > 0) | .name] | join(", ")')
+            | {name, ran: (.conclusion != "cancelled" or (.steps | length) > 0)}]
+            | (if all(.ran) then . else map(select(.name != "publish")) end)
+            | map(select(.ran) | .name) | join(", ")')
           if [ -n "$failed" ]; then
             echo "Left alone, because these jobs ran: $failed"
           else

@@ -54,7 +54,9 @@ jobs:
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           mkdir release
-          cp artifacts/*.exe artifacts/*.deb artifacts/*.dmg release/
+          # GitHub may count the installers as built although one of them got no machine.
+          cp "artifacts/AutoPCB-$version-windows.exe" "artifacts/autopcb_${version}_amd64.deb" \
+            "artifacts/AutoPCB-$version-macos-arm64.dmg" "artifacts/AutoPCB-$version-macos-x86_64.dmg" release/
           cp artifacts/app-debug.apk "release/AutoPCB-$version-android-debug.apk"
           (cd release && sha256sum * > SHA256SUMS)
           cat release/SHA256SUMS

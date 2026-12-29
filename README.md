@@ -229,7 +229,7 @@ Software checks, KiCad verification and hardware evidence are reported separatel
 
 ### Release 1.0.0
 
-The manual [Release workflow](.github/workflows/release.yml) runs the rules, tests and app checks on `master`, builds the installers and the Android APK, then drafts the GitHub release with a `SHA256SUMS` file. A second run updates the draft. It is a draft so that a person decides when to publish. The release notes are in [`packaging/release-notes.md`](packaging/release-notes.md).
+The manual [Release workflow](.github/workflows/release.yml) runs the rules, tests and app checks on `master`, builds the installers and the Android APK, then drafts the GitHub release with a `SHA256SUMS` file. A second run updates the draft, and a run that lacks one of the files leaves it as it was. It is a draft so that a person decides when to publish. The release notes are in [`packaging/release-notes.md`](packaging/release-notes.md).
 
 | Artifact | Checked in CI | Not checked |
 | --- | --- | --- |

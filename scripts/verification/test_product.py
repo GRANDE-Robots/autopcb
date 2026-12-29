@@ -11,6 +11,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 
 from core.compat import strict_zip
 import signal
@@ -21,6 +22,7 @@ import time
 import types
 import unittest
 from unittest import mock
+import zlib
 
 from autopcb import cli, design, jobs, qualification
 from autopcb.layout import Layout, MachineBudget
@@ -1374,6 +1376,20 @@ class NativeProductTests(unittest.TestCase):
                             f"{project.board.stem}-{kind}.drl"
                             for kind in ("PTH", "NPTH")
                         },
+                    )
+                    drawing = (fabrication / "assembly.pdf").read_bytes()
+                    self.assertEqual(
+                        {
+                            color
+                            for stream in re.findall(
+                                rb"stream\r?\n(.*?)\r?\nendstream", drawing, re.DOTALL
+                            )
+                            for color in re.findall(
+                                rb"([\d.]+ [\d.]+ [\d.]+) (?:rg|RG)\b",
+                                zlib.decompress(stream),
+                            )
+                        },
+                        {b"0 0 0", b"1 1 1"},
                     )
                     self.assertEqual(
                         report,

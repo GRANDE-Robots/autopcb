@@ -1161,7 +1161,13 @@ class ManufacturingExport:
                 ("pcb", "export", "pdf"),
                 working.board,
                 "assembly.pdf",
-                ("--layers", "F.Fab,B.Fab,F.Silkscreen,B.Silkscreen,Edge.Cuts"),
+                (
+                    "--layers",
+                    "F.Fab,B.Fab,F.Silkscreen,B.Silkscreen,Edge.Cuts",
+                    "--black-and-white",
+                    "--scale",
+                    "0",
+                ),
             )
             snapshot.verify_unchanged()
             manifest = {

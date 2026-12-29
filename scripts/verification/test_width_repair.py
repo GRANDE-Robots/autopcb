@@ -4,13 +4,137 @@ instead of hiding violations.
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+import contextlib
+import io
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest import mock
 from core.project import PROFILE_NAME, SNAPSHOT_ENTRY
 from core.toolchain import kicad_cli
+
+
+class OlderBoardTests(unittest.TestCase):
+    """Checks the width repair of boards that an older KiCad saved."""
+
+    RULE = """(version 1)
+(rule "power" (condition "A.Type == 'Track'") (constraint track_width (min 0.5mm)))
+"""
+
+    def setUp(self):
+        """Write a KiCad 9 project with one track that is narrower than its rule."""
+        import pcbnew
+        from verification.test_route_optimizer import RouteOptimizerTests
+
+        folder = tempfile.TemporaryDirectory(prefix="autopcb-older-board-")
+        self.addCleanup(folder.cleanup)
+        self.project = Path(folder.name)
+        self.source = RouteOptimizerTests.make_board(self.project)
+        board = pcbnew.LoadBoard(str(self.source))
+        track = pcbnew.PCB_TRACK(board)
+        track.SetStart(pcbnew.VECTOR2I_MM(2, 2))
+        track.SetEnd(pcbnew.VECTOR2I_MM(5, 2))
+        track.SetWidth(250000)
+        track.SetLayer(pcbnew.F_Cu)
+        track.SetNet(board.FindNet("SIGNAL"))
+        board.Add(track)
+        pcbnew.SaveBoard(str(self.source), board)
+        # KiCad 9 numbers the nets of a board and does not state this pad setting.
+        text = self.source.read_text(encoding="utf-8")
+        for pattern, older in (
+            (r"\(version \d+\)", "(version 20241229)"),
+            (r"\(net \"SIGNAL\"\)", '(net 1 "SIGNAL")'),
+            (r"\(segment(.*?)\(net 1 \"SIGNAL\"\)", r"(segment\1(net 1)"),
+            (r"\s*\(duplicate_pad_numbers_are_jumpers no\)", ""),
+            (r"\(footprint", '(net 0 "")\n\t(net 1 "SIGNAL")\n\t(footprint'),
+        ):
+            count = 1 if older.startswith(("(version", "(net 0")) else 0
+            text, found = re.subn(pattern, older, text, count=count, flags=re.DOTALL)
+            self.assertTrue(found, pattern)
+        self.source.write_text(text, encoding="utf-8")
+        for name, text in (
+            (
+                "v4.1.kicad_sch",
+                '(kicad_sch (version 20250114) (generator "eeschema") (paper "A4"))',
+            ),
+            ("v4.1.kicad_dru", self.RULE),
+            (
+                PROFILE_NAME,
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "entry": "v4.1.kicad_pro",
+                        "high_speed_reviewed": True,
+                        "differential_pairs": [],
+                    }
+                ),
+            ),
+            (
+                "config/branch_widths.json",
+                '{"schema": 1, "electrically_verified": false, "rails": [], "taps": []}',
+            ),
+        ):
+            path = self.project / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+    def run_command(self, module, *arguments) -> tuple[int, str]:
+        """The exit status of a command on the project, and all that it printed."""
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as printed,
+            contextlib.redirect_stderr(printed),
+        ):
+            status = module.main(["--project", str(self.project), *arguments])
+        return status, printed.getvalue()
+
+    def compile_rules(self) -> None:
+        """Write the managed width rules that a repair needs."""
+        from pcb import branch_widths
+
+        status, printed = self.run_command(branch_widths, "--apply")
+        self.assertEqual(status, 0, printed)
+
+    def test_a_board_in_the_older_format_is_repaired(self):
+        import pcbnew
+        from pcb import width_repair
+
+        self.compile_rules()
+        status, printed = self.run_command(width_repair, "--apply")
+        self.assertEqual(status, 0, printed)
+        board = pcbnew.LoadBoard(str(self.source))
+        self.assertGreaterEqual(min(t.GetWidth() for t in board.Tracks()), 500000)
+        self.assertEqual({p.GetNetname() for p in board.GetPads()}, {"SIGNAL"})
+
+    def test_what_kicad_really_rewrites_is_refused_with_the_next_step(self):
+        from pcb import width_repair
+
+        self.compile_rules()
+        # KiCad 10 writes the layers of such a pad in another way.
+        text = self.source.read_text(encoding="utf-8")
+        text = text.replace('(layers "F.Cu" "F.Mask"', '(layers "F&B.Cu" "F.Mask"')
+        self.source.write_text(text, encoding="utf-8")
+        status, printed = self.run_command(width_repair, "--apply")
+        self.assertEqual(status, 1, printed)
+        self.assertRegex(printed, "Width repair stopped: .*fixed footprints")
+        self.assertIn("save it once, and run this again", printed)
+        self.assertEqual(self.source.read_text(encoding="utf-8"), text)
+
+    def test_a_project_that_does_not_name_its_data_nets_is_told_how(self):
+        from pcb import width_repair
+
+        self.compile_rules()
+        (self.project / PROFILE_NAME).unlink()
+        status, printed = self.run_command(width_repair, "--apply")
+        self.assertEqual(status, 1, printed)
+        self.assertIn("USB_DATA or ETH_DATA", printed)
+
+    def test_rules_are_compiled_for_a_project_without_a_rules_file(self):
+        rules = self.source.with_suffix(".kicad_dru")
+        rules.unlink()
+        self.compile_rules()
+        self.assertTrue(rules.read_text(encoding="utf-8").startswith("(version 1)\n"))
 
 
 class WidthRepairTests(unittest.TestCase):

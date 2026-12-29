@@ -2360,13 +2360,9 @@ class WidthRepair:
             if self.prune_covered
             else None
         )
-        changes = self.protected.differences(
+        self.protected.check_native_save(
             snapshot.board_path.read_bytes(), self.schematic
         )
-        if changes:
-            raise RuntimeError(
-                "Native save preflight changed protected content: " + ", ".join(changes)
-            )
         snapshot.board_path.write_bytes(snapshot.original)
 
     def read_board(self) -> None:

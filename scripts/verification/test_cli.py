@@ -95,12 +95,17 @@ class CommandLineTests(unittest.TestCase):
                     (report["status"], report.get("resume_run_id")), (status, named)
                 )
 
-    def test_version_is_printed(self):
+    def test_the_version_is_printed_with_the_copyright_and_the_license(self):
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             with self.assertRaises(SystemExit) as stopped:
                 cli.parser().parse_args(["--version"])
         self.assertEqual(stopped.exception.code, 0)
-        self.assertEqual(printed.getvalue(), f"AutoPCB {VERSION}\n")
+        lines = printed.getvalue().splitlines()
+        self.assertEqual(lines[0], f"AutoPCB {VERSION}")
+        self.assertEqual(
+            [line.partition(" ")[0] for line in lines[1:]],
+            ["Copyright", "License", "This", "There"],
+        )
 
     def test_the_program_the_package_and_the_ios_app_have_one_version(self):
         project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")

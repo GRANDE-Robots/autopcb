@@ -694,6 +694,29 @@ class DesktopWorkflowTests(unittest.TestCase):
             window.select_project(Path(folder.name) / "board.kicad_pro")
         self.assertFalse(window.open_button.property("primary"))
 
+    def test_the_help_menu_tells_the_licenses_and_where_their_texts_are(self):
+        from autopcb.about import About
+        from autopcb.desktop import Desktop
+
+        folder = tempfile.TemporaryDirectory(prefix="autopcb-window-")
+        self.addCleanup(folder.cleanup)
+        window = Desktop(Path(folder.name), None, None)
+        self.addCleanup(window.close)
+        (entry,) = window.menuBar().actions()[-1].menu().actions()
+        self.assertEqual(entry.text(), "About AutoPCB")
+        with patch.object(self.widgets.QMessageBox, "about") as shown:
+            entry.trigger()
+        text = shown.call_args.args[-1]
+        for part in (
+            About.COPYRIGHT,
+            "GNU General Public License, version 3 or later",
+            "without any warranty",
+            "Qt under the GNU Lesser General Public License, version 3",
+            About.SOURCE,
+            *map(str, About.license_texts()),
+        ):
+            self.assertIn(part, text)
+
     def test_routing_a_board_that_a_silent_kicad_has_open_needs_a_yes(self):
         from autopcb import desktop
 

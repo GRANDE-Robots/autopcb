@@ -21,9 +21,9 @@ import signal
 import sys
 
 from autopcb import design, jobs
+from autopcb.about import About
 from autopcb.layout import Budget, Layout, MachineBudget
 from autopcb.native import Native
-from autopcb.version import VERSION
 from autopcb.workspace import UserData, Workspace
 from core.project import ProjectPaths
 
@@ -87,7 +87,10 @@ class CommandParser:
     def __call__(self) -> argparse.ArgumentParser:
         """The argument parser of the ``autopcb`` command, with one subcommand per action."""
         root = argparse.ArgumentParser(
-            prog="autopcb", description="Plan, check, and export native KiCad designs"
+            prog="autopcb",
+            description="Plan, check, and export native KiCad designs",
+            # Keeps the lines of --version. The subcommands have the usual formatter.
+            formatter_class=argparse.RawDescriptionHelpFormatter,
         )
         root.add_argument(
             "--workspace", type=Path, help="root for config, data and results"
@@ -95,7 +98,7 @@ class CommandParser:
         root.add_argument(
             "--project", type=Path, help="KiCad file or project directory"
         )
-        root.add_argument("--version", action="version", version=f"AutoPCB {VERSION}")
+        root.add_argument("--version", action="version", version=About.VERSION_TEXT)
         root.add_argument(
             "--kicad-cli", type=Path, help="KiCad command-line tool to use"
         )

@@ -9,6 +9,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+from html import escape
 import json
 from pathlib import Path
 import signal
@@ -52,12 +53,14 @@ from PySide6.QtWidgets import (
 )
 
 
+from autopcb.about import About
 from autopcb.board_claim import BoardClaim
 from autopcb.board_view import BoardView
 from autopcb.findings import VerificationFindings
 from autopcb.kicad_button import KiCadButton
 from autopcb.native import Native, own_command
 from autopcb.run_outcome import RunOutcome
+from autopcb.version import VERSION
 from autopcb.workspace import Workspace
 from core.kicad_editor import EditorError, OpenBoards, open_boards
 from core.paths import CACHE_ENV
@@ -191,6 +194,7 @@ class Desktop(QMainWindow):
         self.in_kicad.setCheckable(True)
         self.in_kicad.setChecked(self.kicad_button.shown)
         self.in_kicad.triggered.connect(self.show_in_kicad)
+        self.menuBar().addMenu("Help").addAction("About AutoPCB", self.about)
         self.tabs.setCurrentIndex(2)
         if self.location.is_file():
             self.select_project(self.location)
@@ -1228,6 +1232,24 @@ class Desktop(QMainWindow):
                 "--output",
                 target,
             )
+
+    def about(self) -> None:
+        """Show the version, the copyright, the licenses and where the source code is."""
+        texts = " and ".join(
+            f'<a href="{QUrl.fromLocalFile(path).toString()}">{escape(str(path))}</a>'
+            for path in About.license_texts()
+        )
+        QMessageBox.about(
+            self,
+            "About AutoPCB",
+            f"<h3>AutoPCB {VERSION}</h3><p>{About.COPYRIGHT}</p>"
+            "<p>AutoPCB is free software under the GNU General Public License, version 3 "
+            "or later. It comes without any warranty.</p>"
+            "<p>This window uses Qt under the GNU Lesser General Public License, version "
+            "3. Copyright (C) The Qt Company Ltd. and other contributors.</p>"
+            f"<p>License texts: {texts}</p>"
+            f'<p>Source code: <a href="{About.SOURCE}">{About.SOURCE}</a></p>',
+        )
 
     def closeEvent(self, event):
         """Refuse to close while a job runs, otherwise remove the temporary files."""

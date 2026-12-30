@@ -18,6 +18,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from autopcb.findings import VerificationFindings
@@ -113,6 +114,10 @@ class WrittenSentences:
     def composed() -> list[str]:
         """Messages that the program puts together from parts."""
         kept = "AutoPCB cannot keep a copy of the board in"
+        # A signal ends a process on Linux and macOS only, and Windows names no 9.
+        names = {9: "SIGKILL", 15: "SIGTERM"}
+        with mock.patch("signal.Signals", lambda n: SimpleNamespace(name=names[n])):
+            ended = [Layout._failure("", code) for code in (-9, -15, 3)]
         pad = [{"reference": "J1", "pad": "2"}]
         trace = {"net": "/D+", "signal_layer": "F.Cu", "reference_layer": "B.Cu"}
         gap = {"type": "sampled_reference_gap", "position_mm": {"x": 1, "y": 1}}
@@ -139,7 +144,7 @@ class WrittenSentences:
             *(row.message for row in VerificationFindings(report).rows()),
             # The state of a pair, which follows its names.
             *(reason.split(": ", 1)[1] for reason in reasons.values()),
-            *(Layout._failure("", code) for code in (-9, -15, 3)),
+            *ended,
             *(
                 CheckpointDecoder.changed_files(dict.fromkeys(names, ""), {})
                 for names in ("a", "ab", "abcde")

@@ -42,7 +42,8 @@ app = QApplication(["autopcb-qa", "-platform", "offscreen"])
 def start_job():
     window = next(w for w in app.topLevelWidgets() if isinstance(w, Desktop))
     job = window.process
-    job.started.connect(lambda: print(job.processId(), flush=True))
+    shown_by = type(sys.excepthook).__name__
+    job.started.connect(lambda: print(job.processId(), shown_by, flush=True))
     job.start(sys.executable, ["-c", "import time; time.sleep(60)"])
 
 QTimer.singleShot(0, start_job)
@@ -62,12 +63,13 @@ raise SystemExit(main(["--workspace", sys.argv[1], "desktop"]))
                 ) as desktop,
             ):
                 try:
-                    job = int(desktop.stdout.readline())
+                    job, shown_by = desktop.stdout.readline().split()
+                    self.assertEqual(shown_by, "UnexpectedError")
                     sleep(0.5)
                     desktop.send_signal(number)
                     self.assertEqual(desktop.wait(timeout=15), 0)
                     with self.assertRaises(ProcessLookupError):
-                        os.kill(job, 0)
+                        os.kill(int(job), 0)
                 finally:
                     desktop.kill()
 

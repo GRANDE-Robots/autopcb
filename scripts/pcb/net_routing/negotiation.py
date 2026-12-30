@@ -227,19 +227,21 @@ class NegotiatedPlan:
         }
         return {name: pair for name, pair in places.items() if any(pair)}
 
+    @staticmethod
     def _overlap(
-        self, connection: Connection, tracks: dict[int, int], vias: dict[int, int]
+        copper: tuple[set[int], set[int]], contested: tuple[dict, dict]
     ) -> int:
-        """Count the other nets at the contested places of one connection.
+        """Count the other nets at the contested places of some copper.
 
         Inputs:
-            connection: a planned connection.
-            tracks, vias: contested track places and via cells of its net with their
-                number of other nets.
+            copper: track places and via cells.
+            contested: contested track places and via cells of its net with their number
+                of other nets.
         """
-        places, cells = self._copper((connection,))
-        return sum(tracks.get(place, 0) for place in places) + sum(
-            vias.get(cell, 0) for cell in cells
+        return sum(
+            counts[place]
+            for places, counts in zip(copper, contested)
+            for place in places & counts.keys()
         )
 
     @staticmethod
@@ -283,9 +285,14 @@ class NegotiatedPlan:
                 connections that are left out join them.
         """
         by_name = {net.name: net for net in nets}
+        copper = {
+            (name, link.island): self._copper((link,))
+            for name in contested
+            for link in trees[name]
+        }
         while contested:
             _, name, island = max(
-                (self._overlap(link, *places), name, link.island)
+                (self._overlap(copper[name, link.island], places), name, link.island)
                 for name, places in contested.items()
                 for link in trees[name]
             )
@@ -293,12 +300,18 @@ class NegotiatedPlan:
             before = trees.pop(name)
             tree = self._without(by_name[name], before, {island})
             given_up[name].update(link.island for link in before if link not in tree)
+            # Only places that were contested before can still be.
+            suspect = {
+                other: pair for other, pair in contested.items() if other != name
+            }
             if tree:
-                trees[name] = tree
-                claims.claim(name, *self._copper(tree))
-            contested = self._contested(
-                {other: trees[other] for other in contested if other in trees}, claims
-            )
+                trees[name], suspect[name] = tree, self._copper(tree)
+                claims.claim(name, *suspect[name])
+            contested = {
+                other: pair
+                for other, places in suspect.items()
+                if any(pair := claims.others(other, *places))
+            }
 
     def _uncontested(
         self,
@@ -318,7 +331,11 @@ class NegotiatedPlan:
             The connections of the part and the islands outside it.
         """
         parts = list(range(len(net.islands)))
-        cut = {link.island for link in tree if self._overlap(link, tracks, vias)}
+        cut = {
+            link.island
+            for link in tree
+            if self._overlap(self._copper((link,)), (tracks, vias))
+        }
         kept = self._without(net, tree, cut)
         for link in kept:
             whole, part = parts[link.origin], parts[link.island]

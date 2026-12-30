@@ -357,6 +357,23 @@ class ServeTests(unittest.TestCase):
         self.assertEqual((job.status, job.report), ("failed", {"error": "odd"}))
         self.assertIsNotNone(job.finished)
 
+    def test_a_cancelled_job_is_never_called_failed(self):
+        called = []
+
+        class WatchedJob(Job):
+            """A job that keeps every status it gets."""
+
+            def __setattr__(self, name, value):
+                """Note a status before it is kept."""
+                if name == "status":
+                    called.append(value)
+                super().__setattr__(name, value)
+
+        job = WatchedJob("route", self.entry, cancelled=True)
+        with mock.patch.object(self.runner, "command", side_effect=OSError("ended")):
+            JobRunner._run(self.runner, job, None)
+        self.assertEqual(called, ["running", "cancelled"])
+
     def test_a_job_tells_for_how_long_it_runs_or_ran(self):
         job = Job("route", self.entry, started=100.0)
         with mock.patch("time.time", return_value=142.7):
@@ -416,9 +433,9 @@ class ServeTests(unittest.TestCase):
                 with self.subTest(action=action, moment=moment):
                     ready.unlink(missing_ok=True)
                     asked, ended = self.cancelled(action, code, moment)
-                    self.assertEqual(
-                        (asked["status"], asked["can_cancel"]), ("running", False)
-                    )
+                    # Windows ends the process before the server answers the wish.
+                    self.assertIn(asked["status"], ("running", "cancelled"))
+                    self.assertFalse(asked["can_cancel"])
                     self.assertEqual(
                         (ended["status"], ended["report"]), ("cancelled", {})
                     )
@@ -777,13 +794,9 @@ const settled = () => new Promise((done) => setTimeout(done, 5));
         script = re.search(r"<script>(.*)</script>", page, re.S)
         texts = re.search(r'<script id="texts".*?>(.*?)</script>', page, re.S)
         return subprocess.run(
-            [
-                "node",
-                "-e",
-                self.BROWSER + script.group(1) + tail,
-                texts.group(1),
-                status,
-            ],
+            ["node", "-", texts.group(1), status],
+            # A command line on Windows holds at most 32,767 characters.
+            input=self.BROWSER + script.group(1) + tail,
             capture_output=True,
             text=True,
             encoding="utf-8",

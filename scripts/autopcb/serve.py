@@ -267,11 +267,12 @@ class JobRunner:
             if "native" in report:
                 report["found"] = " · ".join(VerificationFindings(report).counts())
                 del report["native"]["findings"]
-            job.report, job.status = report, report.get("status", "failed")
+            status = report.get("status", "failed")
         except Exception as error:  # else the project would stay busy for good
-            job.report, job.status = {"error": str(error)}, "failed"
-        if job.cancelled and job.status == "failed":
-            job.report, job.status = {}, "cancelled"
+            report, status = {"error": str(error)}, "failed"
+        if job.cancelled and status == "failed":
+            report, status = {}, "cancelled"
+        job.report, job.status = report, status
         job.finished = time.time()
 
     def start(self, action: str, project: str, run_id: str | None = None) -> Job:

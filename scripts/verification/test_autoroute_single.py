@@ -155,10 +155,10 @@ class SingleNetSearchTests(unittest.TestCase):
             def replace(*_):
                 """Lose the power where the board would be replaced."""
                 (copy,) = (record.parent / "preimages").iterdir()
-                self.assertEqual(copy.read_bytes(), source.read_bytes())
-                self.assertTrue(
-                    any(os.path.samestat(copy.stat(), file) for file in flushed)
-                )
+                with copy.open("rb") as stream:
+                    kept = os.fstat(stream.fileno())
+                    self.assertEqual(stream.read(), source.read_bytes())
+                self.assertTrue(any(os.path.samestat(kept, file) for file in flushed))
                 raise KeyboardInterrupt
 
             with (
@@ -217,7 +217,7 @@ class SingleNetSearchTests(unittest.TestCase):
                     self.assertRaisesRegex(RuntimeError, reason) as raised,
                 ):
                     save_working(project, run_id, apply=True, progress=lambda _: None)
-                copy = max((record.parent / "preimages").iterdir())
+                copy = max((record.parent / "preimages").iterdir()).resolve()
                 self.assertIn("The board was already replaced", str(raised.exception))
                 self.assertIn(str(copy), str(raised.exception))
                 for path, content in files.items():

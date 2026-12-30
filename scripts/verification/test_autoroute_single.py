@@ -4,7 +4,9 @@ keep resume state, and that a routed board is saved.
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+import errno
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +15,8 @@ from unittest.mock import Mock, patch
 import pcbnew
 
 from autopcb.native_worker import BoardGeometry, PreviewComparison
+from core.paths import ENTRY_ENV, WORKSPACE_ENV, stored_result
+from core.pcb_io import BoardSaveGuard
 from pcb.net_routing.native import sha
 from pcb.net_routing.runner import run_project
 from pcb.net_routing.working_save import save_working
@@ -72,6 +76,18 @@ class SingleNetSearchTests(unittest.TestCase):
         path.write_text(json.dumps(state), encoding="utf-8")
         return run_id, path
 
+    def routed_run(self, project):
+        """Create a project with a run whose preview connects both nets.
+
+        Inputs:
+            project: Folder that receives the project files.
+        Outputs:
+            The board path, the run ID and the path of the run's record.
+        """
+        source = self.project(project)
+        run_id = run_project(project, max_rounds=1, workers=2)["run_id"]
+        return source, run_id, project / "results" / "autoroute" / f"{run_id}.json"
+
     def test_single_net_planning_is_resumable_and_keeps_saved_board(self):
         with tempfile.TemporaryDirectory() as temporary:
             project = Path(temporary)
@@ -117,12 +133,121 @@ class SingleNetSearchTests(unittest.TestCase):
                 )
             self.assertEqual(saved["shown_in_kicad"], sha(source))
             self.assertEqual(saved["status"], "saved_work_in_progress")
+            self.assertIsNone(saved["record_error"])
             self.assertRegex(saved["preimage"], r"\d{8}T\d{6}Z-v4\.1\.kicad_pcb$")
             self.assertEqual(Path(saved["preimage"]).read_bytes(), before)
             tracks = pcbnew.LoadBoard(str(source)).GetTracks()
             self.assertEqual(
                 {str(track.GetNetname()) for track in tracks}, {"SIGNAL", "OTHER"}
             )
+
+    def test_the_board_before_is_on_the_disk_when_the_board_is_replaced(self):
+        flush, flushed = os.fsync, []
+
+        def fsync(descriptor):
+            """Remember which file is flushed."""
+            flushed.append(os.fstat(descriptor))
+            flush(descriptor)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            source, run_id, record = self.routed_run(project)
+
+            def replace(*_):
+                """Lose the power where the board would be replaced."""
+                (copy,) = (record.parent / "preimages").iterdir()
+                with copy.open("rb") as stream:
+                    kept = os.fstat(stream.fileno())
+                    self.assertEqual(stream.read(), source.read_bytes())
+                self.assertTrue(any(os.path.samestat(kept, file) for file in flushed))
+                raise KeyboardInterrupt
+
+            with (
+                patch.object(OpenEditor, "holding", return_value=None),
+                patch.object(os, "fsync", fsync),
+                patch.object(BoardSaveGuard, "save", side_effect=replace),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                save_working(project, run_id, apply=True, progress=lambda _: None)
+
+    def test_a_saved_board_is_reported_though_its_run_record_cannot_be_written(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            source, run_id, record = self.routed_run(project)
+            before, recorded, window = source.read_bytes(), record.read_bytes(), Mock()
+            full = OSError(errno.ENOSPC, "No space left on device")
+            with (
+                patch.object(OpenEditor, "holding", return_value=window),
+                patch("pcb.net_routing.working_save._save", side_effect=full),
+            ):
+                saved = save_working(
+                    project, run_id, apply=True, progress=lambda _: None
+                )
+            self.assertEqual(saved["status"], "saved_work_in_progress")
+            self.assertEqual(
+                saved["record_error"],
+                "The record of this run could not be updated: No space left on device. "
+                "To route further, start a new preview.",
+            )
+            self.assertEqual(Path(saved["preimage"]).read_bytes(), before)
+            self.assertNotEqual(source.read_bytes(), before)
+            self.assertEqual(record.read_bytes(), recorded)
+            window.show.assert_called_once_with()
+
+    def test_the_record_of_a_run_in_the_older_folder_follows_the_saved_board(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project, workspace = Path(temporary, "board"), Path(temporary, "workspace")
+            project.mkdir()
+            workspace.mkdir()
+            source, run_id, older = self.routed_run(project)
+            (older.parent / "active.lock").unlink()
+            recorded = older.read_bytes()
+            variables = {ENTRY_ENV: str(source), WORKSPACE_ENV: str(workspace)}
+            with (
+                patch.dict(os.environ, variables),
+                patch.object(OpenEditor, "holding", return_value=None),
+            ):
+                saved = save_working(
+                    project, run_id, apply=True, progress=lambda _: None
+                )
+                record = stored_result(project, "autoroute", older.name)
+            self.assertIsNone(saved["record_error"])
+            self.assertTrue(record.is_relative_to(workspace.resolve()))
+            self.assertEqual(
+                json.loads(record.read_text())["checkpoint"]["inputs"][source.name],
+                sha(source),
+            )
+            self.assertEqual(older.read_bytes(), recorded)
+
+    def test_an_error_after_the_board_was_replaced_names_the_copy_of_it(self):
+        save = BoardSaveGuard.save
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            source, run_id, record = self.routed_run(project)
+            schematic = source.with_suffix(".kicad_sch")
+            files = {path: path.read_bytes() for path in (source, schematic)}
+            for changed, reason in (
+                (source, "did not match the checked preview"),
+                (schematic, "v4.1.kicad_sch changed during saving"),
+            ):
+
+                def replace(guard, *args):
+                    """Save, and let another program change a file right after it."""
+                    save(guard, *args)
+                    changed.write_bytes(changed.read_bytes() + b"\n")
+
+                with (
+                    self.subTest(changed=changed.name),
+                    patch.object(OpenEditor, "holding", return_value=None),
+                    patch.object(BoardSaveGuard, "save", replace),
+                    self.assertRaisesRegex(RuntimeError, reason) as raised,
+                ):
+                    save_working(project, run_id, apply=True, progress=lambda _: None)
+                copy = max((record.parent / "preimages").iterdir()).resolve()
+                self.assertIn("The board was already replaced", str(raised.exception))
+                self.assertIn(str(copy), str(raised.exception))
+                for path, content in files.items():
+                    path.write_bytes(content)
 
     def test_a_new_run_starts_with_one_plan_for_every_net(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -46,10 +46,10 @@ class ReworkWeights:
         """
         if raw is None:
             return cls()
-        if not isinstance(raw, dict) or set(raw) - {
-            field.name for field in fields(cls)
-        }:
-            raise ValueError("Unknown rework weights")
+        if not isinstance(raw, dict):
+            raise ValueError("rework must be an object")
+        if unknown := sorted(set(raw) - {field.name for field in fields(cls)}):
+            raise ValueError(f"Unknown rework weights: {', '.join(unknown)}")
         result = cls(**raw)
         if any(
             isinstance(value, bool)

@@ -1,13 +1,13 @@
 // PairScreenUITests.swift
-// Responsibility: UI tests of the pair screen without a server: its controls, the
-// license it opens, the unreachable message for a link that cannot connect, and the
-// phone language choosing the texts.
+// Responsibility: UI tests of the pair screen without autopcb serve: its controls,
+// the license it opens, the unreachable message for a link that cannot connect, a
+// cancelled pairing, and the phone language choosing the texts.
 //
 // Copyright: GRANDE Robots and Aaron John Sabu
 
 import XCTest
 
-/// The pair screen on a phone that has no server to reach.
+/// The pair screen on a phone that has no real server to reach.
 final class PairScreenUITests: XCTestCase {
     private let screen = PairScreen()
 
@@ -34,6 +34,26 @@ final class PairScreenUITests: XCTestCase {
         screen.launchUnpaired()
         screen.pair(with: "http://127.0.0.1:1/#token=x")
         XCTAssertTrue(screen.message().contains("Cannot reach the computer"))
+    }
+
+    func testACancelledPairingKeepsTheComputerOfBefore() throws {
+        let before = try HeldServer(holding: false)
+        let other = try HeldServer(holding: true)
+        screen.launchUnpaired()
+        screen.pair(with: before.link)
+        // The page of this server cannot load, so the app offers to pair again.
+        let again = screen.app.buttons["Pair again"]
+        XCTAssertTrue(again.waitForExistence(timeout: 60), screen.app.debugDescription)
+        again.tap()
+        XCTAssertTrue(screen.app.buttons["pairButton"].waitForExistence(timeout: 10))
+        screen.pair(with: other.link)
+        screen.app.buttons["Cancel"].tap()
+        other.answer()
+        XCTAssertTrue(again.waitForExistence(timeout: 10))
+        // A pairing that went on would now ask the other computer for its page.
+        Thread.sleep(forTimeInterval: 5)
+        XCTAssertEqual(other.asked, ["/api/info"])
+        screen.forget()
     }
 
     func testTheAboutButtonOpensTheLicense() {

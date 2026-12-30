@@ -1,6 +1,6 @@
 // MainView.swift
 // Responsibility: the main screen: the web view, the connection overlays,
-// the button that opens the license and the Forget this computer button.
+// the button that opens the license and the Forget this computer button, which asks.
 //
 // Copyright: GRANDE Robots and Aaron John Sabu
 
@@ -9,6 +9,7 @@ import SwiftUI
 /// Shows the paired computer's page with state overlays.
 struct MainView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var isAskingToForget = false
     /// The pairing being shown.
     let link: PairingLink
 
@@ -19,7 +20,9 @@ struct MainView: View {
                 onFailure: { model.markConnectionLost() }
             )
             .overlay {
-                overlay
+                if let text = model.connection.message {
+                    card(text, retry: model.connection != .rejected)
+                }
             }
             .navigationTitle("AutoPCB")
             .navigationBarTitleDisplayMode(.inline)
@@ -28,37 +31,41 @@ struct MainView: View {
                     AboutLink()
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("forget", role: .destructive) { model.forget() }
+                    Button("forget", role: .destructive) { isAskingToForget = true }
                 }
+            }
+            .alert("forget", isPresented: $isAskingToForget) {
+                Button("forget", role: .destructive) { model.forget() }
+                Button("cancel", role: .cancel) {}
+            } message: {
+                Text("forget_warning")
             }
         }
     }
 
-    @ViewBuilder
-    private var overlay: some View {
-        switch model.connection {
-        case .online:
-            EmptyView()
-        case .lost(let text):
-            card(text, retry: true)
-        case .rejected:
-            card(ServerState.tokenRejected.message, retry: false)
+    /// A plain message over the page, with Pair again and an optional Retry. It scrolls
+    /// when the text is too large for the screen.
+    private func card(_ text: String, retry: Bool) -> some View {
+        ViewThatFits(in: .vertical) {
+            content(text, retry: retry)
+            ScrollView { content(text, retry: retry) }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.background)
     }
 
-    /// A plain message card with optional Retry and Pair again buttons.
-    private func card(_ text: String, retry: Bool) -> some View {
+    /// The text and the buttons of the card.
+    private func content(_ text: String, retry: Bool) -> some View {
         VStack(spacing: 12) {
             Text(text).multilineTextAlignment(.center)
             if retry {
                 Button("retry") { Task { await model.recheck() } }
                     .buttonStyle(.borderedProminent)
             }
-            Button("pair_again") { model.forget() }
+            Button("pair_again") { model.pairAgain(true) }
                 .buttonStyle(.bordered)
         }
         .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background)
+        .frame(maxWidth: .infinity)
     }
 }

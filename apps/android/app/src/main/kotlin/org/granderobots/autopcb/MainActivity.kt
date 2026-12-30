@@ -17,6 +17,7 @@ import android.webkit.WebView
 import android.widget.Button
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 
 /** Shows the paired AutoPCB page, or an overlay when the server cannot be used. */
 class MainActivity : MenuActivity() {
@@ -102,15 +103,23 @@ class MainActivity : MenuActivity() {
         return super.onCreateOptionsMenu(menu)
     }
 
-    /** Clears the pairing and returns to the pair screen. */
+    /** Asks, because the phone alone cannot pair again, then clears the pairing. */
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (item.itemId != R.id.forget) return super.onOptionsItemSelected(item)
-        store.clear()
-        pairAgain()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.forget)
+            .setMessage(R.string.forget_warning)
+            .setPositiveButton(R.string.forget) { _, _ ->
+                store.clear()
+                pairAgain()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
         return true
     }
 
     private fun check() {
+        overlayText.setText(R.string.status_checking)
         background.run({ infoClient(link) }) { status ->
             if (status == ServerStatus.READY) {
                 overlay.visibility = View.GONE
@@ -124,9 +133,9 @@ class MainActivity : MenuActivity() {
 
     private fun showOverlay(text: Int, canRetry: Boolean) {
         reloadNeeded = true
-        overlayText.setText(text)
         retryButton.visibility = if (canRetry) View.VISIBLE else View.GONE
         overlay.visibility = View.VISIBLE
+        overlayText.setText(text) // last, because only a visible text is announced
     }
 
     private fun pairAgain() {

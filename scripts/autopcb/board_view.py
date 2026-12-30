@@ -214,7 +214,7 @@ class BoardView(QGraphicsView):
         return items
 
     def add_open(self, connection: dict, *, width: int, ends: bool) -> list:
-        """Draw a line for an open connection, as wide on screen at every zoom.
+        """Draw a dashed line for an open connection, as wide on screen at every zoom.
 
         Inputs:
             connection: Its ends in mm and its label.
@@ -226,7 +226,9 @@ class BoardView(QGraphicsView):
         missing = QPen(QColor(BoardColors.OPEN), width)
         missing.setCosmetic(True)
         places = connection["start"], connection["end"]
-        items = [self.scene().addLine(*places[0], *places[1], missing)]
+        dashed = QPen(missing)
+        dashed.setDashPattern([2.5, 2.5])
+        items = [self.scene().addLine(*places[0], *places[1], dashed)]
         for place in places if ends else ():
             ring = self.scene().addEllipse(-6, -6, 12, 12, missing)
             ring.setFlag(ring.GraphicsItemFlag.ItemIgnoresTransformations)

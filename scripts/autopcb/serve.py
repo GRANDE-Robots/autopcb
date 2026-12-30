@@ -13,6 +13,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import hashlib
 import io
@@ -21,6 +22,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import ssl
 import subprocess
@@ -36,16 +38,34 @@ from socketserver import TCPServer
 from urllib.parse import parse_qs, urlsplit
 
 from autopcb.board_picture import BoardPicture
+from autopcb.findings import VerificationFindings
 from autopcb.native import engine_path, own_command
 from autopcb.version import VERSION
 from autopcb.workspace import Workspace
+from core.paths import CACHE_ENV
 
 PAGE = Path(__file__).with_name("serve.html")
 
 
+class ServeLog:
+    """Writes what happened to standard error, with the local time in front."""
+
+    def __call__(self, line: str) -> None:
+        """Write one line."""
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        print(now, line, file=sys.stderr, flush=True)
+
+
+log = ServeLog()
+
+
 @dataclass
 class Job:
-    """One CLI action started from the page, with its status, timing and report."""
+    """One CLI action started from the page, with its status, timing and report.
+
+    ``process`` runs the action once it has started. ``cancelled`` tells that somebody
+    asked to end the job, not that it has ended.
+    """
 
     action: str
     project: str
@@ -54,6 +74,14 @@ class Job:
     started: float = field(default_factory=time.time)
     finished: float | None = None
     report: dict | None = None
+    cancelled: bool = False
+    process: subprocess.Popen | None = None
+
+    @property
+    def can_cancel(self) -> bool:
+        """Whether the job runs, changes no files of the user and may still be ended."""
+        running = self.finished is None and not self.cancelled
+        return running and self.action in ("verify", "route")
 
     def as_dict(self) -> dict:
         """The job as the JSON record the page shows."""
@@ -64,6 +92,8 @@ class Job:
             "status": self.status,
             "started": self.started,
             "finished": self.finished,
+            "seconds": int((self.finished or time.time()) - self.started),
+            "can_cancel": self.can_cancel,
             "report": self.report,
         }
 
@@ -73,7 +103,7 @@ class JobRunner:
 
     ACTIONS = {
         "verify": (),
-        "route": ("--rounds", "10", "--seconds", "30"),
+        "route": (),
         "apply": (),
         "export": ("--draft",),
     }
@@ -144,51 +174,109 @@ class JobRunner:
             job.report = {**(job.report or {}), "step": record}
         return True
 
-    def _run(self, job: Job, run_id: str | None) -> None:
-        """Run a job's command to completion and store its report.
+    @staticmethod
+    def _end(process: subprocess.Popen) -> None:
+        """Ask a command to end, on Windows by force together with its children."""
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True
+            )
+        else:
+            process.terminate()
+
+    def cancel(self, job_id: str) -> Job:
+        """End a running search or check. The design stays as it is.
 
         Outputs:
-            None. The report is the JSON the command printed, or the last 2000 characters
-            of its error output, without progress records, when it printed none. The
-            status comes from the report and is ``failed`` when it has none or the command
-            cannot run.
+            The job, which runs until its process has ended. One that has ended, or that
+            changes files, goes on unchanged. Raises LookupError for an unknown ID.
+        """
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if job is None:
+                raise LookupError("This server does not know that job")
+            if job.can_cancel:
+                job.cancelled = True
+                if job.process:
+                    self._end(job.process)
+        return job
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _scratch():
+        """A folder for a command's temporary files, deleted when the command has ended.
+
+        Windows ends a cancelled command by force, so it cannot delete them itself.
+        """
+        folder = tempfile.mkdtemp(prefix="autopcb-serve-")
+        try:
+            yield folder
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _report(self, job: Job, *arguments: str) -> dict:
+        """Run a job's command and wait for its report.
+
+        Outputs:
+            The JSON the command printed, or the last 2000 characters of its error
+            output, without progress records, as ``error`` when it printed none.
+        """
+        with (
+            self._scratch() as scratch,
+            tempfile.TemporaryFile("w+", errors="replace") as output,
+            subprocess.Popen(
+                self.command(job.project, job.action, *arguments),
+                stdout=output,
+                stderr=subprocess.PIPE,
+                text=True,
+                errors="replace",
+                env={
+                    **self.environment(),
+                    CACHE_ENV: tempfile.gettempdir(),
+                    **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), scratch),
+                },
+            ) as process,
+        ):
+            with self.lock:
+                job.process = process
+                if job.cancelled:
+                    self._end(process)
+            notes = [line for line in process.stderr if not self._progress(job, line)]
+            process.wait()
+            output.seek(0)
+            printed = output.read()
+        if printed.strip():
+            return json.loads(printed)
+        return {"error": "".join(notes)[-2000:]}
+
+    def _run(self, job: Job, run_id: str | None) -> None:
+        """Run a job to its end and store its report and status.
+
+        Outputs:
+            None. The report of a check counts its findings in ``found``. The status
+            comes from the report. It is ``failed`` when the report has none or anything
+            goes wrong, and ``cancelled`` when the command was ended before it reported.
         """
         arguments = [*self.ACTIONS[job.action]]
         if job.action == "apply":
             arguments.append(run_id)
         try:
-            with (
-                tempfile.TemporaryFile("w+", errors="replace") as output,
-                subprocess.Popen(
-                    self.command(job.project, job.action, *arguments),
-                    stdout=output,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    errors="replace",
-                    env=self.environment(),
-                ) as process,
-            ):
-                notes = [
-                    line for line in process.stderr if not self._progress(job, line)
-                ]
-                process.wait()
-                output.seek(0)
-                printed = output.read()
-            job.report = (
-                json.loads(printed)
-                if printed.strip()
-                else {"error": "".join(notes)[-2000:]}
-            )
+            report = self._report(job, *arguments)
             # The page asks for every report again and again, and shows only the counts.
-            job.report.pop("open_items", None)
-            job.report.get("native", {}).pop("findings", None)
-            job.status = job.report.get("status", "failed")
-        except (OSError, ValueError) as error:
-            job.report, job.status = {"error": str(error)}, "failed"
+            report.pop("open_items", None)
+            if "native" in report:
+                report["found"] = " · ".join(VerificationFindings(report).counts())
+                del report["native"]["findings"]
+            status = report.get("status", "failed")
+        except Exception as error:  # else the project would stay busy for good
+            report, status = {"error": str(error)}, "failed"
+        if job.cancelled and status == "failed":
+            report, status = {}, "cancelled"
+        job.report, job.status = report, status
         job.finished = time.time()
 
     def start(self, action: str, project: str, run_id: str | None = None) -> Job:
-        """Start a job on its own daemon thread.
+        """Start a job on its own thread, which a server that stops waits for.
 
         Inputs:
             action: One of ACTIONS.
@@ -210,7 +298,8 @@ class JobRunner:
                 raise RuntimeError("A job is already running for this project")
             job = Job(action, project)
             self.jobs[job.id] = job
-        threading.Thread(target=self._run, args=(job, run_id), daemon=True).start()
+        # A daemon, which a request's thread is, would leave the job's temporary folder.
+        threading.Thread(target=self._run, args=(job, run_id), daemon=False).start()
         return job
 
 
@@ -250,7 +339,7 @@ class TokenLockout:
         """Record one wrong token from the client and log it to standard error."""
         with self.lock:
             self.failures[client] = [*self.recent(client), self.clock()]
-        print(f"autopcb serve: wrong access token from {client}", file=sys.stderr)
+        log(f"autopcb serve: wrong access token from {client}")
 
 
 class ServeApp:
@@ -379,11 +468,9 @@ class ServeApp:
                     "authorized": authorized,
                 },
             )
-        if silenced:
-            return self.json(429, {"error": "Too many wrong tokens; wait a minute"})
         if not authorized:
             return self.json(
-                401,
+                429 if silenced else 401,
                 {
                     "error": "Missing or wrong access token. Open the newest link "
                     "that autopcb serve prints."
@@ -418,6 +505,9 @@ class ServeApp:
                     request.get("run_id"),
                 )
                 return self.json(202, job.as_dict())
+            if method == "POST" and parts.path == "/api/cancel":
+                job = self.runner.cancel(json.loads(body or b"{}").get("job", ""))
+                return self.json(200, job.as_dict())
         except LookupError as error:
             return self.json(404, {"error": str(error)})
         except RuntimeError as error:
@@ -648,7 +738,7 @@ class TlsHttpServer(ThreadingHTTPServer):
             line = f"Dropped a connection from {client_address[0]}: {failure}"
             if line not in self.dropped:
                 self.dropped.add(line)
-                print(line, file=sys.stderr, flush=True)
+                log(line)
         else:
             super().handle_error(request, client_address)
 
@@ -676,6 +766,10 @@ class Server:
 
         class Handler(BaseHTTPRequestHandler):
             """Pass each HTTP request to the app."""
+
+            # Seconds for a client to send or take something; without TLS, for the
+            # whole answer. A big board on a slow network needs many.
+            timeout = 60
 
             def _reply(self, method: str) -> None:
                 """Pass one request to the app and send its response, never cached."""

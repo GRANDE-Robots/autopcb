@@ -45,11 +45,17 @@ class JsonRecordWriter:
             path: File to create; it must not exist.
             record: JSON-compatible record; NaN is refused.
         Outputs:
-            None. Raises FileExistsError when the file exists.
+            None. Raises FileExistsError when the file exists. A file that could not be
+            written whole, for example on a full disk, is deleted again.
         """
-        with path.open("x", encoding="utf-8", newline="\n") as handle:
-            json.dump(record, handle, indent=2, ensure_ascii=False, allow_nan=False)
-            handle.write("\n")
+        created = path.open("x", encoding="utf-8", newline="\n")
+        try:
+            with created as handle:
+                json.dump(record, handle, indent=2, ensure_ascii=False, allow_nan=False)
+                handle.write("\n")
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
 
 
 write_json = JsonRecordWriter()

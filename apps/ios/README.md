@@ -13,7 +13,9 @@ A thin SwiftUI shell that controls `autopcb serve` running on your computer. A p
 
 The button with an "i" at the top of both screens shows the copyright, the license and where the source code is.
 
-Messages: unreachable (any network error or a 5 second timeout), different certificate, not an AutoPCB server or unsupported API level, token rejected, or ready.
+Messages: unreachable (any network error or a 5 second timeout), different certificate, not an AutoPCB server or unsupported API level, token rejected, or ready. VoiceOver reads each one.
+
+When the computer cannot be used, a message with Pair again, and Retry for a lost connection, covers the page. Pair again opens the pair screen; the old pairing stays until a new link is accepted, and Cancel returns to it. Forget this computer asks first, because the phone alone cannot pair again.
 
 ## Build and test
 
@@ -31,20 +33,20 @@ The TLS tests need two servers on the same Mac: start them with `bash ../pairing
 
 The Xcode project is generated from `project.yml` and is not committed. The same steps run in `.github/workflows/ios.yml`, which picks the first available iPhone simulator.
 
-Unit tests cover the link parser, the certificate pin and the `/api/info` classifier. `PairScreenUITests` checks the Scan, link and Pair controls, that the license opens, that `http://127.0.0.1:1/#token=x` shows the unreachable message, and that the phone's language list chooses the texts. `TlsPairingUITests` pairs over HTTPS with a real `autopcb serve` and waits for a project name that appears only after the page has used the token, then checks that a wrong pin, another server's certificate and a wrong token are refused with their own messages. Each test first forgets a stored pairing.
+Unit tests cover the link parser, the certificate pin and the `/api/info` classifier. `PairScreenUITests` checks the Scan, link and Pair controls, that the license opens, that `http://127.0.0.1:1/#token=x` shows the unreachable message, that a cancelled pairing keeps the computer of before, and that the phone's language list chooses the texts. `TlsPairingUITests` pairs over HTTPS with a real `autopcb serve` and waits for a project name that appears only after the page has used the token, then checks that a wrong pin, another server's certificate and a wrong token are refused with their own messages. It also answers No and then Yes to the question of Forget this computer. Each test first forgets a stored pairing.
 
 ## Security notes
 
 - The token, origin and certificate pin are stored as one Keychain item (`kSecClassGenericPassword`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). They are never written to UserDefaults or logged. The token is sent only in the `Authorization` header and in the URL fragment, which never reaches a server log.
 - The web view is locked to the paired origin. Any navigation whose scheme, host or port differs is cancelled without a message, which also blocks `file:` URLs. The web view uses a non-persistent data store.
-- Forget this computer, and Pair again, delete the Keychain item and return to the pair screen. A rejected token means the computer's token was replaced with `autopcb serve --new-token`.
+- Forget this computer deletes the Keychain item, and a new pairing replaces it. A rejected token means the computer's token was replaced with `autopcb serve --new-token`.
 - An https pairing trusts exactly one certificate: the one whose SHA-256 the link carries (`CertificatePin`). The `/api/info` probe and the web view answer every TLS challenge through `PairingLink.answer`, which accepts only the paired host and port presenting that certificate. A different certificate is reported as untrusted and the page is not opened.
 - An `http://` link, from a server without the `phone` extra, is still accepted. `Info.plist` sets `NSAllowsArbitraryLoads` to true for it because the exception for local networks does not cover Tailscale addresses (100.x.y.z or MagicDNS names), which iOS does not treat as local. Over such a link anyone who can see the traffic can read the token, so use it only over a network you trust.
 - `NSLocalNetworkUsageDescription` explains the local network permission prompt; `NSCameraUsageDescription` explains the camera prompt.
 
 ## Limits
 
-The app is verified only by the CI simulator run; there is no hardware evidence. The [phone test](../../docs/phone-test.md) covers the page in Safari on a real iPhone. Two behaviors are not exercised: the main-screen message for a stored token that stops working, and a certificate refused only by the web view after the first check passed. The simulator has no camera, so QR scanning is untested until a real device is used. Installing on a real iPhone needs an Apple Developer account to sign the app.
+The app is verified only by the CI simulator run; there is no hardware evidence. The [phone test](../../docs/phone-test.md) covers the page in Safari on a real iPhone. Three behaviors are not exercised: the main-screen message for a stored token that stops working, with its way back from Pair again, a certificate refused only by the web view after the first check passed, and what VoiceOver reads. The simulator has no camera, so QR scanning is untested until a real device is used. Installing on a real iPhone needs an Apple Developer account to sign the app.
 
 ## File Structure
 

@@ -15,7 +15,7 @@ struct AutoPCBApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if let link = model.pairing {
+                if let link = model.pairing, !model.isPairingAgain {
                     MainView(link: link)
                 } else {
                     NavigationStack { PairView() }

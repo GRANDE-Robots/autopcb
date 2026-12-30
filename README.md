@@ -4,7 +4,7 @@
 
 AutoPCB for KiCad® routes the open connections of a board on a private copy, lets KiCad's own rule check judge every step, and changes your board only when you press Apply.
 
-**Install:** see [Installation](#installation). **Start:** AutoPCB in the application menu, or `autopcb desktop`. **Test:** `python scripts/run.py --project . test` in the source tree, see [Software tests](#software-tests).
+**Install:** see [Installation](#installation). **Start:** AutoPCB in the Start menu, in Applications or in the application menu; from the source tree, `autopcb desktop`. **Test:** `python scripts/run.py --project . test` in the source tree; see [Software tests](#software-tests).
 
 [![KiCad with an unrouted board, AutoPCB routing a copy of it, and KiCad showing the routed board](docs/media/kicad-session.gif)](docs/media/kicad-session.mp4)
 

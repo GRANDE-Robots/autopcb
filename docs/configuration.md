@@ -73,7 +73,7 @@ Nothing writes `priorities`, `net_overrides`, `search`, `recovery` or `rework`. 
 
 ### Top-level keys
 
-`read_config` accepts the keys below. Any other key fails with "unexpected fields in AutoPCB configuration" and the names of these keys, except three that older versions read: `include_nets`, `max_nets` and `max_checkpoints`. A file that holds them still works, but they have no effect: a run routes every net that the policy does not leave out. `route` says so when `include_nets` names a net. Use `exclude_nets` to leave nets out.
+`read_config` accepts the keys below. Any other key fails with "unexpected fields in AutoPCB configuration" and its name, except three that older versions read: `include_nets`, `max_nets` and `max_checkpoints`. A file that holds them still works, but they have no effect: a run routes every net that the policy does not leave out. `route` says so when `include_nets` names a net. Use `exclude_nets` to leave nets out.
 
 | Key | Type | Unit | Default | What it does | Read by |
 | --- | --- | --- | --- | --- | --- |
@@ -309,7 +309,7 @@ Every consumer reads the policy through `read_config` in [`policy_reader.py`](..
 5. Builds `search`, `recovery`, `rework` and `placement` through their own readers, which check the keys, types and ranges listed in the tables.
 6. Hashes the file again and fails with "AutoPCB configuration changed while being read" if it changed during the read.
 
-An invalid policy stops the command before any search. The command prints a JSON report with `status` `blocked` and exits with status 2. The message in `error` begins with "Cannot use the routing policy" and the path of the file, then says what is wrong, for example "unexpected fields in route settings: track_widht_mm". No board is changed.
+An invalid policy stops the command before any search. The command prints a JSON report with `status` `blocked` and exits with status 2. The message in `error` begins with "Cannot use the routing policy" and the path of the file, then says what is wrong, for example "unexpected fields in route settings: widht_mm". No board is changed.
 
 `read_config` does not check the numeric values of `route` or `net_overrides`. Those fail later, when a net's settings are built, with the message of the check that failed, again as a `blocked` result.
 

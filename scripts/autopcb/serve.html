@@ -104,9 +104,9 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
     </section>
     <section id="selected" aria-labelledby="name" hidden>
       <h2 id="name"></h2>
-      <img id="board" class="board" alt="" hidden>
+      <img id="board" class="board" alt="" hidden aria-describedby="mark-words">
       <div id="board-state" class="detail" aria-live="polite"></div>
-      <div id="marked" class="detail" aria-live="polite" hidden><span></span> <button type="button" class="quiet" data-text="remove_mark"></button></div>
+      <div id="marked" class="detail" aria-live="polite" hidden><span id="mark-words"></span> <button type="button" class="quiet" data-text="remove_mark"></button></div>
       <button type="button" id="latest" class="latest" hidden></button>
       <div class="actions" role="group">
         <button class="act" data-action="verify"></button>
@@ -799,7 +799,9 @@ const problems = new Problems(
     const words = [severity, local.explain(row.check), local.explain(row.message), place.name].filter(Boolean).join(" · ");
     marks.put({ at: place.at, words });
     places.open("board");
-    document.getElementById("board").scrollIntoView({ block: "nearest" });
+    const board = document.getElementById("board");
+    board.scrollIntoView({ block: "nearest" });
+    board.focus({ preventScroll: true });  // the button that was tapped is gone with its place
   },
 );
 const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };

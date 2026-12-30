@@ -974,6 +974,7 @@ class Part {
   removeAttribute(name) { delete this[name]; }
   querySelector() { return this.inner ||= new Part("p"); }
   scrollIntoView() {}
+  focus() { this.focused = true; }
   showModal() { this.open = true; }
   close() { this.open = false; this.onclose?.(); }
   all() { return [this, ...this.parts.flatMap((part) => part.all ? part.all() : [])]; }
@@ -1451,6 +1452,20 @@ await settled();
         self.assertEqual((shown, place), (["Show on board"], "board"))
         self.assertEqual((rings, after), (2, 0))  # a dark ring under a light one
         self.assertEqual(told, [False, "Marked: Error · Board · Short · Via"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_jump_to_a_problem_takes_the_focus_to_the_board_that_names_it(self):
+        page = PAGE.read_text("utf-8")
+        # Else the focus falls on the page's body, and nothing tells what is marked.
+        self.assertRegex(page, '<img id="board"[^>]* aria-describedby="mark-words"')
+        self.assertIn('<span id="mark-words"></span>', page)
+        focused = self.screen_output(
+            f"{self.CHOSEN} answers.problems = says({json.dumps(self.LISTED)});"
+            "tabs[2].onclick(); await settled();"
+            "part('problems').all().find((node) => node.tag === 'button').onclick();"
+            "return [places.current, part('board').focused || false];"
+        )
+        self.assertEqual(focused, [["board", True]])
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_the_problems_place_tells_how_it_stands(self):

@@ -55,6 +55,8 @@ final class AppModel: ObservableObject {
 
     private let store = PairingStore()
     private let probe = ServerProbe()
+    /// Counts the pairing attempts, so that one the person left changes nothing.
+    private var attempt = 0
 
     /// Loads the stored pairing, if any.
     init() {
@@ -64,14 +66,18 @@ final class AppModel: ObservableObject {
     /// Pairs from link text and stores the pairing only when the server is ready.
     ///
     /// Inputs: text, a pasted or scanned pairing link.
-    /// Outputs: sets `pairing` on success, otherwise sets `message`.
+    /// Outputs: sets `pairing` on success, otherwise sets `message`; neither when the
+    /// person left the attempt or began another one before the server answered.
     func pair(from text: String) async {
         guard let link = LinkParser()(text) else {
             message = String(localized: "status_bad_link")
             return
         }
+        attempt += 1
+        let current = attempt
         isBusy = true
         let state = await probe(link)
+        guard current == attempt else { return }
         isBusy = false
         guard state == .ready else {
             message = state.message
@@ -88,8 +94,10 @@ final class AppModel: ObservableObject {
     }
 
     /// Opens the pair screen, or closes it again. The stored pairing stays until a new
-    /// link is accepted.
+    /// link is accepted. An attempt that still waits for its server is left.
     func pairAgain(_ isOpen: Bool) {
+        attempt += 1
+        isBusy = false
         message = nil
         isPairingAgain = isOpen
     }

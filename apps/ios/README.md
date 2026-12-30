@@ -33,7 +33,7 @@ The TLS tests need two servers on the same Mac: start them with `bash ../pairing
 
 The Xcode project is generated from `project.yml` and is not committed. The same steps run in `.github/workflows/ios.yml`, which picks the first available iPhone simulator.
 
-Unit tests cover the link parser, the certificate pin and the `/api/info` classifier. `PairScreenUITests` checks the Scan, link and Pair controls, that the license opens, that `http://127.0.0.1:1/#token=x` shows the unreachable message, and that the phone's language list chooses the texts. `TlsPairingUITests` pairs over HTTPS with a real `autopcb serve` and waits for a project name that appears only after the page has used the token, then checks that a wrong pin, another server's certificate and a wrong token are refused with their own messages. It also answers No and then Yes to the question of Forget this computer. Each test first forgets a stored pairing.
+Unit tests cover the link parser, the certificate pin and the `/api/info` classifier. `PairScreenUITests` checks the Scan, link and Pair controls, that the license opens, that `http://127.0.0.1:1/#token=x` shows the unreachable message, that a cancelled pairing keeps the computer of before, and that the phone's language list chooses the texts. `TlsPairingUITests` pairs over HTTPS with a real `autopcb serve` and waits for a project name that appears only after the page has used the token, then checks that a wrong pin, another server's certificate and a wrong token are refused with their own messages. It also answers No and then Yes to the question of Forget this computer. Each test first forgets a stored pairing.
 
 ## Security notes
 

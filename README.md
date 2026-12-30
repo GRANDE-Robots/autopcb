@@ -24,11 +24,11 @@ Each board was stripped of its tracks and vias, kept its ground pour, and was ro
 | --- | ---: | ---: | ---: | ---: | ---: |
 | ecc83 | 15 | 33 | 14 | 0 | 6 to 7 s |
 | sonde xilinx | 25 | 108 | 48 | 0 | 10 to 12 s |
-| complex_hierarchy | 68 | 165 | 87 | 0 | 35 to 66 s |
+| complex_hierarchy | 68 | 165 | 87 | 0 | 27 to 66 s |
 | pic_programmer, with VCC and VPP kept and locked | 63 | 247 | 70 | 0 | 37 to 50 s |
 | interf_u | 25 | 379 | 164 | 7, 15 and 15 | 29, 25 and 38 min |
 
-Every run of the first four ended at 0: four runs each of ecc83 and sonde xilinx, eight of complex_hierarchy and ten of pic_programmer. The runs of complex_hierarchy and some others, among them the 38 minutes of interf_u, shared the computer with other work. Apart from the connections left open on interf_u, KiCad's rule check, with each project's own settings, finds no more problems of any kind on the routed boards than on the original ones. The search time leaves out reading the board and the checks before and after the search. In the film, made while the screen was being recorded, the search took 66 s and the whole preview 79 s. `python scripts/run.py --project . demo record BOARD.kicad_pro FOLDER` repeats a row; add `--keep VCC --keep VPP` for pic_programmer ([demo tools](scripts/demo/README.md)).
+Every run of the first four ended at 0: four runs each of ecc83 and sonde xilinx, eleven of complex_hierarchy and ten of pic_programmer. The runs of complex_hierarchy and some others, among them the 38 minutes of interf_u, shared the computer with other work. Apart from the connections left open on interf_u, KiCad's rule check, with each project's own settings, finds no more problems of any kind on the routed boards than on the original ones. The search time leaves out reading the board and the checks before and after the search. In the film, made while the screen was being recorded, the search took 66 s and the whole preview 79 s. `python scripts/run.py --project . demo record BOARD.kicad_pro FOLDER` repeats a row; add `--keep VCC --keep VPP` for pic_programmer ([demo tools](scripts/demo/README.md)).
 
 ### What it does not do
 

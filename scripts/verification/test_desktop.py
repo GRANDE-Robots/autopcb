@@ -389,6 +389,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             menu = window.menuBar().actions()[0].menu()
             entries = menu.actions()
             menu.setActiveAction(entries[1])
+            menu.resize(menu.sizeHint())
             image = menu.grab().toImage()
             inside = self.qt.QPoint(-4, 4)
             other, marked = (
@@ -396,7 +397,8 @@ class DesktopWorkflowTests(unittest.TestCase):
                 for entry in entries[:2]
             )
             self.assertNotEqual(marked, other)
-            self.assertNotEqual(image.pixelColor(0, image.height() // 2), other)
+            row = menu.actionGeometry(entries[0]).center().y()
+            self.assertNotEqual(image.pixelColor(0, row), other)
 
     def test_a_message_stays_while_a_job_reports_its_time(self):
         from autopcb.desktop import Desktop
@@ -753,12 +755,15 @@ class DesktopWorkflowTests(unittest.TestCase):
 
         folder = tempfile.TemporaryDirectory(prefix="autopcb-window-")
         self.addCleanup(folder.cleanup)
-        window = Desktop(Path(folder.name), None, None)
-        self.addCleanup(window.close)
-        window.location = Path("Temperature sensor " * 8 + ".kicad_pro")
-        with patch.object(window.before, "show_board"):
-            window.show_saved(self.inspected())
-        self.assertLess(window.minimumSizeHint().width(), window.SIZE.width())
+        widths = []
+        for name in ("Sensor", "Temperature sensor " * 8):
+            window = Desktop(Path(folder.name), None, None)
+            self.addCleanup(window.close)
+            window.location = Path(f"{name}.kicad_pro")
+            with patch.object(window.before, "show_board"):
+                window.show_saved(self.inspected())
+            widths.append(window.minimumSizeHint().width())
+        self.assertEqual(widths[0], widths[1])
 
     def test_the_help_menu_tells_the_licenses_and_where_their_texts_are(self):
         from autopcb.about import About

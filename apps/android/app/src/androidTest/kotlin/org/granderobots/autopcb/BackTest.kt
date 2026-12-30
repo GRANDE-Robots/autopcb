@@ -10,7 +10,11 @@ package org.granderobots.autopcb
 import android.content.pm.ActivityInfo
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.Espresso.pressBackUnconditionally
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.ViewMatchers.withId
+import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -68,6 +72,20 @@ class BackTest {
             pressBackUnconditionally()
             screen.eventually { assertEquals("null", screen.evaluateOnMainScreen("history.state")) }
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
+            pressBackUnconditionally()
+            screen.eventually { assertNotEquals(Lifecycle.State.RESUMED, scenario.state) }
+        }
+    }
+
+    @Test
+    fun backLeavesTheAppWhileAMessageCoversThePage() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            pageShown()
+            screen.evaluateOnMainScreen("history.pushState({ place: 'jobs' }, '')")
+            server.stop()
+            scenario.moveToState(Lifecycle.State.STARTED)
+            scenario.moveToState(Lifecycle.State.RESUMED) // which checks the computer again
+            screen.eventually { onView(withId(R.id.overlay_text)).check(matches(withText(R.string.status_unreachable))) }
             pressBackUnconditionally()
             screen.eventually { assertNotEquals(Lifecycle.State.RESUMED, scenario.state) }
         }

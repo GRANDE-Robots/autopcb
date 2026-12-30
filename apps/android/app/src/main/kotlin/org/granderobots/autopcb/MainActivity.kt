@@ -69,15 +69,19 @@ class MainActivity : MenuActivity() {
 
     /**
      * Back closes what is open in the page, then returns to the place it showed before,
-     * and leaves the app when there is neither.
+     * and leaves the app when there is neither, or when a message covers the page.
      */
     private val back = object : OnBackPressedCallback(true) {
-        override fun handleOnBackPressed() = webView.evaluateJavascript(PAGE_BACK) { went ->
-            if (went != "true") {
-                isEnabled = false
-                onBackPressedDispatcher.onBackPressed()
-                isEnabled = true
-            }
+        override fun handleOnBackPressed() {
+            // What the page did under the message would not be seen.
+            if (overlay.visibility == View.VISIBLE) return leave()
+            webView.evaluateJavascript(PAGE_BACK) { went -> if (went != "true") leave() }
+        }
+
+        private fun leave() {
+            isEnabled = false
+            onBackPressedDispatcher.onBackPressed()
+            isEnabled = true
         }
     }
 

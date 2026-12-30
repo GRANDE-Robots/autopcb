@@ -525,6 +525,10 @@ class Desktop(QMainWindow):
         )
         self.resume = self.button("Resume preview", self.resume_preview, bar)
         self.apply_button = self.button("Apply preview", self.apply_preview, bar)
+        self.preview_button.setToolTip(
+            f"{self.preview_button.toolTip()}: routes a private copy of the board. "
+            "The saved board stays as it is until you apply the preview."
+        )
         self.resume.setEnabled(False)
         self.offer_apply(False)
         self.preview_button.setEnabled(False)
@@ -536,24 +540,22 @@ class Desktop(QMainWindow):
         self.undo_button = self.button("Undo apply", self.undo_apply, below)
         self.offer_undo(None)
         box.addLayout(below)
-        split = QSplitter()
-        original, a = self._panel("Saved", self)
-        candidate, b = self._panel("Preview", self)
-        self.before_title = original.findChild(QLabel)
-        self.after_title = candidate.findChild(QLabel)
+        self.split = split = QSplitter()
+        self.saved_panel, a = self._panel("Saved", self)
+        self.preview_panel, b = self._panel("Preview", self)
+        self.before_title = self.saved_panel.findChild(QLabel)
+        self.after_title = self.preview_panel.findChild(QLabel)
         self.before = BoardView("Open a KiCad project to see its saved board here.")
-        self.after = BoardView(
-            "Preview routing works on a private copy of the board and draws its best "
-            "result here while it runs. The saved board stays as it is until you apply "
-            "the preview."
-        )
+        # Its half of the area appears with a board to draw.
+        self.after = BoardView("")
+        self.preview_panel.hide()
         self.before_title.setBuddy(self.before)
         self.after_title.setBuddy(self.after)
         self.before.link(self.after)
         a.addWidget(self.before, 1)
         b.addWidget(self.after, 1)
-        split.addWidget(original)
-        split.addWidget(candidate)
+        split.addWidget(self.saved_panel)
+        split.addWidget(self.preview_panel)
         # Equal shares; without them the longer title gets the wider board.
         split.setSizes([1000, 1000])
         box.addWidget(split, 1)
@@ -814,7 +816,7 @@ class Desktop(QMainWindow):
             # Nothing is routed yet, so the saved board has the same open connections.
             self.unrouted = after["open"]
             self.before.show_board({**before, "open": self.unrouted})
-        self.after.show_board(after)
+        self.show_preview(after)
         self.after_title.setText(
             f"Preview · {self.count(self.shown_opens)} of {self.latest['saved_opens']} "
             "so far"
@@ -954,7 +956,7 @@ class Desktop(QMainWindow):
         self.before_title.setText("Saved")
         self.after_title.setText("Preview")
         self.before.show_board({})
-        self.after.show_board({})
+        self.show_preview({})
         self.tabs.setCurrentIndex(2)
         self.start("inspect", loaded or self.show_saved)
         self.selected.emit(self.location)
@@ -1281,8 +1283,22 @@ class Desktop(QMainWindow):
             told = " ".join(filter(None, (note, outcome, failure)))
             self.review((self.run_id, before, after), told)
             return
+        self.reviewed = None
+        self.show_preview({})
         self.show_counts(before, after)
         self.say(f"{outcome} {failure or self.why_open(result)}".strip())
+
+    def show_preview(self, board: dict) -> None:
+        """Draw the preview, or without one give its half of the area to the saved
+        board.
+
+        Inputs:
+            board: Geometry of the preview, or an empty record.
+        """
+        self.preview_panel.setVisible(bool(board))
+        # Both drawings take their new widths first, so that they show the same place.
+        self.split.refresh()
+        self.after.show_board(board)
 
     def show_counts(self, before: int, after: int) -> None:
         """Name the open connections of the saved board and the preview above them."""
@@ -1336,7 +1352,7 @@ class Desktop(QMainWindow):
         self.reviewed, self.offers = None, []
         self.offer_apply(False)
         self.resume.setEnabled(False)
-        self.after.show_board({})
+        self.show_preview({})
         self.after_title.setText("Preview")
         self.start("inspect", lambda inspected: self.show_saved(inspected, told))
         self.notice(told)
@@ -1353,7 +1369,7 @@ class Desktop(QMainWindow):
         self.show_counts(*preview[1:])
         drawn = self.pairs("Pairs drawn side by side", result["pairs_side_by_side"])
         self.before.show_board({**result["before"], "open": self.unrouted})
-        self.after.show_board(result["after"])
+        self.show_preview(result["after"])
         self.offer_apply(True)
         self.cautions = " ".join(
             filter(

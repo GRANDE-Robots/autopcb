@@ -436,6 +436,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.addCleanup(self.app.setStyleSheet, style)
         self.addCleanup(self.app.setFont, font)
         DesktopLauncher.dress(self.app)
+        window.show_preview(self.board(10))
         window.show()
         window.activateWindow()
         self.assertTrue(self.qtest.qWaitForWindowActive(window))
@@ -468,6 +469,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         window = self._window()
         window.after_title.setMinimumWidth(400)
         window.tabs.setCurrentIndex(2)
+        window.show_preview(self.board(10))
         window.show()
         self.app.processEvents()
         saved, preview = window.findChild(QSplitter).sizes()
@@ -593,23 +595,49 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(view.transform(), whole)
         self.assertTrue(view.focusPolicy() & self.qt.Qt.FocusPolicy.WheelFocus)
 
+    @staticmethod
+    def board(size) -> dict:
+        """A square board with an edge of ``size`` mm, as the drawings take it."""
+        bounds = [[0, 0], [size, size]]
+        return {"outline": [], "bounds": bounds, "tracks": [], "footprints": []}
+
+    @staticmethod
+    def place(view) -> list:
+        """The scale of a view and the point in its middle, in mm."""
+        middle = view.mapToScene(view.viewport().rect().center())
+        return [view.transform().m11(), *middle.toTuple()]
+
+    @staticmethod
+    def same(one, other) -> bool:
+        """Whether two places are the same but for a few pixels."""
+        return all(abs(a - b) < 0.3 for a, b in zip(one, other))
+
+    def test_the_saved_board_has_the_whole_area_until_there_is_a_preview(self):
+        window = self._window()
+        window.show()
+        self.app.processEvents()
+        split = window.saved_panel.parentWidget()
+        self.assertTrue(window.preview_panel.isHidden())
+        self.assertEqual(window.saved_panel.width(), split.width())
+
+        window.before.show_board(self.board(50))
+        window.before.locate(10, 40)
+        window.show_preview(self.board(50))
+        self.app.processEvents()
+        self.assertFalse(window.preview_panel.isHidden())
+        self.assertLess(window.saved_panel.width(), split.width() / 2 + 8)
+        self.assertTrue(self.same(self.place(window.after), self.place(window.before)))
+
+        with patch.object(window, "_launch"):
+            window.select_project(window.location / "amp.kicad_pro")
+        self.app.processEvents()
+        self.assertTrue(window.preview_panel.isHidden())
+        self.assertEqual(window.saved_panel.width(), split.width())
+
     def test_both_boards_show_the_same_place(self):
         from autopcb.board_view import BoardView
 
-        def board(size):
-            """A square board with an edge of ``size`` mm."""
-            bounds = [[0, 0], [size, size]]
-            return {"outline": [], "bounds": bounds, "tracks": [], "footprints": []}
-
-        def place(view):
-            """The scale of a view and the point in its middle, in mm."""
-            middle = view.mapToScene(view.viewport().rect().center())
-            return [view.transform().m11(), *middle.toTuple()]
-
-        def same(one, other) -> bool:
-            """Whether two places are the same but for a few pixels."""
-            return all(abs(a - b) < 0.3 for a, b in zip(one, other))
-
+        board, place, same = self.board, self.place, self.same
         saved, preview = BoardView("Saved"), BoardView("Preview")
         saved.link(preview)
         for view in (saved, preview):

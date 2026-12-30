@@ -22,7 +22,7 @@ class BranchWidthTests(unittest.TestCase):
         import pcbnew
         from pcb.branch_widths import WidthRules
         from pcb.route_validation import _drc
-        from pcb.width_repair import DrcFindings
+        from pcb.widths.findings import DrcFindings
         from verification.test_route_optimizer import RouteOptimizerTests
 
         with tempfile.TemporaryDirectory() as folder:

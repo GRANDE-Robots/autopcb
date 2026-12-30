@@ -150,7 +150,7 @@ class WidthRepairTests(unittest.TestCase):
     def test_only_an_independently_landed_sense_tip_can_be_removed(self):
         import pcbnew
         from pcb.branch_widths import WidthRules
-        from pcb.width_repair import CoveredCopper
+        from pcb.widths.covered import CoveredCopper
         from verification.test_route_optimizer import RouteOptimizerTests
 
         with tempfile.TemporaryDirectory() as folder:
@@ -220,7 +220,8 @@ class WidthRepairTests(unittest.TestCase):
         import pcbnew
         from core.pcb_io import copper_boundary
         from pcb.route_validation import _drc
-        from pcb.width_repair import ShiftedWidening, DrcFindings
+        from pcb.widths.findings import DrcFindings
+        from pcb.widths.shift import ShiftedWidening
         from verification.test_route_optimizer import RouteOptimizerTests
 
         with tempfile.TemporaryDirectory() as folder:
@@ -269,7 +270,9 @@ class WidthRepairTests(unittest.TestCase):
         import pcbnew
         from pcb.net_routing.protection import ProtectedState
         from pcb.route_validation import _drc
-        from pcb.width_repair import CoupledWidening, DrcFindings, WidthEdit
+        from pcb.widths.coupled import CoupledWidening
+        from pcb.widths.edit import WidthEdit
+        from pcb.widths.findings import DrcFindings
         from verification.test_route_optimizer import RouteOptimizerTests
 
         with tempfile.TemporaryDirectory() as directory:
@@ -360,7 +363,7 @@ class WidthRepairTests(unittest.TestCase):
     def test_width_repair_can_reanchor_inside_the_same_fixed_pad(self):
         import pcbnew
         from pcb.net_routing.protection import ProtectedState
-        from pcb.width_repair import WidthReroute
+        from pcb.widths.reroute import WidthReroute
         from verification.test_route_optimizer import RouteOptimizerTests
 
         with tempfile.TemporaryDirectory() as folder:
@@ -501,7 +504,7 @@ class WidthRepairTests(unittest.TestCase):
 
     def test_series_run_extends_away_from_connectivity_wrapped_via(self):
         import pcbnew
-        from pcb.width_repair import SeriesRuns
+        from pcb.widths.series import SeriesRuns
         from pcb.branch_widths import CopperContacts
 
         board = pcbnew.BOARD()
@@ -541,7 +544,7 @@ class WidthRepairTests(unittest.TestCase):
         self.assertEqual((a.x, a.y, b.x, b.y), (1000000, 1000000, 3000000, 2000000))
 
     def test_covered_cleanup_refuses_changed_retained_copper_and_zone_fills(self):
-        from pcb.width_repair import EditProofs, ConnectivityRegression
+        from pcb.widths.proofs import ConnectivityRegression, EditProofs
 
         def trace(uid):
             """Write the native text of a 0.2 mm F.Cu track on the net N.
@@ -575,7 +578,7 @@ class WidthRepairTests(unittest.TestCase):
         self,
     ):
         import pcbnew
-        from pcb.width_repair import CoveredCopper
+        from pcb.widths.covered import CoveredCopper
         from verification.test_route_optimizer import RouteOptimizerTests
 
         with tempfile.TemporaryDirectory() as folder:
@@ -619,7 +622,7 @@ class WidthRepairTests(unittest.TestCase):
 
     def test_covered_cleanup_retains_the_witness_and_keeps_exposed_copper(self):
         import pcbnew
-        from pcb.width_repair import CoveredCopper
+        from pcb.widths.covered import CoveredCopper
 
         board = pcbnew.BOARD()
         board.Add(pcbnew.NETINFO_ITEM(board, "POWER"))
@@ -678,7 +681,7 @@ class WidthRepairTests(unittest.TestCase):
         self,
     ):
         import pcbnew
-        from pcb.width_repair import SeriesRuns
+        from pcb.widths.series import SeriesRuns
 
         board = pcbnew.BOARD()
         board.SetCopperLayerCount(4)
@@ -729,7 +732,7 @@ class WidthRepairTests(unittest.TestCase):
 
     def test_anchored_series_matches_small_offsets_only_between_through_vias(self):
         import pcbnew
-        from pcb.width_repair import SeriesRuns
+        from pcb.widths.series import SeriesRuns
 
         board = pcbnew.BOARD()
         board.SetCopperLayerCount(4)
@@ -770,7 +773,8 @@ class WidthRepairTests(unittest.TestCase):
         self,
     ):
         import pcbnew
-        from pcb.width_repair import WidthReroute, SeriesRuns
+        from pcb.widths.reroute import WidthReroute
+        from pcb.widths.series import SeriesRuns
         from pcb.net_routing.protection import ProtectedState
         from core.kicad_campaign import CampaignPlanner
         from pcb.route_native import _configured_copper_thicknesses
@@ -922,7 +926,7 @@ class WidthRepairTests(unittest.TestCase):
         self,
     ):
         import pcbnew
-        from pcb.width_repair import EditProofs, ConnectivityRegression
+        from pcb.widths.proofs import ConnectivityRegression, EditProofs
         from pcb.net_routing.style import audit_style
 
         def board():
@@ -964,7 +968,7 @@ class WidthRepairTests(unittest.TestCase):
 
     def test_reroute_materializes_short_escape_and_wider_distribution(self):
         import pcbnew
-        from pcb.width_repair import WidthReroute
+        from pcb.widths.reroute import WidthReroute
         from verification.test_route_optimizer import RouteOptimizerTests
 
         with tempfile.TemporaryDirectory() as folder:
@@ -1012,7 +1016,7 @@ class WidthRepairTests(unittest.TestCase):
         self,
     ):
         import pcbnew
-        from pcb.width_repair import WidthReroute
+        from pcb.widths.reroute import WidthReroute
         from pcb.net_routing.protection import ProtectedState
         from verification.test_route_optimizer import RouteOptimizerTests
 
@@ -1080,7 +1084,7 @@ class WidthRepairTests(unittest.TestCase):
                 )
 
     def test_neck_aliases_need_the_same_unchanged_copper_region_and_measurement(self):
-        from pcb.width_repair import DrcFindings
+        from pcb.widths.findings import DrcFindings
 
         def warning(items, value=".1500"):
             """Build a connection width warning for tracks of the net POWER.
@@ -1150,7 +1154,7 @@ class WidthRepairTests(unittest.TestCase):
 
     def test_neck_regions_exclude_changed_nearby_copper_and_zone_mediated_nets(self):
         import pcbnew
-        from pcb.width_repair import NeckRegions
+        from pcb.widths.necks import NeckRegions
         from verification.test_route_optimizer import RouteOptimizerTests
 
         with tempfile.TemporaryDirectory() as folder:
@@ -1204,7 +1208,7 @@ class WidthRepairTests(unittest.TestCase):
 
     def test_reroute_headings_account_for_fixed_neighboring_tracks(self):
         import pcbnew
-        from pcb.width_repair import RouteEnds
+        from pcb.widths.route_ends import RouteEnds
 
         board = pcbnew.BOARD()
 
@@ -1234,7 +1238,7 @@ class WidthRepairTests(unittest.TestCase):
         )
 
     def test_detours_cannot_trade_old_width_errors_for_new_undersized_segments(self):
-        from pcb.width_repair import DrcFindings
+        from pcb.widths.findings import DrcFindings
 
         old = {
             "type": "track_width",
@@ -1269,7 +1273,7 @@ class WidthRepairTests(unittest.TestCase):
         self,
     ):
         import pcbnew
-        from pcb.width_repair import WidthReroute
+        from pcb.widths.reroute import WidthReroute
         from pcb.net_routing.protection import ProtectedState
         from verification.test_route_optimizer import RouteOptimizerTests
 
@@ -1364,7 +1368,7 @@ class WidthRepairTests(unittest.TestCase):
                     self.assertEqual(source.read_bytes(), candidate)
 
     def test_widening_cannot_reuse_a_revoked_or_changed_branch_flow_proof(self):
-        from pcb.width_repair import ConnectivityRegression, EditProofs
+        from pcb.widths.proofs import ConnectivityRegression, EditProofs
 
         proof = (
             '(rule "AutoPCB power tap trace" (constraint track_width (min 0.300mm)))'
@@ -1382,7 +1386,7 @@ class WidthRepairTests(unittest.TestCase):
     def test_known_conflicts_are_removed_before_retrying_unattributed_plane_effects(
         self,
     ):
-        from pcb.width_repair import WidthBatches
+        from pcb.widths.batches import WidthBatches
 
         conflicts = [
             {"items": [{"uuid": "wide"}, {"uuid": "pad"}]},
@@ -1398,7 +1402,7 @@ class WidthRepairTests(unittest.TestCase):
         )
 
     def test_zone_free_monotone_widths_allow_only_native_neck_marker_reassignment(self):
-        from pcb.width_repair import DrcFindings
+        from pcb.widths.findings import DrcFindings
 
         def finding(uid, actual="0.1000"):
             """Build a connection width finding for a track of the net PWR on B.Cu.
@@ -1448,7 +1452,7 @@ class WidthRepairTests(unittest.TestCase):
     def test_known_short_is_attributed_before_partitioning_for_disconnected_ground(
         self,
     ):
-        from pcb.width_repair import DrcFindings
+        from pcb.widths.findings import DrcFindings
 
         before = {
             "violations": [],
@@ -1467,7 +1471,8 @@ class WidthRepairTests(unittest.TestCase):
     def test_batch_search_keeps_safe_widenings_when_another_widening_cuts_a_ground_island(
         self,
     ):
-        from pcb.width_repair import ConnectivityRegression, WidthBatches
+        from pcb.widths.batches import WidthBatches
+        from pcb.widths.proofs import ConnectivityRegression
 
         attempted = []
 
@@ -1497,7 +1502,8 @@ class WidthRepairTests(unittest.TestCase):
         self.assertLessEqual(len(attempted), 12)
 
     def test_exhausted_batch_budget_retains_only_the_last_validated_widths(self):
-        from pcb.width_repair import ConnectivityRegression, WidthBatches
+        from pcb.widths.batches import WidthBatches
+        from pcb.widths.proofs import ConnectivityRegression
 
         def check(widths):
             """Reject every width set.
@@ -1520,7 +1526,7 @@ class WidthRepairTests(unittest.TestCase):
         self.assertEqual(deferred, {"a", "b"})
 
     def test_nothing_is_checked_without_a_candidate(self):
-        from pcb.width_repair import WidthBatches
+        from pcb.widths.batches import WidthBatches
 
         check = mock.Mock()
         self.assertEqual(
@@ -1566,7 +1572,7 @@ class WidthRepairTests(unittest.TestCase):
             self.assertEqual(source.with_suffix(".kicad_dru").read_bytes(), rules)
 
     def test_width_edits_preserve_every_byte_except_width_and_reject_reductions(self):
-        from pcb.width_repair import WidthEdit
+        from pcb.widths.edit import WidthEdit
 
         source = b'(kicad_pcb (version 20260206) (segment (start 1 1) (end 3 1) (width 0.25) (layer "F.Cu") (net "PWR") (uuid "trace")))'
         with tempfile.TemporaryDirectory() as folder:
@@ -1581,7 +1587,7 @@ class WidthRepairTests(unittest.TestCase):
                 WidthEdit.candidate(project, {"trace": 200000})
 
     def test_unknown_drc_units_and_ambiguous_targets_stop_instead_of_guessing(self):
-        from pcb.width_repair import DrcFindings
+        from pcb.widths.findings import DrcFindings
 
         def finding(text, ids=("trace",)):
             """Build a track width finding with the given description.
@@ -1614,7 +1620,7 @@ class WidthRepairTests(unittest.TestCase):
     def test_new_shorts_open_connections_and_degraded_existing_clearance_are_rejected(
         self,
     ):
-        from pcb.width_repair import DrcFindings
+        from pcb.widths.findings import DrcFindings
 
         old = {
             "type": "clearance",
@@ -1642,7 +1648,7 @@ class WidthRepairTests(unittest.TestCase):
     def test_recommendation_falls_back_to_minimum_before_deferring_only_conflicting_tracks(
         self,
     ):
-        from pcb.width_repair import WidthBatches
+        from pcb.widths.batches import WidthBatches
 
         targets = {"wide": 1000000, "safe": 500000}
         minima = {"wide": 600000, "safe": 500000}

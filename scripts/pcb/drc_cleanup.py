@@ -443,7 +443,8 @@ class KeepoutRepair:
         from pcb.grid.route import NoGridRoute, SearchBudgetExceeded, SearchLimitReached
         from pcb.grid.router import GridRouter
         from pcb.grid.units import mm
-        from pcb.width_repair import RouteEnds, SeriesRuns
+        from pcb.widths.route_ends import RouteEnds
+        from pcb.widths.series import SeriesRuns
 
         path = native_path(directory, ".kicad_pcb")
         original = path.read_bytes()
@@ -632,7 +633,7 @@ class KeepoutRepair:
         import pcbnew
         from pcb.net_routing.reference import launch_reference_layer
         from pcb.net_routing.style import audit_style
-        from pcb.width_repair import EditProofs
+        from pcb.widths.proofs import EditProofs
 
         old = {x.m_Uuid.AsString(): x for x in before.GetTracks()}
         new = {x.m_Uuid.AsString(): x for x in after.GetTracks()}
@@ -806,7 +807,8 @@ class DrcCleanup:
         from pcb.net_routing.branch_checks import _verify_cumulative_reference_native
         from pcb.net_routing.run_store import _exclusive, _save
         from pcb.route_validation import _drc
-        from pcb.width_repair import DrcFindings, EditProofs
+        from pcb.widths.findings import DrcFindings
+        from pcb.widths.proofs import EditProofs
 
         project, apply, keepouts = self.project, self.apply, self.keepouts
         assets = asset_root(project)

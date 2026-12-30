@@ -104,8 +104,9 @@ class ToolInputs:
             "core/paths.py",
             "core/native_command.py",
         )
-        grid = sorted((scripts / "pcb" / "grid").glob("*.py"))
-        names += tuple(path.relative_to(scripts).as_posix() for path in grid)
+        for package in ("grid", "widths"):
+            modules = sorted((scripts / "pcb" / package).glob("*.py"))
+            names += tuple(path.relative_to(scripts).as_posix() for path in modules)
         result = {name: _sha(scripts / name) for name in names}
         cli = kicad_cli()
         if not cli.is_file():

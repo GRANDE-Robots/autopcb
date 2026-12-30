@@ -1211,7 +1211,7 @@ class SilkscreenCleanup:
         from pcb.net_routing.isolation import run_native
         from pcb.net_routing.native import Snapshot
         from pcb.net_routing.run_store import _exclusive, _save
-        from pcb.width_repair import DrcFindings
+        from pcb.widths.findings import DrcFindings
 
         project, apply, top_alignment = self.project, self.apply, self.top_alignment
         assets = asset_root(project)

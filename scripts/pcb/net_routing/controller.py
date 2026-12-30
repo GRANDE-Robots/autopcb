@@ -204,8 +204,13 @@ class WorkPlan:
                 items.append(item)
         if len({item.name for item in items}) + len(blocked) != len(work):
             raise ValueError("Board work contains duplicate net names")
-        for name, parts in board_work.get("unplaced", {}).items():
-            blocked[name] = "place these parts on the board first: " + ", ".join(parts)
+        unplaced = board_work.get("unplaced", {})
+        parts = ", ".join(
+            sorted({part for found in unplaced.values() for part in found})
+        )
+        blocked.update(
+            dict.fromkeys(unplaced, f"place these parts on the board first: {parts}")
+        )
         rounds = []
         # Preserve subsystem priority even when unrelated windows happen to overlap.
         for priority in sorted({item.priority for item in items}):

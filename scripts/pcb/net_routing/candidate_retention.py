@@ -299,7 +299,8 @@ class PreviewQualification:
             including invalid counts or a missing key.
         """
         from pcb.net_routing.geometry import intersection, on_segment
-        from pcb.route_optimizer import Point, Segment
+        from pcb.grid.copper import Segment
+        from pcb.grid.points import Point
 
         try:
             counts = (

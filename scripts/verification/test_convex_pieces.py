@@ -9,7 +9,8 @@ import time
 import unittest
 
 from pcb.convex_pieces import convex_pieces
-from pcb.route_optimizer import Obstacle, Point
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
 
 
 class ConvexPiecesTests(unittest.TestCase):

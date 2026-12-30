@@ -12,16 +12,12 @@ from pcb.net_routing.model import Budget, Island, Limits, Net, Site
 from pcb.net_routing.geometry import on_segment
 from pcb.net_routing.smoothing import simplify_route
 from pcb.route_cli import campaign_changes
-from pcb.route_optimizer import (
-    GridRouter,
-    Obstacle,
-    Point,
-    Route,
-    Segment,
-    Via,
-    Weights,
-    mm,
-)
+from pcb.grid.copper import Segment, Via
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.route import Route, Weights
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 from pcb.route_validation import RouteContract, validate_routes
 from verification import test_route_optimizer as route_tests
 

@@ -501,7 +501,7 @@ class RouteEnds:
         """
         import pcbnew
         from core.pcb_io import copper_width
-        from pcb.route_optimizer import DIRECTIONS
+        from pcb.grid.headings import DIRECTIONS
 
         net, layer = track.GetNetCode(), track.GetLayer()
         omitted = removed_ids | {track.m_Uuid.AsString()}
@@ -573,7 +573,8 @@ class RouteEnds:
         """
         import pcbnew
         from pcb.branch_widths import CopperContacts
-        from pcb.route_optimizer import Point, mm
+        from pcb.grid.points import Point
+        from pcb.grid.units import mm
 
         origin = Point(point.x, point.y)
         layer, net = terminal.GetLayer(), terminal.GetNetCode()
@@ -789,7 +790,8 @@ class WidthReroute:
         """
         from pcb.net_routing.rules import RoutingRules
         from pcb.route_native import read_native_obstacles
-        from pcb.route_optimizer import Point, mm
+        from pcb.grid.points import Point
+        from pcb.grid.units import mm
 
         board, minimum, a, b = self.board, self.minimum, self.a, self.b
         self.removed_ids = frozenset(item.m_Uuid.AsString() for item in self.chain)
@@ -825,7 +827,7 @@ class WidthReroute:
 
     def check_budget(self, work: int = 0) -> None:
         """Raise SearchBudgetExceeded once the search budget or the layer's share is spent."""
-        from pcb.route_optimizer import SearchBudgetExceeded
+        from pcb.grid.route import SearchBudgetExceeded
 
         if time.monotonic() >= min(self.deadline, self.attempt_deadline):
             raise SearchBudgetExceeded("Width-rerouting search budget exhausted")
@@ -839,7 +841,7 @@ class WidthReroute:
             The board bytes with the run removed and the route inserted.
         """
         from pcb.route_junctions import junction_changes
-        from pcb.route_optimizer import mm
+        from pcb.grid.units import mm
 
         changes, _ = junction_changes(
             self.board,
@@ -941,14 +943,10 @@ class WidthReroute:
             sampled detour passes. Raises RuntimeError when the board changed during
             planning.
         """
-        from pcb.route_optimizer import (
-            GridRouter,
-            NoGridRoute,
-            Point,
-            SearchBudgetExceeded,
-            SearchLimitReached,
-            mm,
-        )
+        from pcb.grid.points import Point
+        from pcb.grid.route import NoGridRoute, SearchBudgetExceeded, SearchLimitReached
+        from pcb.grid.router import GridRouter
+        from pcb.grid.units import mm
 
         if not self.load() or not self.prepare():
             return None

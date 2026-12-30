@@ -11,7 +11,7 @@ import unittest
 
 import pcbnew
 
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 
 
 class RoutingStyleTests(unittest.TestCase):
@@ -273,7 +273,7 @@ class StandaloneRouteStyleTests(unittest.TestCase):
     ):
         import pcbnew
 
-        from pcb.route_optimizer import mm
+        from pcb.grid.units import mm
         from pcb.route_validation import _dangling_track_identities
 
         def identity(start, end, *, width=0.2, layer=pcbnew.F_Cu, net="N"):
@@ -328,7 +328,7 @@ class StandaloneRouteStyleTests(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        from pcb.route_optimizer import Point
+        from pcb.grid.points import Point
         from pcb.route_validation import RouteContract, validate_routes
         from verification.test_route_optimizer import RouteOptimizerTests
 
@@ -375,7 +375,8 @@ class StandaloneRouteStyleTests(unittest.TestCase):
         import pcbnew
 
         from pcb.net_routing.style import audit_style
-        from pcb.route_optimizer import Point, mm
+        from pcb.grid.points import Point
+        from pcb.grid.units import mm
         from pcb.route_validation import RouteContract, validate_routes
         from verification.test_route_optimizer import RouteOptimizerTests
 
@@ -445,7 +446,8 @@ class StandaloneRouteStyleTests(unittest.TestCase):
         import pcbnew
 
         from pcb.net_routing.style import audit_style
-        from pcb.route_optimizer import Point, mm
+        from pcb.grid.points import Point
+        from pcb.grid.units import mm
         from pcb.route_validation import RouteContract, validate_routes
         from verification.test_route_optimizer import RouteOptimizerTests
 
@@ -509,7 +511,8 @@ class StandaloneRouteStyleTests(unittest.TestCase):
 
         import pcbnew
 
-        from pcb.route_optimizer import Point, mm
+        from pcb.grid.points import Point
+        from pcb.grid.units import mm
         from pcb.route_validation import RouteContract, validate_routes
         from verification.test_route_optimizer import RouteOptimizerTests
 
@@ -583,7 +586,8 @@ class StandaloneRouteStyleTests(unittest.TestCase):
         import pcbnew
 
         from pcb.net_routing.style import audit_style
-        from pcb.route_optimizer import Point, mm
+        from pcb.grid.points import Point
+        from pcb.grid.units import mm
         from pcb.route_validation import RouteContract, validate_routes
         from verification.test_route_optimizer import RouteOptimizerTests
 
@@ -641,7 +645,8 @@ class StandaloneRouteStyleTests(unittest.TestCase):
 
         import pcbnew
 
-        from pcb.route_optimizer import Point, mm
+        from pcb.grid.points import Point
+        from pcb.grid.units import mm
         from pcb.route_validation import RouteContract, validate_routes
         from verification.test_route_optimizer import RouteOptimizerTests
 

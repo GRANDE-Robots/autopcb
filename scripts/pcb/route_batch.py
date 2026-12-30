@@ -43,7 +43,8 @@ from pathlib import Path
 from typing import Any
 
 from pcb.route_cli import _endpoint, _fields, plan, save_validated_campaign
-from pcb.route_optimizer import COPPER_LAYERS, NM_PER_MM, mm
+from pcb.grid.copper import COPPER_LAYERS
+from pcb.grid.units import NM_PER_MM, mm
 from pcb.route_validation import RouteContract, validate_routes
 
 SHARED_FIELDS = {

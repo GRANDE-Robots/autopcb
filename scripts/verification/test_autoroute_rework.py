@@ -25,7 +25,8 @@ from pcb.net_routing.rework import (
 from pcb.net_routing.round_queue import RoundQueue
 from pcb.net_routing.schedule import BoardPlan
 from pcb.route_junctions import junction_changes
-from pcb.route_optimizer import COPPER_LAYERS, Via, mm
+from pcb.grid.copper import COPPER_LAYERS, Via
+from pcb.grid.units import mm
 from pcb.route_validation import CandidateRejected, RouteContract, validate_routes
 from verification import test_net_routing as f
 from verification import test_route_optimizer as boards
@@ -459,7 +460,8 @@ class ReworkTests(unittest.TestCase):
 
     def test_restored_copper_cannot_cross_existing_foreign_copper(self):
         from pcb.net_routing.workflow import _solve_with_terminal_refinement
-        from pcb.route_optimizer import Obstacle, Point
+        from pcb.grid.obstacle import Obstacle
+        from pcb.grid.points import Point
 
         net = f.make_net("SIGNAL", [(0, 0), (8, 0)])
         budget = Budget(Limits(smoothing_trials=0, tree_beam=1))
@@ -758,7 +760,7 @@ class ReworkTests(unittest.TestCase):
         self.assertGreater(plans[0].rework_cost, 0)
 
     def test_local_repair_distinguishes_no_route_from_unexpected_error(self):
-        from pcb.route_optimizer import NoGridRoute
+        from pcb.grid.route import NoGridRoute
 
         contact, endpoint, old_pad = f.site(7, 2), f.site(6, 3.5), f.site(8, 1)
         net = f.Net(
@@ -785,7 +787,8 @@ class ReworkTests(unittest.TestCase):
 
     def test_repair_checks_only_new_geometry_against_unchanged_source_copper(self):
         from pcb.net_routing.workflow import _solve_with_terminal_refinement
-        from pcb.route_optimizer import Obstacle, Point
+        from pcb.grid.obstacle import Obstacle
+        from pcb.grid.points import Point
 
         contact, endpoint, old_pad = f.site(7, 2), f.site(6, 3.5), f.site(8, 1)
         net = f.Net(
@@ -1174,7 +1177,8 @@ class ReworkTests(unittest.TestCase):
 
     def test_near_angle_replacement_costs_rework_and_checks_clearance(self):
         from pcb.net_routing.workflow import _solve_with_terminal_refinement
-        from pcb.route_optimizer import Obstacle, Point
+        from pcb.grid.obstacle import Obstacle
+        from pcb.grid.points import Point
 
         net = f.make_net("SIGNAL", [(0, 0), (8, 0)])
         old = f.segment((0, 0), (8, 0.000015))
@@ -1205,7 +1209,7 @@ class ReworkTests(unittest.TestCase):
 
     def test_near_angle_projections_are_exact_and_bounded(self):
         from pcb.net_routing.rework import ExactAngleProjection
-        from pcb.route_optimizer import GridRouter
+        from pcb.grid.router import GridRouter
 
         for a, b in (
             ((0, 0), (4, 0.000015)),

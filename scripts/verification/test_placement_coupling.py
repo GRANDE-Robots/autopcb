@@ -23,7 +23,8 @@ from pcb.net_routing.model import Site
 from pcb.net_routing.recovery import RecoveryPolicy
 from pcb.net_routing.relocation import placement_requests
 from pcb.net_routing.reroute import compile_reroutes
-from pcb.route_optimizer import Point, mm
+from pcb.grid.points import Point
+from pcb.grid.units import mm
 from verification import test_net_routing as fixture
 from verification import test_route_optimizer as boards
 

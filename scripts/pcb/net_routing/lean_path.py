@@ -15,7 +15,9 @@ from itertools import count
 from pcb.net_routing.geometry import intersection, on_segment
 from pcb.net_routing.model import Net, Site
 from pcb.net_routing.topology import EMPTY_ROUTE, Tree
-from pcb.route_optimizer import Point, Route, Segment, Via
+from pcb.grid.copper import Segment, Via
+from pcb.grid.points import Point
+from pcb.grid.route import Route
 
 
 @dataclass(frozen=True, eq=False)

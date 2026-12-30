@@ -31,7 +31,7 @@ class ZoneStitchGeometryTests(unittest.TestCase):
             native_shortcut_obstacles,
             shortcut_clearance_checker,
         )
-        from pcb.route_optimizer import mm
+        from pcb.grid.units import mm
 
         board = pcbnew.BOARD()
         board.SetCopperLayerCount(6)
@@ -77,7 +77,7 @@ class ZoneStitchGeometryTests(unittest.TestCase):
         self.assertEqual(len(list(board.GetTracks())), 0)
 
     def test_native_join_retains_connectivity_gain_and_removes_useless_copper(self):
-        from pcb.route_optimizer import mm
+        from pcb.grid.units import mm
 
         board = pcbnew.BOARD()
         board.SetCopperLayerCount(6)
@@ -319,7 +319,7 @@ class ZoneStitchGeometryTests(unittest.TestCase):
     def test_ground_first_reconnects_a_native_island_without_moving_footprints(self):
         from core.kicad_sexpr import parse
         from pcb.route_validation import _canonical
-        from pcb.route_optimizer import mm
+        from pcb.grid.units import mm
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -15,7 +15,7 @@ from pcb.move_scope import MoveScope
 from pcb.net_routing.batch import BatchCopper, preview_round
 from pcb.net_routing.mend import mend_pours, settled
 from pcb.net_routing.native import Snapshot
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 from verification import test_net_routing as nets
 from verification.test_culprits import PouredBoardCase
 

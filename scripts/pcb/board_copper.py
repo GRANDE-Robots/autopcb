@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.pcb_io import copper_width
-from pcb.route_optimizer import COPPER_LAYERS, Point, Segment
+from pcb.grid.copper import COPPER_LAYERS, Segment
+from pcb.grid.points import Point
 
 
 @dataclass(frozen=True, order=True)

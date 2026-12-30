@@ -15,7 +15,8 @@ import pcbnew
 from pcb.net_routing import reference
 from pcb.net_routing.protection import ProtectedState
 from pcb.route_native import read_native_obstacles
-from pcb.route_optimizer import COPPER_LAYERS, mm
+from pcb.grid.copper import COPPER_LAYERS
+from pcb.grid.units import mm
 from verification.test_autoroute_protection import BOARD
 
 
@@ -24,7 +25,7 @@ class SixLayerRoutingTests(unittest.TestCase):
 
     def test_single_route_defaults_to_every_enabled_layer(self):
         from pcb import route_cli
-        from pcb.route_optimizer import Route
+        from pcb.grid.route import Route
         from verification.test_route_optimizer import RouteOptimizerTests
 
         with tempfile.TemporaryDirectory() as directory:

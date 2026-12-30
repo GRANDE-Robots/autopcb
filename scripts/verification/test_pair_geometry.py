@@ -14,7 +14,11 @@ from pcb.net_routing.pair_geometry import (
     coupled_tracks,
     segments_near,
 )
-from pcb.route_optimizer import DIRECTIONS, GridRouter, Point, Segment, mm
+from pcb.grid.copper import Segment
+from pcb.grid.headings import DIRECTIONS
+from pcb.grid.points import Point
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 
 
 class LaneTests(unittest.TestCase):

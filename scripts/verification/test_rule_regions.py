@@ -23,7 +23,11 @@ from pcb.net_routing.backend import NativeBackend, Settings
 from pcb.net_routing.rule_regions import RegionIndex
 from pcb.net_routing.rules import RoutingRules
 from pcb.route_native import read_native_obstacles
-from pcb.route_optimizer import GridRouter, Obstacle, Point, Segment, mm
+from pcb.grid.copper import Segment
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 from pcb.route_validation import _drc
 
 

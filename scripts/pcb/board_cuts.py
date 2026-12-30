@@ -22,7 +22,8 @@ from pathlib import Path
 from core.paths import CACHE_ENV
 from core.pcb_io import net_classes
 from pcb.cut_certificate import Box, CutCertificate, CutFamily, CutProblem
-from pcb.route_optimizer import Point, mm
+from pcb.grid.points import Point
+from pcb.grid.units import mm
 from pcb.routability import GridModel
 
 

@@ -28,16 +28,12 @@ from pcb.net_routing.relocation import (
 )
 from pcb.net_routing.reroute import Obstruction
 from pcb.net_routing.rework import ReworkWeights, placement_cost
-from pcb.route_optimizer import (
-    GridRouter,
-    Obstacle,
-    Point,
-    Route,
-    SearchBudgetExceeded,
-    Segment,
-    Via,
-    mm,
-)
+from pcb.grid.copper import Segment, Via
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.route import Route, SearchBudgetExceeded
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 from verification import test_net_routing as fixture
 from verification import test_route_optimizer as boards
 
@@ -1277,7 +1273,8 @@ class RelocationTests(unittest.TestCase):
             # Native DRC must accept a replacement of the complete exposed chain.
             import hashlib
             from pcb.route_cli import campaign_changes
-            from pcb.route_optimizer import Route, Segment
+            from pcb.grid.copper import Segment
+            from pcb.grid.route import Route
             from pcb.route_validation import RouteContract, validate_routes
 
             pcbnew.SaveBoard(str(source), board)

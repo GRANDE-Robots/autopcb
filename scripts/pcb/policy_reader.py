@@ -17,7 +17,7 @@ from pcb.net_routing.native import sha
 from pcb.net_routing.recovery import RecoveryPolicy
 from pcb.net_routing.rework import ReworkWeights
 from pcb.route_batch import SHARED_FIELDS
-from pcb.route_optimizer import COPPER_LAYERS
+from pcb.grid.copper import COPPER_LAYERS
 
 SCHEMA = 1
 

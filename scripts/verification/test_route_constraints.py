@@ -17,16 +17,11 @@ from pathlib import Path
 from pcb.route_cli import main, plan
 from pcb.route_constraints import ElectricalConstraints, ExistingVia
 from pcb.route_native import read_native_obstacles
-from pcb.route_optimizer import (
-    GridRouter,
-    COPPER_LAYERS,
-    NoGridRoute,
-    Point,
-    Route,
-    Segment,
-    Via,
-    mm,
-)
+from pcb.grid.copper import COPPER_LAYERS, Segment, Via
+from pcb.grid.points import Point
+from pcb.grid.route import NoGridRoute, Route
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 from verification import test_route_optimizer as fixtures
 
 

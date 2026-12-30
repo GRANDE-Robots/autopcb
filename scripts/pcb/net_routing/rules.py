@@ -35,7 +35,9 @@ from pcb.net_routing.rule_conditions import (
     wildcard,
 )
 from pcb.net_routing.rule_regions import RegionIndex, read_regions
-from pcb.route_optimizer import COPPER_LAYERS, Obstacle, Point, Segment
+from pcb.grid.copper import COPPER_LAYERS, Segment
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
 
 
 @dataclass(frozen=True)

@@ -14,7 +14,7 @@ import pcbnew
 from core.kicad_campaign import CampaignPlanner
 from pcb.net_routing.rounding import find_candidate, verify_candidate
 from pcb.net_routing.style import audit_style
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 
 
 class JointRoundingTests(unittest.TestCase):

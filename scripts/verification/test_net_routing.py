@@ -59,16 +59,11 @@ from pcb.net_routing.workflow import (
     plan_nets,
 )
 from pcb.route_batch import _previous_obstacles
-from pcb.route_optimizer import (
-    COPPER_LAYERS,
-    Point,
-    Route,
-    Segment,
-    Via,
-    Weights,
-    mm,
-    staircase_history,
-)
+from pcb.grid.copper import COPPER_LAYERS, Segment, Via
+from pcb.grid.headings import staircase_history
+from pcb.grid.points import Point
+from pcb.grid.route import Route, Weights
+from pcb.grid.units import mm
 from pcb.route_cli import campaign_changes
 from pcb.route_validation import RouteContract, _drc, validate_routes
 from verification import test_route_optimizer as route_tests
@@ -681,7 +676,7 @@ class NetGeometryTests(unittest.TestCase):
 
     def test_a_dogleg_whose_exit_lies_inside_pad_copper_is_a_staircase(self):
         from pcb.net_routing.geometry import StaircaseGeometryError
-        from pcb.route_optimizer import PadCopper, PadShape
+        from pcb.grid.copper import PadCopper, PadShape
 
         added = route(
             segment((0, 6), (1, 6)),
@@ -826,7 +821,7 @@ class NetGeometryTests(unittest.TestCase):
 
     def test_context_rejection_retries_a_different_endpoint_direction(self):
         from pcb.net_routing.geometry import StaircaseGeometryError
-        from pcb.route_optimizer import NoGridRoute, SearchLimitReached
+        from pcb.grid.route import NoGridRoute, SearchLimitReached
 
         for error in (
             NoGridRoute("exhausted"),
@@ -945,7 +940,7 @@ class NetGeometryTests(unittest.TestCase):
 
     def test_context_detour_restores_clearance_after_unexpected_error(self):
         from pcb.net_routing.geometry import StaircaseGeometryError
-        from pcb.route_optimizer import NoGridRoute, SearchLimitReached
+        from pcb.grid.route import NoGridRoute, SearchLimitReached
 
         net = make_net("SIGNAL", [(0, 0), (4, 1)])
         budget = Budget(Limits(seconds=20, path_calls=20, smoothing_trials=0))
@@ -1045,7 +1040,7 @@ class NetGeometryTests(unittest.TestCase):
 
     def test_unsuccessful_context_detours_resume_the_unrestricted_search(self):
         from pcb.net_routing.geometry import StaircaseGeometryError
-        from pcb.route_optimizer import NoGridRoute
+        from pcb.grid.route import NoGridRoute
 
         net = make_net("SIGNAL", [(0, 0), (4, 1)])
         budget = Budget(Limits(seconds=20, path_calls=20, smoothing_trials=0))
@@ -1109,7 +1104,7 @@ class NetGeometryTests(unittest.TestCase):
 
     def test_failed_context_detours_try_other_headings_before_full_retry(self):
         from pcb.net_routing.geometry import StaircaseGeometryError
-        from pcb.route_optimizer import NoGridRoute
+        from pcb.grid.route import NoGridRoute
 
         net = make_net("SIGNAL", [(0, 0), (4, 1)])
         budget = Budget(Limits(seconds=20, path_calls=20, smoothing_trials=0))
@@ -1180,7 +1175,7 @@ class NetGeometryTests(unittest.TestCase):
 
     def test_context_heading_alternatives_preserve_unrestricted_fallback(self):
         from pcb.net_routing.geometry import StaircaseGeometryError
-        from pcb.route_optimizer import NoGridRoute
+        from pcb.grid.route import NoGridRoute
 
         net = make_net("SIGNAL", [(0, 0), (4, 1)])
         budget = Budget(Limits(seconds=20, path_calls=30, smoothing_trials=0))
@@ -1341,7 +1336,7 @@ class NetGeometryTests(unittest.TestCase):
         )
 
     def test_context_search_preserves_an_endpoint_access_failure(self):
-        from pcb.route_optimizer import NoGridRoute
+        from pcb.grid.route import NoGridRoute
 
         net = make_net("SIGNAL", [(0, 0), (1, 0)])
         budget = Budget(Limits(seconds=30))
@@ -1385,7 +1380,8 @@ class NetGeometryTests(unittest.TestCase):
         backend.combine(net, (answers[0],))
 
     def test_direct_plane_via_checks_obstacles_on_every_copper_layer(self):
-        from pcb.route_optimizer import NoGridRoute, Obstacle
+        from pcb.grid.obstacle import Obstacle
+        from pcb.grid.route import NoGridRoute
 
         pad = site(0, 0, "B.Cu")
         virtual = site(1.2, 0, "In1.Cu")
@@ -1419,7 +1415,8 @@ class NetGeometryTests(unittest.TestCase):
             self.assertFalse(backend.paths(net, (), EMPTY_ROUTE, pad, virtual))
 
     def test_plane_search_prefers_a_clear_via_over_a_nearer_blocked_one(self):
-        from pcb.route_optimizer import NoGridRoute, Obstacle
+        from pcb.grid.obstacle import Obstacle
+        from pcb.grid.route import NoGridRoute
 
         pad = site(0, 0, "B.Cu")
         blocked = site(0.2, 0, "In1.Cu")
@@ -1496,7 +1493,8 @@ class NetGeometryTests(unittest.TestCase):
         )
 
     def test_direct_plane_via_respects_configured_extra_keepout_on_other_layer(self):
-        from pcb.route_optimizer import NoGridRoute, Obstacle
+        from pcb.grid.obstacle import Obstacle
+        from pcb.grid.route import NoGridRoute
 
         pad = site(0, 0, "B.Cu")
         virtual = site(1.2, 0, "In1.Cu")

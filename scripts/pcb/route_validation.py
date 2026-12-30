@@ -31,7 +31,8 @@ from core.kicad_sexpr import Atom, Form, parse
 from core.native_command import run_checked
 from pcb.move_scope import MoveScope
 from pcb.route_native import validate_removals
-from pcb.route_optimizer import COPPER_LAYERS, Point
+from pcb.grid.copper import COPPER_LAYERS
+from pcb.grid.points import Point
 
 
 class CandidateRejected(RuntimeError):
@@ -80,7 +81,6 @@ class ToolInputs:
             "pcb/policy_reader.py",
             "pcb/route_constraints.py",
             "pcb/route_native.py",
-            "pcb/route_optimizer.py",
             "pcb/route_junctions.py",
             "pcb/net_routing/backend.py",
             "pcb/net_routing/controller.py",
@@ -104,6 +104,8 @@ class ToolInputs:
             "core/paths.py",
             "core/native_command.py",
         )
+        grid = sorted((scripts / "pcb" / "grid").glob("*.py"))
+        names += tuple(path.relative_to(scripts).as_posix() for path in grid)
         result = {name: _sha(scripts / name) for name in names}
         cli = kicad_cli()
         if not cli.is_file():

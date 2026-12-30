@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from pcb.net_routing.geometry import meet, touches
 from pcb.net_routing.model import Net, NetPlan
 from pcb.net_routing.topology import EMPTY_ROUTE, Tree
-from pcb.route_optimizer import Route
+from pcb.grid.route import Route
 
 
 @dataclass(frozen=True)

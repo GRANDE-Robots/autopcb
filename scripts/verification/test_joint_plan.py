@@ -27,7 +27,9 @@ from pcb.net_routing.native import NativeNet
 from pcb.net_routing.schedule import BoardPlan, search_orders
 from pcb.net_routing.topology import EMPTY_ROUTE
 from pcb.net_routing.workflow import TerminalRefinement, plan_nets
-from pcb.route_optimizer import COPPER_LAYERS, Obstacle, mm
+from pcb.grid.copper import COPPER_LAYERS
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.units import mm
 from verification import test_cut_certificate as cuts
 from verification import test_net_routing as net_fixtures
 from verification.test_net_routing import make_net, segment, site

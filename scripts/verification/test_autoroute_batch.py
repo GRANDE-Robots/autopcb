@@ -15,7 +15,7 @@ from unittest import mock
 
 import pcbnew
 
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 from verification import test_net_routing as net_fixtures
 from verification import test_route_optimizer as route_fixtures
 from core.toolchain import kicad_cli
@@ -28,7 +28,8 @@ class CombinedBatchTests(unittest.TestCase):
     def test_previous_diagonal_trace_does_not_block_empty_box_corners(self):
         from pcb.route_batch import _previous_obstacles
         from pcb.route_cli import _obstacle
-        from pcb.route_optimizer import GridRouter, Point
+        from pcb.grid.points import Point
+        from pcb.grid.router import GridRouter
 
         route = {
             "net": "A",
@@ -80,7 +81,8 @@ class CombinedBatchTests(unittest.TestCase):
     def test_previous_trace_capsules_cover_the_entire_segment_without_gaps(self):
         from pcb.route_batch import _previous_obstacles
         from pcb.route_cli import _obstacle
-        from pcb.route_optimizer import GridRouter, Point
+        from pcb.grid.points import Point
+        from pcb.grid.router import GridRouter
 
         route = {
             "net": "A",
@@ -106,7 +108,8 @@ class CombinedBatchTests(unittest.TestCase):
 
         from pcb.route_batch import _previous_obstacles
         from pcb.route_cli import _obstacle
-        from pcb.route_optimizer import GridRouter, Point
+        from pcb.grid.points import Point
+        from pcb.grid.router import GridRouter
 
         randomizer = random.Random(4519)
         paths = (((1, 1), (5, 5)), ((1, 5), (5, 1)), ((1, 3), (5, 3)), ((3, 1), (3, 5)))
@@ -154,7 +157,8 @@ class CombinedBatchTests(unittest.TestCase):
 
         from pcb.route_batch import _previous_obstacles
         from pcb.route_cli import _obstacle
-        from pcb.route_optimizer import GridRouter, Point
+        from pcb.grid.points import Point
+        from pcb.grid.router import GridRouter
         from pcb.route_validation import _drc
 
         with tempfile.TemporaryDirectory(prefix="autopcb-capsule-drc-") as directory:

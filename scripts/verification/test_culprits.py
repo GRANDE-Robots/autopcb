@@ -19,7 +19,7 @@ from pcb.net_routing import batch
 from pcb.net_routing.mend import added
 from pcb.net_routing.culprits import Culprits, SavedIslands
 from pcb.net_routing.native import Snapshot, load_board
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 from verification import test_autoroute_batch as batches
 from verification import test_net_routing as nets
 

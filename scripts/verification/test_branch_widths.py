@@ -427,7 +427,9 @@ class BranchWidthTests(unittest.TestCase):
     def test_native_rail_inventory_and_search_compiler_agree(self):
         import pcbnew
         from pcb.net_routing.rules import RoutingRules, read_rules
-        from pcb.route_optimizer import Point, Segment, mm
+        from pcb.grid.copper import Segment
+        from pcb.grid.points import Point
+        from pcb.grid.units import mm
         from verification.test_route_optimizer import RouteOptimizerTests
 
         with tempfile.TemporaryDirectory() as folder:

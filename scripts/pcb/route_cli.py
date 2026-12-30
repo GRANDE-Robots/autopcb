@@ -67,20 +67,12 @@ from core.pcb_io import quiet_duplicate_image_handlers
 from pcb.route_constraints import ElectricalConstraints
 from pcb.route_native import read_native_obstacles
 from pcb.route_validation import validate_route, verify_validation_evidence
-from pcb.route_optimizer import (
-    NM_PER_MM,
-    COPPER_LAYERS,
-    GridRouter,
-    NoGridRoute,
-    Obstacle,
-    Point,
-    Route,
-    SearchLimitReached,
-    Weights,
-    mirror_points,
-    mm,
-    to_mm,
-)
+from pcb.grid.copper import COPPER_LAYERS
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point, mirror_points
+from pcb.grid.route import NoGridRoute, Route, SearchLimitReached, Weights
+from pcb.grid.router import GridRouter
+from pcb.grid.units import NM_PER_MM, mm, to_mm
 
 
 class ConfigFields:

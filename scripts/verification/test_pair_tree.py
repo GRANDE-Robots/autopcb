@@ -36,7 +36,10 @@ from pcb.net_routing.native_preview import NativePreview
 from pcb.net_routing.pair_round import PairRound
 from pcb.net_routing.runner import run_project
 from pcb.net_routing.working_save import save_working
-from pcb.route_optimizer import Obstacle, Point, SearchBudgetExceeded, mm
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.route import SearchBudgetExceeded
+from pcb.grid.units import mm
 from verification import test_class_dimensions as class_fixtures
 from verification import test_net_routing as net_fixtures
 from verification import test_route_optimizer as route_fixtures

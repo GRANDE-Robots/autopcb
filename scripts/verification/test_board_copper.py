@@ -14,7 +14,7 @@ class BoardCopperTests(unittest.TestCase):
     def test_arcs_and_special_vias_can_be_compared_but_not_routed(self):
         import pcbnew
         from pcb.board_copper import FixedCopper, read_copper
-        from pcb.route_optimizer import mm
+        from pcb.grid.units import mm
         from verification.test_route_optimizer import RouteOptimizerTests
 
         with tempfile.TemporaryDirectory() as folder:

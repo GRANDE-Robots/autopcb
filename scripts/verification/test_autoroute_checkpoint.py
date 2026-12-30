@@ -17,7 +17,7 @@ import pcbnew
 from pcb.net_routing.batch import preview_round
 from pcb.net_routing.model import Island, Net, Site
 from pcb.net_routing.workflow import plan_nets
-from pcb.route_optimizer import Point
+from pcb.grid.points import Point
 from verification import test_net_routing as fixtures
 from verification import test_route_optimizer as boards
 

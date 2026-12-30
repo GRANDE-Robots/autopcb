@@ -14,7 +14,7 @@ from unittest import mock
 import pcbnew
 
 from pcb.net_routing.workflow import plan_nets
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 from verification import test_net_routing as net_fixtures
 from verification import test_route_optimizer as route_fixtures
 

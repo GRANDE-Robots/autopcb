@@ -23,7 +23,7 @@ from pcb.net_routing.candidate_retention import retain_candidate
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.prepare import prepare_project
 from pcb.net_routing.rules import RoutingRules
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 from pcb.net_routing.runner import run_project
 from pcb.net_routing.working_save import save_working
 from verification import test_class_dimensions as class_fixtures

@@ -14,7 +14,11 @@ from pcb.net_routing.model import Budget, Island, Limits, Net
 from pcb.net_routing.recovery import RecoveryPolicy, next_stage, search_key
 from pcb.net_routing.attempt_summary import summarize_attempts
 from pcb.net_routing.round_queue import RoundQueue
-from pcb.route_optimizer import GridRouter, NoGridRoute, Obstacle, Point, mm
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.route import NoGridRoute
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 from verification import test_net_routing as fixtures
 
 

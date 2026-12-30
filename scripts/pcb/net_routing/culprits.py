@@ -18,7 +18,9 @@ from pcb.net_routing.mend import added
 from pcb.net_routing.native import load_board
 from pcb.net_routing.pour_pieces import PourPieces
 from pcb.route_cli import campaign_changes
-from pcb.route_optimizer import Point, Route, Segment
+from pcb.grid.copper import Segment
+from pcb.grid.points import Point
+from pcb.grid.route import Route
 from pcb.route_validation import RouteContract, _broken_existing_connections
 
 

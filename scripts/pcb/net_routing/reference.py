@@ -19,7 +19,10 @@ import pcbnew
 
 from core.pcb_io import copper_width
 from core.project import ProjectProfile
-from pcb.route_optimizer import GridRouter, Obstacle, Point, mm
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 from core.compat import strict_zip
 
 

@@ -15,7 +15,7 @@ A policy is looked up at the path above first. When only a legacy copy exists, `
 
 ## Value rules
 
-- Every distance is in millimetres. Keys that carry a unit say so in the name (`width_mm`). A distance may have at most 6 decimal places (1 nm). A value such as 0.1234567 fails with "Coordinates must be finite and have at most nanometre precision" ([`route_optimizer.py`](../scripts/pcb/route_optimizer.py)).
+- Every distance is in millimetres. Keys that carry a unit say so in the name (`width_mm`). A distance may have at most 6 decimal places (1 nm). A value such as 0.1234567 fails with "Coordinates must be finite and have at most nanometre precision" ([`units.py`](../scripts/pcb/grid/units.py)).
 - Times are in seconds, currents in amperes (A), voltages in volts (V), resistances in ohms, resistivity in ohm millimetres, angles in degrees.
 - Counts are JSON integers. A boolean is accepted only as `true` or `false`, never as 0 or 1. Where a number is required, `true` and `false` are refused.
 - JSON `NaN` and `Infinity` are refused in a policy file. A UTF-8 byte order mark is tolerated.
@@ -124,7 +124,7 @@ The defaults below are those of [`backend.py`](../scripts/pcb/net_routing/backen
 | `topology_heuristic` | boolean | none | `false` | Guides the search with a relaxed cost bound on the allowed layers. Escalated recovery stages turn it on. |
 | `heuristic_weight` | number, 1 or more | none | `1.0` | Factor on the search estimate. Finite and at least 1. Escalated recovery stages raise it to at least `recovery.heuristic_weight`. |
 
-Readers: [`backend.py`](../scripts/pcb/net_routing/backend.py) for all keys, [`route_optimizer.py`](../scripts/pcb/route_optimizer.py) `GridRouter` for the value checks, [`workflow.py`](../scripts/pcb/net_routing/workflow.py) for `assume_zone_refill`, and [`route_batch.py`](../scripts/pcb/route_batch.py) for the list of accepted names (`SHARED_FIELDS`, plus `current_model`).
+Readers: [`backend.py`](../scripts/pcb/net_routing/backend.py) for all keys, [`router.py`](../scripts/pcb/grid/router.py) `GridRouter` for the value checks, [`workflow.py`](../scripts/pcb/net_routing/workflow.py) for `assume_zone_refill`, and [`route_batch.py`](../scripts/pcb/route_batch.py) for the list of accepted names (`SHARED_FIELDS`, plus `current_model`).
 
 Effective dimensions: the width and clearance a segment uses are the largest of the policy value, the board's net class value and the board's minimum from KiCad Board Setup, with any saved custom rule applied on top ([`rules.py`](../scripts/pcb/net_routing/rules.py)). Lowering `width_mm` or `clearance_mm` below the board's own values therefore has no effect on those segments.
 
@@ -161,7 +161,7 @@ Fallbacks used when a key is absent:
 | `size_mm` | number above 0 | mm | `0.6` | Via diameter. Must be larger than `drill_mm`. |
 | `drill_mm` | number above 0 | mm | `0.3` | Via drill diameter. |
 
-`weights`, from [`route_optimizer.py`](../scripts/pcb/route_optimizer.py) `Weights`. Every weight is finite and not negative, and `length` is above 0.
+`weights`, from [`route.py`](../scripts/pcb/grid/route.py) `Weights`. Every weight is finite and not negative, and `length` is above 0.
 
 | Key | Type | Unit | Default | What it does |
 | --- | --- | --- | --- | --- |

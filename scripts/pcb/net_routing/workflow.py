@@ -18,7 +18,9 @@ from pcb.route_cli import _fields
 from core.kicad_campaign import CampaignPlanner
 from pcb.route_junctions import junction_changes
 from pcb.route_native import validate_removals
-from pcb.route_optimizer import COPPER_LAYERS, Point, mm
+from pcb.grid.copper import COPPER_LAYERS
+from pcb.grid.points import Point
+from pcb.grid.units import mm
 from pcb.move_scope import MoveScope
 from pcb.routability import GridModel
 from pcb.route_validation import CandidateRejected, RouteContract, validate_routes

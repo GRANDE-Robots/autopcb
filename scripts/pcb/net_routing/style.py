@@ -14,7 +14,9 @@ import pcbnew
 from core.pcb_io import copper_width
 from pcb.net_routing.geometry import ForkedDogleg, _line, on_segment, vertices
 from pcb.net_routing.model import Site
-from pcb.route_optimizer import GridRouter, Point, Segment
+from pcb.grid.copper import Segment
+from pcb.grid.points import Point
+from pcb.grid.router import GridRouter
 
 
 @dataclass(frozen=True)

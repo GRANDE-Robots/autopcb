@@ -18,21 +18,14 @@ from pcb.route_constraints import (
     ElectricalConstraintViolation,
     via_sizes_meet,
 )
-from pcb.route_optimizer import (
-    Coverage,
-    COPPER_LAYERS,
-    GridRouter,
-    NoGridRoute,
-    Obstacle,
-    Point,
-    Route,
-    SearchLimitReached,
-    Segment,
-    Via,
-    mm,
-    staircase_history,
-    to_mm,
-)
+from pcb.grid.copper import COPPER_LAYERS, Segment, Via
+from pcb.grid.headings import staircase_history
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.raster import Coverage
+from pcb.grid.route import NoGridRoute, Route, SearchLimitReached
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm, to_mm
 from pcb.net_routing.geometry import (
     OffAngleContactGeometryError,
     RouteGeometryError,

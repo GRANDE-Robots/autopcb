@@ -422,7 +422,9 @@ class WidthRepairTests(unittest.TestCase):
     def test_native_obstacles_include_footprint_embedded_rule_areas(self):
         import pcbnew
         from pcb.route_native import read_native_obstacles
-        from pcb.route_optimizer import GridRouter, Point, mm
+        from pcb.grid.points import Point
+        from pcb.grid.router import GridRouter
+        from pcb.grid.units import mm
         from pcb.route_validation import _drc
         from verification.test_route_optimizer import RouteOptimizerTests
 
@@ -1306,10 +1308,10 @@ class WidthRepairTests(unittest.TestCase):
             original = source.read_bytes()
             protected = ProtectedState.capture(original, b"")
             from unittest.mock import patch
-            from pcb.route_optimizer import SearchBudgetExceeded
+            from pcb.grid.route import SearchBudgetExceeded
 
             with patch(
-                "pcb.route_optimizer.GridRouter",
+                "pcb.grid.router.GridRouter",
                 side_effect=SearchBudgetExceeded("raster budget"),
             ):
                 self.assertIsNone(

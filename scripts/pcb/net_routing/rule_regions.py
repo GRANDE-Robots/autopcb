@@ -15,15 +15,10 @@ from functools import cached_property
 from typing import ClassVar
 
 from pcb.net_routing.rule_conditions import Selector
-from pcb.route_optimizer import (
-    COPPER_LAYERS,
-    Obstacle,
-    Point,
-    Segment,
-    _point_near_segment,
-    _segments_intersect,
-    mm,
-)
+from pcb.grid.copper import COPPER_LAYERS, Segment
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point, _point_near_segment, _segments_intersect
+from pcb.grid.units import mm
 
 
 class Region:

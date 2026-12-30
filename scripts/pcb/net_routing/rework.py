@@ -12,7 +12,11 @@ import math
 from dataclasses import dataclass, fields, replace
 
 from pcb.net_routing.geometry import intersection, on_segment, unique_segments
-from pcb.route_optimizer import COPPER_LAYERS, GridRouter, Point, Route, Segment, mm
+from pcb.grid.copper import COPPER_LAYERS, Segment
+from pcb.grid.points import Point
+from pcb.grid.route import Route
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 from pcb.route_constraints import via_sizes_meet
 
 

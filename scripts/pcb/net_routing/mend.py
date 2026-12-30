@@ -16,7 +16,7 @@ from pcb.net_routing.checkpoint import CheckpointChooser
 from pcb.net_routing.model import Site
 from pcb.net_routing.native import Snapshot, load_board
 from pcb.net_routing.workflow import plan_nets
-from pcb.route_optimizer import Point
+from pcb.grid.points import Point
 
 
 class Added:

@@ -29,19 +29,19 @@ from pcb.route_native import (
     _via_obstacle,
     rule_area_obstacles,
 )
-from pcb.route_optimizer import (
-    DIRECTIONS,
-    GridRouter,
+from pcb.grid.copper import Segment
+from pcb.grid.headings import DIRECTIONS
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.route import (
     NoGridRoute,
-    Obstacle,
-    Point,
     Route,
     SearchBudgetExceeded,
     SearchLimitReached,
-    Segment,
     Weights,
-    mm,
 )
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 
 
 @dataclass(frozen=True)

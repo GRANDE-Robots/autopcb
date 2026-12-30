@@ -12,7 +12,9 @@ from dataclasses import dataclass, field, fields
 from contextlib import contextmanager
 from functools import cached_property
 
-from pcb.route_optimizer import PadCopper, Point, Route, SearchBudgetExceeded, Segment
+from pcb.grid.copper import PadCopper, Segment
+from pcb.grid.points import Point
+from pcb.grid.route import Route, SearchBudgetExceeded
 
 
 @dataclass(frozen=True)

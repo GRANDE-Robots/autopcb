@@ -524,7 +524,10 @@ class AutoControllerTests(unittest.TestCase):
 
     def test_tracks_a_whole_number_of_fitted_steps_apart_are_legal(self):
         from pcb.net_routing.controller import bounded_step
-        from pcb.route_optimizer import GridRouter, Obstacle, Point, mm
+        from pcb.grid.obstacle import Obstacle
+        from pcb.grid.points import Point
+        from pcb.grid.router import GridRouter
+        from pcb.grid.units import mm
 
         for width, clearance, asked in (
             (0.25, 0.25, 0.15),
@@ -562,7 +565,7 @@ class AutoControllerTests(unittest.TestCase):
 
     def test_scheduled_bounds_use_exact_nanometre_coordinates(self):
         from pcb.net_routing.controller import make_work_plan
-        from pcb.route_optimizer import Point
+        from pcb.grid.points import Point
 
         preparation = {
             "unqualified_nets": [],

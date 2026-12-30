@@ -254,7 +254,7 @@ class RouteAccessInset:
 
     def __call__(self, settings: dict) -> float:
         """Reserve room for the configured track and via at a local search edge."""
-        from pcb.route_optimizer import mm
+        from pcb.grid.units import mm
 
         if not isinstance(settings, dict) or not isinstance(
             settings.get("via", {}), dict

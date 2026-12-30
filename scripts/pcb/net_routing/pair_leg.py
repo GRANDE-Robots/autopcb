@@ -19,20 +19,13 @@ from pcb.net_routing.pair_geometry import (
     coupled_tracks,
     segments_near,
 )
-from pcb.route_optimizer import (
-    DIRECTIONS,
-    GridRouter,
-    NoGridRoute,
-    Obstacle,
-    Point,
-    Route,
-    SearchLimitReached,
-    Segment,
-    Weights,
-    _point_near_segment,
-    mm,
-    staircase_history,
-)
+from pcb.grid.copper import Segment
+from pcb.grid.headings import DIRECTIONS, staircase_history
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point, _point_near_segment
+from pcb.grid.route import NoGridRoute, Route, SearchLimitReached, Weights
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 
 
 class PairBlocked(RuntimeError):

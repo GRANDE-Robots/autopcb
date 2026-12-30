@@ -18,7 +18,8 @@ class CopperClearanceTests(unittest.TestCase):
     """Checks which existing copper and holes a proposed track must avoid."""
 
     def test_shortcut_screen_respects_layers_and_same_net_contacts(self):
-        from pcb.route_optimizer import Obstacle, Point
+        from pcb.grid.obstacle import Obstacle
+        from pcb.grid.points import Point
 
         obstacles = (
             Obstacle(

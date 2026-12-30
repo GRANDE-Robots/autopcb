@@ -11,15 +11,11 @@ import random
 from array import array
 from unittest import mock
 
-from pcb.route_optimizer import (
-    GridRouter,
-    NoGridRoute,
-    Obstacle,
-    Point,
-    SearchBudgetExceeded,
-    Weights,
-    mm,
-)
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.route import NoGridRoute, SearchBudgetExceeded, Weights
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 from pcb.topology_bound import (
     UNREACHABLE,
     GridIslands,

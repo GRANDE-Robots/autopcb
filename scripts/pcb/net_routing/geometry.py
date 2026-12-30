@@ -12,17 +12,10 @@ from collections.abc import Callable, Iterable, Iterator
 from functools import lru_cache
 from itertools import islice
 
-from pcb.route_optimizer import (
-    COPPER_LAYERS,
-    GridRouter,
-    PadCopper,
-    Point,
-    Route,
-    Segment,
-    Via,
-    Weights,
-    _guide_distance,
-)
+from pcb.grid.copper import COPPER_LAYERS, PadCopper, Segment, Via
+from pcb.grid.points import Point, _guide_distance
+from pcb.grid.route import Route, Weights
+from pcb.grid.router import GridRouter
 from pcb.net_routing.model import Site
 from core.compat import strict_zip
 

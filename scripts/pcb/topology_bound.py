@@ -16,7 +16,8 @@ import itertools
 import math
 import re
 
-from pcb.route_optimizer import DIRECTIONS, GridRouter
+from pcb.grid.headings import DIRECTIONS
+from pcb.grid.router import GridRouter
 
 
 UNREACHABLE = 65535

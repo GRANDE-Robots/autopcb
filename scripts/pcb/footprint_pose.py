@@ -19,7 +19,7 @@ import pcbnew
 from core.kicad_campaign import CampaignForms
 from core.kicad_sexpr import parse
 from pcb.move_scope import MoveScope
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 
 
 class NativePoseChange:

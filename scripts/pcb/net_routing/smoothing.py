@@ -17,7 +17,9 @@ from pcb.net_routing.geometry import (
     on_segment,
 )
 from pcb.net_routing.model import Budget, BudgetExhausted, Net, Site
-from pcb.route_optimizer import GridRouter, Route, Segment
+from pcb.grid.copper import Segment
+from pcb.grid.route import Route
+from pcb.grid.router import GridRouter
 from core.compat import strict_zip
 
 

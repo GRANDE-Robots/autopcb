@@ -16,7 +16,10 @@ from unittest import mock
 import pcbnew
 
 from pcb.route_junctions import junction_changes
-from pcb.route_optimizer import Point, Route, Segment, Via, mm
+from pcb.grid.copper import Segment, Via
+from pcb.grid.points import Point
+from pcb.grid.route import Route
+from pcb.grid.units import mm
 from pcb.route_validation import RouteContract, validate_routes
 from pcb.net_routing.model import NetPlan
 from pcb.net_routing.schedule import BoardPlan

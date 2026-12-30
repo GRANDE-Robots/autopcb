@@ -11,7 +11,7 @@ import math
 from dataclasses import dataclass
 from typing import Callable, Protocol
 
-from pcb.route_optimizer import Route
+from pcb.grid.route import Route
 from pcb.net_routing.geometry import RouteGeometryError, branch_sites, touches
 from pcb.net_routing.model import Budget, BudgetExhausted, Net, NetPlan, Site
 

@@ -19,7 +19,8 @@ from pcb.net_routing.geometry import RouteGeometryError, intersection, on_segmen
 from pcb.net_routing.rounding import _forms, _straight_tracks, _track_points
 from pcb.net_routing.style import audit_style, normalize_segment_identities
 from pcb.route_junctions import _contacts
-from pcb.route_optimizer import Point, Segment
+from pcb.grid.copper import Segment
+from pcb.grid.points import Point
 from pcb.route_validation import _segment_identities
 
 

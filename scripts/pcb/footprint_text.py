@@ -20,7 +20,7 @@ import pcbnew
 
 from core.kicad_campaign import CampaignFile, CampaignForms, CampaignPlanner, digest
 from core.kicad_sexpr import parse
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 
 
 class SilkTextMove:

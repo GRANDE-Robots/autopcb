@@ -10,7 +10,7 @@ import math
 from dataclasses import dataclass
 from itertools import zip_longest
 
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 
 
 @dataclass(frozen=True)

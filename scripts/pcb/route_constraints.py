@@ -14,7 +14,10 @@ import math
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from pcb.route_optimizer import COPPER_LAYERS, Point, Route, mm, to_mm
+from pcb.grid.copper import COPPER_LAYERS
+from pcb.grid.points import Point
+from pcb.grid.route import Route
+from pcb.grid.units import mm, to_mm
 
 
 class ElectricalConstraintViolation(ValueError):

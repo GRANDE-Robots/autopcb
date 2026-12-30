@@ -28,15 +28,12 @@ from pcb.net_routing.rules import RoutingRules
 from pcb.net_routing.workflow import configurations
 from pcb.route_cli import campaign_changes
 from pcb.route_native import read_native_obstacles
-from pcb.route_optimizer import (
-    GridRouter,
-    Obstacle,
-    Point,
-    Route,
-    SearchBudgetExceeded,
-    Via,
-    mm,
-)
+from pcb.grid.copper import Via
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.route import Route, SearchBudgetExceeded
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 
 
 @dataclass(frozen=True)

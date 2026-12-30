@@ -17,7 +17,9 @@ from unittest.mock import patch
 import pcbnew
 
 from core.project import PROFILE_NAME, SNAPSHOT_ENTRY
-from pcb.route_optimizer import GridRouter, Point, mm
+from pcb.grid.points import Point
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 from verification import test_route_optimizer as route_fixtures
 
 
@@ -71,7 +73,7 @@ class ReferenceCorridorTests(unittest.TestCase):
     def test_ground_routes_may_fill_reference_reservations_but_not_physical_keepouts(
         self,
     ):
-        from pcb.route_optimizer import Obstacle
+        from pcb.grid.obstacle import Obstacle
 
         api = self.api()
         board = self.board()
@@ -708,7 +710,8 @@ class ReferenceCorridorTests(unittest.TestCase):
             The evidence of the native checks.
         """
         from pcb.route_cli import campaign_changes
-        from pcb.route_optimizer import Route, Segment
+        from pcb.grid.copper import Segment
+        from pcb.grid.route import Route
         from pcb.route_validation import RouteContract, validate_routes
 
         with tempfile.TemporaryDirectory() as tmp:

@@ -26,7 +26,9 @@ from pcb.net_routing.rule_regions import read_regions
 from pcb.net_routing.rules import RoutingRules
 from pcb.net_routing.rules_check import check_rules
 from pcb.route_native import drawing_obstacles
-from pcb.route_optimizer import Obstacle, Point, mm
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.units import mm
 from pcb.route_validation import _drc
 
 

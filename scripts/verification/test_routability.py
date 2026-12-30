@@ -16,7 +16,8 @@ import pcbnew
 
 from pcb.net_routing.model import Island, Site
 from pcb.net_routing.workflow import plan_nets
-from pcb.route_optimizer import Point, mm
+from pcb.grid.points import Point
+from pcb.grid.units import mm
 from pcb.routability import GridModel, Routability
 from verification import test_route_optimizer as boards
 

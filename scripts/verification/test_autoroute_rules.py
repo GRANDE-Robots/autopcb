@@ -23,14 +23,12 @@ from pcb.net_routing.rules import RoutingRules, read_rules
 from pcb.net_routing.round_queue import RoundQueue
 from pcb.net_routing.schedule import search_orders
 from pcb.route_cli import campaign_changes
-from pcb.route_optimizer import (
-    GridRouter,
-    NoGridRoute,
-    Obstacle,
-    Point,
-    Segment,
-    mm,
-)
+from pcb.grid.copper import Segment
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.route import NoGridRoute
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 from verification import test_net_routing as fixtures
 from verification import test_autoroute_recovery as recovery_fixture
 from core.toolchain import kicad_cli
@@ -180,7 +178,7 @@ class RuleConsistencyTests(unittest.TestCase):
     def test_board_edge_inset_respects_smaller_local_clearance(self):
         from pcb.net_routing.backend import Settings
         from pcb.net_routing.native import NativeNet
-        from pcb.route_optimizer import COPPER_LAYERS
+        from pcb.grid.copper import COPPER_LAYERS
 
         net = fixtures.make_net("S", [(1, 1), (2, 2)])
         settings = Settings(

@@ -15,7 +15,7 @@ from pathlib import Path
 import pcbnew
 
 from pcb.net_routing.pose_sampler import PoseSampler
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 from verification import test_net_routing as fixture
 from verification import test_route_optimizer as boards
 

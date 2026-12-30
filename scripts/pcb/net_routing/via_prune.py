@@ -553,7 +553,9 @@ class TailChamfer:
         from pcb.net_routing.geometry import on_segment
         from pcb.route_cli import campaign_changes
         from pcb.route_junctions import _contacts
-        from pcb.route_optimizer import Point, Route, Segment
+        from pcb.grid.copper import Segment
+        from pcb.grid.points import Point
+        from pcb.grid.route import Route
 
         tracks = {item.m_Uuid.AsString(): item for item in board.GetTracks()}
         if not selected <= tracks.keys():
@@ -1349,7 +1351,7 @@ class StaircaseRepairRun:
         from pcb.net_routing.reference import reference_corridors
         from pcb.net_routing.rules import RoutingRules
         from pcb.net_routing.staircase_repair import find_candidates, verify_candidate
-        from pcb.route_optimizer import mm
+        from pcb.grid.units import mm
 
         if not classes or len(set(classes)) != len(classes):
             raise ValueError("Choose one or more distinct net classes")

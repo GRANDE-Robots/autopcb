@@ -439,14 +439,10 @@ class KeepoutRepair:
         from pcb.net_routing.rules import RoutingRules
         from pcb.route_cli import campaign_changes
         from pcb.route_native import read_native_obstacles
-        from pcb.route_optimizer import (
-            GridRouter,
-            NoGridRoute,
-            Point,
-            SearchBudgetExceeded,
-            SearchLimitReached,
-            mm,
-        )
+        from pcb.grid.points import Point
+        from pcb.grid.route import NoGridRoute, SearchBudgetExceeded, SearchLimitReached
+        from pcb.grid.router import GridRouter
+        from pcb.grid.units import mm
         from pcb.width_repair import RouteEnds, SeriesRuns
 
         path = native_path(directory, ".kicad_pcb")

@@ -13,7 +13,7 @@ from itertools import product
 import math
 
 from pcb.net_routing.congestion import Claims, CopperSize, GridShape, Prices
-from pcb.route_optimizer import DIRECTIONS
+from pcb.grid.headings import DIRECTIONS
 
 # What a diagonal step costs beyond a straight one of the same number of columns.
 DIAGONAL = math.sqrt(2) - 1

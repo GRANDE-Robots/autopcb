@@ -8,13 +8,10 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 from pcb.board_copper import Trace, TraceShape, Via
-from pcb.route_optimizer import (
-    COPPER_LAYERS,
-    GridRouter,
-    Obstacle,
-    Point,
-    Segment,
-)
+from pcb.grid.copper import COPPER_LAYERS, Segment
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.router import GridRouter
 
 
 class NativeShortcutObstacles:

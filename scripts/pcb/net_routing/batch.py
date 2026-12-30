@@ -33,7 +33,7 @@ from pcb.net_routing.scheduler import SearchWindow
 from pcb.net_routing.steps import tell_step
 from pcb.net_routing.workflow import configurations, plan_nets
 from pcb.route_validation import CandidateRejected, RouteContract, validate_routes
-from pcb.route_optimizer import Point
+from pcb.grid.points import Point
 from core.compat import strict_zip
 
 

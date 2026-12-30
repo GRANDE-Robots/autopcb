@@ -18,7 +18,7 @@ from core.pcb_io import copper_width, net_classes
 from pcb.move_scope import MoveScope
 from pcb.net_routing.pose_sampler import PoseSampler
 from pcb.route_native import _pad_obstacle, validate_removals
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 from core.compat import strict_zip
 
 

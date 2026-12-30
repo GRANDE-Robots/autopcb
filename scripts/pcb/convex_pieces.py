@@ -5,7 +5,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-from pcb.route_optimizer import convex_hull
+from pcb.grid.points import convex_hull
 
 Corner = tuple[int, int]
 

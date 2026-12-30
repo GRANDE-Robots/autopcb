@@ -21,7 +21,7 @@ from pcb.net_routing.culprits import Culprits
 from pcb.net_routing.open_ends import OpenEnds
 from pcb.net_routing.recovery import RecoveryPolicy
 from pcb.route_native import native_zones
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 
 
 class TakeBackTurns:

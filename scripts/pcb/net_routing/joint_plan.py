@@ -25,15 +25,12 @@ from pcb.net_routing.schedule import BoardPlan
 from pcb.net_routing.steps import tell_step
 from pcb.net_routing.topology import EMPTY_ROUTE
 from pcb.net_routing.tree_growth import Connection, PlanningNet, TreeGrowth
-from pcb.route_optimizer import (
-    DIRECTIONS,
-    GridRouter,
-    Obstacle,
-    Point,
-    Route,
-    Segment,
-    Via,
-)
+from pcb.grid.copper import Segment, Via
+from pcb.grid.headings import DIRECTIONS
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.route import Route
+from pcb.grid.router import GridRouter
 from pcb.topology_bound import grid_bounds
 
 

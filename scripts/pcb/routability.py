@@ -10,7 +10,9 @@ from dataclasses import dataclass
 
 from core.pcb_io import enabled_copper_layers, net_classes
 from pcb.net_routing.obstructions import BoardObstacles
-from pcb.route_optimizer import GridRouter, Point, mm
+from pcb.grid.points import Point
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 from pcb.topology_bound import UNREACHABLE, minimum_vias
 
 

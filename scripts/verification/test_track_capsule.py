@@ -16,16 +16,14 @@ from unittest import mock
 from pcb.net_routing.backend import NativeBackend
 from pcb.route_native import _track_boxes
 from pcb.route_cli import plan
-from pcb.route_optimizer import (
-    GridRouter,
-    NoGridRoute,
-    Obstacle,
-    Point,
-    SearchLimitReached,
-    mm,
-)
-from pcb.route_optimizer import Weights, _octilinear_lower_bound
-from pcb.route_optimizer import _point_near_segment
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.route import NoGridRoute, SearchLimitReached
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
+from pcb.grid.points import _octilinear_lower_bound
+from pcb.grid.route import Weights
+from pcb.grid.points import _point_near_segment
 from verification import test_route_optimizer as route_tests
 
 
@@ -97,7 +95,7 @@ class TrackCapsuleTests(unittest.TestCase):
             calls += 1
             return _point_near_segment(*args)
 
-        with mock.patch("pcb.route_optimizer._point_near_segment", new=counted):
+        with mock.patch("pcb.grid.raster._point_near_segment", new=counted):
             actual = model._covered(obstacle, mm(0.2))
         self.assertLess(calls, 30_000)
         expected = {
@@ -234,7 +232,7 @@ class TrackCapsuleTests(unittest.TestCase):
             del diagonal
             return (max(dx, dy) + (math.sqrt(2) - 1) * min(dx, dy)) * step * axial
 
-        with mock.patch("pcb.route_optimizer._octilinear_lower_bound", old_lower_bound):
+        with mock.patch("pcb.grid.search._octilinear_lower_bound", old_lower_bound):
             old = model.route(start, "B.Cu", end, "B.Cu")
         self.assertAlmostEqual(fast.cost, old.cost)
         self.assertLess(fast.expanded, old.expanded)

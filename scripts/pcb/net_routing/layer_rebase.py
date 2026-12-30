@@ -15,7 +15,7 @@ import math
 from copy import deepcopy
 
 from core.kicad_sexpr import parse
-from pcb.route_optimizer import COPPER_LAYERS
+from pcb.grid.copper import COPPER_LAYERS
 
 
 class LayerAnnotations:

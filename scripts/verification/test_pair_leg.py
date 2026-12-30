@@ -18,7 +18,11 @@ from pcb.net_routing.pair_leg import (
     PairVias,
 )
 from pcb.net_routing.pair_tree import pair_tree
-from pcb.route_optimizer import GridRouter, Obstacle, Point, Segment, mm
+from pcb.grid.copper import Segment
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 
 FRONT, BACK = "F.Cu", "B.Cu"
 P, N = "D+", "D-"

@@ -9,7 +9,7 @@ import unittest
 
 from pcb.net_routing.model import NetPlan
 from pcb.net_routing.net_parts import NetParts
-from pcb.route_optimizer import Via
+from pcb.grid.copper import Via
 from verification.test_net_routing import make_net, route, segment, site
 
 

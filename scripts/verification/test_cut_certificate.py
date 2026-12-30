@@ -20,7 +20,7 @@ import pcbnew
 from autopcb.native_worker import PlacementLimits
 from pcb.board_cuts import BoardCuts, CutRelief
 from pcb.cut_certificate import Box, CutCertificate, CutCount, CutFamily, CutProblem
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 from pcb.routability import Routability
 from verification import test_route_optimizer as boards
 

@@ -40,23 +40,19 @@ from pcb.route_validation import (
     validate_routes,
     verify_validation_evidence,
 )
-from pcb.route_optimizer import (
-    Coverage,
-    DIRECTIONS,
-    GridRouter,
+from pcb.grid.copper import PadCopper, PadShape, Segment
+from pcb.grid.headings import DIRECTIONS, staircase_history
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point, mirror_points
+from pcb.grid.raster import Coverage
+from pcb.grid.route import (
     NoGridRoute,
-    Obstacle,
-    PadCopper,
-    PadShape,
-    Point,
     SearchBudgetExceeded,
     SearchLimitReached,
-    Segment,
     Weights,
-    staircase_history,
-    mirror_points,
-    mm,
 )
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 
 
 class PointBuilder:
@@ -1212,7 +1208,7 @@ class RouteOptimizerTests(unittest.TestCase):
         self.assertTrue(result.search_truncated)
 
     def test_first_feasible_gives_nearby_accesses_enough_depth_before_deadline(self):
-        from pcb.route_optimizer import Route
+        from pcb.grid.route import Route
 
         model = router(
             lower=point(-2, -2),
@@ -1519,7 +1515,7 @@ class RouteOptimizerTests(unittest.TestCase):
 
     def test_standard_two_chamfer_dogleg_is_allowed_in_search_and_audit(self):
         from pcb.net_routing.geometry import on_segment
-        from pcb.route_optimizer import staircase_history
+        from pcb.grid.headings import staircase_history
 
         points = [point(*p) for p in ((1, 1), (2, 1), (3, 2), (3, 4), (4, 5), (5, 5))]
         segments = [Segment(a, b, "B.Cu") for a, b in zip(points, points[1:])]
@@ -3299,7 +3295,7 @@ class RouteOptimizerTests(unittest.TestCase):
             )
 
     def test_extended_endpoint_access_obeys_the_search_deadline(self):
-        from pcb.route_optimizer import SearchBudgetExceeded
+        from pcb.grid.route import SearchBudgetExceeded
 
         obstacles = (
             Obstacle(point(0.2, 0.2), point(2, 1.03), ("B.Cu",), net="OTHER"),
@@ -3529,7 +3525,7 @@ class RouteOptimizerTests(unittest.TestCase):
         self.assertAlmostEqual(result["cost"], 2 * math.sqrt(2), places=5)
 
     def test_default_standalone_route_avoids_staircases(self):
-        from pcb.route_optimizer import is_staircase_triplet
+        from pcb.grid.headings import is_staircase_triplet
 
         data = self.config()
         data.update(

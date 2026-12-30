@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pcbnew
 
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 from verification import test_route_optimizer as route_fixtures
 
 

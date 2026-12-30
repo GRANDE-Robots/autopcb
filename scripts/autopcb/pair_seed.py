@@ -24,12 +24,10 @@ from pcb.net_routing.protection import ProtectedState
 from pcb.net_routing.reference import adjacent_reference_layers, sample_reference
 from pcb.net_routing.style import audit_style
 from pcb.route_native import read_native_obstacles
-from pcb.route_optimizer import (
-    GridRouter,
-    Point,
-    Segment,
-    mm,
-)
+from pcb.grid.copper import Segment
+from pcb.grid.points import Point
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 from core.compat import strict_zip
 
 

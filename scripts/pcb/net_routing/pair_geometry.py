@@ -12,14 +12,10 @@ from itertools import chain, product
 import math
 from typing import Callable
 
-from pcb.route_optimizer import (
-    DIRECTIONS,
-    GridRouter,
-    Point,
-    Segment,
-    _point_near_segment,
-    _segments_intersect,
-)
+from pcb.grid.copper import Segment
+from pcb.grid.headings import DIRECTIONS
+from pcb.grid.points import Point, _point_near_segment, _segments_intersect
+from pcb.grid.router import GridRouter
 
 
 @dataclass(frozen=True)

@@ -22,7 +22,10 @@ from core.kicad_sexpr import parse, select_direct_children
 from core.pcb_io import copper_width
 from pcb.convex_pieces import convex_pieces
 from pcb.route_constraints import ExistingVia
-from pcb.route_optimizer import COPPER_LAYERS, Obstacle, Point, convex_hull, mm
+from pcb.grid.copper import COPPER_LAYERS
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point, convex_hull
+from pcb.grid.units import mm
 from core.compat import strict_zip
 
 

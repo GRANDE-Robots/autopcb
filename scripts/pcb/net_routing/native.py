@@ -22,7 +22,9 @@ from pcb.footprint_pose import native_pose_change
 from pcb.move_scope import MoveScope
 from pcb.route_constraints import ExistingVia
 from pcb.route_native import read_native_obstacles
-from pcb.route_optimizer import PadCopper, PadShape, Point, Segment, mm
+from pcb.grid.copper import PadCopper, PadShape, Segment
+from pcb.grid.points import Point
+from pcb.grid.units import mm
 from pcb.route_validation import (
     RouteContract,
     _copy_inputs,

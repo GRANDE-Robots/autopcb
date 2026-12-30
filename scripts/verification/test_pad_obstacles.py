@@ -16,7 +16,8 @@ import pcbnew
 
 from core.toolchain import kicad_cli
 from pcb.route_native import read_native_obstacles
-from pcb.route_optimizer import Point, mm
+from pcb.grid.points import Point
+from pcb.grid.units import mm
 from pcb.route_validation import _drc
 from verification.test_rule_regions import RegionBoard
 

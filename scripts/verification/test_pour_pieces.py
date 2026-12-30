@@ -13,7 +13,7 @@ from pcb.net_routing import batch
 from pcb.net_routing.model import Budget, Limits
 from pcb.net_routing.native import discover, load_board
 from pcb.net_routing.pour_pieces import PourPieces
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 from verification import test_net_routing as nets
 from verification.test_culprits import PouredBoardCase
 

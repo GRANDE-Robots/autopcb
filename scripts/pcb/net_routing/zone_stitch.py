@@ -49,7 +49,9 @@ from pcb.net_routing.reference import project_high_speed_nets, reference_corrido
 from pcb.net_routing.rules import RoutingRules
 from pcb.net_routing.run_sources import _source_hashes
 from pcb.net_routing.run_store import _run_id
-from pcb.route_optimizer import COPPER_LAYERS, GridRouter, Point, Segment
+from pcb.grid.copper import COPPER_LAYERS, Segment
+from pcb.grid.points import Point
+from pcb.grid.router import GridRouter
 from pcb.route_validation import _drc
 
 

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pcbnew
 
-from pcb.route_optimizer import mm
+from pcb.grid.units import mm
 from verification import test_net_routing as net_fixtures
 from verification import test_route_optimizer as route_fixtures
 
@@ -143,7 +143,9 @@ class BoardInventoryTests(unittest.TestCase):
 
     def test_whole_net_validation_rejects_a_remaining_orphan_island(self):
         from pcb.route_cli import campaign_changes
-        from pcb.route_optimizer import Point, Route, Segment
+        from pcb.grid.copper import Segment
+        from pcb.grid.points import Point
+        from pcb.grid.route import Route
         from pcb.route_validation import (
             CandidateRejected,
             RouteContract,

@@ -17,7 +17,8 @@ from pcb.board_copper import Trace, TraceShape, read_copper
 from pcb.copper_clearance import shortcut_clearance_checker
 from pcb.net_routing.staircase_repair import simplify_terminal_chains
 from pcb.net_routing.style import audit_style
-from pcb.route_optimizer import Obstacle, Point
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
 
 
 class TerminalChainTests(unittest.TestCase):

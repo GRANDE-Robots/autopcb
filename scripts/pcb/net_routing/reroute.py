@@ -18,15 +18,12 @@ from pcb.net_routing.model import Budget, Limits
 from pcb.net_routing.native import discover
 from pcb.net_routing.recovery import RecoveryPolicy
 from pcb.net_routing.rework import ReworkWeights
-from pcb.route_optimizer import (
-    GridRouter,
-    Obstacle,
-    Point,
-    Segment,
-    is_staircase_triplet,
-    is_standard_dogleg,
-    mm,
-)
+from pcb.grid.copper import Segment
+from pcb.grid.headings import is_staircase_triplet, is_standard_dogleg
+from pcb.grid.obstacle import Obstacle
+from pcb.grid.points import Point
+from pcb.grid.router import GridRouter
+from pcb.grid.units import mm
 
 
 @dataclass(frozen=True)

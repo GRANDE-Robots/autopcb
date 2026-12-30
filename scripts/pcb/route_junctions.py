@@ -16,7 +16,9 @@ from core.kicad_sexpr import parse
 from core.pcb_io import copper_width
 from pcb.net_routing.geometry import intersection, on_segment
 from pcb.route_cli import campaign_changes
-from pcb.route_optimizer import Point, Route, Segment
+from pcb.grid.copper import Segment
+from pcb.grid.points import Point
+from pcb.grid.route import Route
 from core.compat import strict_zip
 
 

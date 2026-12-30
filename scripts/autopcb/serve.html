@@ -623,14 +623,17 @@ class Places {
     this.shown(place);
   }
 }
-/** The newest job of the chosen project, named below its board; a tap goes to the jobs. */
+/**
+ * The newest job of the chosen project, named below its board, or why the jobs cannot be
+ * told; a tap goes to the jobs.
+ */
 class LatestJob {
   /** Inputs: button: where it is named. places: the places of the page. */
   constructor(button, places) {
     this.button = button;
     button.onclick = () => places.open("jobs");
   }
-  /** Name a job as ``words``, or nothing without a job. */
+  /** Say ``words``, or nothing without any. */
   show(words) {
     this.button.hidden = !words;
     this.button.textContent = words;
@@ -1141,6 +1144,7 @@ async function loadJobs() {
   } catch (error) {
     built = "";
     box.replaceChildren(text("div", error.message, "error"));
+    latest.show(selected ? error.message : "");  // else a job's old state stands by the board
   }
 }
 

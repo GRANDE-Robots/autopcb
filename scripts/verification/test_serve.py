@@ -1420,6 +1420,21 @@ await settled();
         self.assertEqual(named, [False, "Preview routing · Running · 0:07"])
         self.assertEqual(tapped[0], "jobs")
 
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_board_place_says_when_the_computer_is_out_of_reach(self):
+        route = {"id": 1, "action": "route", "project": "a", "status": "running"}
+        jobs = json.dumps({"jobs": [{**route, "seconds": 7}]})
+        line = "return [part('latest').hidden, part('latest').textContent];"
+        offline, back = self.screen_output(
+            f"{self.CHOSEN} answers.jobs = says({jobs}); await loadJobs();"
+            f"answers.jobs = lost; await loadJobs(); {line}",
+            f"answers.jobs = says({jobs}); await loadJobs(); {line}",
+        )
+        # Else the job's last state stands there as if it were still so.
+        self.assertEqual(offline[0], False)
+        self.assertTrue(offline[1].startswith("Cannot reach"), offline)
+        self.assertEqual(back, [False, "Preview routing · Running · 0:07"])
+
     SVG = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"'
         ' width="300" height="200"></svg>'

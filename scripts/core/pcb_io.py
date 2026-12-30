@@ -336,7 +336,8 @@ class BoardSaveGuard:
             The SHA-256 of the saved file. Raises RuntimeError when the inputs
             changed, the editor holds the board, or KiCad produces no file,
             an unreadable file or a failed readback, ValueError for a bad
-            destination and FileExistsError for another existing file.
+            destination, FileExistsError for another existing file and
+            PermissionError when the folder of the source is write-protected.
         """
         destination = destination.resolve()
         if (
@@ -377,9 +378,15 @@ class BoardSaveGuard:
             self.verify_unchanged()
             if destination == self.source:
                 self.verify_editor_unlocked()
-                fd, staged_name = tempfile.mkstemp(
-                    prefix=".board-write-", suffix=".tmp", dir=destination.parent
-                )
+                try:
+                    fd, staged_name = tempfile.mkstemp(
+                        prefix=".board-write-", suffix=".tmp", dir=destination.parent
+                    )
+                except PermissionError as error:
+                    raise PermissionError(
+                        f"The folder {destination.parent} is write-protected. Copy the "
+                        "project to a folder of your own and route the copy."
+                    ) from error
                 staged = Path(staged_name)
                 try:
                     with os.fdopen(fd, "wb") as handle:

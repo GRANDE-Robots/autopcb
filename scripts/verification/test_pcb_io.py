@@ -14,6 +14,7 @@ import types
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 from core import pcb_io
 from core.pcb_io import BoardSaveGuard, copper_width, saved_board
@@ -55,8 +56,6 @@ class BoardSaveGuardTests(unittest.TestCase):
         self.assertEqual(copper_width(wrapped, layer=pcbnew.F_Cu), 600000)
 
     def test_image_handler_filter_runs_the_block_when_wx_cannot_load(self):
-        from unittest import mock
-
         ran = []
         with mock.patch.dict("sys.modules", {"wx": None}):
             with pcb_io.quiet_duplicate_image_handlers():
@@ -68,8 +67,6 @@ class BoardSaveGuardTests(unittest.TestCase):
         self.assertEqual(ran, [True, True])
 
     def test_an_error_in_the_block_is_not_blamed_on_a_missing_wx(self):
-        from unittest import mock
-
         with mock.patch.dict("sys.modules", {"wx": None}):
             with self.assertRaises(ValueError) as caught:
                 with pcb_io.quiet_duplicate_image_handlers():
@@ -165,6 +162,19 @@ class BoardSaveGuardTests(unittest.TestCase):
             guard = BoardSaveGuard.capture(source, self.digest(source))
             guard.save(object(), source, self.save_new)
             self.assertEqual(source.stat().st_mode & 0o777, 0o664)
+
+    def test_a_write_protected_folder_is_named_with_the_way_out(self):
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:
+            source = self.board_file(directory)
+            guard = BoardSaveGuard.capture(source, self.digest(source))
+            with (
+                mock.patch.object(
+                    pcb_io.tempfile, "mkstemp", side_effect=PermissionError(13, "no")
+                ),
+                self.assertRaisesRegex(PermissionError, "write-protected. Copy the"),
+            ):
+                guard.save(object(), source, self.save_new)
+            self.assertEqual(source.read_bytes(), b"original")
 
     def test_external_board_change_is_never_overwritten(self):
         with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:

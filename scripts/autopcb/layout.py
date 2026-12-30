@@ -120,6 +120,21 @@ class Layout:
             raise ValueError("Expected the 32-character ID of a saved routing preview")
         return run_id
 
+    def _stored(self, run_id: str) -> str:
+        """Check the ID of a routing preview of this project.
+
+        Outputs:
+            The ID unchanged. Raises ValueError when it is malformed or the workspace
+            has no such preview of the board.
+        """
+        record = self.storage.stored("autoroute", f"{self.check_id(run_id)}.json")
+        if not record.is_file():
+            raise ValueError(
+                f"There is no preview {run_id} of {self.project.board.name} in "
+                f"{record.parent}. Name the workspace that has it with --workspace."
+            )
+        return run_id
+
     def policy(self, *, defaults: Path | None = None) -> dict:
         """Create a conservative starter policy, or copy the project's older one.
 
@@ -341,7 +356,7 @@ class Layout:
         Outputs:
             The router's result plus kind ``layout_preview``, the path of the run record
             and, when this run wrote it, that of the ``created_policy``. Raises ValueError
-            when the schematic or board is not saved or an ID is malformed, and
+            when the schematic or board is not saved or an ID names no preview, and
             RuntimeError when the router did not retain a run ID. An error or interrupt
             that leaves a run to resume carries its ID as ``resume_run_id``, and one after
             a new policy its path as ``created_policy``.
@@ -363,9 +378,9 @@ class Layout:
         if memory_gib is not None:
             args.extend(("--memory-gib", str(memory_gib)))
         if resume is not None:
-            args.extend(("--resume", self.check_id(resume)))
+            args.extend(("--resume", self._stored(resume)))
         if renew is not None:
-            args.extend(("--renew", self.check_id(renew)))
+            args.extend(("--renew", self._stored(renew)))
         created = {}
         if not self.storage.config_file("autopcb.json").is_file():
             created["created_policy"] = self.policy(defaults=defaults)["policy"]
@@ -407,9 +422,9 @@ class Layout:
         Outputs:
             A ``layout_compare`` report with the geometry of the saved board (before) and
             of the preview (after), the parts that the preview moves and what the run
-            ``measured`` on it. Raises ValueError for a malformed run ID.
+            ``measured`` on it. Raises ValueError when the ID names no preview.
         """
-        self.check_id(run_id)
+        self._stored(run_id)
         with tempfile.TemporaryDirectory(prefix="autopcb-compare-") as working:
             target = Path(working) / "comparison.json"
             self.native.worker(
@@ -433,10 +448,11 @@ class Layout:
         """Save a stored preview through the guarded publisher.
 
         Outputs:
-            A ``layout_apply`` report with production_approved False. Raises RuntimeError
-            with the publisher's message when the preview was not saved as work in progress.
+            A ``layout_apply`` report with production_approved False. Raises ValueError
+            when the ID names no preview, and RuntimeError with the publisher's message
+            when the preview was not saved as work in progress.
         """
-        self.check_id(run_id)
+        self._stored(run_id)
         with tempfile.TemporaryDirectory(prefix="autopcb-apply-result-") as folder:
             output = Path(folder) / "applied.json"
             self.native.worker(

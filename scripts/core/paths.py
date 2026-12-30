@@ -161,6 +161,12 @@ class ProjectStorage:
         legacy = self.legacy / "config" / name
         return legacy if not selected.exists() and legacy.exists() else selected
 
+    def stored(self, *parts: str) -> Path:
+        """A result path, in the legacy folder only when that alone has the file."""
+        preferred = self.results.joinpath(*parts)
+        legacy = (self.legacy / "results").joinpath(*parts)
+        return legacy if not preferred.exists() and legacy.exists() else preferred
+
     def data_file(self, *relative: str) -> Path:
         """An input path under the folder that owns its first component.
 
@@ -212,12 +218,7 @@ class StoredResult:
 
     def __call__(self, project: Path, *parts: str) -> Path:
         """The result path, using the historical folder only when it alone has the file."""
-        store = ProjectStorage.bound(project)
-        preferred = store.results.joinpath(*parts)
-        historical = (store.legacy / "results").joinpath(*parts)
-        return (
-            historical if not preferred.exists() and historical.exists() else preferred
-        )
+        return ProjectStorage.bound(project).stored(*parts)
 
 
 class SupportInputName:

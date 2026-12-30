@@ -93,7 +93,10 @@ class CommandParser:
             formatter_class=argparse.RawDescriptionHelpFormatter,
         )
         root.add_argument(
-            "--workspace", type=Path, help="root for config, data and results"
+            "--workspace",
+            type=Path,
+            help="folder for config, data and results; by default the current one, "
+            "and that of your user account for desktop and serve of an installed AutoPCB",
         )
         root.add_argument(
             "--project", type=Path, help="KiCad file or project directory"

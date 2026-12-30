@@ -77,6 +77,24 @@
       "hi": "कंप्यूटर ने एक्सेस टोकन अस्वीकार कर दिया। सबसे नए लिंक से फिर से पेयर करें।",
       "zh-Hans": "电脑拒绝了访问令牌。请使用最新的链接重新配对。"
     },
+    "status_checking": {
+      "en": "Checking the computer…",
+      "es": "Comprobando la computadora…",
+      "hi": "कंप्यूटर की जाँच हो रही है…",
+      "zh-Hans": "正在检查电脑…"
+    },
+    "camera_unavailable": {
+      "en": "The camera is not available. Paste the link instead.",
+      "es": "La cámara no está disponible. En vez de escanear el código, pegue el enlace.",
+      "hi": "कैमरा उपलब्ध नहीं है। इसके बजाय लिंक चिपकाएँ।",
+      "zh-Hans": "相机不可用。请改为粘贴链接。"
+    },
+    "forget_warning": {
+      "en": "To pair again you need the link or the QR code that autopcb serve shows.",
+      "es": "Para volver a emparejarla necesitará el enlace o el código QR que muestra autopcb serve.",
+      "hi": "फिर से पेयर करने के लिए आपको autopcb serve द्वारा दिखाए गए लिंक या QR कोड की ज़रूरत होगी।",
+      "zh-Hans": "重新配对时，您需要 autopcb serve 显示的链接或二维码。"
+    },
     "about": {
       "en": "About and licenses",
       "es": "Acerca de y licencias",
@@ -92,12 +110,6 @@
       "es": "Escanee el código QR que muestra autopcb serve",
       "hi": "autopcb serve द्वारा दिखाया गया QR कोड स्कैन करें",
       "zh-Hans": "扫描 autopcb serve 显示的二维码"
-    },
-    "status_checking": {
-      "en": "Checking the computer…",
-      "es": "Comprobando la computadora…",
-      "hi": "कंप्यूटर की जाँच हो रही है…",
-      "zh-Hans": "正在检查电脑…"
     },
     "status_ready": {
       "en": "Paired.",
@@ -119,17 +131,17 @@
       "hi": "पेयरिंग लिंक",
       "zh-Hans": "配对链接"
     },
-    "camera_unavailable": {
-      "en": "The camera is not available. Paste the link instead.",
-      "es": "La cámara no está disponible. En vez de escanear el código, pegue el enlace.",
-      "hi": "कैमरा उपलब्ध नहीं है। इसके बजाय लिंक चिपकाएँ।",
-      "zh-Hans": "相机不可用。请改为粘贴链接。"
-    },
     "keychain_failed": {
       "en": "Could not save the pairing in the Keychain.",
       "es": "No se pudo guardar el emparejamiento en el Llavero.",
       "hi": "पेयरिंग को कीचेन में सहेजा नहीं जा सका।",
       "zh-Hans": "无法将配对信息保存到钥匙串。"
+    },
+    "cancel": {
+      "en": "Cancel",
+      "es": "Cancelar",
+      "hi": "रद्द करें",
+      "zh-Hans": "取消"
     }
   },
   "ios_info": {

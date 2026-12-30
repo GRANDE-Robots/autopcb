@@ -12,6 +12,7 @@ import androidx.test.espresso.NoMatchingViewException
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.action.ViewActions.closeSoftKeyboard
 import androidx.test.espresso.action.ViewActions.replaceText
+import androidx.test.espresso.action.ViewActions.scrollTo
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -26,8 +27,8 @@ class AppScreen {
 
     /** Types [link] into the pair screen and taps Pair. */
     fun pairWith(link: String) {
-        onView(withId(R.id.link_input)).perform(replaceText(link), closeSoftKeyboard())
-        onView(withId(R.id.pair_button)).perform(click())
+        onView(withId(R.id.link_input)).perform(scrollTo(), replaceText(link), closeSoftKeyboard())
+        onView(withId(R.id.pair_button)).perform(scrollTo(), click())
     }
 
     /** Repeats [check] every 200 ms until it passes; rethrows its failure after 20 s. */

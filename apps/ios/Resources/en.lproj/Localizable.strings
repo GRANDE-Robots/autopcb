@@ -13,8 +13,11 @@
 "status_untrusted" = "The computer presented a different certificate than when you paired. If you did not delete AutoPCB's saved certificate on that computer, someone may be intercepting the connection. Pair again only with a link shown on your own computer's screen.";
 "status_not_autopcb" = "That address is not a supported AutoPCB server.";
 "status_token_rejected" = "The computer rejected the access token. Pair again with the newest link.";
+"status_checking" = "Checking the computer…";
+"camera_unavailable" = "The camera is not available. Paste the link instead.";
+"forget_warning" = "To pair again you need the link or the QR code that autopcb serve shows.";
 "about" = "About and licenses";
 "pair_title" = "Pair with your computer";
 "link_field" = "Pairing link";
-"camera_unavailable" = "The camera is not available. Paste the link instead.";
 "keychain_failed" = "Could not save the pairing in the Keychain.";
+"cancel" = "Cancel";

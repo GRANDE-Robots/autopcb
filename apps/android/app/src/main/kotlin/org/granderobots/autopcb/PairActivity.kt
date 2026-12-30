@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import com.google.zxing.client.android.Intents
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
@@ -48,7 +49,12 @@ class PairActivity : MenuActivity() {
                     .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                     .setPrompt(getString(R.string.scan_prompt))
                     .setBeepEnabled(false)
-                    .setOrientationLocked(false),
+                    .setOrientationLocked(false)
+                    .addExtra(Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, true)
+                    .addExtra(
+                        Intents.Scan.MISSING_CAMERA_PERMISSION_DIALOG_MESSAGE,
+                        getString(R.string.camera_unavailable),
+                    ),
             )
         }
         pairButton.setOnClickListener { pair() }

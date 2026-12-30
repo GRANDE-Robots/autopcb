@@ -408,15 +408,11 @@ class Desktop(QMainWindow):
         header.setSectionResizeMode(
             0, mode.Stretch if stacked else mode.ResizeToContents
         )
-        self.findings.setWordWrap(stacked)
-        # Rows of several lines need more than a place to be told apart.
-        self.findings.setAlternatingRowColors(stacked)
         self.findings.doItemsLayout()
 
     def fit_findings(self) -> None:
-        """Give rows of several lines their height again, after the column changed."""
-        if self.rows.stacked:
-            self.findings.doItemsLayout()
+        """Give rows of several lines their height again, after a column changed."""
+        self.findings.doItemsLayout()
 
     def choose_drawing(self, preview: bool) -> None:
         """Choose the drawing that a narrow window shows, at the place of the other one.
@@ -800,6 +796,9 @@ class Desktop(QMainWindow):
         self.findings.setMinimumHeight(200)
         self.rows = FindingRows(self.findings)
         self.findings.setItemDelegate(self.rows)
+        # A long finding takes more lines, which the colours of the rows tell apart.
+        self.findings.setWordWrap(True)
+        self.findings.setAlternatingRowColors(True)
         # The arrow that opens a row is as wide as the indentation.
         self.findings.setIndentation(Touch.SIDE)
         self.verdict.setBuddy(self.findings)

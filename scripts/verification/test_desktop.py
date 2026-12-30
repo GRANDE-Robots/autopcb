@@ -1671,6 +1671,28 @@ class DesktopWorkflowTests(unittest.TestCase):
                     self.assertNothingCutOff(window)
             window.requirements.clear()
 
+    def test_a_long_finding_is_shown_whole_in_three_columns_too(self):
+        window = self._dressed_window()
+        # Room for three columns in the letters of any font.
+        window.resize(max(800, 100 * window.fontMetrics().averageCharWidth() + 10), 700)
+        window.places.show_page(window.VERIFY)
+        said = "A short circuit between two nets that the copper of a track joins " * 4
+        found = {"check": "violations", "severity": "error", "description": said}
+        window.findings_ready(self.verified(1, [{**found, "positions_mm": []}]))
+        for _ in range(3):
+            self.app.processEvents()
+        tree = window.findings
+        self.assertFalse(tree.header().isHidden())
+        self.assertTrue(tree.wordWrap())
+        row = tree.visualItemRect(tree.topLevelItem(0))
+        room = self.qt.QRect(0, 0, tree.columnWidth(1), 10_000)
+        wrap = self.qt.Qt.TextFlag.TextWordWrap
+        metrics = tree.fontMetrics()
+        taken = metrics.boundingRect(room, wrap, said).height()
+        lines = (taken + metrics.leading()) // metrics.lineSpacing()
+        self.assertGreater(lines, 3)  # More than a row of 48 pixels holds.
+        self.assertGreaterEqual(row.height(), lines * metrics.height())
+
     def test_large_text_moves_the_places_down_before_anything_is_cut_off(self):
         window = self._dressed_window(1 if self.boxes() else 2)
         # A name without a place to break it, which the header has to hold whole.

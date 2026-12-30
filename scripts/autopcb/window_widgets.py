@@ -169,10 +169,13 @@ class StatusText(QPlainTextEdit):
 
 
 class FindingRows(QStyledItemDelegate):
-    """Rows of the findings list that are high enough to press.
+    """Rows of the findings list that are high enough to press and to read.
 
     A narrow list shows one column, so its first cell writes the whole row.
     """
+
+    # The column that holds the message and takes the width that the others leave.
+    MESSAGE = 1
 
     def __init__(self, tree: QTreeWidget):
         """Start with a cell for each column of a tree."""
@@ -189,14 +192,17 @@ class FindingRows(QStyledItemDelegate):
             option.text = "\u2028".join(text for text in texts if text)
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
-        """The size of a cell, at least 48 pixels high."""
-        if self.stacked:
-            # The words wrap inside what the indentation leaves of the column.
-            depth, parent = 1, index.parent()
-            while parent.isValid():
-                depth, parent = depth + 1, parent.parent()
+        """The size of a cell, at least 48 pixels high and as high as its words need."""
+        if self.stacked or index.column() == self.MESSAGE:
+            if self.stacked:
+                # The words wrap inside what the indentation leaves of the column.
+                depth, parent = 1, index.parent()
+                while parent.isValid():
+                    depth, parent = depth + 1, parent.parent()
+                width = self.tree.columnWidth(0) - depth * self.tree.indentation()
+            else:
+                width = self.tree.columnWidth(self.MESSAGE)
             option = QStyleOptionViewItem(option)
-            width = self.tree.columnWidth(0) - depth * self.tree.indentation()
             # An empty rectangle would turn the wrapping off.
             option.rect = QRect(0, 0, width, 10_000)
         size = super().sizeHint(option, index)

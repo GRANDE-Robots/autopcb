@@ -1732,6 +1732,18 @@ start("route", {}, "a").then(() => console.log(dialog.open, line.textContent));
                 self.assertEqual((asked[0], place), (sent, "jobs"))
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_undo_apply_goes_with_the_project_that_it_was_offered_for(self):
+        offered = json.dumps({"jobs": [], "undo": {"a": "1-A.kicad_pcb"}})
+        of_a, of_b = self.screen_output(
+            f"{self.CHOSEN} answers.jobs = says({offered}); await loadJobs();"
+            "return part('undo').hidden;",
+            # The server has yet to answer for the project chosen now.
+            "answers.jobs = () => new Promise(() => {});"
+            "choose({ path: 'b', name: 'B' }, part('row')); return part('undo').hidden;",
+        )
+        self.assertEqual((of_a, of_b), (False, True))
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_an_undone_apply_says_so_and_offers_the_preview_again(self):
         report = {"run_id": "r", "saved_board_opens": 4, "best_preview_opens": 0}
         route = {"action": "route", "status": "preview_zero_opens", "finished": 1}

@@ -964,6 +964,7 @@ function choose(project, button) {
   document.querySelectorAll(".project").forEach((node) => node.setAttribute("aria-pressed", String(node === button)));
   document.getElementById("chooser").open = false;  // the board gets the room
   latest.show("");
+  document.getElementById("undo").hidden = true;  // until the server offers it for this one
   const section = document.getElementById("selected");
   section.hidden = false;
   document.getElementById("name").textContent = project.name;

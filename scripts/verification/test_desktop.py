@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 
+from autopcb.jobs import ElectricalReview
 from autopcb.native import Native
 from autopcb.qualification import REFERENCE_PROJECTS, ExportArtifacts
 from core.project import SourceSnapshot
@@ -368,6 +370,34 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.assertEqual(window.run_id, "d")
             self.assertFalse(window.apply_button.isEnabled())
 
+    def test_every_job_that_the_window_starts_says_what_it_does(self):
+        from autopcb import desktop
+
+        source = Path(desktop.__file__).read_text(encoding="utf-8")
+        started = re.findall(r'self\.start\(\s*"([\w-]+)"', source)
+        self.assertEqual(set(started), desktop.Desktop.ACTIVITIES.keys())
+
+    def test_a_menu_has_a_border_and_marks_the_entry_under_the_mouse(self):
+        from autopcb.desktop import Desktop, DesktopLauncher
+
+        self.addCleanup(self.app.setStyleSheet, self.app.styleSheet())
+        self.addCleanup(self.app.setFont, self.app.font())
+        DesktopLauncher.dress(self.app)
+        with tempfile.TemporaryDirectory(prefix="autopcb-window-") as folder:
+            window = Desktop(Path(folder), None, None)
+            self.addCleanup(window.close)
+            menu = window.menuBar().actions()[0].menu()
+            entries = menu.actions()
+            menu.setActiveAction(entries[1])
+            image = menu.grab().toImage()
+            inside = self.qt.QPoint(-4, 4)
+            other, marked = (
+                image.pixelColor(menu.actionGeometry(entry).topRight() + inside)
+                for entry in entries[:2]
+            )
+            self.assertNotEqual(marked, other)
+            self.assertNotEqual(image.pixelColor(0, image.height() // 2), other)
+
     def test_a_message_stays_while_a_job_reports_its_time(self):
         from autopcb.desktop import Desktop
 
@@ -391,7 +421,9 @@ class DesktopWorkflowTests(unittest.TestCase):
                 window.NOTICE_MS = 0
                 self.qtest.qWait(20)
                 window.show_activity()
-                self.assertIn("Running verify…", window.status.text())
+                self.assertIn(
+                    "Checking the saved board with KiCad…", window.status.text()
+                )
                 window.cancel()
                 self._wait_for_job(window)
 
@@ -682,6 +714,9 @@ class DesktopWorkflowTests(unittest.TestCase):
                 start.call_args.args[1]({**report, "shown_in_kicad": None})
                 self.assertEqual(start.call_args.args[0], "inspect")
                 start.call_args.args[1](self.inspected())
+                self.assertTrue(
+                    window.project_label.text().endswith("   ·   35 × 25.4 mm")
+                )
                 self.assertIn("Saved to the KiCad board", window.status.text())
                 self.assertIn(
                     f"kept as before.kicad_pcb in {copy.parent}.", window.status.text()
@@ -704,9 +739,11 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(window.tabs.tabText(window.tabs.currentIndex()), "Layout")
         self.assertIn("Open a KiCad project", window.project_label.text())
         self.assertTrue(window.open_button.property("primary"))
-        with patch.object(window, "start"):
+        self.assertIn("Open a KiCad project", window.before.hint)
+        with patch.object(window, "_launch"):
             window.select_project(Path(folder.name) / "board.kicad_pro")
         self.assertFalse(window.open_button.property("primary"))
+        self.assertIn("appears here once it is loaded", window.before.hint)
 
     def test_the_help_menu_tells_the_licenses_and_where_their_texts_are(self):
         from autopcb.about import About
@@ -818,7 +855,11 @@ class DesktopWorkflowTests(unittest.TestCase):
     @staticmethod
     def inspected(opens=0, *, older=False, schematic=True) -> dict:
         """An inspect report of a board with some open connections."""
-        geometry = {"open_connections": opens, "older_format": older}
+        geometry = {
+            "open_connections": opens,
+            "older_format": older,
+            "outline": [[[20, 20], [55, 20], [55, 45.4], [20, 45.4]]],
+        }
         return {"geometry": geometry, "schematic": schematic}
 
     def test_a_loaded_board_tells_whether_it_can_be_routed(self):
@@ -898,6 +939,28 @@ class DesktopWorkflowTests(unittest.TestCase):
             "differential pair 1: no way and 2 more",
             window.status.text(),
         )
+
+    def test_an_exported_package_lists_what_is_left_before_production(self):
+        from autopcb.desktop import Desktop
+
+        folder = tempfile.TemporaryDirectory(prefix="autopcb-window-")
+        self.addCleanup(folder.cleanup)
+        window = Desktop(Path(folder.name), None, None)
+        self.addCleanup(window.close)
+        for blockers in (["Review it."], []):
+            with self.subTest(blockers=blockers):
+                window.exported(
+                    {"package": folder.name, "blockers": blockers, "artifacts": {}}
+                )
+                left = window.exports.toPlainText().split("\n\n")[1].splitlines()
+                self.assertEqual(
+                    left,
+                    [
+                        "Before production:",
+                        *(f"  • {blocker}" for blocker in blockers),
+                        f"  • {window.UNTESTED}",
+                    ],
+                )
 
     def test_requirements_to_verified_draft_package(self):
         from autopcb.desktop import Desktop
@@ -982,10 +1045,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                     report["native"]["passed"], report["native"]["findings"]
                 )
                 self.assertEqual(report["native"]["open_connections"], 0)
-                self.assertEqual(
-                    report["blockers"],
-                    ["A source-bound electrical review report is required."],
-                )
+                self.assertEqual(report["blockers"], [ElectricalReview.MISSING])
 
                 for finding in report["reference_screen"]["findings"]:
                     (span,) = finding["gap_spans"]

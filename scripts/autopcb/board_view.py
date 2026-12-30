@@ -87,6 +87,11 @@ class BoardView(QGraphicsView):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.highlight = None
 
+    def tell(self, hint: str) -> None:
+        """Show another hint from now on while there is no board."""
+        self.hint = hint
+        self.viewport().update()
+
     def link(self, other: BoardView) -> None:
         """Let this view and another one show the same place from now on."""
         self.linked, other.linked = other, self

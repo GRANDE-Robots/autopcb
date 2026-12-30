@@ -56,6 +56,7 @@ from PySide6.QtWidgets import (
 
 from autopcb.about import About
 from autopcb.board_claim import BoardClaim
+from autopcb.board_picture import BoardFrame
 from autopcb.board_view import BoardView
 from autopcb.findings import VerificationFindings
 from autopcb.kicad_button import KiCadButton
@@ -80,6 +81,24 @@ class Desktop(QMainWindow):
     NOTICE_MS = 5000
     # A KiCad that can answer does so at once, unless a dialog is open there.
     EDITOR_ANSWERS_S = 2
+    # What each job does, for the status line while it runs.
+    ACTIVITIES = {
+        "doctor": "Checking the KiCad installation",
+        "propose": "Working out a proposal from the requirements",
+        "create": "Creating the KiCad project",
+        "inspect": "Reading the saved board",
+        "configure-layout": "Writing the routing policy",
+        "route": "Preparing the routing preview",
+        "compare": "Drawing the preview",
+        "apply": "Saving the routing to the KiCad board",
+        "verify": "Checking the saved board with KiCad",
+        "export": "Making the fabrication package",
+    }
+    # Every package has its hardware validation pending.
+    UNTESTED = (
+        "Build one board and test it. AutoPCB checks files, not hardware, so "
+        "manifest.json has hardware_validation as pending."
+    )
     STATUS = {
         "proposed": "The proposal is ready. Check the parts, then approve it.",
         "blocked": "The saved board is not ready for production yet.",
@@ -455,11 +474,13 @@ class Desktop(QMainWindow):
         self.cancelled, self.latest = False, None
         self.callbacks[action] = callback
         self.partial, self.problem = b"", ""
-        self.activity, self.round = "Running " + action.replace("-", " ") + "…", ""
+        self.activity, self.round = self.ACTIVITIES[action] + "…", ""
         self.running_time.start()
         self.clock.start()
         self.show_activity()
         self.busy.show()
+        if action == "inspect":
+            self.before.tell("The saved board appears here once it is loaded.")
         self.cancel_button.setEnabled(
             action in ("doctor", "propose", "inspect", "route", "compare", "verify")
         )
@@ -726,7 +747,7 @@ class Desktop(QMainWindow):
         self.selected.emit(self.location)
 
     def show_saved(self, result):
-        """Show the saved board in the left view and say whether it can be routed.
+        """Show the saved board and its size, and say whether it can be routed.
 
         Inputs:
             result: Inspect report.
@@ -735,6 +756,8 @@ class Desktop(QMainWindow):
         self.unrouted = []
         opens = self.count(geometry["open_connections"])
         self.before_title.setText(f"Saved · {opens}")
+        named = filter(None, (self.location.name, BoardFrame.size(geometry)))
+        self.project_label.setText("   ·   ".join(named))
         self.before.show_board(geometry)
         self.preview_button.setEnabled(result["schematic"])
         if not result["schematic"]:
@@ -909,7 +932,7 @@ class Desktop(QMainWindow):
             )
 
     def created(self, result):
-        """Open the new project and tell its outline size in mm and its folder.
+        """Open the new project and tell its folder.
 
         Inputs:
             result: design_build report.
@@ -924,10 +947,6 @@ class Desktop(QMainWindow):
             )
 
         self.select_project(project, loaded)
-        width, height = result["outline"]["size_mm"]
-        self.project_label.setText(
-            f"{self.location.name}   ·   {width:g} × {height:g} mm"
-        )
 
     def preview_route(self):
         """Run a new routing preview."""
@@ -1226,21 +1245,23 @@ class Desktop(QMainWindow):
         )
 
     def exported(self, result) -> None:
-        """Say where the package is, what blocks production and which files it has.
+        """Say where the package is, what is left to do and which files it has.
 
         Inputs:
             result: Export report with the manifest of the package.
         """
         self.package = result["package"]
         self.package_button.setEnabled(True)
-        blockers = [f"  • {text}" for text in result["blockers"]]
+        left = [f"  • {text}" for text in (*result["blockers"], self.UNTESTED)]
         files = sorted(result["artifacts"])
         self.exports.setPlainText(
             "\n".join(
                 [
                     f"Package folder: {self.package}",
                     "",
-                    *(["Before production:", *blockers, ""] if blockers else []),
+                    "Before production:",
+                    *left,
+                    "",
                     f"{len(files)} files, listed with their SHA-256 in manifest.json:",
                     *(f"  {name}" for name in files),
                 ]
@@ -1337,6 +1358,10 @@ class DesktopLauncher:
     STYLE = """
         QMainWindow, QWidget { background: #eef1eb; color: #152621; font-size: 13px; }
         QMenuBar { background: #e4eae3; }
+        QMenu { border: 1px solid #aac0b4; }
+        QMenuBar::item:selected, QMenu::item:selected, QComboBox::item:selected {
+            background: #285b50; color: #f9fffb; }
+        QMenu::item:disabled { color: #74867d; }
         QLabel#title { font-size: 26px; font-weight: 750; padding-right: 16px; }
         QLabel#projectLabel { color: #46635a; font-size: 14px; }
         QLabel#status { color: #204639; font-size: 14px; }

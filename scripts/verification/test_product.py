@@ -1032,8 +1032,14 @@ class ReferenceRoutingBudgetTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, reason):
                     self.route()
 
+    def test_the_installer_checks_expect_the_blocker_of_a_missing_review(self):
+        packaging = Path(__file__).resolve().parents[2] / "packaging"
+        for check in ("check_installed.py", "check_windows_release.ps1"):
+            text = (packaging / check).read_text(encoding="utf-8")
+            self.assertIn(jobs.ElectricalReview.MISSING, text)
+
     def test_only_a_clean_connected_board_that_lacks_its_review_passes(self):
-        review = "A source-bound electrical review report is required."
+        review = jobs.ElectricalReview.MISSING
         good = {"saved_opens": 0, "native_passed": True, "blockers": [review]}
         self.assertEqual(qualification.ReferenceDesign.status(good), "passed")
         for change in (

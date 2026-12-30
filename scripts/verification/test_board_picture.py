@@ -56,6 +56,12 @@ class BoardPictureTests(unittest.TestCase):
             for shape in image
         ]
 
+    def test_the_size_is_that_of_a_closed_edge(self):
+        plate = [[0, 0], [50.8, 0], [50.8, 25.401], [0, 25.401]]
+        hole = [[5, 5], [8, 5], [8, 8]]
+        for outline, size in (([plate, hole], "50.8 × 25.4 mm"), ([], "")):
+            self.assertEqual(BoardFrame.size({"outline": outline}), size)
+
     def test_the_front_covers_the_back_and_drill_holes_stay_visible(self):
         front, inner, back = map(BoardColors.copper, ("F.Cu", "In1.Cu", "B.Cu"))
         self.assertEqual(

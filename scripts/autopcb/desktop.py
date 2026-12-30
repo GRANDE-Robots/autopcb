@@ -577,17 +577,24 @@ class Desktop(QMainWindow):
         self.unkept = False
         self.keep_timer = QTimer(self, singleShot=True, interval=self.KEEP_MS)
         self.keep_timer.timeout.connect(self.keep_draft)
-        try:
-            saved = self.requirements_file.read()
-            self.requirements.setPlainText(saved)
-            kept = self.draft.read()
-            if kept.strip() not in ("", saved.strip()):
-                self.requirements.selectAll()
-                self.requirements.insertPlainText(kept)
-        except (OSError, UnicodeError) as error:
-            self.say(str(error), failed=True)
+        saved = self._read_text(self.requirements_file)
+        self.requirements.setPlainText(saved)
+        kept = self._read_text(self.draft)
+        if kept.strip() not in ("", saved.strip()):
+            self.requirements.selectAll()
+            self.requirements.insertPlainText(kept)
         self.requirements.textChanged.connect(self.requirements_changed)
         self.show_unsaved()
+
+    def _read_text(self, source: RequirementsFile | RequirementsDraft) -> str:
+        """What a requirements file or the draft holds, or nothing and why in the
+        status, so that one that cannot be read does not hide the other.
+        """
+        try:
+            return source.read()
+        except (OSError, UnicodeError) as error:
+            self.say(str(error), failed=True)
+            return ""
 
     def requirements_changed(self) -> None:
         """Note that the text is to be kept, and whether the saved file has it."""

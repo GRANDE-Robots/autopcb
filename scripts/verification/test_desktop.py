@@ -1828,6 +1828,22 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertFalse(draft.exists())
         self.assertTrue(window.unsaved.isHidden())
 
+    def test_an_unreadable_saved_file_does_not_hide_the_typed_requirements(self):
+        from autopcb.desktop import Desktop
+
+        window = self._window()
+        saved, draft = (
+            window.workspace.requirements,
+            window.workspace.requirements_draft,
+        )
+        saved.parent.mkdir()
+        saved.write_bytes("Ein Relais".encode("utf-16"))
+        draft.write_text("Two relays\n", encoding="utf-8")
+        again = Desktop(window.location, None, None)
+        self.addCleanup(again.close)
+        self.assertEqual(again.requirements.toPlainText(), "Two relays\n")
+        self.assertFalse(again.failed.isHidden())
+
     def test_closing_asks_when_the_typed_requirements_cannot_be_kept(self):
         answers = self.widgets.QMessageBox.StandardButton
         for answer, closed in ((answers.Cancel, False), (answers.Discard, True)):

@@ -676,6 +676,7 @@ class Problems {
   /** Ask for the findings of a project and list them. */
   async load(project) {
     const asked = this.asked = {};
+    this.lost = false;  // whether the computer could not be reached
     if (!project) return this.tell(local.text("no_project"), "empty");
     if (this.project !== project) this.tell(local.text("loading"), "empty");
     this.project = project;
@@ -685,12 +686,15 @@ class Problems {
     } catch (error) {
       if (this.asked !== asked) return;
       this.project = null;
+      this.lost = !!error.lost;
       this.tell(error.message, "error");
     }
   }
   /** Put one message in the place of the list. */
   tell(words, className) {
     this.when = "";
+    this.listed = null;  // no findings are on the screen
+    this.unchecked = false;  // whether a first check is to be offered
     this.head.textContent = "";
     this.check.hidden = true;
     this.box.className = className;
@@ -699,18 +703,24 @@ class Problems {
   list({ checked, changed, rows }) {
     if (checked === null) {
       this.tell(local.text("no_check"), "empty");
-      this.check.hidden = false;
+      this.unchecked = true;
+      this.title();
       return;
     }
     this.when = [local.text("checked_at", { time: moment(checked) }), changed ? local.text("changed_since") : ""].filter(Boolean).join(" · ");
+    this.unchecked = false;
     this.title();
-    this.check.hidden = true;
+    // Built anew only for other findings, else an opened group of places closes again.
+    const now = JSON.stringify(rows);
+    if (now === this.listed) return;
+    this.listed = now;
     this.box.className = rows.length ? "" : "empty";
     this.box.replaceChildren(...rows.length ? rows.map((row) => this.entry(row)) : [text("div", local.text("no_problems"))]);
   }
   /** Say above the list how old it is, and whether a new check runs. */
   title(running = this.running) {
     this.running = running;
+    this.check.hidden = running || !this.unchecked;
     const words = [this.when, running ? local.text("checking") : ""].filter(Boolean).join(" · ");
     // Written only when it changes, else a screen reader says it again at every refresh.
     if (this.head.textContent !== words) this.head.textContent = words;
@@ -1090,7 +1100,7 @@ async function loadJobs() {
       selected.checks = checks;
     }
     problems.title(jobs.some((job) => job.project === project && job.action === "verify" && !job.finished));
-    if (again && places.current === "problems") problems.load(project);
+    if ((again || problems.lost) && places.current === "problems") problems.load(project);
     const last = jobs.find((job) => job.project === project);
     latest.show(last ? headline(last) : "");
     const busy = new Set(jobs.filter((job) => !job.finished).map((job) => job.project));

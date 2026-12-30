@@ -1455,6 +1455,64 @@ await settled();
         self.assertEqual(told, "a new check is running")
         self.assertEqual(after, ["jobs", "problems"])
 
+    LISTED = {
+        "checked": 1798628400,
+        "changed": False,
+        "rows": [
+            {
+                "check": "Board",
+                "severity": "error",
+                "message": "Short",
+                "on_board": True,
+                "count": 2,
+                "places": [{"name": "A", "at": [1, 1]}, {"name": "B", "at": [2, 2]}],
+            }
+        ],
+    }
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_same_findings_stay_listed_so_opened_places_stay_open(self):
+        built = "await problems.load('a'); return part('problems').built;"
+        other = {**self.LISTED, "rows": []}
+        answer = "answers.problems = says({}, {});"
+        shown = self.screen_output(
+            answer.format(json.dumps(self.LISTED), 200) + built,
+            answer.format(json.dumps({**self.LISTED, "checked": 1}), 200) + built,
+            answer.format(json.dumps(other), 200) + built,
+            answer.format(json.dumps({"error": "gone"}), 404) + built,
+            answer.format(json.dumps(other), 200) + built,
+        )
+        first = shown[0]
+        self.assertEqual([n - first for n in shown], [0, 0, 1, 1, 2])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_problems_are_read_again_once_the_computer_is_back(self):
+        found = json.dumps(self.LISTED)
+        offline, online = self.screen_output(
+            f"{self.CHOSEN} answers.problems = answers.jobs = lost;"
+            "tabs[2].onclick(); await settled(); await loadJobs(); await settled();"
+            "return part('problems').textContent;",
+            f"answers.problems = says({found}); delete answers.jobs;"
+            "await loadJobs(); await settled(); return part('problems').textContent;",
+        )
+        self.assertTrue(offline.startswith("Cannot reach"), offline)
+        self.assertTrue(online.startswith("ErrorBoardShort2 places"), online)
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_no_check_is_offered_while_one_runs(self):
+        check = {"id": 1, "action": "verify", "project": "a", "status": "running"}
+        failed = {**check, "status": "failed", "finished": 1}
+        unchecked = "answers.problems = says({ checked: null, rows: [] });"
+        jobs = (
+            "answers.jobs = says({{ jobs: [{}] }}); await loadJobs(); await settled();"
+        )
+        running, ended = self.screen_output(
+            f"{self.CHOSEN} {unchecked} {jobs.format(json.dumps(check))}"
+            "tabs[2].onclick(); await settled(); return part('check').hidden;",
+            f"{jobs.format(json.dumps(failed))} return part('check').hidden;",
+        )
+        self.assertEqual((running, ended), (True, False))
+
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_a_ring_shows_a_place_also_off_the_board(self):
         tail = f"""

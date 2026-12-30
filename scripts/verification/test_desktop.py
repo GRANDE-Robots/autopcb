@@ -1035,6 +1035,22 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.assertEqual(told, protected)
         self.assertEqual(list(root.iterdir()), [])
 
+    def test_a_write_protected_board_with_an_apply_to_undo_is_not_to_be_copied(self):
+        window = self._window()
+        window.location = window.location / "missing" / "amp.kicad_pro"
+        step = {
+            "preimage": "before.kicad_pcb",
+            "applied_at": "2026-12-30T10:00:00+00:00",
+        }
+        with patch.object(window.before, "show_board"):
+            window.show_saved({**self.inspected(3), "undo": None})
+            self.assertIn("open the copy", window.status.text())
+            window.show_saved({**self.inspected(3), "undo": step})
+        told = window.status.text()
+        # A copy is another project to AutoPCB, with nothing to undo.
+        self.assertNotIn("open the copy", told)
+        self.assertIn("Make the folder writable", told)
+
     def test_the_open_dialog_starts_at_home_until_a_hidden_workspace_has_a_project(
         self,
     ):

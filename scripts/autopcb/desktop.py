@@ -927,9 +927,14 @@ class Desktop(QMainWindow):
         # Windows tells only by trying whether a folder takes a new file.
         protected = ""
         if not QTemporaryFile(str(self.location.with_name(".autopcb-XXXXXX"))).open():
+            # To AutoPCB a copy is another project, without the Apply to undo here.
+            advice = (
+                "Make the folder writable: a copy of the project has no Apply to undo."
+                if self.undoable
+                else "Copy the project to a folder of your own and open the copy."
+            )
             protected = (
-                "Its folder is write-protected, so Apply cannot save there. Copy the "
-                "project to a folder of your own and open the copy."
+                f"Its folder is write-protected, so AutoPCB cannot save there. {advice}"
             )
         self.say(said or f"{text} {protected}".strip())
         if (kept := result.get("kept_preview")) and not self.reviewed:

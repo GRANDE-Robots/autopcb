@@ -3,11 +3,16 @@
 //! Copyright: GRANDE Robots and Aaron John Sabu
 
 mod answer;
+mod approach;
 mod clock;
 mod congestion;
 mod grid;
+mod mask;
 mod negotiation;
+mod pockets;
 mod problem;
+mod queue;
+mod search;
 mod tree_growth;
 
 use std::error::Error;
@@ -69,7 +74,7 @@ impl PlannerProgram {
         let answer = NegotiatedPlan::new(&problem, &mut self.clock).negotiate();
         let planned = Instant::now();
         let mut output = io::stdout().lock();
-        output.write_all(answer.to_string().as_bytes())?;
+        output.write_all(answer.text(&problem.grid).as_bytes())?;
         output.flush()?;
         eprintln!(
             "seconds {:.3} {:.3} {:.3}",

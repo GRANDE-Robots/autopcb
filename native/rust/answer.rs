@@ -2,8 +2,9 @@
 //!
 //! Copyright: GRANDE Robots and Aaron John Sabu
 
-use std::fmt::{self, Display, Formatter};
+use std::fmt::Display;
 
+use crate::grid::Grid;
 use crate::tree_growth::Tree;
 
 /// The outcome of a negotiation. A net is its place in the problem.
@@ -29,42 +30,46 @@ pub struct Answer {
     pub contested: Vec<(usize, Vec<u32>)>,
 }
 
-/// A line of a word and the values that belong to it.
-struct Line<'a, T>(&'a str, &'a [T]);
-
-impl<T: Display> Display for Line<'_, T> {
-    /// Write the line with its line feed.
-    fn fmt(&self, text: &mut Formatter) -> fmt::Result {
-        write!(text, "{}", self.0)?;
-        self.1
-            .iter()
-            .try_for_each(|value| write!(text, " {value}"))?;
-        writeln!(text)
-    }
-}
-
-impl Display for Answer {
-    /// Write the answer in the format that `native/README.md` describes.
-    fn fmt(&self, text: &mut Formatter) -> fmt::Result {
-        writeln!(text, "answer 1")?;
-        writeln!(text, "converged {}", u8::from(self.converged))?;
-        writeln!(text, "out_of_time {}", u8::from(self.out_of_time))?;
-        write!(text, "{}", Line("rounds", &self.rounds))?;
-        write!(text, "{}", Line("unreachable", self.unreachable.as_slice()))?;
-        write!(text, "{}", Line("order", &self.order))?;
-        write!(text, "{}", Line("left_out", &self.left_out))?;
-        write!(text, "{}", Line("left_open", &self.left_open))?;
+impl Answer {
+    /// The answer in the format that `native/README.md` describes.
+    pub fn text(&self, grid: &Grid) -> String {
+        let mut text = "answer 1".to_owned();
+        Self::line(&mut text, "converged", [u8::from(self.converged)]);
+        Self::line(&mut text, "out_of_time", [u8::from(self.out_of_time)]);
+        Self::line(&mut text, "rounds", &self.rounds);
+        Self::line(&mut text, "unreachable", self.unreachable);
+        Self::line(&mut text, "order", &self.order);
+        Self::line(&mut text, "left_out", &self.left_out);
+        Self::line(&mut text, "left_open", &self.left_open);
         for (net, tree) in &self.trees {
-            writeln!(text, "net {net}")?;
+            Self::line(&mut text, "net", [net]);
             for link in tree {
-                write!(text, "connection {}", link.island)?;
-                write!(text, "{}", Line("", &link.states))?;
+                Self::line(&mut text, "connection", [link.island]);
+                Self::values(
+                    &mut text,
+                    link.places.iter().map(|&place| grid.state(place)),
+                );
             }
         }
         for (net, places) in &self.contested {
-            write!(text, "contested {net}")?;
-            write!(text, "{}", Line("", places))?;
+            Self::line(&mut text, "contested", [net]);
+            Self::values(&mut text, places.iter().map(|&place| grid.state(place)));
         }
-        Ok(())
+        text + "\n"
+    }
+
+    /// Start a new line with a word and the values that belong to it.
+    fn line<T: Display>(text: &mut String, word: &str, values: impl IntoIterator<Item = T>) {
+        text.push('\n');
+        text.push_str(word);
+        Self::values(text, values);
+    }
+
+    /// Add values to a line.
+    fn values<T: Display>(text: &mut String, values: impl IntoIterator<Item = T>) {
+        for value in values {
+            text.push(' ');
+            text.push_str(&value.to_string());
+        }
     }
 }

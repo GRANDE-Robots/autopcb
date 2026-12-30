@@ -11,12 +11,23 @@ use std::f64::consts::SQRT_2;
 
 use crate::answer::Answer;
 use crate::clock::PlanningClock;
-use crate::congestion::{Claims, Contested, Copper, Prices};
+use crate::congestion::{Congestion, Contested};
+use crate::pockets::Pockets;
 use crate::problem::Problem;
-use crate::tree_growth::{Connection, Tree, TreeGrowth};
+use crate::tree_growth::{Tree, TreeGrowth};
 
 /// The contested nets with their places.
 type Dispute = Vec<(usize, Contested)>;
+
+/// How the turn of a net ended.
+enum Turn {
+    /// It has a new tree.
+    Planned,
+    /// It has no tree.
+    Unreachable,
+    /// The time was up. It keeps the tree it had.
+    Late,
+}
 
 /// Plans every net together: each round plans the nets again that are too close to
 /// another at the current prices and raises the price of the places they contest.
@@ -24,48 +35,41 @@ pub struct NegotiatedPlan<'a> {
     problem: &'a Problem,
     clock: &'a mut PlanningClock,
     growth: TreeGrowth<'a>,
-    claims: Claims<'a>,
-    prices: Prices,
-    /// The tree of each net and the nets that have one, in the order they got it.
+    congestion: Congestion<'a>,
+    /// The tree of each net, empty without one.
     trees: Vec<Tree>,
+    /// The nets with a tree in the order they got it.
     planned: Vec<usize>,
     /// Length of the first tree that each net had.
     first_length: Vec<Option<f64>>,
     /// Whether each island of each net is left open.
     given_up: Vec<Vec<bool>>,
+    /// Contested places after each round.
     rounds: Vec<usize>,
 }
 
 impl<'a> NegotiatedPlan<'a> {
     /// Prepare to plan a problem until the clock ends it.
     pub fn new(problem: &'a Problem, clock: &'a mut PlanningClock) -> Self {
-        let (grid, count) = (&problem.grid, problem.nets.len());
-        let growth = TreeGrowth::new(grid, problem.leave_out);
+        let (grid, nets) = (&problem.grid, &problem.nets);
+        let mut pockets = Pockets::new(grid);
         Self {
             problem,
             clock,
-            claims: Claims::new(grid, count),
-            prices: Prices::new(grid, count, 0.0),
-            trees: (0..count).map(|_| Tree::new()).collect(),
+            growth: TreeGrowth::new(grid, problem.leave_out),
+            congestion: Congestion::new(grid, nets.len()),
+            trees: nets.iter().map(|_| Tree::new()).collect(),
             planned: vec![],
-            first_length: vec![None; count],
-            given_up: problem
-                .nets
-                .iter()
-                .map(|net| growth.walled_in(net))
-                .collect(),
+            first_length: vec![None; nets.len()],
+            given_up: nets.iter().map(|net| pockets.walled_in(net)).collect(),
             rounds: vec![],
-            growth,
         }
     }
 
     /// Negotiate until no two nets are too close.
     pub fn negotiate(mut self) -> Answer {
         let leave_out = self.problem.leave_out;
-        let walled = self
-            .given_up
-            .iter()
-            .position(|islands| islands.contains(&true));
+        let walled = self.given_up.iter().position(|open| open.contains(&true));
         if !leave_out && walled.is_some() {
             return self.failure(walled, vec![], false);
         }
@@ -74,26 +78,26 @@ impl<'a> NegotiatedPlan<'a> {
         while !waiting.is_empty() && !late {
             for net in waiting {
                 match self.take_turn(net) {
-                    Turn::Planned => (),
+                    Turn::Unreachable if !leave_out => {
+                        return self.failure(Some(net), vec![], false);
+                    }
+                    Turn::Planned | Turn::Unreachable => (),
                     Turn::Late => {
                         late = true;
                         break;
                     }
-                    Turn::Unreachable if leave_out => (),
-                    Turn::Unreachable => return self.failure(Some(net), vec![], false),
                 }
             }
             let mut dispute = self.dispute();
-            self.rounds.push(self.prices.rise(&dispute));
-            if !leave_out && (late || !dispute.is_empty() && self.prices.settled()) {
+            self.rounds.push(self.congestion.rise(&dispute));
+            if !leave_out && (late || !dispute.is_empty() && self.congestion.settled()) {
                 return self.failure(None, dispute, late);
             }
-            while !dispute.is_empty() && (late || self.prices.settled()) {
+            while !dispute.is_empty() && (late || self.congestion.settled()) {
                 self.cut(&dispute);
                 dispute = self.dispute();
                 if !late {
-                    let nets = self.problem.nets.len();
-                    self.prices = Prices::new(&self.problem.grid, nets, 1.0);
+                    self.congestion.forget();
                 }
             }
             waiting = dispute.into_iter().map(|(net, _)| net).collect();
@@ -104,11 +108,10 @@ impl<'a> NegotiatedPlan<'a> {
 
     /// Plan a net again at the current prices.
     fn take_turn(&mut self, net: usize) -> Turn {
-        self.claims.release(net);
+        self.congestion.release(net);
         let tree = self.growth.grow(
             &self.problem.nets[net],
-            &self.claims,
-            &self.prices,
+            &self.congestion,
             self.clock,
             &mut self.given_up[net],
         );
@@ -129,8 +132,7 @@ impl<'a> NegotiatedPlan<'a> {
             }
         };
         if !self.trees[net].is_empty() {
-            let copper = self.copper(&self.trees[net]);
-            self.claims.claim(net, &copper);
+            self.congestion.claim(net, &self.trees[net]);
         }
         turn
     }
@@ -143,114 +145,91 @@ impl<'a> NegotiatedPlan<'a> {
 
     /// Find the planned copper that is too close to another net's.
     fn dispute(&self) -> Dispute {
-        let places = self.planned.iter().map(|&net| {
-            let copper = self.copper(&self.trees[net]);
-            (net, self.claims.others(&copper))
-        });
+        let places = self
+            .planned
+            .iter()
+            .map(|&net| (net, self.congestion.others(net)));
         places.filter(|(_, places)| places.len() > 0).collect()
     }
 
     /// Cut the net that contested the most places for each of its connections.
     fn cut(&mut self, dispute: &Dispute) {
-        let load = |net: usize| self.prices.pressure[net] as f64 / self.trees[net].len() as f64;
-        let mut nets = dispute.iter();
-        let first = nets.next().expect("a dispute has a net");
-        let (net, places) = nets.fold(first, |worst, other| {
-            let (most, load) = (load(worst.0), load(other.0));
-            if load > most || load == most && other.0 < worst.0 {
-                other
-            } else {
-                worst
-            }
+        let load = |net: usize| self.congestion.pressure[net] as f64 / self.trees[net].len() as f64;
+        let worst = dispute.iter().max_by(|(one, _), (other, _)| {
+            load(*one).total_cmp(&load(*other)).then(other.cmp(one))
         });
-        self.claims.release(*net);
-        let whole = self.drop_tree(*net);
-        let tree = self.uncontested(*net, whole, places);
+        let &(net, ref places) = worst.expect("a dispute has a net");
+        self.congestion.release(net);
+        let whole = self.drop_tree(net);
+        let tree = self.uncontested(net, whole, places);
         if !tree.is_empty() {
-            let copper = self.copper(&tree);
-            self.claims.claim(*net, &copper);
-            self.trees[*net] = tree;
-            self.planned.push(*net);
+            self.congestion.claim(net, &tree);
+            self.trees[net] = tree;
+            self.planned.push(net);
         }
     }
 
     /// Cut a tree at its contested connections and keep the largest part.
     ///
     /// The islands outside the part are given up.
-    fn uncontested(&mut self, net: usize, tree: Tree, places: &Contested) -> Tree {
+    fn uncontested(&mut self, net: usize, mut tree: Tree, places: &Contested) -> Tree {
+        let grid = &self.problem.grid;
         let islands = &self.problem.nets[net].islands;
-        let joined = tree.iter().rev().map(|link| link.island);
-        let first =
-            (0..islands.len()).filter(|&island| tree.iter().all(|link| link.island != island));
-        // Islands may share states; a connection starts from the one that joined first.
+        let joined: Vec<usize> = tree.iter().rev().map(|link| link.island).collect();
+        let first = (0..islands.len()).filter(|island| !joined.contains(island));
+        // Islands may share places; a connection starts from the one that joined first.
         let mut owner = HashMap::new();
-        for island in joined.chain(first) {
-            owner.extend(islands[island].iter().map(|&state| (state, island)));
+        for island in joined.iter().copied().chain(first) {
+            owner.extend(islands[island].iter().map(|&place| (place, island)));
         }
         let mut parts: Vec<usize> = (0..islands.len()).collect();
-        let mut kept = vec![];
-        for link in tree {
-            let copper = self.copper(std::slice::from_ref(&link));
-            let among = |places: &[(u32, u32)], own: &[u32]| {
-                places
-                    .iter()
-                    .any(|(place, _)| own.binary_search(place).is_ok())
+        tree.retain(|link| {
+            let Some(&start) = owner.get(&link.places[0]) else {
+                return false;
             };
-            let Some(&start) = owner.get(&link.states[0]) else {
-                continue;
-            };
-            if among(&places.tracks, &copper.tracks) || among(&places.vias, &copper.vias) {
-                continue;
+            if link
+                .places
+                .iter()
+                .any(|&place| Contested::has(&places.tracks, place))
+                || link
+                    .vias(grid)
+                    .any(|cell| Contested::has(&places.vias, cell))
+            {
+                return false;
             }
             let (whole, part) = (parts[start], parts[link.island]);
             for other in parts.iter_mut().filter(|other| **other == part) {
                 *other = whole;
             }
-            owner.extend(copper.tracks.iter().map(|&state| (state, start)));
-            kept.push(link);
-        }
-        let mut sizes = vec![0; parts.len()];
-        parts.iter().for_each(|&part| sizes[part] += 1);
-        let mut largest = parts[0];
-        for &part in &parts {
-            if sizes[part] > sizes[largest] {
-                largest = part;
-            }
-        }
-        for (given_up, &part) in self.given_up[net].iter_mut().zip(&parts) {
+            owner.extend(link.places.iter().map(|&place| (place, start)));
+            true
+        });
+        let size = |part: usize| parts.iter().filter(|&&other| other == part).count();
+        let (_, largest) = (parts.iter().enumerate())
+            .max_by_key(|&(island, &part)| (size(part), std::cmp::Reverse(island)))
+            .expect("a net has an island");
+        for (given_up, part) in self.given_up[net].iter_mut().zip(&parts) {
             *given_up |= part != largest;
         }
-        kept.retain(|link| parts[link.island] == largest);
-        kept
-    }
-
-    /// The copper of some connections.
-    fn copper(&self, tree: &[Connection]) -> Copper {
-        let area = self.problem.grid.area() as u32;
-        let vias = |link: &Connection| {
-            let pairs = link.states.windows(2);
-            let vias = pairs.filter(|pair| pair[0] % area == pair[1] % area);
-            vias.map(|pair| pair[0] % area).collect::<Vec<_>>()
-        };
-        Copper {
-            tracks: tree.iter().flat_map(|link| &link.states).copied().collect(),
-            vias: tree.iter().flat_map(vias).collect(),
-        }
-        .unique()
+        tree.retain(|link| parts[link.island] == *largest);
+        tree
     }
 
     /// The cost of a tree without any congestion price, in cells of travel.
     fn length(&self, net: usize, tree: &Tree) -> f64 {
         let (grid, net) = (&self.problem.grid, &self.problem.nets[net]);
-        let area = grid.area() as u32;
         let mut total = 0.0;
-        for pair in tree.iter().flat_map(|link| link.states.windows(2)) {
-            total += match pair[0].abs_diff(pair[1]) {
-                apart if apart.is_multiple_of(area) => net.via_cost,
-                apart if apart == 1 || apart == grid.columns as u32 => {
-                    net.layer_cost[(pair[0] / area) as usize]
-                }
-                _ => net.layer_cost[(pair[0] / area) as usize] * SQRT_2,
+        for pair in tree.iter().flat_map(|link| link.places.windows(2)) {
+            let [(layer, from), (_, to)] = [pair[0], pair[1]].map(|place| grid.split(place));
+            // Python compares the numbers of the states: with two columns, one of the
+            // two diagonals counts as straight.
+            let apart = grid.state(from).abs_diff(grid.state(to)) as usize;
+            total += if apart == 0 {
+                net.via_cost
+            } else if apart == 1 || apart == grid.columns {
+                net.layer_cost[layer]
+            } else {
+                net.layer_cost[layer] * SQRT_2
             };
         }
         total
@@ -264,11 +243,11 @@ impl<'a> NegotiatedPlan<'a> {
     ///     late: whether the time is up.
     fn failure(self, unreachable: Option<usize>, dispute: Dispute, late: bool) -> Answer {
         let contested = dispute.into_iter().map(|(net, places)| {
-            let every = places.tracks.iter().chain(&places.vias);
-            let mut every: Vec<u32> = every.map(|&(place, _)| place).collect();
-            every.sort_unstable();
-            every.dedup();
-            (net, every)
+            let both = places.tracks.iter().chain(&places.vias);
+            let mut both: Vec<u32> = both.map(|&(place, _)| place).collect();
+            both.sort_unstable();
+            both.dedup();
+            (net, both)
         });
         Answer {
             out_of_time: late,
@@ -291,9 +270,7 @@ impl<'a> NegotiatedPlan<'a> {
             left_out,
             left_open: planned.iter().copied().filter(open).collect(),
             order: self.order(planned),
-            trees: self
-                .planned
-                .iter()
+            trees: (self.planned.iter())
                 .map(|&net| (net, std::mem::take(&mut self.trees[net])))
                 .collect(),
             rounds: self.rounds,
@@ -302,37 +279,24 @@ impl<'a> NegotiatedPlan<'a> {
     }
 
     /// Order nets by the islands they leave open, and then by how far the plan pushed
-    /// them from their cheapest tree, the least first and the longest first of equals.
-    fn order(&self, planned: Vec<usize>) -> Vec<usize> {
-        let mut keys: Vec<_> = planned
-            .into_iter()
-            .map(|net| {
-                let open = self.given_up[net].iter().filter(|&&open| open).count();
-                let before = self.first_length[net].expect("a planned net had a tree");
-                let length = self.length(net, &self.trees[net]);
-                let growth = if before == 0.0 { 1.0 } else { length / before };
-                // Python rounds the exact value to the decimal number nearest to it.
-                let growth: f64 = format!("{growth:.9}").parse().expect("a number");
-                (open, growth, before, net)
-            })
-            .collect();
-        keys.sort_by(|one, other| {
-            let names = |net: usize| &self.problem.nets[net].name;
+    /// them from their first tree, the least first and the longest first of equals.
+    fn order(&self, mut planned: Vec<usize>) -> Vec<usize> {
+        let key = |net: usize| {
+            let open = self.given_up[net].iter().filter(|&&open| open).count();
+            let before = self.first_length[net].expect("a planned net had a tree");
+            let length = self.length(net, &self.trees[net]);
+            let growth = if before == 0.0 { 1.0 } else { length / before };
+            // Python rounds the exact value to the decimal number nearest to it.
+            let growth: f64 = format!("{growth:.9}").parse().expect("a number");
+            (open, growth, before, &self.problem.nets[net].name)
+        };
+        planned.sort_by(|&one, &other| {
+            let (one, other) = (key(one), key(other));
             (one.0.cmp(&other.0))
                 .then(one.1.total_cmp(&other.1))
                 .then(other.2.total_cmp(&one.2))
-                .then_with(|| names(one.3).cmp(names(other.3)))
+                .then(one.3.cmp(other.3))
         });
-        keys.into_iter().map(|(.., net)| net).collect()
+        planned
     }
-}
-
-/// How the turn of a net ended.
-enum Turn {
-    /// It has a new tree.
-    Planned,
-    /// It has no tree.
-    Unreachable,
-    /// The time was up. It keeps the tree it had.
-    Late,
 }

@@ -7,6 +7,7 @@ use std::io::BufRead;
 use std::str::FromStr;
 
 use crate::grid::Grid;
+use crate::mask::Mask;
 
 /// One net on the planning grid.
 pub struct PlanningNet {
@@ -15,12 +16,12 @@ pub struct PlanningNet {
     pub via_cost: f64,
     /// Cost of a cell of travel on each layer.
     pub layer_cost: Vec<f64>,
-    /// States of each group of pads or copper that is already joined, rising.
+    /// Places of each group of pads or copper that is already joined, rising.
     pub islands: Vec<Vec<u32>>,
-    /// Whether the track centre may not go to a state.
-    pub blocked: Vec<bool>,
-    /// Whether no via may be placed at a cell.
-    pub via_blocked: Vec<bool>,
+    /// Places where nothing blocks the net's tracks.
+    pub free: Mask,
+    /// Cells where the net may have a via.
+    pub via_free: Mask,
 }
 
 /// What `NegotiatedPlan` plans.
@@ -47,24 +48,20 @@ impl<R: BufRead> ProblemReader<R> {
     /// Read the whole problem.
     pub fn read(mut self) -> Result<Problem, Box<dyn Error>> {
         self.next("problem")?;
-        let size = self.numbers::<usize>("grid")?;
-        let reach = self.numbers::<f64>("reach")?;
-        let (&[columns, rows, layers], &[track_reach, via_track_reach, via_reach]) =
-            (&size[..], &reach[..])
-        else {
-            return Err("the grid needs three sizes and three reaches".into());
-        };
-        let grid = Grid {
-            columns,
-            rows,
-            layers,
-            track_reach,
-            via_track_reach,
-            via_reach,
-        };
+        let size = self
+            .numbers("grid")?
+            .try_into()
+            .map_err(|_| "a grid has three sizes")?;
+        let reach = self
+            .numbers("reach")?
+            .try_into()
+            .map_err(|_| "a grid has three reaches")?;
+        let grid = Grid::new(size, reach);
         let leave_out = self.number::<u8>("leave_out")? == 1;
         let count = self.number::<usize>("nets")?;
-        let nets = (0..count).map(|_| self.net()).collect::<Result<_, _>>()?;
+        let nets = (0..count)
+            .map(|_| self.net(&grid))
+            .collect::<Result<_, _>>()?;
         Ok(Problem {
             grid,
             leave_out,
@@ -73,21 +70,24 @@ impl<R: BufRead> ProblemReader<R> {
     }
 
     /// Read the lines of a net.
-    fn net(&mut self) -> Result<PlanningNet, Box<dyn Error>> {
+    fn net(&mut self, grid: &Grid) -> Result<PlanningNet, Box<dyn Error>> {
         let name = self.text("net")?.to_owned();
         let via_cost = self.number("via_cost")?;
         let layer_cost = self.numbers("layer_cost")?;
         let count = self.number::<usize>("islands")?;
         let islands = (0..count)
-            .map(|_| self.numbers("island"))
-            .collect::<Result<_, _>>()?;
+            .map(|_| {
+                let states = self.numbers::<u32>("island")?;
+                Ok(states.into_iter().map(|state| grid.place(state)).collect())
+            })
+            .collect::<Result<_, Box<dyn Error>>>()?;
         Ok(PlanningNet {
             name,
             via_cost,
             layer_cost,
             islands,
-            blocked: self.marks("blocked")?,
-            via_blocked: self.marks("via_blocked")?,
+            free: Mask::free(grid, grid.places(), self.next("blocked")?),
+            via_free: Mask::free(grid, grid.area, self.next("via_blocked")?),
         })
     }
 
@@ -121,10 +121,5 @@ impl<R: BufRead> ProblemReader<R> {
         word: &str,
     ) -> Result<T, Box<dyn Error>> {
         Ok(self.text(word)?.parse()?)
-    }
-
-    /// The marks on the next line, true for `#`.
-    fn marks(&mut self, word: &str) -> Result<Vec<bool>, Box<dyn Error>> {
-        Ok(self.next(word)?.iter().map(|&mark| mark == b'#').collect())
     }
 }

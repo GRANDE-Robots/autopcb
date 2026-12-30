@@ -19,6 +19,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TEXTS = ROOT / "packaging" / "licenses"
+PUBLISHER = "GRANDE Robots"
+COPYRIGHT = f"Copyright (C) 2026 {PUBLISHER} and Aaron John Sabu"
 
 
 class ThirdPartyLicenses:
@@ -49,7 +51,7 @@ class ThirdPartyLicenses:
         "shiboken6": (PYSIDE,),
     }
     INTRODUCTION = """\
-AutoPCB. Copyright (C) 2026 GRANDE Robots and Aaron John Sabu.
+AutoPCB. {copyright}.
 
 AutoPCB is free software: you may change and share it under the terms of the GNU General
 Public License as published by the Free Software Foundation, version 3 or, at your option,
@@ -108,7 +110,9 @@ replace with your own builds. Qt comes inside PySide6_Essentials.
             lines.append(f"{name} {part.version}: {terms or 'see its folder'}")
             lines += self.addresses(name, part.version)
         (target / "README.txt").write_text(
-            self.INTRODUCTION.format(version=version) + "\n".join(lines) + "\n",
+            self.INTRODUCTION.format(copyright=COPYRIGHT, version=version)
+            + "\n".join(lines)
+            + "\n",
             encoding="utf-8",
         )
         return target

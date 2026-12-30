@@ -6,6 +6,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 import fnmatch
 import importlib
 import platform
+import plistlib
 import re
 import shutil
 import struct
@@ -156,6 +157,97 @@ class MacSigningTests(unittest.TestCase):
         self.assertEqual(image[0], "hdiutil")
 
 
+class MacAppTests(unittest.TestCase):
+    """The app names its version and the oldest macOS that it runs on."""
+
+    def info(self, version: str) -> dict:
+        """Return the ``Info.plist`` of an app of the given version."""
+        module = packaging_module("build_desktop")
+        with (
+            tempfile.TemporaryDirectory(prefix="autopcb-plist-") as folder,
+            patch.object(module.InstallerBuilder, "run"),
+        ):
+            bundle = Path(folder) / "dist" / "AutoPCB"
+            bundle.mkdir(parents=True)
+            icon = Path(folder) / "icon.icns"
+            icon.write_bytes(b"icns")
+            module.InstallerBuilder.macos(bundle, Path(folder), version, icon)
+            app = Path(folder) / "dist" / "image" / "AutoPCB.app"
+            return plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
+
+    def test_an_older_mac_learns_the_minimum_before_the_app_starts(self):
+        self.assertEqual(self.info("1.2.3")["LSMinimumSystemVersion"], "14.4")
+
+    def test_both_bundle_versions_are_the_release_number(self):
+        for version in ("1.2.3", "1.2.3.dev4", "1.2.3rc1", "1.2.3.post1"):
+            with self.subTest(version=version):
+                info = self.info(version)
+                self.assertEqual(info.get("CFBundleShortVersionString"), "1.2.3")
+                self.assertEqual(info.get("CFBundleVersion"), "1.2.3")
+
+    def test_the_guides_name_the_minimum_that_the_app_declares(self):
+        minimum = self.info("1.2.3")["LSMinimumSystemVersion"]
+        for guide in ("packaging/release-notes.md", "README.md"):
+            text = (PACKAGING.parent / guide).read_text(encoding="utf-8")
+            self.assertIn(f"macOS {minimum} or later", text, guide)
+
+
+class WindowsInstallerTests(unittest.TestCase):
+    """The installer and the installed programs say who made them and which version."""
+
+    def script(self) -> str:
+        """Return the Inno Setup script of version 1.2.3."""
+        module = packaging_module("build_desktop")
+        with (
+            tempfile.TemporaryDirectory(prefix="autopcb-iss-") as folder,
+            patch.object(module.InstallerBuilder, "run"),
+        ):
+            bundle = Path(folder) / "dist" / "AutoPCB"
+            bundle.mkdir(parents=True)
+            module.WindowsInstaller.build(
+                bundle, Path(folder), "1.2.3.dev4", Path("ISCC"), Path("icon.ico")
+            )
+            return (bundle.parent / "AutoPCB.iss").read_text(encoding="utf-8-sig")
+
+    def test_windows_knows_the_app_by_the_id_of_the_other_systems(self):
+        lines = self.script().splitlines()
+        self.assertIn("AppId=org.granderobots.autopcb", lines)
+        self.assertIn("AppPublisher=GRANDE Robots", lines)
+        self.assertIn("AppVersion=1.2.3.dev4", lines)
+        self.assertIn("VersionInfoVersion=1.2.3", lines)
+
+    def test_the_manual_check_looks_for_the_uninstall_entry_of_that_id(self):
+        app_id = re.search(r"^AppId=(.+)$", self.script(), re.MULTILINE).group(1)
+        check = (PACKAGING / "check_windows_release.ps1").read_text(encoding="utf-8")
+        self.assertIn(rf"\CurrentVersion\Uninstall\{app_id}_is1'", check)
+
+    def test_a_release_candidate_builds_with_numeric_file_versions(self):
+        module = packaging_module("build_desktop")
+        with tempfile.TemporaryDirectory(prefix="autopcb-version-") as folder:
+            resource = module.WindowsVersionResource()(
+                "1.2.3rc1", Path(folder) / "version.txt"
+            ).read_text(encoding="utf-8")
+        self.assertIn("filevers=(1, 2, 3, 0)", resource)
+        self.assertIn("StringStruct('ProductVersion', '1.2.3rc1')", resource)
+
+    def test_the_programs_carry_the_version_company_product_and_copyright(self):
+        module = packaging_module("build_desktop")
+        with tempfile.TemporaryDirectory(prefix="autopcb-version-") as folder:
+            resource = module.WindowsVersionResource()(
+                "1.2.3.dev4", Path(folder) / "version.txt"
+            ).read_text(encoding="utf-8")
+        self.assertIn("filevers=(1, 2, 3, 0)", resource)
+        self.assertIn("prodvers=(1, 2, 3, 0)", resource)
+        for name, value in (
+            ("CompanyName", "GRANDE Robots"),
+            ("ProductName", "AutoPCB"),
+            ("FileVersion", "1.2.3.dev4"),
+            ("ProductVersion", "1.2.3.dev4"),
+            ("LegalCopyright", "Copyright (C) 2026 GRANDE Robots and Aaron John Sabu"),
+        ):
+            self.assertIn(f"StringStruct('{name}', '{value}')", resource)
+
+
 class ThirdPartyLicensesTests(unittest.TestCase):
     """Every bundled file needs an owner, and every owner but AutoPCB a license text."""
 
@@ -222,6 +314,26 @@ class ThirdPartyLicensesTests(unittest.TestCase):
             (target / name).stat().st_mode for name in ("README.txt", "demo/LICENSE")
         )
         self.assertEqual(oct(copied), oct(own))
+
+    def test_the_installers_are_built_with_the_python_whose_license_they_carry(self):
+        root = PACKAGING.parent
+        workflow = (root / ".github" / "workflows" / "installers.yml").read_text(
+            encoding="utf-8"
+        )
+        built = re.search(r'INSTALLER_PYTHON: "(3\.\d+)"', workflow).group(1)
+        self.assertEqual(
+            set(re.findall(r"python-version: (.+)", workflow)),
+            {"${{ env.INSTALLER_PYTHON }}"},
+        )
+        license = (PACKAGING / "licenses" / "python.txt").read_text(encoding="utf-8")
+        self.assertTrue(license.startswith(f"License of Python {built} and"), built)
+        for guide, mention in (
+            ("README.md", r"installer needs Python (3\.\d+)"),
+            ("packaging/README.md", r"needs Python (3\.\d+)"),
+            ("packaging/licenses/README.md", r"license of Python (3\.\d+)"),
+        ):
+            text = (root / guide).read_text(encoding="utf-8")
+            self.assertEqual(set(re.findall(mention, text)), {built}, guide)
 
     def test_the_release_notes_name_the_source_code_of_the_qt_that_is_bundled(self):
         project = (PACKAGING.parent / "pyproject.toml").read_text(encoding="utf-8")

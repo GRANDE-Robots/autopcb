@@ -512,6 +512,32 @@ class CommandFor:
 command_for = CommandFor()
 
 
+# Seconds that the slow test modules took on GitHub's Intel Mac in December 2026, so
+# that shards can be balanced. Every other module counts as a quick one, so a new module
+# needs no entry; one that turns slow gets one.
+SLOW_TEST_MODULES_S = {
+    "test_autoroute_single": 750,
+    "test_pair_tree": 740,
+    "test_take_back": 610,
+    "test_autoroute_controller": 390,
+    "test_mend": 350,
+    "test_route_optimizer": 330,
+    "test_coupled_pairs": 240,
+    "test_culprits": 200,
+    "test_product": 170,
+    "test_joint_plan": 140,
+    "test_autoroute_rework": 120,
+    "test_open_editor": 110,
+    "test_rule_regions": 110,
+    "test_autoroute_batch": 90,
+    "test_cut_certificate": 80,
+    "test_pair_leg": 80,
+    "test_autoroute_relocation": 60,
+    "test_autoroute_renewal": 50,
+}
+QUICK_TEST_MODULE_S = 6
+
+
 class TestShard:
     """One of N parts of the regression test modules, for running the suite in parallel."""
 
@@ -526,9 +552,19 @@ class TestShard:
             raise ValueError(f"Shard {value} is not K/N with 1 <= K <= N")
 
     def modules(self, folder: Path) -> list[str]:
-        """Every N-th test module by file name, starting at the K-th, as module names."""
-        names = sorted(path.stem for path in folder.glob("test_*.py"))
-        return [f"verification.{name}" for name in names[self.part - 1 :: self.count]]
+        """The test modules of this part, as module names in the order they run.
+
+        Each module goes, slowest first, to the part with the least time so far, so that
+        the parts take about as long and every module is in exactly one of them.
+        """
+        times = {
+            path.stem: SLOW_TEST_MODULES_S.get(path.stem, QUICK_TEST_MODULE_S)
+            for path in folder.glob("test_*.py")
+        }
+        parts = [[] for _ in range(self.count)]
+        for name in sorted(times, key=lambda name: (-times[name], name)):
+            min(parts, key=lambda part: sum(map(times.get, part))).append(name)
+        return [f"verification.{name}" for name in sorted(parts[self.part - 1])]
 
 
 class RegressionRun:

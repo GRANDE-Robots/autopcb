@@ -361,6 +361,17 @@ class Desktop(QMainWindow):
         self.narrow = narrow
         across, down = (8, 8) if narrow else (24, 14)
         self.structure.setContentsMargins(across, down, across, down)
+        # With large text a single word nearly fills a narrow window, so there the
+        # pages and drawings get the whole width inside the window's own margin.
+        stack = self.places.stack
+        pages = [stack.itemAt(index).widget() for index in range(stack.count())]
+        for part in (*pages, self.saved_panel, self.preview_panel):
+            layout = part.layout()
+            if narrow:
+                margins = layout.contentsMargins()
+                layout.setContentsMargins(0, margins.top(), 0, margins.bottom())
+            else:
+                layout.unsetContentsMargins()
         # The window's title says the name too, and the project needs the room.
         self.title_label.setVisible(not narrow)
         direction = QBoxLayout.Direction

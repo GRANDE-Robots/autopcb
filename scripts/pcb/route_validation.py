@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from core.kicad_campaign import CampaignPlanner
-from core.kicad_sexpr import Atom, Form, parse, select_direct_children
+from core.kicad_sexpr import Atom, Form, parse
 from core.native_command import run_checked
 from pcb.move_scope import MoveScope
 from pcb.route_native import validate_removals
@@ -498,10 +498,7 @@ class SegmentIdentities:
             )
 
         entries = []
-        for expression in select_direct_children(
-            board_bytes.decode("utf-8-sig"), "segment"
-        ):
-            form = parse(expression)
+        for form in parse(board_bytes.decode("utf-8-sig")).children("segment"):
             identifiers = form.children("uuid")
             if len(identifiers) != 1 or len(identifiers[0].atoms()) != 2:
                 raise ValueError("A native segment has no unique UUID")
@@ -545,8 +542,8 @@ class StableConnectionItems:
                 Per-net counters of canonical segments, arcs and vias, per-net counters of
                 footprint pads, the net of each item, and the nets that have zones.
             """
-            text = data.decode("utf-8-sig")
             segment_names = _segment_identities(data)
+            board = parse(data.decode("utf-8-sig"))
             copper = collections.defaultdict(collections.Counter)
             pads = collections.defaultdict(collections.Counter)
             items = {}
@@ -571,20 +568,18 @@ class StableConnectionItems:
                     raise ValueError("Duplicate or unidentified copper item")
                 items[identifier] = net
 
-            for expression in select_direct_children(text, "zone"):
-                net = one(parse(expression), "net")
+            for zone in board.children("zone"):
+                net = one(zone, "net")
                 if net:
                     zones.add(net)
             for kind in ("segment", "arc", "via"):
-                for expression in select_direct_children(text, kind):
-                    form = parse(expression)
+                for form in board.children(kind):
                     net, uid = one(form, "net"), one(form, "uuid")
                     if not net or net.isdecimal():
                         continue
                     copper[net][_canonical(form)] += 1
                     add(segment_names.get(uid, uid) if kind == "segment" else uid, net)
-            for expression in select_direct_children(text, "footprint"):
-                footprint = parse(expression)
+            for footprint in board.children("footprint"):
                 signature = _canonical(footprint)
                 for pad in footprint.children("pad"):
                     net, uid = one(pad, "net"), one(pad, "uuid")

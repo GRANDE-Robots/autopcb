@@ -22,6 +22,7 @@ import tempfile
 from autopcb.jobs import inspect, write_json
 from autopcb.native import Native, engine_path
 from autopcb.policy import RoutingPolicy
+from autopcb.worker_modules import worker_modules
 from core.paths import CACHE_ENV, ProjectStorage
 from core.project import ENTRY_ENV, ProjectPaths
 
@@ -277,12 +278,14 @@ class Layout:
             files of the child and its workers are deleted however it ends.
         """
         source_root = engine_path()
+        modules = self.native.module_cache()
         env = {
             CACHE_ENV: tempfile.gettempdir(),
             **os.environ,
             "PYTHONPATH": str(source_root),
             "KICAD_CLI": str(self.native.cli),
             ENTRY_ENV: str(self.project.entry),
+            **modules,
             **self.storage.environment(self.project.entry),
         }
         with self._scratch() as scratch:
@@ -291,7 +294,6 @@ class Layout:
             process = subprocess.Popen(
                 [
                     str(self.native.python),
-                    "-B",
                     "-m",
                     module,
                     "--project",
@@ -324,6 +326,7 @@ class Layout:
             detail = errors.read_text(encoding="utf-8", errors="replace").strip()
         result = json.loads(output) if output.strip() else None
         if not isinstance(result, dict) or process.returncode not in (0, 2):
+            worker_modules.forget(modules)
             raise RuntimeError(self._failure(detail, process.returncode))
         return result
 

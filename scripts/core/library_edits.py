@@ -169,12 +169,13 @@ class LibraryPlanner:
         if root.name != expected:
             raise ValueError(f"Expected {expected!r} root, found {root.name!r}")
         edits: list[Edit] = []
+        crlf = "\r\n" in source
         for change in changes:
             if not isinstance(change, dict) or change.get("target") != {"kind": "root"}:
                 raise ValueError(
                     "Library edits must target the root and select children by path"
                 )
-            edit = CampaignPlanner._edit(source, root, change)
+            edit = CampaignPlanner._edit(source, root, change, crlf)
             if edit.before != edit.after:
                 edits.append(edit)
 

@@ -302,6 +302,7 @@ class CampaignPlanner:
         source: str,
         root: Form,
         change: dict[str, Any],
+        crlf: bool,
         index: TargetIndex | None = None,
     ) -> Edit:
         """Turn one campaign change into a text edit.
@@ -311,6 +312,7 @@ class CampaignPlanner:
             root: The parsed root form.
             change: A change with ``target`` and ``op``: ``set_at``, ``set_property``,
                 ``replace``, ``insert`` or ``remove``.
+            crlf: Whether lines of the file end with a carriage return and line feed.
             index: A target index from ``CampaignForms.index``, to avoid re-walking the tree.
         Outputs:
             The edit. Raises ValueError for an unknown operation, a bad target or
@@ -417,7 +419,7 @@ class CampaignPlanner:
         line = source.rfind("\n", form.start, form.end - 1)
         closing_indent = source[line + 1 : form.end - 1] if line >= 0 else ""
         if line >= 0 and (not closing_indent or closing_indent.isspace()):
-            newline = "\r\n" if "\r\n" in source else "\n"
+            newline = "\r\n" if crlf else "\n"
             expression = expression.replace("\r\n", "\n").replace("\r", "\n")
             insertion = (
                 closing_indent + "\t" + expression.replace("\n", newline) + newline
@@ -444,7 +446,8 @@ class CampaignPlanner:
         if root.name != expected:
             raise ValueError(f"Expected {expected!r} root, found {root.name!r}")
         index = CampaignForms.index(root, changes) if len(changes) > 1 else None
-        edits = [self._edit(source, root, change, index) for change in changes]
+        crlf = "\r\n" in source
+        edits = [self._edit(source, root, change, crlf, index) for change in changes]
         del index, root  # Do not keep source forms while validating the result.
         edits = [edit for edit in edits if edit.before != edit.after]
         ordered = sorted(

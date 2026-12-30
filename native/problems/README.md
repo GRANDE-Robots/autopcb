@@ -24,6 +24,10 @@ Small planning problems and the answers of the Python planner, in the format tha
 | [`random-50.problem`](random-50.problem) | Random walls and nets, seed 50 of `RandomProblem` in `test_compiled_plan.py`. | None | `compare.py`, `test_compiled_plan.py` |
 | [`random-66.answer`](random-66.answer) | The answer to `random-66.problem`. | `planner.py` | `compare.py`, `test_compiled_plan.py` |
 | [`random-66.problem`](random-66.problem) | Random walls and nets, seed 66 of `RandomProblem` in `test_compiled_plan.py`. | None | `compare.py`, `test_compiled_plan.py` |
+| [`stale-goal.answer`](stale-goal.answer) | The answer to `stale-goal.problem`. | `planner.py` | `compare.py`, `test_compiled_plan.py` |
+| [`stale-goal.problem`](stale-goal.problem) | A net cannot reach all its islands. A later net crosses one of those that stay open, which must not count as a goal any longer. | None | `compare.py`, `test_compiled_plan.py` |
+| [`two-columns.answer`](two-columns.answer) | The answer to `two-columns.problem`. | `planner.py` | `compare.py`, `test_compiled_plan.py` |
+| [`two-columns.problem`](two-columns.problem) | A grid of two columns, where Python counts one of the two diagonals as a straight step when it orders the nets. | None | `compare.py`, `test_compiled_plan.py` |
 | [`two-gaps.answer`](two-gaps.answer) | The answer to `two-gaps.problem`. | `planner.py` | `compare.py`, `test_compiled_plan.py` |
 | [`two-gaps.problem`](two-gaps.problem) | Two nets want one gap in a wall until the price of it sends one to the other gap. | None | `compare.py`, `test_compiled_plan.py` |
 | [`walled-in.answer`](walled-in.answer) | The answer to `walled-in.problem`. | `planner.py` | `compare.py`, `test_compiled_plan.py` |

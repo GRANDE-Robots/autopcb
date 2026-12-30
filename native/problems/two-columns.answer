@@ -1,0 +1,12 @@
+answer 1
+converged 1
+out_of_time 0
+rounds 0
+unreachable
+order 0 1
+left_out
+left_open
+net 0
+connection 1 5 3
+net 1
+connection 1 1 2

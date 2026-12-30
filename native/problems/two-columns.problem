@@ -1,0 +1,21 @@
+problem 1
+grid 2 5 1
+reach 0.5 0.5 0.5
+leave_out 0
+nets 2
+net a
+via_cost 5.0
+layer_cost 1.0
+islands 2
+island 5
+island 3
+blocked .......#..
+via_blocked ##########
+net b
+via_cost 5.0
+layer_cost 1.0
+islands 2
+island 1
+island 2
+blocked ........#.
+via_blocked ##########

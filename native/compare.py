@@ -7,6 +7,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -23,12 +24,15 @@ class PlannerRun:
 
     Inputs:
         answer: what the program wrote; empty when it failed.
-        plan_s: planning time that the program reports, in seconds.
+        read_s, plan_s: time for reading the problem and for planning that the program
+            reports, in seconds.
         wall_s, cpu_s: time of the whole program, with reading and writing.
-        peak_mb: most memory that it used.
+        peak_mb: most memory that it used. On Linux this is at least the memory of this
+            command, about 15 MB, because a program starts as a copy of it.
     """
 
     answer: bytes
+    read_s: float
     plan_s: float
     wall_s: float
     cpu_s: float
@@ -49,11 +53,13 @@ class PlannerRun:
             print(note, file=sys.stderr)
             answer = b""
         spent = [line.split() for line in note.splitlines()]
-        plan_s = next((float(line[2]) for line in spent if line[:1] == ["seconds"]), 0)
+        read_s, plan_s = next(
+            (map(float, line[1:3]) for line in spent if line[:1] == ["seconds"]), (0, 0)
+        )
         # Linux counts the memory in KiB, macOS in bytes.
         unit = 2**20 if sys.platform == "darwin" else 2**10
         cpu_s = usage.ru_utime + usage.ru_stime
-        return cls(answer, plan_s, wall_s, cpu_s, usage.ru_maxrss / unit)
+        return cls(answer, read_s, plan_s, wall_s, cpu_s, usage.ru_maxrss / unit)
 
     @property
     def connections(self) -> int:
@@ -70,6 +76,7 @@ class PlannerComparison:
         "answer",
         "joined",
         "of",
+        "read s",
         "plan s",
         "CPU s",
         "wall s",
@@ -115,10 +122,7 @@ class PlannerComparison:
         for problem in args.problem:
             kept = problem.with_suffix(".answer")
             expected = kept.read_bytes() if kept.exists() and not limits else None
-            # Reading it here also has the file in memory for every planner alike.
-            data = problem.read_bytes()
-            wanted = data.count(b"\nisland ") - data.count(b"\nnet ")
-            del data
+            wanted = self.wanted(problem)
             for name in args.planner or planners:
                 runs = [
                     PlannerRun.of([*planners[name], problem, *limits])
@@ -129,16 +133,28 @@ class PlannerComparison:
                 best = min(runs, key=lambda run: run.cpu_s)
                 wrong |= not (same or timed and best.answer)
                 verdict = "same" if same else "differs" if best.answer else "failed"
-                times = (f"{s:.3f}" for s in (best.plan_s, best.cpu_s, best.wall_s))
+                spent = best.read_s, best.plan_s, best.cpu_s, best.wall_s
+                times = (f"{seconds:.3f}" for seconds in spent)
                 row = problem.stem, name, verdict, best.connections, wanted, *times
                 self.row((*row, f"{best.peak_mb:.0f}"))
         print(f"load {os.getloadavg()[0]:.1f}")
         return int(wrong)
 
     @staticmethod
+    def wanted(problem: Path) -> int:
+        """The connections that would join all islands of every net in a problem.
+
+        Reading the file line by line keeps this command small, and the system then has
+        the file in memory for every planner alike.
+        """
+        with problem.open("rb") as lines:
+            words = Counter(line[:7] for line in lines)
+        return words[b"island "] - words[b"islands"]
+
+    @staticmethod
     def row(cells: tuple) -> None:
         """Print a row of the table."""
-        widths = (22, 8, 8, 7, 5, 9, 9, 9, 6)
+        widths = (22, 8, 8, 7, 5, 9, 9, 9, 9, 6)
         texts = (f"{cell:<{w}}" for cell, w in zip(cells[:3], widths))
         numbers = (f"{cell:>{w}}" for cell, w in zip(cells[3:], widths[3:]))
         print(*texts, *numbers, flush=True)

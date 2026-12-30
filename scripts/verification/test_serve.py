@@ -1488,6 +1488,24 @@ await settled();
         self.assertEqual(focused, [["board", True]])
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_mark_from_a_check_of_other_files_says_so(self):
+        older = json.dumps({**self.LISTED, "changed": True})
+        told = self.screen_output(
+            f"{self.CHOSEN} answers.problems = says({older});"
+            "tabs[2].onclick(); await settled();"
+            "part('problems').all().find((node) => node.tag === 'button').onclick();"
+            "return part('marked').querySelector().textContent;"
+        )
+        # The place may have moved or be mended since.
+        self.assertEqual(
+            told,
+            [
+                "Marked: Error · Board · Short · A · "
+                "the files have changed since this check"
+            ],
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_the_problems_place_tells_how_it_stands(self):
         listed = {
             "checked": 1798628400,

@@ -725,6 +725,7 @@ class Problems {
     }
     this.when = [local.text("checked_at", { time: moment(checked) }), changed ? local.text("changed_since") : ""].filter(Boolean).join(" · ");
     this.unchecked = false;
+    this.changed = changed;  // whether the files are no longer the checked ones
     this.title();
     // Built anew only for other findings, else an opened group of places closes again.
     const now = JSON.stringify(rows);
@@ -799,7 +800,8 @@ const problems = new Problems(
   document.getElementById("problems-head"), document.getElementById("problems"), document.getElementById("check"),
   (row, place) => {
     const severity = local.textOr("severity_" + row.severity, row.severity);
-    const words = [severity, local.explain(row.check), local.explain(row.message), place.name].filter(Boolean).join(" · ");
+    const age = problems.changed && local.text("changed_since");
+    const words = [severity, local.explain(row.check), local.explain(row.message), place.name, age].filter(Boolean).join(" · ");
     marks.put({ at: place.at, words });
     places.open("board");
     const board = document.getElementById("board");

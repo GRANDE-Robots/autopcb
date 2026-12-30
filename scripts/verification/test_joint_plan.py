@@ -355,6 +355,19 @@ class JointPlanTests(unittest.TestCase):
         self.assertEqual(routed["A"].left_open, 0)
         self.assertAlmostEqual(routed["A"].route.length_mm, 10)
 
+    def test_planned_parts_of_a_net_are_joined_on_their_own(self):
+        request = PlannedRequest({"A": [(0, 5), (2, 5), (8, 5), (10, 5)]}, alone=True)
+        (net,), grid = request.nets, request.plan.search.grid
+        _, _, last = request.plan.search.connections["A"]
+        first = request.plan.search.connections["A"][0]
+        # The time was up and the plan left out the connection in the middle.
+        search = PlannedTreeSearch(grid, {"A": (first, last)}, partial=True)
+        (plan,) = search(net, (), request.plan.backend, request.budget)
+        self.assertEqual(
+            {frozenset(p) for p in plan.parts}, {frozenset(p) for p in ({0, 1}, {2, 3})}
+        )
+        self.assertLess(plan.route.length_mm, 5)
+
     def test_a_connection_squeezed_out_by_a_plan_waits_for_the_copper(self):
         nets = {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}
         request = PlannedRequest(nets, alone=True)

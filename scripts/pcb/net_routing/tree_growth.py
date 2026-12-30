@@ -47,10 +47,13 @@ class Connection:
     Inputs:
         island: index of the island that this connection joins to the tree.
         states: path from the tree built so far to the island.
+        origin: index of the island that it starts from, or of the island whose
+            connection it starts from.
     """
 
     island: int
     states: tuple[int, ...]
+    origin: int
 
 
 class Approach(dict[int, float]):
@@ -148,9 +151,8 @@ class TreeGrowth:
         connections = []
         while waiting:
             root = min(waiting)
-            connections = self._joined(
-                net, waiting.pop(root), waiting, claims, prices, expired
-            )
+            del waiting[root]
+            connections = self._joined(net, root, waiting, claims, prices, expired)
             if not waiting:
                 break
             if not leave_out or expired():
@@ -164,7 +166,7 @@ class TreeGrowth:
     def _joined(
         self,
         net: PlanningNet,
-        root: frozenset[int],
+        root: int,
         waiting: dict[int, frozenset[int]],
         claims: Claims,
         prices: Prices,
@@ -174,7 +176,7 @@ class TreeGrowth:
 
         Inputs:
             net, claims, prices, expired: as for ``__call__``.
-            root: states of the island to start from.
+            root: index of the island to start from.
             waiting: states of the others by index. Those that are joined go.
         """
         shape, blocked = self.shape, net.blocked
@@ -189,7 +191,9 @@ class TreeGrowth:
         cost, parent = [math.inf] * len(blocked), [-1] * len(blocked)
         # The estimated cost of the whole way, the cost up to a state and the state.
         queue: list[tuple[float, float, int]] = []
-        connections, settled, begin = [], 0, root
+        connections, settled, begin = [], 0, net.islands[root]
+        # The island that brought each state of the tree. The first one counts.
+        origin = dict.fromkeys(begin, root)
         goals = frozenset().union(*waiting.values())
         ahead = self._approach(net, waiting)
         while waiting:
@@ -215,8 +219,11 @@ class TreeGrowth:
                 # Its neighbours have yet to be looked at from here.
                 cost[state] = math.inf
                 for index in [i for i, states in waiting.items() if state in states]:
-                    connections.append(Connection(index, path))
-                    begin |= waiting.pop(index)
+                    connections.append(Connection(index, path, origin[path[0]]))
+                    island = waiting.pop(index)
+                    begin |= island
+                    for place in (*path, *island):
+                        origin.setdefault(place, index)
                     path = (state,)
                 goals = frozenset().union(*waiting.values())
                 ahead = self._approach(net, waiting)

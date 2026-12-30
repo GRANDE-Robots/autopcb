@@ -378,6 +378,25 @@ class NegotiationTests(unittest.TestCase):
         if len(result.order) > 1:
             self.assertGreaterEqual(case.spacing(result), 2)
 
+    def test_one_contested_connection_is_left_out_when_the_time_is_up(self):
+        # The gap holds one track. Both nets also have two pads on each side of it.
+        case = PlanningCase(
+            (
+                "A..A.....#.....A..A",
+                "...................",
+                "B..B.....#.....B..B",
+            )
+        )
+        # The time is checked at the start of the two searches of the first round.
+        answers = iter([False] * 2)
+        result = case(lambda: next(answers, True), leave_out=True)
+        self.assertTrue(result.out_of_time)
+        self.assertGreaterEqual(case.spacing(result), 2)
+        self.assertEqual(sorted(map(len, result.connections.values())), [2, 3])
+        (cut,) = (n for n in case.nets if n.name in result.left_open)
+        for link in result.connections[cut.name]:
+            self.assertIn(link.states[0], cut.islands[link.origin])
+
     def test_a_second_layer_is_used_when_the_first_is_blocked(self):
         front = ("......#......", "A.....#.....A", "......#......")
         case = PlanningCase(front, (".............",) * 3)

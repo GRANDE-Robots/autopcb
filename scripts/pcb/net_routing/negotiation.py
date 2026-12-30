@@ -11,7 +11,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from dataclasses import dataclass, field
 import math
 
@@ -34,7 +34,7 @@ class Negotiation:
         contested: contested states by net when the rounds ended without agreement.
         unreachable: a net with no path even alone, or None.
         left_out: nets that got no tree so that the others could agree.
-        left_open: nets whose tree misses some of their islands.
+        left_open: nets that leave some of their connections open.
         out_of_time: whether the time for planning ended the rounds.
     """
 
@@ -77,7 +77,7 @@ class NegotiatedPlan:
             leave_out: plan the connections that fit. An island without a path is left
                 open. When more rounds stop helping, so is the smaller part of the most
                 contested net on either side of its contested connections. When the time
-                is up, this goes on until the rest agree.
+                is up, single connections are left out until the rest agree.
         Outputs:
             The negotiation. Without ``leave_out`` it does not converge when a net has
             no path even alone, when more rounds stop helping or when the time is up.
@@ -130,7 +130,10 @@ class NegotiatedPlan:
                     },
                     out_of_time=late,
                 )
-            while contested and (late or prices.settled):
+            if late:
+                self._thin_out(nets, trees, claims, contested, given_up)
+                break
+            while contested and prices.settled:
                 worst = max(
                     (net for net in nets if net.name in contested),
                     key=lambda net: prices.pressure[net.name] / len(trees[net.name]),
@@ -144,8 +147,7 @@ class NegotiatedPlan:
                     trees[worst.name] = tree
                     claims.claim(worst.name, *self._copper(tree))
                 contested = self._contested(trees, claims)
-                if not late:
-                    prices = Prices(self.shape, 1.0)
+                prices = Prices(self.shape, 1.0)
             waiting = contested.keys()
         planned = tuple(net for net in nets if net.name in trees)
         return Negotiation(
@@ -161,14 +163,14 @@ class NegotiatedPlan:
     def _order(
         self, nets, trees, alone: dict[str, float], given_up: dict[str, set[int]]
     ) -> tuple[str, ...]:
-        """Order the nets by the islands they leave open, and then by how far the plan
-        pushed them from their cheapest tree.
+        """Order the nets by the connections they leave open, and then by how far the
+        plan pushed them from their cheapest tree.
 
         Inputs:
             nets: the planned nets.
             trees: planned connections by net.
             alone: cost of each net's tree before any price was charged.
-            given_up: islands that each net leaves open.
+            given_up: islands of each net that no connection leads to.
         Outputs:
             Net names, the least diverted first and the longest first among equals.
         """
@@ -221,6 +223,79 @@ class NegotiatedPlan:
         }
         return {name: pair for name, pair in places.items() if any(pair)}
 
+    def _overlap(
+        self, connection: Connection, tracks: dict[int, int], vias: dict[int, int]
+    ) -> int:
+        """Count the other nets at the contested places of one connection.
+
+        Inputs:
+            connection: a planned connection.
+            tracks, vias: contested track states and via cells of its net with their
+                number of other nets.
+        """
+        states, cells = self._copper((connection,))
+        return sum(tracks.get(state, 0) for state in states) + sum(
+            vias.get(cell, 0) for cell in cells
+        )
+
+    @staticmethod
+    def _without(
+        net: PlanningNet, tree: tuple[Connection, ...], cut: Set[int]
+    ) -> tuple[Connection, ...]:
+        """The connections of a tree that still have a start when others go.
+
+        Inputs:
+            net: the net of the tree.
+            tree: its planned connections.
+            cut: islands of the connections that go.
+        """
+        kept: dict[int, Connection] = {}
+        for link in tree:
+            if link.island not in cut and (
+                link.origin in kept or link.states[0] in net.islands[link.origin]
+            ):
+                kept[link.island] = link
+        return tuple(kept.values())
+
+    def _thin_out(
+        self,
+        nets: tuple[PlanningNet, ...],
+        trees: dict[str, tuple[Connection, ...]],
+        claims: Claims,
+        contested: dict[str, tuple[dict, dict]],
+        given_up: dict[str, set[int]],
+    ) -> None:
+        """Leave out the most contested connection until no two nets are too close.
+
+        The net of the connection stays planned in the parts that this leaves, since the
+        detailed router joins each of them by itself.
+
+        Inputs:
+            nets: the nets being planned.
+            trees: planned connections by net. Those that are left out go.
+            claims: surroundings of the planned copper.
+            contested: contested places by net.
+            given_up: islands of each net that no connection leads to. Those of the
+                connections that are left out join them.
+        """
+        by_name = {net.name: net for net in nets}
+        while contested:
+            _, name, island = max(
+                (self._overlap(link, *places), name, link.island)
+                for name, places in contested.items()
+                for link in trees[name]
+            )
+            claims.release(name)
+            before = trees.pop(name)
+            tree = self._without(by_name[name], before, {island})
+            given_up[name].update(link.island for link in before if link not in tree)
+            if tree:
+                trees[name] = tree
+                claims.claim(name, *self._copper(tree))
+            contested = self._contested(
+                {other: trees[other] for other in contested if other in trees}, claims
+            )
+
     def _uncontested(
         self,
         net: PlanningNet,
@@ -239,24 +314,11 @@ class NegotiatedPlan:
             The connections of the part and the islands outside it.
         """
         parts = list(range(len(net.islands)))
-        joined = [connection.island for connection in reversed(tree)]
-        first = [island for island in parts if island not in joined]
-        # Islands may share states; a connection starts from the one that joined first.
-        owner = {
-            state: island
-            for island in (*joined, *first)
-            for state in net.islands[island]
-        }
-        kept = []
-        for connection in tree:
-            states, cells = self._copper((connection,))
-            start = owner.get(connection.states[0])
-            if start is None or states & tracks.keys() or cells & vias.keys():
-                continue
-            whole, part = parts[start], parts[connection.island]
+        cut = {link.island for link in tree if self._overlap(link, tracks, vias)}
+        kept = self._without(net, tree, cut)
+        for link in kept:
+            whole, part = parts[link.origin], parts[link.island]
             parts = [whole if other == part else other for other in parts]
-            owner |= dict.fromkeys(states, start)
-            kept.append(connection)
         ((largest, _),) = Counter(parts).most_common(1)
         return (
             tuple(link for link in kept if parts[link.island] == largest),

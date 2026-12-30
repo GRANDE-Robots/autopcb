@@ -287,7 +287,12 @@ class PairTreeTests(unittest.TestCase):
     RULES = PairRules(PAIR, mm(0.2), mm(0.15), mm(0.15), mm(0.2), VIAS)
 
     def joined(
-        self, *places, walls=(), two_parts=(), single=(), check_budget=lambda: None
+        self,
+        *places,
+        walls=(),
+        two_parts=(),
+        single=(),
+        check_budget=lambda work=0: None,
     ):
         """The names of the parts that each leg joins, the legs and what they miss.
 

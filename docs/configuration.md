@@ -217,7 +217,7 @@ All keys are optional. An unknown key, a boolean, or a value outside the range f
 | `placement_trials` | integer, 1 or more | combinations | `8` | Explicit placement combinations allowed. |
 | `path_calls` | integer, 1 or more | searches | `400` | Path searches allowed per batch. A round that plans the whole board gets this number for every 15 nets, and at least once. A second plan and joining cut pours are further searches: see `seconds`. |
 | `net_path_calls` | integer, 1 or more | searches | `120` | Path searches allowed per net. |
-| `endpoint_seconds` | integer, 1 or more | s | `5` | Time share for one access point. It must be a whole number. |
+| `endpoint_seconds` | integer, 1 or more | s | `5` | Time share for one access point. It must be a whole number. A search that follows a joint plan ends after a fixed amount of work instead. |
 | `cache_entries` | integer, 1 or more | entries | `128` | Path results cached. |
 | `validation_candidates` | integer, 1 or more | candidates | `3` | Candidates carried to validation. |
 | `smoothing_trials` | integer, 0 or more | trials | `256` | Shortcut trials per route. 0 turns smoothing off. |

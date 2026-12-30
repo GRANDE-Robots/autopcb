@@ -2052,22 +2052,42 @@ class NetSearchTests(unittest.TestCase):
                     [[plan.net for plan in board.plans] for board in boards], [planned]
                 )
 
-    def test_a_net_that_uses_up_its_time_does_not_stop_the_nets_after_it(self):
+    def test_only_a_search_that_needs_every_net_shares_its_time_among_them(self):
         nets = tuple(make_net(n, [(0, y), (1, y)]) for y, n in enumerate("ABC"))
         budget = Budget(Limits())
 
         def solver(net, _prior):
-            """Route each net but A, whose share of the time runs out."""
-            if net.name == "A":
-                budget.slice_deadline = 0.0
-                budget.check()
+            """Route each net and note whether it has a share of the time."""
+            shares.append(budget.slice_deadline is not None)
             y = "ABC".find(net.name)
             return (NetPlan(net.name, route(segment((0, y), (1, y)))),)
 
-        for skip_failed, planned in ((True, [["B", "C"]]), (False, [])):
+        for skip_failed, shared in ((True, [False] * 3), (False, [True, True, False])):
+            shares = []
+            with self.subTest(skip_failed=skip_failed):
+                search_orders(
+                    nets, budget, solver, [["A", "B", "C"]], skip_failed=skip_failed
+                )
+                self.assertEqual(shares, shared)
+
+    def test_the_nets_before_the_one_that_uses_up_the_time_are_kept(self):
+        nets = tuple(make_net(n, [(0, y), (1, y)]) for y, n in enumerate("ABC"))
+
+        def solver(net, _prior):
+            """Route each net but B, whose search uses up the time."""
+            if net.name == "B":
+                raise BudgetExhausted("Search time budget exhausted")
+            y = "ABC".find(net.name)
+            return (NetPlan(net.name, route(segment((0, y), (1, y)))),)
+
+        for skip_failed, planned in ((True, [["A"]]), (False, [])):
             with self.subTest(skip_failed=skip_failed):
                 boards, _ = search_orders(
-                    nets, budget, solver, [["A", "B", "C"]], skip_failed=skip_failed
+                    nets,
+                    Budget(Limits()),
+                    solver,
+                    [["A", "B", "C"]],
+                    skip_failed=skip_failed,
                 )
                 self.assertEqual(
                     [[plan.net for plan in board.plans] for board in boards], planned

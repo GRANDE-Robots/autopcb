@@ -7,7 +7,13 @@ import math
 import random
 import unittest
 
-from pcb.net_routing.pair_geometry import Lane, Launch, coupled_tracks, segments_near
+from pcb.net_routing.pair_geometry import (
+    Lane,
+    Launch,
+    coupled_gap,
+    coupled_tracks,
+    segments_near,
+)
 from pcb.route_optimizer import DIRECTIONS, GridRouter, Point, Segment, mm
 
 
@@ -132,6 +138,39 @@ class CoupledTracksTests(unittest.TestCase):
                 drawn += 1
                 self.assert_side_by_side(tracks, 2 * half)
         self.assertGreater(drawn, 200)
+
+
+class CoupledGapTests(unittest.TestCase):
+    """The gap that KiCad's check of a pair measures, on tracks 0.15 mm wide."""
+
+    @staticmethod
+    def gap(firsts, seconds) -> float:
+        """The gap in mm between two nets, each given as lines of (x, y) in mm."""
+        tracks = [
+            [Segment(*(Point(mm(x), mm(y)) for x, y in ends), "F.Cu") for ends in net]
+            for net in (firsts, seconds)
+        ]
+        return coupled_gap(tuple(tracks), mm(0.15), [], 0, lambda line: False) / 1e6
+
+    def test_only_parallel_tracks_that_lie_side_by_side_are_measured(self):
+        for name, first, second, gap in (
+            ("beside", ((0, 0), (5, 0)), ((8, 0.65), (3, 0.65)), 0.5),
+            ("far away", ((0, 0), (5, 0)), ((3, 9.15), (8, 9.15)), 9),
+            ("diagonal", ((0, 0), (5, 5)), ((4, 2), (6, 4)), math.sqrt(2) - 0.15),
+            ("one after the other", ((0, 0), (5, 0)), ((5, 0.65), (8, 0.65)), 0),
+            ("in one line", ((0, 0), (5, 0)), ((6, 0), (8, 0)), 0),
+            ("converging", ((0, 0), (1, 1)), ((0, 3), (1, 2)), 0),
+        ):
+            with self.subTest(name):
+                self.assertAlmostEqual(self.gap([first], [second]), gap, delta=2e-6)
+
+    def test_a_track_between_two_others_parts_them(self):
+        outer, far = ((0, 0), (5, 0)), ((0, 0.9), (5, 0.9))
+        self.assertAlmostEqual(self.gap([outer], [((0, 0.3), (5, 0.3)), far]), 0.15)
+        # KiCad may look at the end that this one leaves open.
+        self.assertAlmostEqual(self.gap([outer], [((1, 0.3), (5, 0.3)), far]), 0.75)
+        # A track that meets one of the two there does not part them.
+        self.assertAlmostEqual(self.gap([outer], [((0, -1), (0, 0.3)), far]), 0.75)
 
 
 class SegmentsNearTests(unittest.TestCase):

@@ -62,8 +62,6 @@ class PairParts:
 
     SPREAD = 1.2
     TOGETHER = mm(3)
-    # KiCad does not count the outermost micrometres of a pad as its copper.
-    RIM = mm(0.01)
 
     def __call__(
         self, board, nets: tuple[str, str], layers: tuple[str, ...]
@@ -158,7 +156,7 @@ class PairParts:
             for layer in map(board.GetLayerID, own):
                 size, offset = pad.GetSize(layer), pad.GetOffset(layer)
                 centred = pad.GetShape(layer) in even and not (offset.x or offset.y)
-                room = min(size.x, size.y) // 2 - cls.RIM
+                room = min(size.x, size.y) // 2 - LegRoom.RIM
                 rooms.append(max(0, room) if centred else 0)
             at = pad.GetPosition()
             found.append((Point(at.x, at.y), tuple(own), min(rooms)))
@@ -411,6 +409,7 @@ class PairSearch:
             *(pair[f"{name}_nm"] for name in ("width", "gap", "between")),
             least,
             PairVias(**{**pair["vias_nm"], "clearance": least}),
+            saved.widest_gap(pair["nets"]),
         )
         native = read_native_obstacles(source, rules.nets[0], assume_refill=True)
         legs, unreached = pair_tree(

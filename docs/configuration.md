@@ -133,7 +133,14 @@ Custom rules (Board Setup > Custom Rules, saved in `<name>.kicad_dru`) are read 
 - All matching rules join. Each of the three values comes from the last rule in the file that sets it.
 - The `opt` width replaces the width of the net class. A rule without a condition on nets, classes, parts or areas only makes a track wider.
 - A rule for a courtyard or an area holds for the whole track that touches it. A track therefore changes its width where its round end is clear of the area, a little outside the edge, and a straight track that begins in the area keeps the clearance of the rule to its other end.
-- The two tracks of a pair are drawn with the gap that a `diff_pair_gap` rule gives. Its `max` is not checked for the short leads at the pads, so a tight one can leave a pair or a pad open.
+- The two tracks of a pair are drawn with the gap that a `diff_pair_gap` rule gives. KiCad holds its `max` against all parallel tracks of the two nets that lie side by side without a pad, a via or another track between them, also at the pads, at a pair of vias and between tracks that leave a part on opposite sides. The leads keep it where the pads allow that. Where they do not, or where no such way is found, a part stays open, and the report gives the gap that some ways would need. A later rule can allow it near parts. A `diff_pair_uncoupled` rule cannot.
+
+  ```text
+  (rule leads (condition "A.inDiffPair('*') && A.intersectsCourtyard('*')")
+    (constraint diff_pair_gap (max 1mm)))
+  ```
+
+  The search counts the `max` of such a rule everywhere on the board, and KiCad's check then refuses a pair that needs it elsewhere. The single tracks that join the pads left over do not look at the `max`.
 - A rule that asks what a search cannot know, such as whether a new track will be locked, is left to KiCad's check. `rules_left_to_kicad` in the run record names these rules, and the command line, the desktop and the phone page show them.
 - All other kinds of rules, such as `hole_size`, `edge_clearance` or `disallow`, are left to KiCad's check too, without being named. KiCad then refuses the tracks that break them, so a connection near such a rule can stay open.
 

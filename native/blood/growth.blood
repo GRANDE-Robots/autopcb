@@ -26,9 +26,9 @@ priv fn Reached.cost(r: Reached, state: u64) -> f64 {
     if node.search == r.search { node.cost } else { std.f64.INFINITY }
 }
 
-/// Note a cheaper way to a state.
+/// Note what a state costs and the state before it.
 @inline(always)
-priv fn Reached.improve(mut r: Reached, state: u64, cost: f64, before: u32) {
+priv fn Reached.note(mut r: Reached, state: u64, cost: f64, before: u32) {
     r.nodes[state] = Node { cost, before, search: r.search }
 }
 
@@ -167,7 +167,7 @@ priv fn TreeGrowth.join(
         if ahead == 0.0 && t.goals.has(state) {
             let path = t.path_to(state)
             // Its neighbours have yet to be looked at from here.
-            t.reached.improve(state, std.f64.INFINITY, NONE)
+            t.reached.note(state, std.f64.INFINITY, NONE)
             let joined = [i for i in waiting if net.islands[i].contains(entry.state)]
             waiting.retain { i => !joined.contains(i) }
             t.approach.aim(net, waiting)
@@ -208,7 +208,7 @@ priv fn TreeGrowth.mark_goals(mut t: TreeGrowth, net: Net, waiting: Vec<u64>) {
 priv fn TreeGrowth.start(mut t: TreeGrowth, states: Vec<u32>) {
     for state in states {
         if t.reached.cost(state.to_u64()) == 0.0 { continue }
-        t.reached.improve(state.to_u64(), 0.0, NONE)
+        t.reached.note(state.to_u64(), 0.0, NONE)
         let cell = state.to_u64() % t.grid.plane
         let row = (cell / t.grid.stride).to_f64()
         let column = (cell % t.grid.stride).to_f64()
@@ -235,7 +235,7 @@ priv fn TreeGrowth.walk(
         let next = state + step.change
         let value = from.value + places.tracks[next].charge(step.length * travel, places.price)
         if value < t.reached.cost(next) {
-            t.reached.improve(next, value, from.state)
+            t.reached.note(next, value, from.state)
             let whole = value + t.approach.from(row + step.down, column + step.across)
             t.queue.push(Entry { whole, value, state: next.to_u32() })
         }
@@ -256,7 +256,7 @@ priv fn TreeGrowth.drill(
     let next = cell
     while next < t.grid.states {
         if value < t.reached.cost(next) && !net.blocked.has(next) {
-            t.reached.improve(next, value, from.state)
+            t.reached.note(next, value, from.state)
             t.queue.push(Entry { whole: value + ahead, value, state: next.to_u32() })
         }
         next += t.grid.plane

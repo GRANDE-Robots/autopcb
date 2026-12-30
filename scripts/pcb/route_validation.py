@@ -861,6 +861,21 @@ class OpenItems:
 open_items = OpenItems()
 
 
+class OpenConnections:
+    """Counts the connections that a board leaves open."""
+
+    def __call__(self, board) -> int:
+        """Count them on a loaded board with its zones filled.
+
+        Outputs:
+            Their number. The DRC report of KiCad lists no more than 499 of them.
+        """
+        return int(board.GetConnectivity().GetUnconnectedCount(False))
+
+
+open_connections = OpenConnections()
+
+
 class ChangedErrors:
     """Finds the native errors of a candidate that its baseline does not have."""
 
@@ -1431,8 +1446,8 @@ class RouteBatchValidation:
                     if added_parity_keys[key]:
                         added_parity.append(item)
                         added_parity_keys[key] -= 1
-            before_count = len(baseline["unconnected_items"])
-            after_count = len(tested["unconnected_items"])
+            before_count = open_connections(original)
+            after_count = open_connections(routed)
             ignored_before = baseline.get("ignored_checks", [])
             ignored_after = tested.get("ignored_checks", [])
             if ignored_before != ignored_after:

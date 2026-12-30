@@ -163,6 +163,23 @@ class PrepareTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "parity"):
             api.summarize_drc(report)
 
+    def test_open_connections_that_kicad_does_not_list_count(self):
+        import pcbnew
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = route_fixtures.RouteOptimizerTests.make_board(Path(tmp))
+            board = pcbnew.LoadBoard(str(source))
+            for index in range(500):
+                net_fixtures.NativeNetRoutingTests.add_pad(
+                    board, f"P{index}", (20 + index % 25, 20 + index // 25)
+                )
+            pcbnew.SaveBoard(str(source), board)
+            report = _drc(kicad_cli(), source, Path(tmp) / "drc.json", save_refill=True)
+            board = pcbnew.LoadBoard(str(source))
+        self.assertEqual(len(report["unconnected_items"]), 499)
+        summary = self.api().summarize_drc(report, board=board)
+        self.assertEqual(summary["open_connections"], 501)
+
     def test_native_ignored_check_records_are_reported_by_key(self):
         api = self.api()
         report = {

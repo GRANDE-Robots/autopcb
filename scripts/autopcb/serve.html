@@ -534,7 +534,7 @@ class BoardViewer {
     this.picture.alt = picture.alt;
     this.dialog.setAttribute("aria-label", picture.alt);
     this.fingers.clear();
-    this.dialog.showModal();
+    places.over(this.dialog);
     this.show({ x: 0, y: 0, scale: 1 });
   }
   /** Move and zoom the board with the fingers that are down. */
@@ -599,6 +599,19 @@ class Places {
     if (place === this.current) return;
     history.pushState({ place }, "");
     this.show(place);
+  }
+  /**
+   * Show a dialog over the place. It is a step of the history too, so that Back closes it
+   * also where there is no place to go back to. A second one over it adds no step.
+   */
+  over(dialog) {
+    if (!document.querySelector("dialog[open]")) history.pushState({ place: this.current, dialog: true }, "");
+    dialog.onclose = () => this.closed();
+    dialog.showModal();
+  }
+  /** The step of a dialog goes when the last one was closed otherwise than by Back. */
+  closed() {
+    if (history.state?.dialog && !document.querySelector("dialog[open]")) history.back();
   }
   /** Put a place on the screen; the others keep what they hold. ``shown`` is told. */
   show(place) {
@@ -769,14 +782,13 @@ let token = linkToken || "";
 try { token = token || sessionStorage.getItem(tokenKey) || ""; } catch (error) { /* private mode */ }
 const places = new Places(document.querySelectorAll("nav button"));
 const latest = new LatestJob(document.getElementById("latest"), places);
-// Back closes a dialog that is on top, which Android does itself before the history moves.
+// Back closes what is on top and then goes to the place before. Android closes a dialog itself.
 globalThis.onpopstate = (event) => {
-  const open = document.querySelector("dialog[open]");
-  if (!open) return places.show(event.state?.place || "board");
-  open.close();
-  history.forward();  // the place under the dialog stays
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  places.show(event.state?.place || "board");
 };
 if (history.state?.place) places.show(history.state.place);  // a reload stays where it was
+places.closed();  // and leaves the step of a dialog that it no longer shows
 const viewer = new BoardViewer(document.getElementById("viewer"));
 viewer.attach(document.getElementById("board"));
 const marks = new BoardMark(document.getElementById("board"), document.getElementById("marked"));
@@ -829,7 +841,7 @@ function tell(error) {
   unanswered = null;
   const dialog = document.getElementById("message");
   dialog.querySelector("p").textContent = error.message;
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) places.over(dialog);
 }
 
 /** Load a board into an img element: the project's saved one, or that of a routing run. True once it is there. */

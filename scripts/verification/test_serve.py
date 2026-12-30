@@ -972,7 +972,7 @@ class Part {
   querySelector() { return this.inner ||= new Part("p"); }
   scrollIntoView() {}
   showModal() { this.open = true; }
-  close() { this.open = false; }
+  close() { this.open = false; this.onclose?.(); }
   all() { return [this, ...this.parts.flatMap((part) => part.all ? part.all() : [])]; }
 }
 const parts = {}, actions = ["verify", "route", "export", "undo"].map(() => new Part("button"));
@@ -990,9 +990,9 @@ parts.undo = actions.at(-1);
 document.getElementById = part;
 document.createElement = (tag) => new Part(tag);
 document.querySelector = (which) => which === "dialog[open]" ? globalThis.top : part(which);
-document.querySelectorAll = (which) => which === ".project" ? part("projects").parts : [
-  ...actions, ...(which.startsWith("main") ? part("jobs").all().filter((node) => node.tag === "button") : []),
-];
+document.querySelectorAll = (which) => which === ".project" ? part("projects").parts
+  : which === "dialog[open]" ? [part("viewer"), part("message")].filter((dialog) => dialog.open)
+  : [...actions, ...(which.startsWith("main") ? part("jobs").all().filter((node) => node.tag === "button") : [])];
 URL.createObjectURL = (blob) => blob;
 URL.revokeObjectURL = () => {};
 globalThis.scrollTo = (across, down) => { part("scrolled").to = down; };
@@ -1303,12 +1303,28 @@ await settled();
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_back_closes_a_dialog_on_top_and_keeps_the_place(self):
-        shown = self.screen_output(
-            "tabs[1].onclick(); globalThis.top = part('viewer'); top.showModal();"
-            "history.forward = () => history.state = { place: 'jobs' };"
-            "onpopstate({ state: null }); return [top.open, places.current];"
+        opened, shown = self.screen_output(
+            "tabs[1].onclick(); places.over(part('viewer')); return history.state;",
+            "onpopstate({ state: history.state = { place: 'jobs' } });"
+            "return [part('viewer').open, places.current];",
         )
-        self.assertEqual(shown, [[False, "jobs"]])
+        # The dialog is a step of its own, so Back closes it also on the first place.
+        self.assertEqual(opened, {"place": "jobs", "dialog": True})
+        self.assertEqual(shown, [False, "jobs"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_message_is_a_step_too_that_goes_when_it_is_closed_by_its_button(self):
+        opened, closed, stacked = self.screen_output(
+            "globalThis.went = 0; history.back = () => went += 1;"
+            "tell(new Error('No')); return [history.state.dialog, part('message').open];",
+            "part('message').close(); return went;",
+            # A message over the enlarged board adds no step, and closing it takes none.
+            "history.state = null; places.over(part('viewer'));"
+            "globalThis.steps = 0; history.pushState = () => steps += 1;"
+            "globalThis.top = part('viewer'); tell(new Error('No'));"
+            "globalThis.top = part('viewer'); part('message').close(); return [steps, went];",
+        )
+        self.assertEqual((opened, closed, stacked), ([True, True], 1, [0, 1]))
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_a_started_job_is_shown_and_a_refused_one_stays_with_the_board(self):

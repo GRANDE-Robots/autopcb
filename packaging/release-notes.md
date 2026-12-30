@@ -4,8 +4,8 @@ Installers for Windows, Linux and macOS, and an Android APK. `SHA256SUMS` lists 
 
 - Windows 10 or 11 (x64): install KiCad 10, then run the `.exe`. It installs per user. The installer is not signed; if Windows shows "Windows protected your PC", choose More info, then Run anyway.
 - Linux (amd64, checked on Ubuntu 24.04): `sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt update && sudo apt install ./autopcb_*_amd64.deb`. The package needs KiCad 10, which Ubuntu's own archive does not have.
-- macOS: install KiCad 10, then open the `.dmg` for your Mac, `arm64` for Apple silicon or `x86_64` for Intel, and drag AutoPCB to Applications. If macOS blocks the first start because the app is not notarized, allow it under System Settings, Privacy & Security, Open Anyway.
-- Android: install the APK. On the computer run `autopcb serve --host ADDRESS`, with the computer's LAN or Tailscale address, and scan the QR code. Allow AutoPCB if the computer's firewall asks. On Windows and macOS, the [README](https://github.com/GRANDE-Robots/autopcb#installation) gives the program's path to use in place of `autopcb`. An APK named `-android-debug.apk` has a debug key that changes with every build: to update from or to one, remove the old app first and pair again.
+- macOS 14.4 or later, which the bundled Qt needs (only macOS 15 was tried): install KiCad 10, then open the `.dmg` for your Mac, `arm64` for Apple silicon or `x86_64` for Intel, and drag AutoPCB to Applications. If macOS blocks the first start because the app is not notarized, allow it under System Settings, Privacy & Security, Open Anyway.
+- Android: install the APK. On the computer run `autopcb serve --host ADDRESS`, with the computer's LAN or Tailscale address, and scan the QR code. Allow AutoPCB if the computer's firewall asks. On Windows and macOS, the [README](https://github.com/GRANDE-Robots/autopcb#installation) gives the program's path to use in place of `autopcb`. An APK named `-android-debug.apk` is a debug build: someone with debugging access to the phone can read what the app keeps, including the pairing. Its key changes with every build, so to update from or to one, remove the old app first and pair again.
 
 **License**
 
@@ -19,7 +19,7 @@ AutoPCB is free software under the GNU General Public License, version 3 or late
 
 **What was checked**
 
-- Software: the full test suite, the code-rules audit, `ruff format` and `ruff check` pass in CI on Linux, macOS and Windows.
+- Software: the full test suite, which includes the code-rules audit, passes in CI on Linux, macOS and Windows. `ruff format` and `ruff check` pass on Linux.
 - Windows installer, Linux package and both macOS disk images: each was installed on a CI machine with KiCad 10, where the desktop window opened and both reference designs were routed with no open connection and passed KiCad's electrical and design rule checks. Their checked export stays blocked, as it should, because it needs a person's electrical review. On Windows and Linux the program was then removed.
 - Desktop app: its tests ran in CI on Linux, Windows and both kinds of Mac.
 - Android: unit tests, and pairing over HTTP and HTTPS and the choice of language on an emulator in CI.

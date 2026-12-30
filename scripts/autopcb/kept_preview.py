@@ -49,6 +49,12 @@ class KeptPreview:
                 if fits and state["best_preview_opens"] < state["saved_board_opens"]:
                     yield state, times[path]
 
+    def _status(self, run_id: str) -> dict:
+        """What the router says about a run; its code is loaded only when one is found."""
+        from pcb.net_routing.runner import read_status
+
+        return read_status(self.paths.root, run_id)
+
     def __call__(self) -> dict | None:
         """The preview to offer again, or None; only in KiCad's Python.
 
@@ -57,11 +63,9 @@ class KeptPreview:
             whether its parts stayed in place, and when it was written. A run that is
             still going on in another process is left to that one.
         """
-        from pcb.net_routing.runner import read_status
-
         for state, written in self.records():
             with contextlib.suppress(OSError, RuntimeError, ValueError):
-                status = read_status(self.paths.root, state["run_id"])
+                status = self._status(state["run_id"])
                 if status["resume_action"] != "resume" or status["status"] == "running":
                     continue
                 return {

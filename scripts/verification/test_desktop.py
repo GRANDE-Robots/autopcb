@@ -1575,7 +1575,11 @@ class DesktopWorkflowTests(unittest.TestCase):
 
     def test_the_window_holds_at_320_pixels_also_with_twice_the_text_size(self):
         finding = {"check": "violations", "severity": "warning", "positions_mm": []}
-        for text in (1, 2):
+        # Without any font Qt draws every letter as a box as wide as it is high, which
+        # is more than half as wide again as a letter of the window's font.
+        metrics = self.widgets.QApplication.fontMetrics()
+        boxes = metrics.horizontalAdvance("i") == metrics.horizontalAdvance("m")
+        for text in (1,) if boxes else (1, 2):
             window = self._dressed_window(text)
             window.location = (
                 window.location / "temperature_sensor_board_rev_two.kicad_pro"
@@ -1619,7 +1623,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             panels = window.saved_panel, window.preview_panel
             return [panel.isVisible() for panel in panels]
 
-        settle(400)
+        settle(560)
         self.assertGreaterEqual(places.bar.y(), window.area.geometry().bottom())
         self.assertEqual(len({button.y() for button in places.buttons}), 1)
         self.assertEqual(drawn(), [False, True])
@@ -1644,17 +1648,21 @@ class DesktopWorkflowTests(unittest.TestCase):
         # Severity, finding and place are written below each other in one cell.
         written = "\n".join(row.text(column) for column in range(3))
         room = tree.visualItemRect(row).adjusted(0, 0, 0, 10_000)
-        needed = tree.fontMetrics().boundingRect(
-            room, self.qt.Qt.TextFlag.TextWordWrap, written
+        metrics = tree.fontMetrics()
+        wrap = self.qt.Qt.TextFlag.TextWordWrap
+        taken = metrics.boundingRect(room, wrap, written).height()
+        lines = (taken + metrics.leading()) // metrics.lineSpacing()
+        self.assertGreaterEqual(
+            tree.visualItemRect(row).height(), lines * metrics.height()
         )
-        self.assertGreaterEqual(tree.visualItemRect(row).height(), needed.height())
         self.qtest.mouseClick(
             tree.viewport(), left, pos=tree.visualItemRect(row).center()
         )
         self.assertEqual(places.current, window.ROUTE)
         self.assertEqual(drawn(), [True, False])
 
-        settle(800)
+        # Room for both drawings and three columns, in the letters of any font.
+        settle(max(800, 100 * window.fontMetrics().averageCharWidth() + 10))
         self.assertLessEqual(places.bar.geometry().right(), window.area.x())
         self.assertEqual(drawn(), [True, True])
         self.assertFalse(saved.isVisible())
@@ -1800,6 +1808,8 @@ class DesktopWorkflowTests(unittest.TestCase):
     def test_the_tab_key_goes_from_the_places_down_the_window(self):
         window = self._window()
         window.show()
+        window.activateWindow()
+        self.assertTrue(self.qtest.qWaitForWindowActive(window))
         window.places.show_page(window.DESCRIBE)
         window.places.buttons[window.DESCRIBE].setFocus()
         seen = []

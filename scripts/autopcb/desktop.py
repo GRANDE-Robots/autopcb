@@ -386,6 +386,11 @@ class Desktop(QMainWindow):
         self.findings.setAlternatingRowColors(stacked)
         self.findings.doItemsLayout()
 
+    def fit_findings(self) -> None:
+        """Give rows of several lines their height again, after the column changed."""
+        if self.rows.stacked:
+            self.findings.doItemsLayout()
+
     def choose_drawing(self, preview: bool) -> None:
         """Choose the drawing that a narrow window shows, at the place of the other one.
 
@@ -766,6 +771,7 @@ class Desktop(QMainWindow):
         self.verdict.setBuddy(self.findings)
         self.findings.setHeaderLabels(("Check", "Finding", "Location"))
         header = self.findings.header()
+        header.sectionResized.connect(self.fit_findings)
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)

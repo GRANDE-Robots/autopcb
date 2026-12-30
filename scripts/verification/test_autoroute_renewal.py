@@ -9,11 +9,11 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from core.native_command import NativeResourceError
 from pcb.net_routing.controller import decode_checkpoint, encode_checkpoint
-from pcb.net_routing import runner
+from pcb.net_routing import run_progress, run_store, runner
+from verification.routing_patches import patch_routing
 
 
 class RenewalTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class RenewalTests(unittest.TestCase):
             path.write_text(json.dumps(committed), encoding="utf-8")
             working = json.loads(json.dumps(committed))
             with self.assertRaisesRegex(ValueError, "unexpected rule failure"):
-                with runner.RunState.record_failures(path, working):
+                with run_store.RunState.record_failures(path, working):
                     working["queue"].pop(0)
                     working["checkpoint"] = {"candidate": "unverified"}
                     raise ValueError("unexpected rule failure")
@@ -43,13 +43,13 @@ class RenewalTests(unittest.TestCase):
     def test_search_time_advances_only_for_the_measured_board(self):
         sample = {"pcb_sha256": "a", "open_connections": 281, "routing_run_seconds": 10}
         state = {"elapsed_seconds": 70, "progress_samples": [sample]}
-        runner._progress_elapsed(state, "a")
+        run_progress._progress_elapsed(state, "a")
         first, last = state["progress_samples"]
         self.assertEqual(first, sample)
         self.assertEqual(last["open_connections"], 281)
         self.assertEqual(last["routing_run_seconds"], 70)
         with self.assertRaisesRegex(RuntimeError, "retained preview"):
-            runner._progress_elapsed(state, "changed")
+            run_progress._progress_elapsed(state, "changed")
 
     def test_only_code_changes_are_eligible_for_renewal(self):
         checkpoint = encode_checkpoint(
@@ -116,8 +116,7 @@ class RenewalTests(unittest.TestCase):
 
             # A resource failure during normal resume is recorded without
             # consuming work or replacing the last accepted native candidate.
-            with mock.patch.object(
-                runner,
+            with patch_routing(
                 "verify_resume_board",
                 side_effect=NativeResourceError("budget exhausted"),
             ):
@@ -142,8 +141,7 @@ class RenewalTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "tools changed"):
                 runner.run_project(project, resume=first["run_id"], max_rounds=1)
             files_before = set(records.glob("*.json"))
-            with mock.patch.object(
-                runner,
+            with patch_routing(
                 "verify_resume_board",
                 side_effect=RuntimeError("native rejection"),
             ):

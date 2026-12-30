@@ -807,11 +807,8 @@ class DrcCleanup:
         from pcb.net_routing.protection import ProtectedState
         from pcb.net_routing.reference import project_high_speed_nets
         from pcb.net_routing.rules_check import check_rules
-        from pcb.net_routing.runner import (
-            _exclusive,
-            _save,
-            _verify_cumulative_reference_native,
-        )
+        from pcb.net_routing.branch_checks import _verify_cumulative_reference_native
+        from pcb.net_routing.run_store import _exclusive, _save
         from pcb.route_validation import _drc
         from pcb.width_repair import DrcFindings, EditProofs
 

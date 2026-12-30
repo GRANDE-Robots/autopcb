@@ -281,13 +281,11 @@ class SingleNetSearchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             project = Path(temporary)
             run_id, path = self.stalled_run(project)
-            search = "SearchRound.execute"
-            for step in ("verify_resume_board", search, search):
+            search = "search_round.SearchRound.execute"
+            for step in ("run_restore.verify_resume_board", search, search):
                 with (
                     self.subTest(interrupted=step),
-                    patch(
-                        f"pcb.net_routing.runner.{step}", side_effect=KeyboardInterrupt
-                    ),
+                    patch(f"pcb.net_routing.{step}", side_effect=KeyboardInterrupt),
                     self.assertRaises(KeyboardInterrupt),
                 ):
                     run_project(project, resume=run_id, max_rounds=1, workers=2)
@@ -298,7 +296,7 @@ class SingleNetSearchTests(unittest.TestCase):
             project = Path(temporary)
             run_id, _ = self.stalled_run(project, status="interrupted")
             nothing = {"rounds": [], "blocked_nets": {}, "island_counts": {}}
-            with patch("pcb.net_routing.runner._replan", return_value=nothing):
+            with patch("pcb.net_routing.run_restore._replan", return_value=nothing):
                 result = run_project(project, resume=run_id, max_rounds=1, workers=2)
             self.assertEqual(result["status"], "stalled")
 

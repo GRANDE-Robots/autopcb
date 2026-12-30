@@ -14,6 +14,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from verification.routing_patches import patch_routing
+
 
 class PreviewCandidates:
     """Builds validated-preview dicts like those the neutral lookahead consumes."""
@@ -98,7 +100,7 @@ class AutoLookaheadTests(unittest.TestCase):
     """Tests of the neutral lookahead and its protection of the original board."""
 
     def test_only_checked_neutral_previews_can_be_stepping_stones(self):
-        from pcb.net_routing.runner import PreviewJudge
+        from pcb.net_routing.preview_judge import PreviewJudge
 
         good = PreviewCandidates.candidate(b"best", b"neutral", 10)
         self.assertTrue(PreviewJudge.neutral_eligible(good, 10))
@@ -174,7 +176,7 @@ class AutoLookaheadTests(unittest.TestCase):
             The lookahead result, the final bytes of the source board and the stages the
             stubs saw.
         """
-        from pcb.net_routing import runner
+        from pcb.net_routing import branch_checks, lookahead, native_preview, protection
 
         seen = []
         with tempfile.TemporaryDirectory() as directory:
@@ -224,7 +226,7 @@ class AutoLookaheadTests(unittest.TestCase):
                     function: Runner function being called; any other raises
                         AssertionError.
                 """
-                if function is runner.NativePreview.preview_round:
+                if function is native_preview.NativePreview.preview_round:
                     self.assertEqual(
                         (args[0] / "v4.1.kicad_pcb").read_bytes(), b"neutral"
                     )
@@ -246,7 +248,7 @@ class AutoLookaheadTests(unittest.TestCase):
                     return PreviewCandidates.candidate(
                         b"neutral", b"improved", 10 if mode == "neutral" else 9
                     )
-                if function is runner._verify_cumulative_reference_native:
+                if function is branch_checks._verify_cumulative_reference_native:
                     seen.append("cumulative reference verification")
                     return {
                         "status": "degraded" if mode == "degraded" else "unverified"
@@ -277,15 +279,17 @@ class AutoLookaheadTests(unittest.TestCase):
 
             protected = SimpleNamespace(differences=lambda *args: ())
             with (
-                patch.object(runner, "Snapshot", FakeSnapshot),
-                patch.object(runner, "_replan", side_effect=replan),
-                patch.object(runner, "run_native", side_effect=native),
-                patch.object(runner, "verify_resume_board", side_effect=verify),
-                patch.object(runner, "CampaignPlanner", side_effect=planner),
-                patch.object(runner.ProtectedState, "capture", return_value=protected),
+                patch_routing("Snapshot", FakeSnapshot),
+                patch_routing("_replan", side_effect=replan),
+                patch_routing("run_native", side_effect=native),
+                patch_routing("verify_resume_board", side_effect=verify),
+                patch_routing("CampaignPlanner", side_effect=planner),
+                patch.object(
+                    protection.ProtectedState, "capture", return_value=protected
+                ),
             ):
                 try:
-                    result = runner._neutral_lookahead(
+                    result = lookahead._neutral_lookahead(
                         outer,
                         b"neutral",
                         neutral,

@@ -19,6 +19,7 @@ from pcb.route_optimizer import mm
 from verification import test_net_routing as net_fixtures
 from verification import test_route_optimizer as route_fixtures
 from core.toolchain import kicad_cli
+from verification.routing_patches import patch_routing
 
 
 class CombinedBatchTests(unittest.TestCase):
@@ -316,7 +317,7 @@ class CombinedBatchTests(unittest.TestCase):
         return [left, right]
 
     def test_disjoint_successes_can_be_combined_in_one_native_validation(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import native_preview
 
         requests = self.requests()
         searches = [
@@ -336,16 +337,18 @@ class CombinedBatchTests(unittest.TestCase):
         }
         with (
             mock.patch.object(
-                runner.NativePreview, "search_alternatives", return_value=searches
+                native_preview.NativePreview,
+                "search_alternatives",
+                return_value=searches,
             ),
             mock.patch.object(
-                runner.NativePreview, "preview_round", return_value=combined
+                native_preview.NativePreview, "preview_round", return_value=combined
             ) as validate,
-            mock.patch.object(
-                runner, "run_native", side_effect=AssertionError("unexpected fallback")
+            patch_routing(
+                "run_native", side_effect=AssertionError("unexpected fallback")
             ),
         ):
-            decision = runner.NativePreview.preview_ordinary(
+            decision = native_preview.NativePreview.preview_ordinary(
                 Path("."), requests, 2, (), 2
             )
         self.assertTrue(decision["combined"])
@@ -354,7 +357,7 @@ class CombinedBatchTests(unittest.TestCase):
         self.assertEqual(validate.call_args.kwargs["precomputed"], searches)
 
     def test_combined_validation_failure_falls_back_to_individual_previews(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import native_preview
 
         searches = [
             {"status": "geometric_candidate_only"},
@@ -371,16 +374,18 @@ class CombinedBatchTests(unittest.TestCase):
         ]
         with (
             mock.patch.object(
-                runner.NativePreview, "search_alternatives", return_value=searches
+                native_preview.NativePreview,
+                "search_alternatives",
+                return_value=searches,
             ),
             mock.patch.object(
-                runner.NativePreview,
+                native_preview.NativePreview,
                 "preview_round",
                 return_value={"status": "rejected"},
             ),
-            mock.patch.object(runner, "run_native", side_effect=individual),
+            patch_routing("run_native", side_effect=individual),
         ):
-            decision = runner.NativePreview.preview_ordinary(
+            decision = native_preview.NativePreview.preview_ordinary(
                 Path("."), self.requests(), 2, (), 2
             )
         self.assertFalse(decision["combined"])
@@ -388,7 +393,7 @@ class CombinedBatchTests(unittest.TestCase):
         self.assertEqual(decision["result"]["validation"]["candidate_unconnected"], 1)
 
     def test_overlapping_ordinary_searches_remain_separate_alternatives(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import native_preview
 
         requests = self.requests()
         requests[1]["shared"]["bounds_mm"] = [10, 0, 30, 8]
@@ -407,12 +412,16 @@ class CombinedBatchTests(unittest.TestCase):
         ]
         with (
             mock.patch.object(
-                runner.NativePreview, "search_alternatives", return_value=searches
+                native_preview.NativePreview,
+                "search_alternatives",
+                return_value=searches,
             ),
-            mock.patch.object(runner.NativePreview, "preview_round") as combined,
-            mock.patch.object(runner, "run_native", side_effect=individual),
+            mock.patch.object(
+                native_preview.NativePreview, "preview_round"
+            ) as combined,
+            patch_routing("run_native", side_effect=individual),
         ):
-            decision = runner.NativePreview.preview_ordinary(
+            decision = native_preview.NativePreview.preview_ordinary(
                 Path("."), requests, 2, (), 2
             )
         combined.assert_not_called()
@@ -420,7 +429,7 @@ class CombinedBatchTests(unittest.TestCase):
         self.assertEqual(decision["selected_index"], 0)
 
     def test_combined_preview_must_improve_and_have_no_new_style_issues(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import native_preview
 
         searches = [
             {"status": "geometric_candidate_only"},
@@ -461,14 +470,18 @@ class CombinedBatchTests(unittest.TestCase):
             with (
                 self.subTest(candidate=candidate),
                 mock.patch.object(
-                    runner.NativePreview, "search_alternatives", return_value=searches
+                    native_preview.NativePreview,
+                    "search_alternatives",
+                    return_value=searches,
                 ),
                 mock.patch.object(
-                    runner.NativePreview, "preview_round", return_value=candidate
+                    native_preview.NativePreview,
+                    "preview_round",
+                    return_value=candidate,
                 ),
-                mock.patch.object(runner, "run_native", side_effect=fallback),
+                patch_routing("run_native", side_effect=fallback),
             ):
-                decision = runner.NativePreview.preview_ordinary(
+                decision = native_preview.NativePreview.preview_ordinary(
                     Path("."), self.requests(), 2, (), 2
                 )
             self.assertFalse(decision["combined"])
@@ -477,7 +490,7 @@ class CombinedBatchTests(unittest.TestCase):
             )
 
     def test_combined_preview_requires_complete_native_and_style_evidence(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import native_preview
 
         searches = [
             {"status": "geometric_candidate_only"},
@@ -518,20 +531,24 @@ class CombinedBatchTests(unittest.TestCase):
             with (
                 self.subTest(candidate=candidate),
                 mock.patch.object(
-                    runner.NativePreview, "search_alternatives", return_value=searches
+                    native_preview.NativePreview,
+                    "search_alternatives",
+                    return_value=searches,
                 ),
                 mock.patch.object(
-                    runner.NativePreview, "preview_round", return_value=candidate
+                    native_preview.NativePreview,
+                    "preview_round",
+                    return_value=candidate,
                 ),
-                mock.patch.object(runner, "run_native", side_effect=fallback),
+                patch_routing("run_native", side_effect=fallback),
             ):
-                decision = runner.NativePreview.preview_ordinary(
+                decision = native_preview.NativePreview.preview_ordinary(
                     Path("."), self.requests(), 2, (), 2
                 )
             self.assertFalse(decision["combined"])
 
     def test_real_disjoint_ordinary_searches_can_improve_together(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import native_preview
 
         with tempfile.TemporaryDirectory(
             prefix="autopcb-combined-ordinary-"
@@ -539,7 +556,7 @@ class CombinedBatchTests(unittest.TestCase):
             project = Path(directory)
             source = self.project(project)
             before = source.read_bytes()
-            decision = runner.NativePreview.preview_ordinary(
+            decision = native_preview.NativePreview.preview_ordinary(
                 project, self.requests(), 2, (), 2
             )
             self.assertTrue(decision["combined"], decision)
@@ -698,26 +715,26 @@ class CombinedBatchTests(unittest.TestCase):
             api.preview_round(Path(tmp), requests, workers=2)
 
     def test_overlapping_repair_alternatives_use_isolated_native_snapshots(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import isolation, native_preview, preview_judge
 
-        parallel = runner.NativePreview.preview_alternatives
+        parallel = native_preview.NativePreview.preview_alternatives
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             source = self.project(project)
             before = source.read_bytes()
             good = self.requests()[0]
             limited = {**good, "shared": {**good["shared"], "max_expansions": 1}}
-            results = runner.run_native(parallel, project, [limited, good], 2, ())
+            results = isolation.run_native(parallel, project, [limited, good], 2, ())
             self.assertEqual(len(results), 2)
             self.assertEqual(results[1]["status"], "validated_preview", results[1])
             self.assertIs(
-                runner.PreviewJudge.select_alternative(results, 2), results[1]
+                preview_judge.PreviewJudge.select_alternative(results, 2), results[1]
             )
             self.assertEqual(source.read_bytes(), before)
             self.assertFalse((project / "candidate.kicad_pcb").exists())
 
     def test_alternative_worker_error_is_not_hidden_by_other_results(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import native_preview
 
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
@@ -728,7 +745,9 @@ class CombinedBatchTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 ValueError, "Unknown|not present|not on|no pads"
             ):
-                runner.NativePreview.preview_alternatives(project, [good, bad], 2, ())
+                native_preview.NativePreview.preview_alternatives(
+                    project, [good, bad], 2, ()
+                )
             self.assertEqual(source.read_bytes(), before)
             self.assertFalse((project / "candidate.kicad_pcb").exists())
 

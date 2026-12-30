@@ -19,7 +19,8 @@ from pcb.net_routing.presentation import (
     show_run,
 )
 from pcb.net_routing.prepare import prepare_project
-from pcb.net_routing.runner import read_status, run_project
+from pcb.net_routing.run_status import read_status
+from pcb.net_routing.runner import run_project
 from pcb.net_routing.resources import limit_resources
 
 

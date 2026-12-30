@@ -746,7 +746,7 @@ class PreviewComparison:
         from pcb.net_routing.controller import decode_checkpoint
         from pcb.net_routing.coupled_pairs import drawn_pairs
         from pcb.net_routing.native import Snapshot
-        from pcb.net_routing.runner import _source_hashes
+        from pcb.net_routing.run_sources import _source_hashes
         from pcb.pair_tracks import pair_tracks
 
         paths = ProjectPaths(self.entry)

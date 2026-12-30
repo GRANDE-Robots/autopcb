@@ -13,14 +13,13 @@ import unittest
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pcbnew
 
 from autopcb.native_worker import PreviewComparison
 from autopcb.policy import RoutingPolicy
 from core.compat import strict_zip
-from pcb.net_routing import runner
 from pcb.net_routing.controller import decode_checkpoint
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.pair_leg import (
@@ -33,12 +32,15 @@ from pcb.net_routing.pair_leg import (
 )
 from pcb.net_routing.pair_tree import PairOutOfTime, pair_parts, pair_tree
 from pcb.net_routing.prepare import prepare_project
-from pcb.net_routing.runner import NativePreview, PairRound, run_project
+from pcb.net_routing.native_preview import NativePreview
+from pcb.net_routing.pair_round import PairRound
+from pcb.net_routing.runner import run_project
 from pcb.net_routing.working_save import save_working
 from pcb.route_optimizer import Obstacle, Point, SearchBudgetExceeded, mm
 from verification import test_class_dimensions as class_fixtures
 from verification import test_net_routing as net_fixtures
 from verification import test_route_optimizer as route_fixtures
+from verification.routing_patches import patch_routing
 
 P, N = PAIR = "D+", "D-"
 
@@ -832,7 +834,7 @@ class PairRunTests(unittest.TestCase):
                 raise outcome
             return outcome
 
-        with patch.object(runner, "run_native", side_effect=native):
+        with patch_routing("run_native", side_effect=native):
             state = self.routed(source, max_rounds=1)
         self.assertEqual(state["coupled_pairs"][0]["legs"], [])
         # The second round is that of the other nets.
@@ -924,8 +926,8 @@ class PairRunTests(unittest.TestCase):
             },
         }
         with (
-            patch.object(runner, "_validated_board"),
-            patch.object(runner, "_neutral_lookahead") as lookahead,
+            patch_routing("_validated_board"),
+            patch_routing("_neutral_lookahead") as lookahead,
         ):
             round_.judge()
         self.assertFalse(round_.accepted)

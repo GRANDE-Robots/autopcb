@@ -12,7 +12,8 @@ from core.console import Console
 from pcb.net_routing.checkpoint import search_window
 from pcb.net_routing.model import Budget, Island, Limits, Net
 from pcb.net_routing.recovery import RecoveryPolicy, next_stage, search_key
-from pcb.net_routing.runner import RoundQueue, summarize_attempts
+from pcb.net_routing.attempt_summary import summarize_attempts
+from pcb.net_routing.round_queue import RoundQueue
 from pcb.route_optimizer import GridRouter, NoGridRoute, Obstacle, Point, mm
 from verification import test_net_routing as fixtures
 
@@ -56,7 +57,7 @@ class RecoveryTests(unittest.TestCase):
     """Checks recovery stages, renewal and the reports of failed searches."""
 
     def test_renewal_rebuilds_rejected_checkpoint_from_current_policy(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import round_queue
 
         previous = {
             "outcome": "rejected",
@@ -75,7 +76,7 @@ class RecoveryTests(unittest.TestCase):
                 {"status": "native_validation_rejected"},
             ],
         }
-        retries = runner.RoundQueue.rejected_retries(
+        retries = round_queue.RoundQueue.rejected_retries(
             [[request()]], previous, RecoveryPolicy()
         )
         self.assertEqual(len(retries), 1)
@@ -85,7 +86,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(rebuilt["shared"]["bounds_mm"], [-10, -10, 40, 40])
         self.assertNotIn("99", str(rebuilt))
         self.assertEqual(
-            runner.RoundQueue.rejected_retries(
+            round_queue.RoundQueue.rejected_retries(
                 [[request()]],
                 {**previous, "outcome": "no_candidate_found"},
                 RecoveryPolicy(),
@@ -391,7 +392,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(queue[-1], [{"pending": 19}])
 
     def test_early_rework_is_optional_and_keeps_wider_search_in_the_queue(self):
-        from pcb.net_routing.runner import RoundQueue
+        from pcb.net_routing.round_queue import RoundQueue
 
         other = [{"nets": [{"name": "OTHER"}], "recovery_stage": 0}]
         queue = [other]
@@ -489,13 +490,13 @@ class RecoveryTests(unittest.TestCase):
         )
 
     def test_repair_alternatives_are_interleaved_with_other_pending_nets(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import round_queue
 
         queue = [[{"pending": index}] for index in range(6)]
         candidates = [
             {**request(), "candidate": index, "recovery_stage": 4} for index in range(3)
         ]
-        runner.RoundQueue.defer_alternatives(queue, candidates, defer_rounds=2)
+        round_queue.RoundQueue.defer_alternatives(queue, candidates, defer_rounds=2)
         self.assertEqual(
             [(item[0].get("pending"), item[0].get("candidate")) for item in queue],
             [
@@ -512,7 +513,7 @@ class RecoveryTests(unittest.TestCase):
         )
 
     def test_repair_deferral_counts_distinct_other_targets(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import round_queue
 
         def pending(name):
             """Build a queue entry that holds one net.
@@ -526,7 +527,7 @@ class RecoveryTests(unittest.TestCase):
 
         queue = [pending(name) for name in ("A", "A", "B", "B", "C")]
         alternative = {**request(), "nets": [{"name": "A"}], "candidate": "repair"}
-        runner.RoundQueue.defer_alternatives(queue, [alternative], defer_rounds=2)
+        round_queue.RoundQueue.defer_alternatives(queue, [alternative], defer_rounds=2)
         self.assertEqual(
             [
                 (batch[0]["nets"][0]["name"], batch[0].get("candidate"))
@@ -556,7 +557,7 @@ class RecoveryTests(unittest.TestCase):
         )
 
     def test_board_change_recompiles_pending_repairs_without_old_geometry(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import round_queue
 
         first = {
             **copy.deepcopy(request()),
@@ -570,7 +571,7 @@ class RecoveryTests(unittest.TestCase):
         second = copy.deepcopy(first)
         other = {**copy.deepcopy(first), "nets": [{"name": "OTHER"}, {"name": "GND"}]}
         queue = [[first], [{"pending": 1}], [second], [other]]
-        runner.RoundQueue.invalidate_compiled(queue)
+        round_queue.RoundQueue.invalidate_compiled(queue)
         self.assertEqual(len(queue), 3)
         self.assertEqual(queue[0][0]["nets"], [{"name": "SIGNAL"}])
         self.assertEqual(queue[2][0]["nets"], [{"name": "OTHER"}])

@@ -8,12 +8,14 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 import unittest
 
+from verification.routing_patches import patch_routing
+
 
 class AutoControllerTests(unittest.TestCase):
     """Tests for the automatic routing controller and its work queue."""
 
     def test_runtime_search_budgets_change_only_numerical_limits(self):
-        from pcb.net_routing.runner import apply_search_budget
+        from pcb.net_routing.search_budget import apply_search_budget
 
         request = {
             "shared": {
@@ -49,7 +51,7 @@ class AutoControllerTests(unittest.TestCase):
     def test_runtime_grid_and_greediness_do_not_change_physical_dimensions_or_costs(
         self,
     ):
-        from pcb.net_routing.runner import apply_search_budget
+        from pcb.net_routing.search_budget import apply_search_budget
 
         request = {
             "shared": {"width_mm": 0.5, "weights": {"via": 10}},
@@ -75,7 +77,7 @@ class AutoControllerTests(unittest.TestCase):
                 apply_search_budget([], settings)
 
     def test_runtime_grid_ceiling_preserves_the_finer_recovery_grid(self):
-        from pcb.net_routing.runner import apply_search_budget
+        from pcb.net_routing.search_budget import apply_search_budget
 
         request = {
             "recovery_stage": 2,
@@ -90,25 +92,23 @@ class AutoControllerTests(unittest.TestCase):
     def test_native_recovery_never_rips_up_unqualified_neighbors(self):
         from pathlib import Path
         from unittest.mock import patch
-        from pcb.net_routing import runner
+        from pcb.net_routing import native_preview
 
         board = object()
         with (
-            patch.object(runner.NativePreview, "board", return_value=board),
-            patch.object(
-                runner, "unqualified_working_nets", return_value={"POWER", "ENCODER"}
+            patch.object(native_preview.NativePreview, "board", return_value=board),
+            patch_routing(
+                "unqualified_working_nets", return_value={"POWER", "ENCODER"}
             ),
-            patch.object(
-                runner, "compile_reroutes", return_value={}
-            ) as compile_reroutes,
+            patch_routing("compile_reroutes", return_value={}) as compile_reroutes,
         ):
-            runner.NativePreview.reroutes(Path("."), {"nets": []}, {}, ("USB",))
+            native_preview.NativePreview.reroutes(Path("."), {"nets": []}, {}, ("USB",))
         self.assertEqual(
             set(compile_reroutes.call_args.args[3]), {"POWER", "ENCODER", "USB"}
         )
 
     def test_partial_combined_preview_keeps_unfinished_batches(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import round_queue
 
         requests = [
             {"nets": [{"name": "A"}]},
@@ -124,15 +124,17 @@ class AutoControllerTests(unittest.TestCase):
             ],
         }
         self.assertEqual(
-            runner.RoundQueue.unfinished_combined(requests, result), [requests[1]]
+            round_queue.RoundQueue.unfinished_combined(requests, result), [requests[1]]
         )
         with self.assertRaisesRegex(RuntimeError, "attempt"):
-            runner.RoundQueue.unfinished_combined(requests, {**result, "attempts": []})
+            round_queue.RoundQueue.unfinished_combined(
+                requests, {**result, "attempts": []}
+            )
 
     def test_parallel_repair_alternatives_include_distinct_kinds(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import preview_judge
 
-        choose = runner.PreviewJudge.repair_alternatives
+        choose = preview_judge.PreviewJudge.repair_alternatives
         copper1 = {"nets": [{"name": "A"}], "rip_up": {"A": [{"uuid": "one"}]}}
         copper2 = {"nets": [{"name": "A"}], "rip_up": {"A": [{"uuid": "two"}]}}
         placement = {"nets": [{"name": "A"}], "movable": [{"reference": "R1"}]}
@@ -142,9 +144,9 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(choose([copper1, placement], 1), ([copper1], [placement]))
 
     def test_parallel_repair_selection_prefers_the_best_validated_improvement(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import preview_judge
 
-        select = runner.PreviewJudge.select_alternative
+        select = preview_judge.PreviewJudge.select_alternative
 
         def candidate(opens, style=()):
             """Return a validated preview result.
@@ -170,7 +172,7 @@ class AutoControllerTests(unittest.TestCase):
         self.assertIs(select([rejected, worse, bad_style, best], 279), best)
 
     def test_parallel_selection_does_not_hide_a_usable_neutral_alternative(self):
-        from pcb.net_routing.runner import PreviewJudge
+        from pcb.net_routing.preview_judge import PreviewJudge
 
         checked = {
             "status": "validated_preview",
@@ -188,7 +190,7 @@ class AutoControllerTests(unittest.TestCase):
     def test_parallel_searches_finish_before_sequential_native_validation(self):
         from unittest.mock import patch
         from pathlib import Path
-        from pcb.net_routing import runner
+        from pcb.net_routing import native_preview
 
         calls = []
         requests = [{"nets": [{"name": "A"}]}, {"nets": [{"name": "B"}]}]
@@ -213,20 +215,22 @@ class AutoControllerTests(unittest.TestCase):
 
         with (
             patch.object(
-                runner.NativePreview, "search_alternatives", side_effect=fake_search
+                native_preview.NativePreview,
+                "search_alternatives",
+                side_effect=fake_search,
             ),
-            patch.object(runner, "run_native", side_effect=fake_validate),
+            patch_routing("run_native", side_effect=fake_validate),
         ):
-            result = runner.NativePreview.preview_alternatives(
+            result = native_preview.NativePreview.preview_alternatives(
                 Path("."), requests, 2, ()
             )
         self.assertEqual(calls, ["search", "validate A", "validate B"])
         self.assertEqual(len(result), 2)
 
     def test_single_net_retries_can_share_workers_on_isolated_boards(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import round_queue
 
-        take = runner.RoundQueue.pair_ordinary
+        take = round_queue.RoundQueue.pair_ordinary
         primary = [{"nets": [{"name": "A"}], "recovery_stage": 1}]
         duplicate = [{"nets": [{"name": "A"}], "recovery_stage": 2}]
         repair = [{"nets": [{"name": "B"}], "recovery_stage": 4}]
@@ -240,9 +244,9 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(queue, [other])
 
     def test_untried_targets_get_a_turn_before_repeated_repairs(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import round_queue
 
-        selector = runner.RoundQueue.pop_fair
+        selector = round_queue.RoundQueue.pop_fair
         camera = [
             {
                 "nets": [{"name": "CAMERA"}, {"name": "GND"}],
@@ -261,7 +265,7 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(selector(queue, attempts, priorities), retry)
 
     def test_fair_scheduler_prefers_simpler_searches_at_equal_priority(self):
-        from pcb.net_routing.runner import RoundQueue
+        from pcb.net_routing.round_queue import RoundQueue
 
         repair = [{"nets": [{"name": "REPAIR"}], "recovery_stage": 4}]
         wide = [{"nets": [{"name": "WIDE"}], "recovery_stage": 2}]
@@ -275,7 +279,7 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(RoundQueue.pop_fair(queue, {}, {"TIMING": 0}), priority_repair)
 
     def test_fair_scheduler_keeps_parallel_work_and_ignores_repair_neighbors(self):
-        from pcb.net_routing.runner import RoundQueue
+        from pcb.net_routing.round_queue import RoundQueue
 
         repair = [
             {
@@ -751,8 +755,7 @@ class AutoControllerTests(unittest.TestCase):
         import json
         import tempfile
         from pathlib import Path
-        from unittest.mock import patch
-        from pcb.net_routing import runner
+        from pcb.net_routing import isolation, native_preview, runner
         from verification.test_autoroute_batch import CombinedBatchTests
         from verification.test_net_routing import NativeNetRoutingTests
 
@@ -779,7 +782,7 @@ class AutoControllerTests(unittest.TestCase):
                 json.dumps(policy), encoding="utf-8"
             )
             before = source.read_bytes()
-            original_native = runner.run_native
+            original_native = isolation.run_native
             searched = []
 
             def native(function, *args, **kwargs):
@@ -787,12 +790,12 @@ class AutoControllerTests(unittest.TestCase):
 
                 Stand-in for run_native; every other operation runs unchanged.
                 """
-                if function is runner.NativePreview.preview_round:
+                if function is native_preview.NativePreview.preview_round:
                     searched.append(args[1][0]["nets"][0]["name"])
                     return {"status": "no_candidate_found", "attempts": []}
                 return original_native(function, *args, **kwargs)
 
-            with patch.object(runner, "run_native", side_effect=native):
+            with patch_routing("run_native", side_effect=native):
                 first = runner.run_project(
                     project, max_rounds=1, workers=1, single_net_search=True
                 )
@@ -825,8 +828,7 @@ class AutoControllerTests(unittest.TestCase):
         import json
         import tempfile
         from pathlib import Path
-        from unittest.mock import patch
-        from pcb.net_routing import runner
+        from pcb.net_routing import isolation, native_preview, runner
         from verification.test_autoroute_batch import CombinedBatchTests
         from verification.test_net_routing import NativeNetRoutingTests
 
@@ -853,7 +855,7 @@ class AutoControllerTests(unittest.TestCase):
                 json.dumps(policy), encoding="utf-8"
             )
             before = source.read_bytes()
-            original_native = runner.run_native
+            original_native = isolation.run_native
             searched = []
 
             def native(function, *args, **kwargs):
@@ -861,12 +863,12 @@ class AutoControllerTests(unittest.TestCase):
 
                 Stand-in for run_native; every other operation runs unchanged.
                 """
-                if function is runner.NativePreview.preview_round:
+                if function is native_preview.NativePreview.preview_round:
                     searched.append(args[1][0]["nets"][0]["name"])
                     return {"status": "no_candidate_found", "attempts": []}
                 return original_native(function, *args, **kwargs)
 
-            with patch.object(runner, "run_native", side_effect=native):
+            with patch_routing("run_native", side_effect=native):
                 first = runner.run_project(
                     project, max_rounds=1, workers=1, single_net_search=True
                 )
@@ -891,8 +893,7 @@ class AutoControllerTests(unittest.TestCase):
         import json
         import tempfile
         from pathlib import Path
-        from unittest.mock import patch
-        from pcb.net_routing import runner
+        from pcb.net_routing import isolation, native_preview, runner
         from verification.test_autoroute_batch import CombinedBatchTests
         from verification.test_net_routing import NativeNetRoutingTests
 
@@ -919,7 +920,7 @@ class AutoControllerTests(unittest.TestCase):
                 json.dumps(policy), encoding="utf-8"
             )
             before = source.read_bytes()
-            original_native = runner.run_native
+            original_native = isolation.run_native
             searched = []
 
             def native(function, *args, **kwargs):
@@ -927,12 +928,12 @@ class AutoControllerTests(unittest.TestCase):
 
                 Stand-in for run_native; every other operation runs unchanged.
                 """
-                if function is runner.NativePreview.preview_round:
+                if function is native_preview.NativePreview.preview_round:
                     searched.append(args[1])
                     return {"status": "no_candidate_found", "attempts": []}
                 return original_native(function, *args, **kwargs)
 
-            with patch.object(runner, "run_native", side_effect=native):
+            with patch_routing("run_native", side_effect=native):
                 first = runner.run_project(
                     project, max_rounds=1, workers=1, single_net_search=True
                 )
@@ -987,8 +988,7 @@ class AutoControllerTests(unittest.TestCase):
         import json
         import tempfile
         from pathlib import Path
-        from unittest.mock import patch
-        from pcb.net_routing import runner
+        from pcb.net_routing import isolation, native_preview, runner
         from verification.test_autoroute_batch import CombinedBatchTests
         from verification.test_net_routing import NativeNetRoutingTests
 
@@ -1014,7 +1014,7 @@ class AutoControllerTests(unittest.TestCase):
                 json.dumps(policy), encoding="utf-8"
             )
             before = source.read_bytes()
-            original_native = runner.run_native
+            original_native = isolation.run_native
             dispatched = []
             progress = []
 
@@ -1026,9 +1026,9 @@ class AutoControllerTests(unittest.TestCase):
                 requests dispatched as preview alternatives are recorded and each is
                 rejected. Every other operation runs unchanged.
                 """
-                if function is runner.NativePreview.preview_round:
+                if function is native_preview.NativePreview.preview_round:
                     return {"status": "no_candidate_found", "attempts": []}
-                if function is runner.NativePreview.reroutes:
+                if function is native_preview.NativePreview.reroutes:
                     marker = args[1]
                     self.assertNotIn("early_rework", marker)
                     copper = {
@@ -1044,7 +1044,7 @@ class AutoControllerTests(unittest.TestCase):
                         "candidates": [],
                         "blockers": [],
                     }
-                if function is runner.NativePreview.preview_alternatives:
+                if function is native_preview.NativePreview.preview_alternatives:
                     dispatched.extend(args[1])
                     return [
                         {"status": "no_candidate_found", "attempts": []}
@@ -1052,7 +1052,7 @@ class AutoControllerTests(unittest.TestCase):
                     ]
                 return original_native(function, *args, **kwargs)
 
-            with patch.object(runner, "run_native", side_effect=native):
+            with patch_routing("run_native", side_effect=native):
                 first = runner.run_project(project, max_rounds=1, workers=1)
                 path = project / "results" / "autoroute" / (first["run_id"] + ".json")
                 state = json.loads(path.read_text(encoding="utf-8"))
@@ -1087,8 +1087,7 @@ class AutoControllerTests(unittest.TestCase):
         import json
         import tempfile
         from pathlib import Path
-        from unittest.mock import patch
-        from pcb.net_routing import runner
+        from pcb.net_routing import isolation, native_preview, runner
         from verification.test_autoroute_batch import CombinedBatchTests
         from verification.test_net_routing import NativeNetRoutingTests
 
@@ -1114,7 +1113,7 @@ class AutoControllerTests(unittest.TestCase):
                 json.dumps(policy), encoding="utf-8"
             )
             before = source.read_bytes()
-            original_native = runner.run_native
+            original_native = isolation.run_native
             dispatched = []
 
             def native(function, *args, **kwargs):
@@ -1124,9 +1123,9 @@ class AutoControllerTests(unittest.TestCase):
                 requests dispatched as ordinary retries are recorded and each is
                 rejected. Every other operation runs unchanged.
                 """
-                if function is runner.NativePreview.preview_round:
+                if function is native_preview.NativePreview.preview_round:
                     return {"status": "no_candidate_found", "attempts": []}
-                if function is runner.NativePreview.preview_ordinary:
+                if function is native_preview.NativePreview.preview_ordinary:
                     dispatched.extend(args[1])
                     alternatives = [
                         {"status": "no_candidate_found", "attempts": []}
@@ -1140,7 +1139,7 @@ class AutoControllerTests(unittest.TestCase):
                     }
                 return original_native(function, *args, **kwargs)
 
-            with patch.object(runner, "run_native", side_effect=native):
+            with patch_routing("run_native", side_effect=native):
                 first = runner.run_project(project, max_rounds=1, workers=1)
                 path = project / "results" / "autoroute" / (first["run_id"] + ".json")
                 state = json.loads(path.read_text(encoding="utf-8"))
@@ -1180,8 +1179,7 @@ class AutoControllerTests(unittest.TestCase):
         import json
         import tempfile
         from pathlib import Path
-        from unittest.mock import patch
-        from pcb.net_routing import runner
+        from pcb.net_routing import isolation, native_preview, runner
         from verification.test_autoroute_batch import CombinedBatchTests
         from verification.test_net_routing import NativeNetRoutingTests
 
@@ -1208,18 +1206,18 @@ class AutoControllerTests(unittest.TestCase):
                 json.dumps(policy), encoding="utf-8"
             )
             before, sch_before = source.read_bytes(), schematic.read_bytes()
-            original_native = runner.run_native
+            original_native = isolation.run_native
 
             def native(function, *args, **kwargs):
                 """Report no candidate for preview rounds.
 
                 Stand-in for run_native; every other operation runs unchanged.
                 """
-                if function is runner.NativePreview.preview_round:
+                if function is native_preview.NativePreview.preview_round:
                     return {"status": "no_candidate_found", "attempts": []}
                 return original_native(function, *args, **kwargs)
 
-            with patch.object(runner, "run_native", side_effect=native):
+            with patch_routing("run_native", side_effect=native):
                 first = runner.run_project(project, max_rounds=1, workers=1)
             path = project / "results" / "autoroute" / (first["run_id"] + ".json")
             state = json.loads(path.read_text(encoding="utf-8"))
@@ -1268,8 +1266,7 @@ class AutoControllerTests(unittest.TestCase):
         import json
         import tempfile
         from pathlib import Path
-        from unittest.mock import patch
-        from pcb.net_routing import runner
+        from pcb.net_routing import isolation, native_preview, runner
         from verification.test_autoroute_batch import CombinedBatchTests
         from verification.test_net_routing import NativeNetRoutingTests
 
@@ -1294,18 +1291,18 @@ class AutoControllerTests(unittest.TestCase):
             (project / "config" / "autopcb.json").write_text(
                 json.dumps(policy), encoding="utf-8"
             )
-            original_native = runner.run_native
+            original_native = isolation.run_native
 
             def native(function, *args, **kwargs):
                 """Report no candidate for preview rounds.
 
                 Stand-in for run_native; every other operation runs unchanged.
                 """
-                if function is runner.NativePreview.preview_round:
+                if function is native_preview.NativePreview.preview_round:
                     return {"status": "no_candidate_found", "attempts": []}
                 return original_native(function, *args, **kwargs)
 
-            with patch.object(runner, "run_native", side_effect=native):
+            with patch_routing("run_native", side_effect=native):
                 first = runner.run_project(project, max_rounds=1, workers=1)
             path = project / "results" / "autoroute" / (first["run_id"] + ".json")
             state = json.loads(path.read_text(encoding="utf-8"))
@@ -1339,8 +1336,7 @@ class AutoControllerTests(unittest.TestCase):
         import json
         import tempfile
         from pathlib import Path
-        from unittest.mock import patch
-        from pcb.net_routing import runner
+        from pcb.net_routing import isolation, native_preview, runner
         from verification.test_autoroute_batch import CombinedBatchTests
         from verification.test_net_routing import NativeNetRoutingTests
 
@@ -1367,18 +1363,18 @@ class AutoControllerTests(unittest.TestCase):
                 json.dumps(policy), encoding="utf-8"
             )
             before, sch_before = source.read_bytes(), schematic.read_bytes()
-            original_native = runner.run_native
+            original_native = isolation.run_native
 
             def native(function, *args, **kwargs):
                 """Report no candidate for preview rounds.
 
                 Stand-in for run_native; every other operation runs unchanged.
                 """
-                if function is runner.NativePreview.preview_round:
+                if function is native_preview.NativePreview.preview_round:
                     return {"status": "no_candidate_found", "attempts": []}
                 return original_native(function, *args, **kwargs)
 
-            with patch.object(runner, "run_native", side_effect=native):
+            with patch_routing("run_native", side_effect=native):
                 first = runner.run_project(project, max_rounds=1, workers=1)
             path = project / "results" / "autoroute" / (first["run_id"] + ".json")
             state = json.loads(path.read_text(encoding="utf-8"))
@@ -1423,7 +1419,7 @@ class AutoControllerTests(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest.mock import patch
-        from pcb.net_routing import batch, runner
+        from pcb.net_routing import batch, isolation, native_preview, runner
         from verification.test_autoroute_batch import CombinedBatchTests
         from verification.test_net_routing import NativeNetRoutingTests
 
@@ -1450,7 +1446,7 @@ class AutoControllerTests(unittest.TestCase):
                 json.dumps(policy), encoding="utf-8"
             )
             before, sch_before = source.read_bytes(), schematic.read_bytes()
-            original_native, original_search = runner.run_native, batch._search
+            original_native, original_search = isolation.run_native, batch._search
 
             def seed_native(function, *args, **kwargs):
                 """Report no candidate for preview rounds.
@@ -1458,11 +1454,11 @@ class AutoControllerTests(unittest.TestCase):
                 Stand-in for run_native in the seeding run; every other operation runs
                 unchanged.
                 """
-                if function is runner.NativePreview.preview_round:
+                if function is native_preview.NativePreview.preview_round:
                     return {"status": "no_candidate_found", "attempts": []}
                 return original_native(function, *args, **kwargs)
 
-            with patch.object(runner, "run_native", side_effect=seed_native):
+            with patch_routing("run_native", side_effect=seed_native):
                 first = runner.run_project(project, max_rounds=1, workers=1)
             path = project / "results" / "autoroute" / (first["run_id"] + ".json")
             state = json.loads(path.read_text(encoding="utf-8"))
@@ -1500,12 +1496,12 @@ class AutoControllerTests(unittest.TestCase):
                 Stand-in for run_native in the resumed run; every other operation goes
                 through the original run_native.
                 """
-                if function is runner.NativePreview.preview_round:
+                if function is native_preview.NativePreview.preview_round:
                     return function(*args, **kwargs)
                 return original_native(function, *args, progress=progress, **kwargs)
 
             with (
-                patch.object(runner, "run_native", side_effect=local_preview),
+                patch_routing("run_native", side_effect=local_preview),
                 patch.object(batch, "_search", side_effect=partial_search),
             ):
                 result = runner.run_project(
@@ -1540,7 +1536,7 @@ class AutoControllerTests(unittest.TestCase):
             MemoryBudget.job_ceiling(1000, 4096)
 
     def test_reference_repairs_follow_unfinished_connectivity_sections(self):
-        from pcb.net_routing.runner import insert_reference_repairs
+        from pcb.net_routing.branch_checks import insert_reference_repairs
 
         def round_for(name):
             """Return a round of one request for the named net."""
@@ -1563,7 +1559,7 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(plan["island_counts"]["REPAIR"], 2)
 
     def test_splitting_a_repair_batch_keeps_only_the_matching_removals(self):
-        from pcb.net_routing.runner import RoundQueue
+        from pcb.net_routing.round_queue import RoundQueue
 
         request = {
             "nets": [{"name": "A"}, {"name": "B"}],
@@ -1578,7 +1574,7 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(set(queue[1][0]["rip_up"]), {"B"})
 
     def test_a_failed_plan_for_the_whole_board_is_not_retried(self):
-        from pcb.net_routing.runner import RoundQueue
+        from pcb.net_routing.round_queue import RoundQueue
 
         ordinary = [{"nets": [{"name": "A"}]}]
         queue = [ordinary]
@@ -1591,8 +1587,7 @@ class AutoControllerTests(unittest.TestCase):
 
     def test_a_plan_for_the_whole_board_that_helped_is_repeated(self):
         from types import SimpleNamespace
-        from unittest.mock import patch
-        from pcb.net_routing import runner
+        from pcb.net_routing import search_round
         from pcb.net_routing.recovery import RecoveryPolicy
 
         def queue_after(open_nets, joint=True):
@@ -1607,14 +1602,14 @@ class AutoControllerTests(unittest.TestCase):
                 attempted=set(),
                 workers=1,
             )
-            accepted = runner.SearchRound(run)
+            accepted = search_round.SearchRound(run)
             accepted.requests = [{"nets": nets, "joint": joint}]
             accepted.parallel_ordinary = accepted.combined_ordinary = False
             accepted.unfinished_combined = []
             plan = {"island_counts": dict.fromkeys(open_nets, 2), "blocked_nets": {}}
             with (
-                patch.object(runner, "_replan", return_value=plan),
-                patch.object(runner, "sha", return_value=""),
+                patch_routing("_replan", return_value=plan),
+                patch_routing("sha", return_value=""),
             ):
                 accepted.requeue_accepted()
             return [
@@ -1629,8 +1624,7 @@ class AutoControllerTests(unittest.TestCase):
     def test_reference_repairs_stay_queued_after_an_accepted_round(self):
         from copy import deepcopy
         from types import SimpleNamespace
-        from unittest.mock import patch
-        from pcb.net_routing import runner
+        from pcb.net_routing import search_round, take_back_round
         from pcb.net_routing.recovery import RecoveryPolicy
 
         def repair(name, uuid):
@@ -1648,8 +1642,8 @@ class AutoControllerTests(unittest.TestCase):
             "island_counts": {"A": 2, "CLOCK": 2},
         }
         for kind, left in (
-            (runner.SearchRound, [ordinary, [marker]]),
-            (runner.TakeBackRound, [ordinary]),
+            (search_round.SearchRound, [ordinary, [marker]]),
+            (take_back_round.TakeBackRound, [ordinary]),
         ):
             with self.subTest(kind=kind.__name__):
                 state = {
@@ -1676,9 +1670,9 @@ class AutoControllerTests(unittest.TestCase):
                     "blockers": [],
                 }
                 with (
-                    patch.object(runner, "_replan", return_value=deepcopy(plan)),
-                    patch.object(runner, "run_native", return_value=repairs),
-                    patch.object(runner, "sha", return_value=""),
+                    patch_routing("_replan", return_value=deepcopy(plan)),
+                    patch_routing("run_native", return_value=repairs),
+                    patch_routing("sha", return_value=""),
                 ):
                     accepted.requeue_accepted()
                 self.assertEqual(state["queue"], [*left, repair("CLOCK", "new")])
@@ -1686,8 +1680,7 @@ class AutoControllerTests(unittest.TestCase):
 
     def test_a_queue_of_repeated_searches_goes_on_to_the_next_sweep(self):
         from types import SimpleNamespace
-        from unittest.mock import patch
-        from pcb.net_routing import runner
+        from pcb.net_routing import search_round
         from pcb.net_routing.recovery import search_key
 
         def work():
@@ -1719,14 +1712,14 @@ class AutoControllerTests(unittest.TestCase):
             sweeps.append((single, offset))
             return {"rounds": work(), "blocked_nets": {}, "island_counts": {"A": 2}}
 
-        with patch.object(runner, "_replan", side_effect=replan):
+        with patch_routing("_replan", side_effect=replan):
             while state["queue"]:
-                runner.SearchRound(run).execute()
+                search_round.SearchRound(run).execute()
         self.assertEqual(sweeps, [(True, 1), (True, 2)])
         self.assertEqual(state["skipped_duplicate_batches"], 3)
 
     def test_failed_checkpoint_tries_distinct_island_combinations_then_stops(self):
-        from pcb.net_routing.runner import RoundQueue
+        from pcb.net_routing.round_queue import RoundQueue
         from pcb.net_routing.recovery import RecoveryPolicy
 
         queue = []
@@ -1771,7 +1764,7 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(helper(board, zone_added), {})
 
     def test_warning_anchor_can_change_only_when_the_net_is_proven_unchanged(self):
-        from pcb.net_routing.runner import verify_resume_reports
+        from pcb.net_routing.report_check import verify_resume_reports
 
         baseline = {
             "open_connections": 2,
@@ -1816,7 +1809,7 @@ class AutoControllerTests(unittest.TestCase):
             )
 
     def test_net_reconciliation_may_expose_opens_but_never_new_violations(self):
-        from pcb.net_routing.runner import verify_resume_reports
+        from pcb.net_routing.report_check import verify_resume_reports
 
         baseline = {
             "open_connections": 2,
@@ -1862,7 +1855,7 @@ class AutoControllerTests(unittest.TestCase):
             )
 
     def test_identical_source_reports_allow_only_equivalent_warning_anchors(self):
-        from pcb.net_routing.runner import verify_resume_reports
+        from pcb.net_routing.report_check import verify_resume_reports
 
         baseline = {
             "open_connections": 2,
@@ -1904,9 +1897,9 @@ class AutoControllerTests(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from types import SimpleNamespace
-        from pcb.net_routing import runner
+        from pcb.net_routing import resume_check
 
-        helper = runner._same_snapshot_inputs
+        helper = resume_check._same_snapshot_inputs
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "source"
@@ -1942,7 +1935,7 @@ class AutoControllerTests(unittest.TestCase):
                 (copied / name).write_bytes(data)
 
     def test_resume_rechecks_native_drc_and_does_not_trust_saved_counts(self):
-        from pcb.net_routing.runner import verify_resume_reports
+        from pcb.net_routing.report_check import verify_resume_reports
 
         baseline = {
             "open_connections": 10,
@@ -1971,7 +1964,7 @@ class AutoControllerTests(unittest.TestCase):
 
     def test_resume_preserves_an_exact_replacement_warning_but_not_changed_copper(self):
         from pcb.net_routing.prepare import summarize_drc
-        from pcb.net_routing.runner import verify_resume_reports
+        from pcb.net_routing.report_check import verify_resume_reports
         from pcb.route_validation import _segment_identities
 
         def summary(identifier, width, opens):
@@ -2011,7 +2004,7 @@ class AutoControllerTests(unittest.TestCase):
 
     def test_resume_rejects_worsened_existing_error_even_with_same_item_ids(self):
         from pcb.net_routing.prepare import summarize_drc
-        from pcb.net_routing.runner import verify_resume_reports
+        from pcb.net_routing.report_check import verify_resume_reports
 
         def summary(actual, opens, place=0):
             """Return the DRC summary of a report with one copper-edge clearance error.
@@ -2047,7 +2040,7 @@ class AutoControllerTests(unittest.TestCase):
             verify_resume_reports(baseline, summary("0.3000", 9), expected_opens=9)
 
     def test_resume_with_existing_errors_requires_detailed_evidence(self):
-        from pcb.net_routing.runner import verify_resume_reports
+        from pcb.net_routing.report_check import verify_resume_reports
 
         baseline = {
             "open_connections": 10,
@@ -2060,7 +2053,7 @@ class AutoControllerTests(unittest.TestCase):
             verify_resume_reports(baseline, candidate, expected_opens=9)
 
     def test_resume_never_hides_a_second_new_dangling_endpoint(self):
-        from pcb.net_routing.runner import verify_resume_reports
+        from pcb.net_routing.report_check import verify_resume_reports
 
         def report(opens, warnings):
             """Return a saved DRC report with one dangling-track violation per warning.
@@ -2111,7 +2104,7 @@ class AutoControllerTests(unittest.TestCase):
         import json
         from pathlib import Path
         import tempfile
-        from pcb.net_routing.runner import PreviewStatus, read_status
+        from pcb.net_routing.run_status import PreviewStatus, read_status
 
         self.assertEqual(
             PreviewStatus.stopped(
@@ -2152,7 +2145,7 @@ class AutoControllerTests(unittest.TestCase):
                     self.assertEqual(record.read_bytes(), original)
 
     def test_stalled_checkpoint_can_be_resumed_with_a_new_plan(self):
-        from pcb.net_routing.runner import resume_stalled
+        from pcb.net_routing.run_restore import resume_stalled
 
         state = {
             "status": "stalled",
@@ -2175,7 +2168,7 @@ class AutoControllerTests(unittest.TestCase):
     def test_reference_repair_is_progress_only_when_coverage_improves_without_new_opens(
         self,
     ):
-        from pcb.net_routing.runner import PreviewJudge
+        from pcb.net_routing.preview_judge import PreviewJudge
 
         self.assertTrue(PreviewJudge.is_improvement(10, 9, {}))
         self.assertTrue(
@@ -2236,7 +2229,7 @@ class AutoControllerTests(unittest.TestCase):
         from io import StringIO
         from core.console import Console
         from pcb.net_routing.presentation import RoutingDisplay
-        from pcb.net_routing.runner import summarize_attempts
+        from pcb.net_routing.attempt_summary import summarize_attempts
 
         attempts = summarize_attempts({"attempts": [{"status": "already_connected"}]})
         self.assertIsNone(attempts[0]["path_calls"])
@@ -2254,7 +2247,7 @@ class AutoControllerTests(unittest.TestCase):
         self.assertEqual(output.getvalue().count("Not recorded"), 2)
 
     def test_failed_search_reports_why_without_emitting_large_candidates(self):
-        from pcb.net_routing.runner import summarize_attempts
+        from pcb.net_routing.attempt_summary import summarize_attempts
 
         result = {
             "attempts": [
@@ -2284,7 +2277,7 @@ class AutoControllerTests(unittest.TestCase):
         self.assertNotIn("unvalidated_campaign_changes", summary[0])
 
     def test_rejection_summary_preserves_broken_net_and_parity_details(self):
-        from pcb.net_routing.runner import summarize_attempts
+        from pcb.net_routing.attempt_summary import summarize_attempts
 
         result = {
             "status": "rejected",
@@ -2326,7 +2319,7 @@ class AutoControllerTests(unittest.TestCase):
         )
 
     def test_rejection_summary_includes_distinct_violation_types(self):
-        from pcb.net_routing.runner import summarize_attempts
+        from pcb.net_routing.attempt_summary import summarize_attempts
 
         violations = [
             {"type": "clearance", "severity": "error", "description": "copper"}
@@ -2362,7 +2355,7 @@ class AutoControllerTests(unittest.TestCase):
         import json
         import tempfile
         from pathlib import Path
-        from pcb.net_routing.runner import RunState
+        from pcb.net_routing.run_store import RunState
 
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "state.json"
@@ -2380,7 +2373,7 @@ class AutoControllerTests(unittest.TestCase):
         import json
         import tempfile
         from pathlib import Path
-        from pcb.net_routing.runner import read_status
+        from pcb.net_routing.run_status import read_status
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2407,7 +2400,8 @@ class AutoControllerTests(unittest.TestCase):
         import json
         import tempfile
         from pathlib import Path
-        from pcb.net_routing.runner import _exclusive, read_status
+        from pcb.net_routing.run_status import read_status
+        from pcb.net_routing.run_store import _exclusive
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2422,7 +2416,7 @@ class AutoControllerTests(unittest.TestCase):
                 self.assertEqual(read_status(root, run_id)["status"], "running")
 
     def test_resume_recommendation_requires_renewal_when_tools_change(self):
-        from pcb.net_routing.runner import RunStatus
+        from pcb.net_routing.run_status import RunStatus
 
         checkpoint = {
             "inputs": {"board": "original"},

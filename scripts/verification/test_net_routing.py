@@ -50,7 +50,7 @@ from pcb.net_routing.native import (
     pad_places,
     pad_shapes,
 )
-from pcb.net_routing.runner import _same_snapshot_inputs
+from pcb.net_routing.resume_check import _same_snapshot_inputs
 from pcb.net_routing.schedule import net_orders, search_orders
 from pcb.net_routing.topology import EMPTY_ROUTE, whole_net
 from pcb.net_routing.workflow import (

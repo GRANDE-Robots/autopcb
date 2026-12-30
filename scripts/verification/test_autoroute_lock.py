@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pcb.net_routing.runner import RunLock, _exclusive
+from pcb.net_routing.run_store import RunLock, _exclusive
 
 
 class LockWaitTests(unittest.TestCase):
@@ -33,8 +33,10 @@ class LockWaitTests(unittest.TestCase):
             now[0] += seconds
 
         with (
-            patch("pcb.net_routing.runner.time.monotonic", side_effect=lambda: now[0]),
-            patch("pcb.net_routing.runner.time.sleep", side_effect=advance),
+            patch(
+                "pcb.net_routing.run_store.time.monotonic", side_effect=lambda: now[0]
+            ),
+            patch("pcb.net_routing.run_store.time.sleep", side_effect=advance),
         ):
             RunLock.acquire(acquire, wait_seconds=1.0, progress=messages.append)
         self.assertEqual(len(attempts), 3)
@@ -48,9 +50,11 @@ class LockWaitTests(unittest.TestCase):
             raise OSError("busy")
 
         with (
-            patch("pcb.net_routing.runner.time.monotonic", side_effect=lambda: now[0]),
             patch(
-                "pcb.net_routing.runner.time.sleep",
+                "pcb.net_routing.run_store.time.monotonic", side_effect=lambda: now[0]
+            ),
+            patch(
+                "pcb.net_routing.run_store.time.sleep",
                 side_effect=lambda seconds: now.__setitem__(0, now[0] + seconds),
             ),
         ):
@@ -80,7 +84,7 @@ class LockWaitTests(unittest.TestCase):
     def test_independent_processes_take_turns_on_the_real_lock(self):
         code = (
             "import sys; from pathlib import Path; "
-            "from pcb.net_routing.runner import _exclusive\n"
+            "from pcb.net_routing.run_store import _exclusive\n"
             "with _exclusive(Path(sys.argv[1])):\n"
             "    print('ready', flush=True); sys.stdin.readline()"
         )

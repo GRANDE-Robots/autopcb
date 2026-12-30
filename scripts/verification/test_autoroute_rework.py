@@ -22,13 +22,14 @@ from pcb.net_routing.rework import (
     ReworkWeights,
     capture_removals,
 )
-from pcb.net_routing.runner import RoundQueue
+from pcb.net_routing.round_queue import RoundQueue
 from pcb.net_routing.schedule import BoardPlan
 from pcb.route_junctions import junction_changes
 from pcb.route_optimizer import COPPER_LAYERS, Via, mm
 from pcb.route_validation import CandidateRejected, RouteContract, validate_routes
 from verification import test_net_routing as f
 from verification import test_route_optimizer as boards
+from verification.routing_patches import patch_routing
 
 
 class TrackAdder:
@@ -62,19 +63,19 @@ class ReworkTests(unittest.TestCase):
     """Checks removed-copper costs, coordinated repair and native branch anchors."""
 
     def test_runner_separates_protected_copper_from_high_speed_reference_nets(self):
-        from pcb.net_routing import runner
+        from pcb.net_routing import native_preview
 
         board = object()
         request, policy = {"nets": []}, {"exclude_nets": []}
         high_speed = ("USB_DP", "USB_DM")
         with (
-            patch.object(runner.NativePreview, "board", return_value=board),
-            patch.object(
-                runner, "unqualified_working_nets", return_value={"GND", "CONTROL"}
-            ),
-            patch.object(runner, "compile_reroutes", return_value={}) as compile_repair,
+            patch.object(native_preview.NativePreview, "board", return_value=board),
+            patch_routing("unqualified_working_nets", return_value={"GND", "CONTROL"}),
+            patch_routing("compile_reroutes", return_value={}) as compile_repair,
         ):
-            runner.NativePreview.reroutes(Path("unused"), request, policy, high_speed)
+            native_preview.NativePreview.reroutes(
+                Path("unused"), request, policy, high_speed
+            )
         compile_repair.assert_called_once_with(
             board,
             request,

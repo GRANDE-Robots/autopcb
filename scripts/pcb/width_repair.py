@@ -2659,7 +2659,7 @@ class WidthRepair:
         """
         from pcb.net_routing.native import load_board
         from pcb.net_routing.reference import reference_conflicts
-        from pcb.net_routing.runner import _verify_cumulative_reference_native
+        from pcb.net_routing.branch_checks import _verify_cumulative_reference_native
 
         snapshot = self.snapshot
         reference = _verify_cumulative_reference_native(
@@ -3129,7 +3129,7 @@ class WidthRepair:
             None. Writes ``working-save.json`` under the project's autoroute preimages.
         """
         from pcb.net_routing.controller import encode_checkpoint
-        from pcb.net_routing.runner import _save
+        from pcb.net_routing.run_store import _save
 
         inputs = {
             path.relative_to(self.project).as_posix(): digest
@@ -3165,7 +3165,7 @@ class WidthRepair:
         """
         import pcbnew
         from pcb.net_routing.native import Snapshot
-        from pcb.net_routing.runner import _exclusive, _save
+        from pcb.net_routing.run_store import _exclusive, _save
 
         project = self.project
         self.assets = assets = asset_root(project)

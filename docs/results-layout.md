@@ -100,7 +100,7 @@ This folder holds the records of jobs run on one project. It is `ProjectStorage.
 | `preimages/<UTC time>-<name>.json` | What `undo` needs to know about the copy of the same name: the `action`, its `time`, the `run_id`, the SHA-256 of the board before and after in `before_sha256` and `after_sha256`, and for an `apply` the `run` record as it was before, with the time that it was written, in `run_written_s`. It is written before the board is replaced. |
 | `preimages/net-alias-<32 hex digits>.json` | The recovery copy of a net-alias reconciliation, written by `run.py pcb sync-net-aliases`. |
 
-`route --resume RUN_ID` continues the same record. `route --renew RUN_ID` rechecks the preview and rebuilds its queue in a new record with a new ID and leaves the old one. The record is replaced atomically through a temporary file named `.autoroute-*.tmp` in the same folder ([`runner.py`](../scripts/pcb/net_routing/runner.py)).
+`route --resume RUN_ID` continues the same record. `route --renew RUN_ID` rechecks the preview and rebuilds its queue in a new record with a new ID and leaves the old one. The record is replaced atomically through a temporary file named `.autoroute-*.tmp` in the same folder ([`run_store.py`](../scripts/pcb/net_routing/run_store.py)).
 
 #### Run record
 

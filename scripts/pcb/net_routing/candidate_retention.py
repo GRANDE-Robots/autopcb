@@ -35,22 +35,20 @@ from pcb.net_routing.isolation import run_native
 from pcb.net_routing.native import Snapshot, sha
 from pcb.net_routing.prepare import prepare_project, verify_parity_copper_unchanged
 from pcb.net_routing.protection import ProtectedState
-from pcb.net_routing.runner import (
-    _check_sources,
-    _exclusive,
-    _progress_elapsed,
-    _progress_sample,
+from pcb.net_routing.branch_checks import (
     _reference_repairs_native,
-    _replan,
-    _run_id,
-    _save,
-    _same_snapshot_inputs,
-    _source_hashes,
     _verify_cumulative_reference_native,
-    _verify_resume_connectivity,
     insert_reference_repairs,
-    verify_resume_reports,
 )
+from pcb.net_routing.native_preview import _replan
+from pcb.net_routing.report_check import verify_resume_reports
+from pcb.net_routing.resume_check import (
+    _same_snapshot_inputs,
+    _verify_resume_connectivity,
+)
+from pcb.net_routing.run_progress import _progress_elapsed, _progress_sample
+from pcb.net_routing.run_sources import _check_sources, _source_hashes
+from pcb.net_routing.run_store import _exclusive, _run_id, _save
 from pcb.route_validation import _drc, stable_connection_items
 
 

@@ -105,7 +105,7 @@ class ReferenceCorridorTests(unittest.TestCase):
         self.assertGreater(route.length_mm, 6)
 
     def test_refill_comparison_uses_identical_project_rules_for_a_renamed_prior(self):
-        from pcb.net_routing import native, reference, runner
+        from pcb.net_routing import branch_checks, native, reference
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -146,7 +146,7 @@ class ReferenceCorridorTests(unittest.TestCase):
                     reference, "compare_reference", return_value=result
                 ) as compare,
             ):
-                checked = runner._verify_cumulative_reference_native(
+                checked = branch_checks._verify_cumulative_reference_native(
                     prior, candidate, ("USB_DP",)
                 )
             self.assertEqual(checked["status"], "unchanged_sampled")
@@ -166,7 +166,7 @@ class ReferenceCorridorTests(unittest.TestCase):
                 patch.object(native, "load_board", side_effect=fail),
                 self.assertRaisesRegex(RuntimeError, "refill failed"),
             ):
-                runner._verify_cumulative_reference_native(
+                branch_checks._verify_cumulative_reference_native(
                     prior, candidate, ("USB_DP",)
                 )
             self.assertTrue(all(not path.parent.exists() for path in used))

@@ -27,7 +27,8 @@ from core.project import ProjectPaths
 from pcb import open_editor
 from pcb.net_routing import undo_apply as undoing
 from pcb.net_routing.apply_history import ApplyHistory
-from pcb.net_routing.runner import _exclusive, run_project
+from pcb.net_routing.run_store import _exclusive
+from pcb.net_routing.runner import run_project
 from pcb.net_routing.undo_apply import undo_apply
 from pcb.net_routing.working_save import save_working
 from pcb.open_editor import UnsavedEdits

@@ -20,7 +20,7 @@ from pcb.net_routing.recovery import RecoveryPolicy, next_stage, renew_queue
 from pcb.net_routing.rule_conditions import Selector
 from pcb.net_routing.rule_regions import Courtyard
 from pcb.net_routing.rules import RoutingRules, read_rules
-from pcb.net_routing.runner import RoundQueue
+from pcb.net_routing.round_queue import RoundQueue
 from pcb.net_routing.schedule import search_orders
 from pcb.route_cli import campaign_changes
 from pcb.route_optimizer import (

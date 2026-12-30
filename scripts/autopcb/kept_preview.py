@@ -51,7 +51,7 @@ class KeptPreview:
 
     def _status(self, run_id: str) -> dict:
         """What the router says about a run; its code is loaded only when one is found."""
-        from pcb.net_routing.runner import read_status
+        from pcb.net_routing.run_status import read_status
 
         return read_status(self.paths.root, run_id)
 

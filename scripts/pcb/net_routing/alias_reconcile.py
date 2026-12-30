@@ -31,11 +31,9 @@ from pcb.net_routing.native import Snapshot
 from pcb.net_routing.prepare import parity_blocked_nets, summarize_drc
 from pcb.net_routing.protection import ProtectedState
 from pcb.net_routing.reference import project_high_speed_nets
-from pcb.net_routing.runner import (
-    _verify_cumulative_reference_native,
-    _verify_resume_connectivity,
-    verify_resume_reports,
-)
+from pcb.net_routing.branch_checks import _verify_cumulative_reference_native
+from pcb.net_routing.report_check import verify_resume_reports
+from pcb.net_routing.resume_check import _verify_resume_connectivity
 from pcb.reconcile_named_nets import (
     board_pads,
     collect_candidates,

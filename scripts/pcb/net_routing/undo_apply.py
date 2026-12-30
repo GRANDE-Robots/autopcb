@@ -19,7 +19,7 @@ from core.paths import results_path
 from core.pcb_io import BoardSaveGuard
 from pcb.net_routing.apply_history import ApplyHistory
 from pcb.net_routing.native import Snapshot, sha
-from pcb.net_routing.runner import _exclusive, _save
+from pcb.net_routing.run_store import _exclusive, _save
 from pcb.net_routing.working_save import WorkingSave
 from pcb.open_editor import OpenEditor
 

@@ -23,7 +23,18 @@ import pcbnew
 
 from core.kicad_campaign import CampaignPlanner
 from core.native_command import NativeResourceError
-from pcb.net_routing import isolation, runner
+from pcb.net_routing import (
+    branch_checks,
+    controller,
+    isolation,
+    protection,
+    resume_check,
+    round_queue,
+    run_status,
+    runner,
+    search_round,
+    take_back_round,
+)
 from pcb.net_routing.controller import encode_checkpoint
 from pcb.net_routing.mend import added
 from pcb.net_routing.open_ends import OpenEnds
@@ -37,6 +48,7 @@ from pcb.net_routing.take_back import (
 )
 from verification import test_autoroute_single as single_fixtures
 from verification.test_culprits import PouredBoardCase
+from verification.routing_patches import patch_routing
 
 
 class DraftedCopperTests(PouredBoardCase):
@@ -355,8 +367,8 @@ class TakeBackTurnsTests(unittest.TestCase):
             turns.failed(True)
         self.assertEqual(kinds, ["back"] * 3)
         state = {**turns.state, "take_back": {"next": False, "failed": 2}}
-        self.assertEqual(runner.PreviewStatus.stopped(state), "paused")
-        self.assertEqual(runner.PreviewStatus.stopped(turns.state), "stalled")
+        self.assertEqual(run_status.PreviewStatus.stopped(state), "paused")
+        self.assertEqual(run_status.PreviewStatus.stopped(turns.state), "stalled")
 
     def test_copper_goes_back_only_where_a_plan_of_the_whole_board_can_follow(self):
         joint = [{"nets": [{"name": "A"}], "joint": True}]
@@ -452,7 +464,7 @@ class TakeBackRoundTests(unittest.TestCase):
         trimmed = TrimmedDraft(
             self.source.read_bytes(), nets, beside, "x y", 1, "digest"
         )
-        native, plan = runner.run_native, runner.make_work_plan
+        native, plan = isolation.run_native, controller.make_work_plan
 
         def trim(function, *arguments, **options):
             """Return that draft, and run all else."""
@@ -461,8 +473,8 @@ class TakeBackRoundTests(unittest.TestCase):
             return native(function, *arguments, **options)
 
         with (
-            patch.object(runner, "run_native", side_effect=trim),
-            patch.object(runner, "make_work_plan", side_effect=plan) as planner,
+            patch_routing("run_native", side_effect=trim),
+            patch_routing("make_work_plan", side_effect=plan) as planner,
         ):
             result = self.resumed()
         return planner.call_args_list[0].kwargs["together"], result
@@ -482,11 +494,11 @@ class TakeBackRoundTests(unittest.TestCase):
 
     def test_a_branch_that_is_no_better_leaves_the_draft(self):
         nothing = {"opening": [], "rounds": [], "island_counts": {}}
-        with patch.object(runner, "make_work_plan", return_value=nothing):
+        with patch_routing("make_work_plan", return_value=nothing):
             self.assert_draft_retained("no improvement in connectivity")
 
     def test_a_branch_that_a_check_refuses_leaves_the_draft_and_the_run(self):
-        check = runner.verify_resume_board
+        check = resume_check.verify_resume_board
 
         def refuse(snapshot, *arguments, **options):
             """Refuse every board but the retained draft."""
@@ -494,18 +506,18 @@ class TakeBackRoundTests(unittest.TestCase):
                 raise RuntimeError("a new finding")
             return check(snapshot, *arguments, **options)
 
-        with patch.object(runner, "verify_resume_board", side_effect=refuse):
+        with patch_routing("verify_resume_board", side_effect=refuse):
             self.assert_draft_retained("a new finding")
 
     def test_a_branch_that_a_plan_refuses_leaves_the_draft_and_the_run(self):
         error = ValueError("an island has no access")
-        with patch.object(runner, "make_work_plan", side_effect=error):
+        with patch_routing("make_work_plan", side_effect=error):
             self.assert_draft_retained("an island has no access")
 
     def test_a_run_out_of_memory_stops(self):
         error = NativeResourceError("no memory")
         with (
-            patch.object(runner, "make_work_plan", side_effect=error),
+            patch_routing("make_work_plan", side_effect=error),
             self.assertRaises(MemoryError),
         ):
             self.resumed()
@@ -531,7 +543,7 @@ class TakeBackRoundTests(unittest.TestCase):
             "take_back": {"next": True, "failed": 0, "tries": {}, "seen": []},
         }
         board = self.folder / "branch.kicad_pcb"
-        round_ = runner.TakeBackRound(
+        round_ = take_back_round.TakeBackRound(
             SimpleNamespace(
                 state=state,
                 snapshot=SimpleNamespace(source=None, board_path=None),
@@ -543,11 +555,11 @@ class TakeBackRoundTests(unittest.TestCase):
 
         def native(function, *_arguments):
             """Give the next trim, or the errors of the branch."""
-            if function is runner.take_back:
+            if function is take_back:
                 return (trims.pop(0),) if trims else ()
             return {"drc": {"errors": errors[board.read_bytes()[0]]}}
 
-        with patch.object(runner, "run_native", side_effect=native):
+        with patch_routing("run_native", side_effect=native):
             round_.select()
             try:
                 round_.tries[0]._prepared(
@@ -563,7 +575,7 @@ class TakeBackRoundTests(unittest.TestCase):
         self.assertEqual(state["take_back"]["seen"], ["0", "1"])
         _, state = self.prepared([1, 2])
         self.assertIn("without an error", state["reason"])
-        self.assertFalse(runner.TakeBackTurns(state).due())
+        self.assertFalse(TakeBackTurns(state).due())
 
     def test_an_error_of_the_saved_board_is_no_error_of_a_trim(self):
         # The preview may lack it, and new rules may find it only now.
@@ -575,21 +587,23 @@ class TakeBackRoundTests(unittest.TestCase):
     def test_a_round_gives_up_after_some_trims_with_errors(self):
         _, state = self.prepared([1] * 50)
         self.assertIn("without an error", state["reason"])
-        self.assertEqual(len(state["take_back"]["seen"]), runner.TakeBackTry.TRIMS)
+        self.assertEqual(
+            len(state["take_back"]["seen"]), take_back_round.TakeBackTry.TRIMS
+        )
 
     def test_a_branch_needs_a_round_that_helped(self):
         trimmed = TrimmedDraft(b"", ("A",), ("A",), "x y", 1, "digest")
         run = SimpleNamespace(policy={}, workers=1, state={"reference": {}})
-        one = runner.TakeBackTry(run, trimmed, None)
+        one = take_back_round.TakeBackTry(run, trimmed, None)
         prepared = {"drc": {"open_connections": 0}}
-        with patch.object(runner, "make_work_plan", return_value={"opening": []}):
+        with patch_routing("make_work_plan", return_value={"opening": []}):
             opens = one._planned(SimpleNamespace(directory=None), prepared)
         self.assertGreater(opens, 1000)
 
     def test_a_small_memory_budget_gets_one_try(self):
         for gib, count in ((2, 1), (3.9, 1), (4, 2), (6, 2)):
             limits = {"job_commit_limit_bytes": int(gib * 1024**3)}
-            round_ = runner.TakeBackRound(
+            round_ = take_back_round.TakeBackRound(
                 SimpleNamespace(workers=2, resource_limits=limits)
             )
             with (
@@ -617,7 +631,7 @@ class TakeBackRoundTests(unittest.TestCase):
         tries = {name: 2 for name in results}
         state = {"best_preview_opens": 4, "take_back": {"tries": tries}}
         told = []
-        round_ = runner.TakeBackRound(
+        round_ = take_back_round.TakeBackRound(
             SimpleNamespace(state=state, progress=told.append)
         )
         round_.tries = [
@@ -627,7 +641,7 @@ class TakeBackRoundTests(unittest.TestCase):
             )
             for name in results
         ]
-        with patch.object(runner, "side_by_side", return_value=list(results.values())):
+        with patch_routing("side_by_side", return_value=list(results.values())):
             round_.preview()
         self.assertEqual(round_.result["validation"], results["D"]["validation"])
         self.assertEqual(round_.result["nets"], ["D"])
@@ -642,13 +656,14 @@ class TakeBackRoundTests(unittest.TestCase):
         for count in (1, 2):
             with self.subTest(tries=count):
                 run.progress, run.stage = progress, stage = Mock(), Mock()
-                round_ = runner.TakeBackRound(run)
+                round_ = take_back_round.TakeBackRound(run)
                 trimmed = TrimmedDraft(b"", ("A",), (), "x y", 1, "digest")
                 round_.tries = [
-                    runner.TakeBackTry(run, trimmed, None) for _ in range(count)
+                    take_back_round.TakeBackTry(run, trimmed, None)
+                    for _ in range(count)
                 ]
                 results = [{"status": "take_back_failed"}] * count
-                with patch.object(runner, "side_by_side", return_value=results):
+                with patch_routing("side_by_side", return_value=results):
                     round_.announce()
                     self.assertEqual(stage.call_count, count)
                     self.assertFalse(progress.called)
@@ -662,7 +677,7 @@ class TakeBackRoundTests(unittest.TestCase):
 
         def sleep() -> dict:
             """Keep a worker busy for longer than the test may last."""
-            return runner.run_native(time.sleep, 600)
+            return isolation.run_native(time.sleep, 600)
 
         def fail() -> dict:
             """Run out of memory once that worker is there."""
@@ -681,14 +696,14 @@ class TakeBackRoundTests(unittest.TestCase):
             patch.object(multiprocessing.process.BaseProcess, "join", slowly),
             self.assertRaisesRegex(MemoryError, "no memory"),
         ):
-            runner.side_by_side([sleep, fail])
+            take_back_round.side_by_side([sleep, fail])
         # Windows refuses the closed handle of a worker, which would hide the error.
         self.assertEqual(closed, [False])
 
     def test_an_error_of_one_try_ends_the_others(self):
         def sleep() -> dict:
             """Keep a worker busy for longer than the test may last."""
-            return runner.run_native(time.sleep, 600)
+            return isolation.run_native(time.sleep, 600)
 
         def fail() -> dict:
             """Run out of memory once that worker is there."""
@@ -712,7 +727,7 @@ class TakeBackRoundTests(unittest.TestCase):
                 for one in patches:
                     stack.enter_context(one)
                 with self.assertRaisesRegex(MemoryError, "no memory"):
-                    runner.side_by_side([sleep, fail])
+                    take_back_round.side_by_side([sleep, fail])
                 self.assertLess(time.monotonic() - started, 60)
                 self.assertEqual(multiprocessing.active_children(), [])
                 if patches:
@@ -720,7 +735,7 @@ class TakeBackRoundTests(unittest.TestCase):
                     self.assertIn("/T", ended[0])
 
     def test_a_branch_that_loses_reference_copper_leaves_the_draft(self):
-        measured = runner._branch_measurements
+        measured = branch_checks._branch_measurements
 
         def degraded(*arguments):
             """The measurements of a branch with less reference copper."""
@@ -728,27 +743,27 @@ class TakeBackRoundTests(unittest.TestCase):
             result["validation"]["reference_comparison"] = {"status": "degraded"}
             return result
 
-        with patch.object(runner, "_branch_measurements", side_effect=degraded):
+        with patch_routing("_branch_measurements", side_effect=degraded):
             self.assert_draft_retained("reference copper degraded")
 
     def test_reference_copper_is_compared_with_the_retained_preview(self):
         compared = []
-        native = runner.run_native
+        native = isolation.run_native
 
         def noting(function, *arguments, **options):
             """Note the board that a comparison starts from."""
-            if function is runner._verify_cumulative_reference_native:
+            if function is branch_checks._verify_cumulative_reference_native:
                 compared.append(Path(arguments[0]).read_bytes())
             return native(function, *arguments, **options)
 
-        with patch.object(runner, "run_native", side_effect=noting):
+        with patch_routing("run_native", side_effect=noting):
             self.resumed()
         self.assertEqual(compared[-1], self.draft)
 
     def test_a_branch_that_changes_a_protected_item_ends_the_run(self):
         with (
             patch.object(
-                runner.ProtectedState, "differences", return_value=["outline"]
+                protection.ProtectedState, "differences", return_value=["outline"]
             ),
             self.assertRaisesRegex(RuntimeError, "protected"),
         ):
@@ -772,13 +787,13 @@ class TakeBackRoundTests(unittest.TestCase):
             target_attempts={},
             workers=1,
         )
-        accepted = runner.SearchRound(run)
+        accepted = search_round.SearchRound(run)
         accepted.result = {
             "candidate_reference": {},
             "candidate_geometry": {},
             "validation": checks,
         }
-        with patch.object(runner, "_progress_sample"):
+        with patch_routing("_progress_sample"):
             accepted.accept(b"a board", 1)
         self.assertEqual(state["take_back"]["failed"], 0)
         self.assertEqual(state["take_back"]["seen"], [])
@@ -786,7 +801,7 @@ class TakeBackRoundTests(unittest.TestCase):
         state.update(queue=[], sweep_start_opens=1)
         state["take_back"].update(failed=3, seen=["a digest"])
         plan = {"rounds": [], "blocked_nets": {}, "island_counts": {}}
-        with patch.object(runner, "_replan", return_value=plan):
+        with patch_routing("_replan", return_value=plan):
             accepted.next_sweep()
         self.assertEqual(state["take_back"]["failed"], 0)
         self.assertEqual(state["take_back"]["seen"], ["a digest"])
@@ -794,7 +809,7 @@ class TakeBackRoundTests(unittest.TestCase):
     def test_a_run_of_single_rounds_changes_turns(self):
         nothing = {"opening": [], "rounds": [], "island_counts": {}}
         queue = self.state()["queue"]
-        with patch.object(runner, "make_work_plan", return_value=nothing):
+        with patch_routing("make_work_plan", return_value=nothing):
             self.resumed()
         self.assertEqual(self.state()["queue"], queue)
         self.resumed()
@@ -806,7 +821,7 @@ class TakeBackRoundTests(unittest.TestCase):
         state["attempted_searches"] = ["tried"]
         state["attempted_board_sha256"] = state["checkpoint"]["candidate_sha256"]
         self.path.write_text(json.dumps(state), encoding="utf-8")
-        with patch.object(runner, "search_key", return_value="tried"):
+        with patch_routing("search_key", return_value="tried"):
             result = self.resumed()
         self.assertEqual(result["best_preview_opens"], 0)
         self.assertEqual(result["attempted_rounds"], 1)
@@ -816,7 +831,7 @@ class TakeBackRoundTests(unittest.TestCase):
         state["queue"] = []
         state["take_back"]["next"] = False
         self.path.write_text(json.dumps(state), encoding="utf-8")
-        with patch.object(runner, "resume_stalled", return_value=False):
+        with patch_routing("resume_stalled", return_value=False):
             result = self.resumed()
         self.assertEqual(result["best_preview_opens"], 0)
 
@@ -871,11 +886,11 @@ class TakeBackRoundTests(unittest.TestCase):
                 run = SimpleNamespace(
                     state=state, recovery=None, attempted=set(), target_attempts={}
                 )
-                failed = runner.SearchRound(run)
+                failed = search_round.SearchRound(run)
                 failed.requests = [{"nets": [{"name": "A"}], "joint": joint}]
                 failed.parallel_ordinary, failed.result = False, {}
                 failed.request_keys, failed.targets = [], []
-                with patch.object(runner.RoundQueue, "split_failed"):
+                with patch.object(round_queue.RoundQueue, "split_failed"):
                     failed.retry_failed()
                 self.assertEqual(state["take_back"]["next"], not joint)
                 self.assertEqual(state["take_back"]["failed"], 0)
@@ -895,11 +910,11 @@ class TakeBackRoundTests(unittest.TestCase):
             target_attempts={"A": 3},
             workers=1,
         )
-        accepted = runner.TakeBackRound(run)
+        accepted = take_back_round.TakeBackRound(run)
         plan = {"rounds": rounds, "blocked_nets": {}, "island_counts": {"A": 2, "B": 2}}
         with (
-            patch.object(runner, "_replan", return_value=plan),
-            patch.object(runner, "sha", return_value="board"),
+            patch_routing("_replan", return_value=plan),
+            patch_routing("sha", return_value="board"),
         ):
             accepted.requeue_accepted()
         self.assertEqual(state["queue"], rounds)

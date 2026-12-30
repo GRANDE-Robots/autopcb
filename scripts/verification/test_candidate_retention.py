@@ -15,7 +15,7 @@ from pcb.net_routing.candidate_retention import (
     PreviewQualification,
     retain_candidate,
 )
-from pcb.net_routing.runner import _verify_resume_connectivity
+from pcb.net_routing.resume_check import _verify_resume_connectivity
 
 
 class CandidateRetentionTests(unittest.TestCase):

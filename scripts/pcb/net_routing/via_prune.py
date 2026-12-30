@@ -39,12 +39,10 @@ from pcb.net_routing.prepare import parity_blocked_nets, summarize_drc
 from pcb.net_routing.protection import ProtectedState, unqualified_working_nets
 from pcb.net_routing.reference import project_high_speed_nets
 from pcb.net_routing.rounding import find_candidate
-from pcb.net_routing.runner import (
-    _run_id,
-    _source_hashes,
-    _verify_resume_connectivity,
-    verify_resume_reports,
-)
+from pcb.net_routing.report_check import verify_resume_reports
+from pcb.net_routing.resume_check import _verify_resume_connectivity
+from pcb.net_routing.run_sources import _source_hashes
+from pcb.net_routing.run_store import _run_id
 from pcb.net_routing.style import audit_style, normalize_segment_identities
 from pcb.route_validation import (
     _drc,

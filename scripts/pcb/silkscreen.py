@@ -1210,7 +1210,7 @@ class SilkscreenCleanup:
         from pcb.net_routing.controller import encode_checkpoint
         from pcb.net_routing.isolation import run_native
         from pcb.net_routing.native import Snapshot
-        from pcb.net_routing.runner import _exclusive, _save
+        from pcb.net_routing.run_store import _exclusive, _save
         from pcb.width_repair import DrcFindings
 
         project, apply, top_alignment = self.project, self.apply, self.top_alignment

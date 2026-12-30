@@ -10,9 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from pcb.net_routing import runner, steps
+from pcb.net_routing import native_preview, steps
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.steps import StepNews, tell_step
+from verification.routing_patches import patch_routing
 
 
 class NestedSteps:
@@ -79,15 +80,15 @@ class StepNewsTests(unittest.TestCase):
         told = []
         with (
             patch.object(tell_step, "listener", told.append),
-            patch.object(runner, "_search", return_value={}),
+            patch_routing("_search", return_value={}),
             patch.object(
-                runner.concurrent.futures,
+                native_preview.concurrent.futures,
                 "ProcessPoolExecutor",
                 lambda max_workers, **_options: ThreadPoolExecutor(max_workers),
             ),
         ):
             for requests in ([{}], [{}, {}]):
-                runner.NativePreview.search_alternatives(Path(), requests, 2)
+                native_preview.NativePreview.search_alternatives(Path(), requests, 2)
         self.assertEqual(
             [record["message"] for record in told],
             ["Running 2 searches at the same time"],

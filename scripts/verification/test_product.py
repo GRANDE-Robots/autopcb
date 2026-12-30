@@ -683,8 +683,9 @@ class MachineBudgetTests(unittest.TestCase):
             output.write_text(json.dumps(saved), encoding="utf-8")
 
         native = mock.Mock(worker=worker)
+        project = mock.Mock(board=Path("amp.kicad_pcb"))
         with mock.patch.object(Layout, "_stored"):
-            report = Layout(native, mock.Mock(), mock.Mock()).apply("a" * 32)
+            report = Layout(native, project, mock.Mock()).apply("a" * 32)
         self.assertEqual(report["status"], "saved_work_in_progress")
         self.assertEqual(report["record_error"], "No space.")
 

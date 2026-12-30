@@ -12,12 +12,13 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pcbnew
 
 from autopcb import cli
 from autopcb.kept_preview import KeptPreview
+from autopcb.layout import Layout
 from autopcb.workspace import Workspace
 from core.paths import ProjectStorage
 from core.pcb_io import BoardSaveGuard
@@ -91,6 +92,104 @@ class UndoApplyTests(unittest.TestCase):
         with self.assertRaisesRegex(error, reason):
             undo_apply(self.project, *arguments)
         self.assertEqual(self.files(), before)
+
+    def command(self, after=lambda: None) -> Layout:
+        """The layout of the command and the window, with its KiCad job run here.
+
+        Inputs:
+            after: Called when the job has done its work, before it reports.
+        """
+
+        def worker(operation, _entry, _report, *arguments, output, **_):
+            """Do the job and report it, a refusal as the native worker does."""
+            try:
+                if operation == "undo":
+                    result = undo_apply(self.project, *arguments)
+                else:
+                    result = self.apply(self.project)
+                after()
+            except (OSError, RuntimeError, ValueError) as error:
+                raise RuntimeError(str(error)) from error
+            output.write_text(json.dumps(result), encoding="utf-8")
+
+        native = Mock(worker=worker)
+        return Layout(native, self.paths, ProjectStorage(self.project))
+
+    @staticmethod
+    def disk_full_after(writes: int):
+        """A disk that takes ``writes`` files and is full at the next one."""
+        flush, answers = os.fsync, [None] * writes
+        answers.append(OSError(errno.ENOSPC, "No space left on device"))
+
+        def fsync(descriptor):
+            """Flush, or fail as a full disk does."""
+            if answers and (answer := answers.pop(0)):
+                raise answer
+            flush(descriptor)
+
+        return patch.object(os, "fsync", fsync)
+
+    def told(self, action) -> str:
+        """What the user reads when an Apply or Undo stops."""
+        with self.assertRaises(RuntimeError) as stopped:
+            action()
+        return str(stopped.exception)
+
+    def test_a_full_disk_is_told_in_plain_words_by_undo_and_apply(self):
+        layout = self.command()
+        undo_apply(self.project)  # so that there is also something to apply
+        saved = self.board.read_bytes()
+        for name, action in (
+            ("undo", layout.undo),
+            ("apply", lambda: layout.apply(self.run_id)),
+        ):
+            # The first write is the copy that is kept, the third one the board.
+            for writes, what in (
+                (0, "cannot keep a copy of the board in .*preimages"),
+                (2, "^AutoPCB could not save"),
+            ):
+                with self.subTest(name, writes=writes), self.disk_full_after(writes):
+                    told = self.told(action)
+                    self.assertRegex(
+                        told,
+                        what + ", because the disk is full. The board was not changed. "
+                        "Free some space, then try again.$",
+                    )
+                    self.assertNotRegex(told, "Errno|No space left")
+                    self.assertEqual(self.board.read_bytes(), saved)
+
+    def test_a_write_protected_folder_gets_advice_that_works(self):
+        layout = self.command()
+        denied = PermissionError(errno.EACCES, "Permission denied")
+        for action, board in (
+            (layout.undo, self.boards[1]),
+            (lambda: layout.apply(self.run_id), self.boards[2]),
+        ):
+            saved = self.board.read_bytes()
+            with patch.object(Path, "touch", side_effect=denied):
+                told = self.told(action)
+            self.assertEqual(
+                told,
+                f"AutoPCB cannot save in {self.project}, because the folder is "
+                "write-protected. The board was not changed. Make it writable, then "
+                "try again.",
+            )
+            self.assertEqual(self.board.read_bytes(), saved)
+            action()  # the folder takes new files again
+            self.assertEqual(self.board.read_bytes(), board)
+
+    def test_a_disk_that_fills_after_the_save_is_not_called_unchanged(self):
+        def full():
+            """Fail as the report of the finished job does on a full disk."""
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        told = self.told(self.command(after=full).undo)
+        self.assertEqual(self.board.read_bytes(), self.boards[1])
+        self.assertEqual(
+            told,
+            "AutoPCB could not save, because the disk is full. The saved board has "
+            "changed, so load it again and check it. Free some space, then try again.",
+        )
 
     def test_undo_goes_back_step_by_step_and_apply_forward_again(self):
         first, second, third = self.boards
@@ -216,7 +315,7 @@ class UndoApplyTests(unittest.TestCase):
             with (
                 self.subTest(full_at=number),
                 patch.object(os, "fsync", fsync),
-                self.assertRaisesRegex(OSError, "No space left"),
+                self.assertRaisesRegex(OSError, "No space left|the disk is full"),
             ):
                 undo_apply(self.project)
         denied = PermissionError(errno.EACCES, "Permission denied")

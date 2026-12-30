@@ -113,10 +113,38 @@ class ApplyHistoryTests(unittest.TestCase):
             with (
                 self.subTest(files=len(answers)),
                 mock.patch.object(os, "fsync", fsync),
-                self.assertRaisesRegex(OSError, "cannot keep a copy .*No space left"),
+                self.assertRaisesRegex(
+                    OSError,
+                    "cannot keep a copy .*because the disk is full. The board was not "
+                    "changed. Free some space, then try again.$",
+                ),
             ):
                 self.keep(b"A", b"B")
             self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_a_write_protected_place_is_told_with_what_to_do(self):
+        for number in (errno.EACCES, errno.EPERM, errno.EROFS):
+            denied = OSError(number, os.strerror(number))
+            with (
+                self.subTest(errno.errorcode[number]),
+                mock.patch.object(Path, "open", side_effect=denied),
+                self.assertRaisesRegex(
+                    OSError,
+                    "preimages, because the folder is write-protected. The board was "
+                    "not changed. Make it writable, then try again.$",
+                ),
+            ):
+                self.keep(b"A", b"B")
+
+    def test_another_reason_keeps_the_words_of_the_system(self):
+        broken = OSError(errno.EIO, "Input/output error")
+        with (
+            mock.patch.object(Path, "open", side_effect=broken),
+            self.assertRaisesRegex(
+                OSError, "preimages: Input/output error. The board was not changed.$"
+            ),
+        ):
+            self.keep(b"A", b"B")
 
     def test_a_copy_that_is_gone_or_changed_is_not_put_back(self):
         copy = self.keep(b"A", b"B")

@@ -85,7 +85,7 @@ class VerificationFindingsTests(unittest.TestCase):
                 }
             ],
         }
-        blocker = "A source-bound electrical review report is required."
+        blocker = "A person has to review the circuit."
         found = VerificationFindings(
             self.report(reference_screen=screen, electrical_review_blocker=blocker)
         )

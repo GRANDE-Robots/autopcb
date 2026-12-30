@@ -600,6 +600,27 @@ class MachineBudgetTests(unittest.TestCase):
                 self.assertEqual(raised.exception.resume_run_id, named)
                 self.assertIsNone(raised.exception.created_policy)
 
+    def test_a_run_of_another_workspace_is_named_before_anything_is_written(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            entry = root / "amp.kicad_pro"
+            for suffix in (".kicad_pro", ".kicad_sch", ".kicad_pcb"):
+                entry.with_suffix(suffix).write_text("", encoding="utf-8")
+            storage = Workspace(root).storage(entry)
+            layout = Layout(mock.Mock(), ProjectPaths(entry), storage)
+            run_id = "a" * 32
+            for action in (
+                layout.apply,
+                layout.compare,
+                lambda run_id: layout.preview(rounds=1, seconds=1, resume=run_id),
+                lambda run_id: layout.preview(rounds=1, seconds=1, renew=run_id),
+            ):
+                with self.assertRaisesRegex(
+                    ValueError, f"no preview {run_id} of .*amp.kicad_pcb.*--workspace"
+                ):
+                    action(run_id)
+            self.assertFalse(storage.config.exists())
+
     def test_the_first_preview_of_a_project_writes_its_routing_policy(self):
         with tempfile.TemporaryDirectory() as folder:
             storage = mock.Mock(results=Path(folder))
@@ -1011,8 +1032,14 @@ class ReferenceRoutingBudgetTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, reason):
                     self.route()
 
+    def test_the_installer_checks_expect_the_blocker_of_a_missing_review(self):
+        packaging = Path(__file__).resolve().parents[2] / "packaging"
+        for check in ("check_installed.py", "check_windows_release.ps1"):
+            text = (packaging / check).read_text(encoding="utf-8")
+            self.assertIn(jobs.ElectricalReview.MISSING, text)
+
     def test_only_a_clean_connected_board_that_lacks_its_review_passes(self):
-        review = "A source-bound electrical review report is required."
+        review = jobs.ElectricalReview.MISSING
         good = {"saved_opens": 0, "native_passed": True, "blockers": [review]}
         self.assertEqual(qualification.ReferenceDesign.status(good), "passed")
         for change in (

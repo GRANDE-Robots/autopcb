@@ -26,6 +26,7 @@ from PySide6.QtCore import (
     QSize,
     QSocketNotifier,
     Qt,
+    QTemporaryFile,
     QTimer,
     QUrl,
     Signal,
@@ -55,13 +56,14 @@ from PySide6.QtWidgets import (
 
 from autopcb.about import About
 from autopcb.board_claim import BoardClaim
+from autopcb.board_picture import BoardFrame
 from autopcb.board_view import BoardView
 from autopcb.findings import VerificationFindings
 from autopcb.kicad_button import KiCadButton
 from autopcb.native import Native, own_command
 from autopcb.run_outcome import RunOutcome
 from autopcb.version import VERSION
-from autopcb.workspace import Workspace
+from autopcb.workspace import UserData, Workspace
 from core.kicad_editor import EditorError, OpenBoards, open_boards
 from core.paths import CACHE_ENV
 
@@ -79,6 +81,24 @@ class Desktop(QMainWindow):
     NOTICE_MS = 5000
     # A KiCad that can answer does so at once, unless a dialog is open there.
     EDITOR_ANSWERS_S = 2
+    # What each job does, for the status line while it runs.
+    ACTIVITIES = {
+        "doctor": "Checking the KiCad installation",
+        "propose": "Working out a proposal from the requirements",
+        "create": "Creating the KiCad project",
+        "inspect": "Reading the saved board",
+        "configure-layout": "Writing the routing policy",
+        "route": "Preparing the routing preview",
+        "compare": "Drawing the preview",
+        "apply": "Saving the routing to the KiCad board",
+        "verify": "Checking the saved board with KiCad",
+        "export": "Making the fabrication package",
+    }
+    # Every package has its hardware validation pending.
+    UNTESTED = (
+        "Build one board and test it. AutoPCB checks files, not hardware, so "
+        "manifest.json has hardware_validation as pending."
+    )
     STATUS = {
         "proposed": "The proposal is ready. Check the parts, then approve it.",
         "blocked": "The saved board is not ready for production yet.",
@@ -154,6 +174,7 @@ class Desktop(QMainWindow):
             "Open a KiCad project, or describe a board on the New board tab"
         )
         self.project_label.setObjectName("projectLabel")
+        self.project_label.setWordWrap(True)
         header.addWidget(self.project_label, 1)
         self.open_button = self.button(
             "Open KiCad project",
@@ -454,11 +475,13 @@ class Desktop(QMainWindow):
         self.cancelled, self.latest = False, None
         self.callbacks[action] = callback
         self.partial, self.problem = b"", ""
-        self.activity, self.round = "Running " + action.replace("-", " ") + "…", ""
+        self.activity, self.round = self.ACTIVITIES[action] + "…", ""
         self.running_time.start()
         self.clock.start()
         self.show_activity()
         self.busy.show()
+        if action == "inspect":
+            self.before.tell("The saved board appears here once it is loaded.")
         self.cancel_button.setEnabled(
             action in ("doctor", "propose", "inspect", "route", "compare", "verify")
         )
@@ -683,11 +706,19 @@ class Desktop(QMainWindow):
             self.review(offer, f"{self.ended} {outcome}")
 
     def open_project(self):
-        """Ask for a KiCad project, board or schematic and select it."""
+        """Ask for a KiCad project, board or schematic and select it.
+
+        The dialog starts in the home folder instead of a per-user workspace, which is
+        hidden, while that holds no project.
+        """
+        start = self.location
+        hidden = start.is_relative_to(UserData()().resolve())
+        if hidden and not self.workspace.entries():
+            start = Path.home()
         target, _ = QFileDialog.getOpenFileName(
             self,
             "Open a KiCad project, board, or schematic",
-            str(self.location),
+            str(start),
             "KiCad files (*.kicad_pro *.kicad_pcb *.kicad_sch)",
         )
         if target:
@@ -719,7 +750,7 @@ class Desktop(QMainWindow):
         self.selected.emit(self.location)
 
     def show_saved(self, result):
-        """Show the saved board in the left view and say whether it can be routed.
+        """Show the saved board and its size, and say whether it can be routed.
 
         Inputs:
             result: Inspect report.
@@ -728,6 +759,9 @@ class Desktop(QMainWindow):
         self.unrouted = []
         opens = self.count(geometry["open_connections"])
         self.before_title.setText(f"Saved · {opens}")
+        named = filter(None, (self.location.name, BoardFrame.size(geometry)))
+        self.project_label.setText("   ·   ".join(named))
+        self.before.tell("The saved board has nothing to show yet.")
         self.before.show_board(geometry)
         self.preview_button.setEnabled(result["schematic"])
         if not result["schematic"]:
@@ -743,6 +777,12 @@ class Desktop(QMainWindow):
             )
         else:
             text = f"The saved board is loaded. It has {opens}."
+        # Windows tells only by trying whether a folder takes a new file.
+        if not QTemporaryFile(str(self.location.with_name(".autopcb-XXXXXX"))).open():
+            text += (
+                " Its folder is write-protected, so Apply cannot save there. Copy the "
+                "project to a folder of your own and open the copy."
+            )
         self.status.setText(text)
 
     @staticmethod
@@ -897,16 +937,21 @@ class Desktop(QMainWindow):
             )
 
     def created(self, result):
-        """Open the new project and show its outline size in mm.
+        """Open the new project and tell its folder.
 
         Inputs:
             result: design_build report.
         """
-        self.select_project(Path(result["project"]))
-        width, height = result["outline"]["size_mm"]
-        self.project_label.setText(
-            f"{self.location.name}   ·   {width:g} × {height:g} mm"
-        )
+        project = Path(result["project"])
+
+        def loaded(inspected):
+            """Show the new board and say where its files are."""
+            self.show_saved(inspected)
+            self.status.setText(
+                f"{self.status.text()} Its KiCad project is in {project.parent}."
+            )
+
+        self.select_project(project, loaded)
 
     def preview_route(self):
         """Run a new routing preview."""
@@ -960,16 +1005,12 @@ class Desktop(QMainWindow):
             result.get("saved_board_opens"),
             result.get("best_preview_opens"),
         )
-        # Each open pair has a reason of its own, which would hide those of other nets.
-        reasons = sorted(
-            {*result.get("policy_notes", ()), *result.get("blocked_nets", {}).values()},
-            key=lambda reason: (reason.startswith("differential pair "), reason),
-        )
-        reasons = self.listed(reasons, "; ")
         self.resume.setEnabled(result["status"] != "preview_zero_opens")
-        note = result.get("failure") or reasons
+        note = result.get("failure", "")
         if not isinstance(before, int) or not isinstance(after, int):
-            self.status.setText(note or "The board could not be read.")
+            self.status.setText(
+                note or self.why_open(result) or "The board could not be read."
+            )
             return
         more_to_try = {"paused": True, "stalled": False}.get(result["status"])
         outcome = RunOutcome(before, after, more_to_try, self.parts_fixed)()
@@ -977,7 +1018,7 @@ class Desktop(QMainWindow):
             self.review((self.run_id, before, after), f"{outcome} {note}".strip())
             return
         self.show_counts(before, after)
-        self.status.setText(f"{outcome} {note}".strip())
+        self.status.setText(f"{outcome} {note or self.why_open(result)}".strip())
 
     def show_counts(self, before: int, after: int) -> None:
         """Name the open connections of the saved board and the preview above them."""
@@ -990,7 +1031,7 @@ class Desktop(QMainWindow):
         Inputs:
             preview: ID of its routing run and the open connections of the saved board
                 and the preview.
-            note: How the run ended and why connections stay open.
+            note: How the run ended.
         """
         self.start(
             "compare",
@@ -1025,8 +1066,29 @@ class Desktop(QMainWindow):
         )
         checked = self.board_check(result["measured"])
         self.status.setText(
-            " ".join(filter(None, (note, checked, drawn, self.cautions)))
+            " ".join(
+                filter(
+                    None, (note, self.why_open(result), checked, drawn, self.cautions)
+                )
+            )
         )
+
+    @classmethod
+    def why_open(cls, report: dict) -> str:
+        """The reasons why nets stay open and the notes on the policy, or nothing.
+
+        Inputs:
+            report: Routing or comparison report. Each open pair has a reason of its own,
+                which would hide those of other nets, so the pairs come last.
+        """
+        reasons = sorted(
+            set(report.get("blocked_nets", {}).values()),
+            key=lambda reason: (reason.startswith("differential pair "), reason),
+        )
+        texts = [*report.get("policy_notes", ())]
+        if reasons:
+            texts.insert(0, "Why connections stay open: " + cls.listed(reasons, "; "))
+        return " ".join(f"{text}." for text in texts)
 
     @staticmethod
     def board_check(measured: dict) -> str:
@@ -1190,21 +1252,23 @@ class Desktop(QMainWindow):
         )
 
     def exported(self, result) -> None:
-        """Say where the package is, what blocks production and which files it has.
+        """Say where the package is, what is left to do and which files it has.
 
         Inputs:
             result: Export report with the manifest of the package.
         """
         self.package = result["package"]
         self.package_button.setEnabled(True)
-        blockers = [f"  • {text}" for text in result["blockers"]]
+        left = [f"  • {text}" for text in (*result["blockers"], self.UNTESTED)]
         files = sorted(result["artifacts"])
         self.exports.setPlainText(
             "\n".join(
                 [
                     f"Package folder: {self.package}",
                     "",
-                    *(["Before production:", *blockers, ""] if blockers else []),
+                    "Before production:",
+                    *left,
+                    "",
                     f"{len(files)} files, listed with their SHA-256 in manifest.json:",
                     *(f"  {name}" for name in files),
                 ]
@@ -1301,6 +1365,10 @@ class DesktopLauncher:
     STYLE = """
         QMainWindow, QWidget { background: #eef1eb; color: #152621; font-size: 13px; }
         QMenuBar { background: #e4eae3; }
+        QMenu { border: 1px solid #aac0b4; }
+        QMenuBar::item:selected, QMenu::item:enabled:selected,
+        QComboBox::item:selected { background: #285b50; color: #f9fffb; }
+        QMenu::item:disabled { color: #74867d; }
         QLabel#title { font-size: 26px; font-weight: 750; padding-right: 16px; }
         QLabel#projectLabel { color: #46635a; font-size: 14px; }
         QLabel#status { color: #204639; font-size: 14px; }

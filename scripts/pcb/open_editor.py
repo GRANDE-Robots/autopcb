@@ -8,6 +8,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import re
 import tempfile
 import time
 from collections import Counter
@@ -29,13 +30,16 @@ class BoardContent:
     Left out are zone fills and whether a zone is filled, the marks of the program that
     wrote the text, the project's text variables, which KiCad's Python copies into a
     board it saves, and the items' IDs, because KiCad gives a part's fields new ones
-    when the user takes a move back.
+    when the user takes a move back. Of a 3D model's file only the name without its
+    ending counts, because KiCad puts STEP models in place of WRL ones in every board
+    it opens.
     """
 
     OTHER = frozenset(
         ("version", "generator", "generator_version", "filled_polygon", "uuid")
     )
     VARIABLE = "property"
+    MODEL = re.compile(r'(?<=\(model ")(?:[^"]*/)?([^"/]*)\.\w+(?=")')
 
     def _values(self, form: Form) -> tuple:
         """The words and nested expressions that count of an expression."""
@@ -58,7 +62,7 @@ class BoardContent:
         """
         return Counter(
             self._values(form)
-            for form in parse(text).children()
+            for form in parse(self.MODEL.sub(r"\1", text)).children()
             if form.name not in self.OTHER and form.name != self.VARIABLE
         )
 
@@ -173,8 +177,9 @@ class OpenEditor:
         if difference:
             raise UnsavedEdits(
                 f"The board in KiCad has changes that are not saved ({difference}). "
-                "Save them there and start a new preview, or drop them with File > "
-                "Revert and try again."
+                "KiCad makes some itself when it opens a board of an older version. "
+                "Save the board there once and start a new preview, or drop your own "
+                "changes with File > Revert and try again."
             )
 
     def verify_unchanged(self) -> None:

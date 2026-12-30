@@ -52,7 +52,7 @@ autopcb --project "$P" apply 52134a65ed364724b43be455e4750139
 autopcb --project "$P" verify
 ```
 
-Apply saves the board, from 13 opens to 0. Verify runs KiCad's own checks on a copy and reports `native_passed`: DRC, ERC and schematic parity have no findings and no connection is open. The design checks still do not pass, because one blocker remains: "A source-bound electrical review report is required." The [temperature sensor review](temperature-sensor-review.md) records the copper, supply, bus and thermal figures of this board.
+Apply saves the board, from 13 opens to 0. Verify runs KiCad's own checks on a copy and reports `native_passed`: DRC, ERC and schematic parity have no findings and no connection is open. The design checks still do not pass, because one blocker remains: "A person has to review the circuit. Run autopcb review draft to start the report; the README says how to finish it." The [temperature sensor review](temperature-sensor-review.md) records the copper, supply, bus and thermal figures of this board.
 
 A harder board can stop with the status `paused` when its rounds run out. Continue it with `route --resume RUN_ID` while the saved board is unchanged, or apply the partial result and start a new run from there.
 

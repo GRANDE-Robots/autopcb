@@ -475,7 +475,10 @@ inspect = GeometryInspection()
 class ElectricalReview:
     """Checks the electrical review report that a project names."""
 
-    MISSING = "A source-bound electrical review report is required."
+    MISSING = (
+        "A person has to review the circuit. Run autopcb review draft to start the "
+        "report; the README says how to finish it."
+    )
 
     @staticmethod
     def evidence(

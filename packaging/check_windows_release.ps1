@@ -201,7 +201,7 @@ try {
                           $case.applied -and $case.applied.only_pcb_changed -and $case.applied.locked_editor_rejected -and
                           $case.applied.stale_rules_rejected) "Native checks or guarded Apply failed for $($case.name)."
             $reviewRequired = $case.checked_export -eq 'blocked' -and @($case.blockers).Count -eq 1 -and
-                              $case.blockers[0] -eq 'A source-bound electrical review report is required.'
+                              $case.blockers[0] -eq 'A person has to review the circuit. Run autopcb review draft to start the report; the README says how to finish it.'
             Assert-Check $reviewRequired "Unexpected checked-export result for $($case.name)."
         }
         [void] (Test-DraftPackages (Join-Path $qualification 'results\exports') 2)

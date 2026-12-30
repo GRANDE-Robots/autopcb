@@ -74,7 +74,7 @@ class InstalledProgramCheck:
         "evidence/drc.json",
         "evidence/reference.json",
     }
-    REVIEW_BLOCKER = "A source-bound electrical review report is required."
+    REVIEW_BLOCKER = "A person has to review the circuit. Run autopcb review draft to start the report; the README says how to finish it."
 
     def __init__(self, program: Path, evidence: Path, toolchain: list[str]):
         """Prepare a workspace for the checks.

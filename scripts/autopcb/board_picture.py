@@ -44,6 +44,18 @@ class BoardFrame:
             return []
         return board.get("outline") or [[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]]
 
+    @staticmethod
+    def size(board: dict) -> str:
+        """The width and height in mm, or an empty text for an edge that is not closed.
+
+        The bounds of the board would add the width of the line that draws its edge.
+        """
+        points = [point for ring in board["outline"] for point in ring]
+        if not points:
+            return ""
+        width, height = (max(axis) - min(axis) for axis in zip(*points))
+        return f"{round(width, 2):g} × {round(height, 2):g} mm"
+
     def __call__(self, board: dict) -> tuple[float, float, float, float] | None:
         """The left, top, right and bottom in mm of what there is to see.
 

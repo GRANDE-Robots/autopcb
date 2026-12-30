@@ -207,9 +207,12 @@ class SingleNetSearchTests(unittest.TestCase):
                     "pairs_side_by_side",
                     "pairs_as_tracks",
                     "rules_left_to_kicad",
+                    "policy_notes",
+                    "blocked_nets",
                     "measured",
                 },
             )
+            self.assertEqual(result["blocked_nets"], state["blocked_nets"])
             missing = result["after"]["open"]
             self.assertEqual(len(missing), state["best_preview_opens"])
             self.assertEqual(result["measured"], measured)

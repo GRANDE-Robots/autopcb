@@ -107,6 +107,16 @@ class OpenEditorTests(unittest.TestCase):
          (footprint "R" (uuid "r") (at 1 2) (property "Reference" "R3" (uuid "g"))))"""
         self.editor.verify_saved(self.file)
 
+    def test_the_step_models_that_kicad_puts_in_when_it_opens_a_board_are_no_edit(self):
+        model = '(model "%s" (offset (xyz 0 0 0))))'
+        old = BOARD.replace('"f")))', '"f"))' + model)
+        self.file.write_text(old % "${KICAD6_3DMODEL_DIR}/R.3dshapes/R_0402.wrl")
+        self.board.held = old % "${KICAD10_3DMODEL_DIR}/R.3dshapes/R_0402.step"
+        self.editor.verify_saved(self.file)
+        self.board.held = old % "${KICAD10_3DMODEL_DIR}/R.3dshapes/R_0603.step"
+        with self.assertRaisesRegex(UnsavedEdits, r"\(footprint R3\)"):
+            self.editor.verify_saved(self.file)
+
     def test_an_edit_that_is_not_saved_is_named(self):
         for old, new, name in (
             ("(at 1 2)", "(at 1 3)", "footprint R3"),
@@ -115,7 +125,8 @@ class OpenEditorTests(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.board.held = BOARD.replace(old, new)
-                with self.assertRaisesRegex(RuntimeError, rf"\({name}\)"):
+                told = rf"\({name}\).* older version\. Save the board there once"
+                with self.assertRaisesRegex(RuntimeError, told):
                     self.editor.verify_saved(self.file)
 
     def test_the_new_file_is_shown(self):

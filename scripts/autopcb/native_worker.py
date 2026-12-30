@@ -302,6 +302,9 @@ class BoardGenerator:
         item.SetFPID(identifier)
         item.SetReference(reference)
         item.SetValue(component["value"])
+        # At a stock footprint's 1 mm the values of neighbors run into each other.
+        item.Value().SetTextSize(pcb.VECTOR2I(pcb.FromMM(0.7), pcb.FromMM(0.7)))
+        item.Value().SetTextThickness(pcb.FromMM(0.1))
         for key, value in (
             ("Manufacturer", component["manufacturer"]),
             ("MPN", component["mpn"]),
@@ -728,11 +731,12 @@ class PreviewComparison:
             The geometry of the saved board (before) and of the preview (after) with its
             connections that are still ``open``, the parts that the preview moves, the
             pairs of nets that it draws side by side and those that it draws as ordinary
-            tracks, the custom rules that the search left to KiCad's check, and what the
-            run ``measured``: the number of its ``open_connections``, the search time so
-            far in ``seconds`` and, once a round has ended, the ``errors`` and
-            ``warnings`` that KiCad's board check found before and after, apart from
-            open connections. Raises ValueError when the run record is invalid.
+            tracks, the custom rules that the search left to KiCad's check, its
+            ``policy_notes`` and ``blocked_nets``, and what the run ``measured``: the
+            number of its ``open_connections``, the search time so far in ``seconds``
+            and, once a round has ended, the ``errors`` and ``warnings`` that KiCad's
+            board check found before and after, apart from open connections. Raises
+            ValueError when the run record is invalid.
         """
         from autopcb.layout import Layout
         from core.paths import asset_root, config_path, stored_result
@@ -787,6 +791,8 @@ class PreviewComparison:
             ],
             "pairs_as_tracks": pairs,
             "rules_left_to_kicad": state.get("rules_left_to_kicad", []),
+            "policy_notes": state.get("policy_notes", []),
+            "blocked_nets": state.get("blocked_nets", {}),
             "measured": measured,
         }
 

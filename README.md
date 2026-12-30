@@ -95,7 +95,7 @@ The installers contain the command line of the [Usage](#usage) section too. On L
 /Applications/AutoPCB.app/Contents/Resources/AutoPCB/AutoPCB --help
 ```
 
-To remove AutoPCB, first switch off Tools > "Show an AutoPCB button in KiCad" if you use it, because the button would stay there without a program to open. Then uninstall it as usual; on Ubuntu that is `sudo apt remove autopcb`. Your KiCad projects stay as they are. The per-user folder stays too, with the boards made from requirements, the kept copies of your boards, the previews, and the certificate and token of the phone page: `%LOCALAPPDATA%\AutoPCB`, `~/Library/Application Support/AutoPCB` or `~/.local/share/AutoPCB`. Delete it when you need none of them.
+To remove AutoPCB, first switch off Tools > "Show an AutoPCB button in KiCad" if you use it, because the button would stay there without a program to open. Then uninstall it as usual; on Ubuntu that is `sudo apt remove autopcb`. Your KiCad projects stay as they are. The per-user folder stays too, with the boards made from requirements, the kept copies of your boards, the previews, the certificate and token of the phone page, and in `Modules` AutoPCB's compiled Python modules, which it makes again when they are missing: `%LOCALAPPDATA%\AutoPCB`, `~/Library/Application Support/AutoPCB` or `~/.local/share/AutoPCB`. Delete it when you need none of them.
 
 To run from this source tree, install it in a virtual environment, because the wheel also installs top-level packages named `core`, `utils` and `review`:
 

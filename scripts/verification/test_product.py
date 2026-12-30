@@ -562,8 +562,13 @@ class MachineBudgetTests(unittest.TestCase):
         """A layout whose router is a module in ``folder``, run by this Python."""
         storage = mock.Mock()
         storage.environment.return_value = {}
+        native = mock.Mock(python=sys.executable, cli="kicad-cli")
+        native.module_cache.return_value = {
+            "PYTHONDONTWRITEBYTECODE": "",
+            "PYTHONPYCACHEPREFIX": str(Path(folder) / "Modules"),
+        }
         return Layout(
-            mock.Mock(python=sys.executable, cli="kicad-cli"),
+            native,
             mock.Mock(root=folder, entry=Path(folder) / "p.kicad_pro"),
             storage,
         )
@@ -741,6 +746,20 @@ class MachineBudgetTests(unittest.TestCase):
             with mock.patch("autopcb.layout.engine_path", return_value=Path(folder)):
                 cache = self.layout(folder)._invoke("router", [])["cache"]
             self.assertEqual(Path(cache).parent, Path(tempfile.gettempdir()))
+
+    def test_the_router_keeps_its_compiled_modules(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "part.py").write_text("", encoding="utf-8")
+            (Path(folder) / "router.py").write_text(
+                "import part; print({})", encoding="utf-8"
+            )
+            with (
+                mock.patch("autopcb.layout.engine_path", return_value=Path(folder)),
+                mock.patch.dict(os.environ, {"PYTHONDONTWRITEBYTECODE": "1"}),
+            ):
+                self.layout(folder)._invoke("router", [])
+            (kept,) = Path(folder).rglob("part.*.pyc")
+            self.assertTrue(kept.is_relative_to(Path(folder, "Modules")))
 
     def test_a_router_that_ends_without_a_result_tells_why(self):
         stage = "print(json.dumps({'event': 'stage'}), file=sys.stderr, flush=True)\n"

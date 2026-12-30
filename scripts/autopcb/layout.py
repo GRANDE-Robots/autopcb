@@ -283,6 +283,7 @@ class Layout:
             "PYTHONPATH": str(source_root),
             "KICAD_CLI": str(self.native.cli),
             ENTRY_ENV: str(self.project.entry),
+            **self.native.module_cache(),
             **self.storage.environment(self.project.entry),
         }
         with self._scratch() as scratch:
@@ -291,7 +292,6 @@ class Layout:
             process = subprocess.Popen(
                 [
                     str(self.native.python),
-                    "-B",
                     "-m",
                     module,
                     "--project",

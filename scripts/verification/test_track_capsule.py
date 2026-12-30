@@ -232,7 +232,7 @@ class TrackCapsuleTests(unittest.TestCase):
             del diagonal
             return (max(dx, dy) + (math.sqrt(2) - 1) * min(dx, dy)) * step * axial
 
-        with mock.patch("pcb.grid.search._octilinear_lower_bound", old_lower_bound):
+        with mock.patch("pcb.grid.astar._octilinear_lower_bound", old_lower_bound):
             old = model.route(start, "B.Cu", end, "B.Cu")
         self.assertAlmostEqual(fast.cost, old.cost)
         self.assertLess(fast.expanded, old.expanded)

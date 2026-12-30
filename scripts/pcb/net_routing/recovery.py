@@ -80,10 +80,10 @@ class RecoveryPolicy:
         """
         if raw is None:
             return cls()
-        if not isinstance(raw, dict) or set(raw) - {
-            field.name for field in fields(cls)
-        }:
-            raise ValueError("Unknown recovery settings")
+        if not isinstance(raw, dict):
+            raise ValueError("recovery must be an object")
+        if unknown := sorted(set(raw) - {field.name for field in fields(cls)}):
+            raise ValueError(f"Unknown recovery settings: {', '.join(unknown)}")
         result = cls(**raw)
         if not isinstance(result.early_rework, bool):
             raise ValueError("recovery.early_rework must be true or false")

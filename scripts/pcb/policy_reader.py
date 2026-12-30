@@ -33,7 +33,22 @@ class PolicyReader:
     FORMER_KEYS = frozenset({"max_nets", "max_checkpoints"})
 
     def __call__(self, path: Path) -> tuple[dict[str, Any], str]:
-        """Read an explicit policy without inventing electrical ratings."""
+        """Read an explicit policy without inventing electrical ratings.
+
+        Outputs:
+            The policy and the SHA-256 of its file. Raises ValueError with the path and
+            the reason when the file cannot be used.
+        """
+        try:
+            return PolicyReader._read(path)
+        except ValueError as error:
+            raise ValueError(
+                f"Cannot use the routing policy {path}: {error}"
+            ) from error
+
+    @staticmethod
+    def _read(path: Path) -> tuple[dict[str, Any], str]:
+        """Read and check the policy; a ValueError here does not name the file yet."""
         raw = path.read_bytes()
         config = PolicyReader.fields(
             json.loads(
@@ -142,10 +157,12 @@ class PolicyReader:
     @staticmethod
     def fields(value: object, allowed: set[str], label: str) -> dict[str, Any]:
         """Return the value when it is a dict with only allowed keys; otherwise raise
-        ValueError naming the label.
+        ValueError naming the label and the other keys.
         """
-        if not isinstance(value, dict) or set(value) - allowed:
-            raise ValueError(f"Invalid {label} or unexpected fields")
+        if not isinstance(value, dict):
+            raise ValueError(f"{label} must be an object")
+        if unexpected := sorted(set(value) - allowed):
+            raise ValueError(f"unexpected fields in {label}: {', '.join(unexpected)}")
         return value
 
 

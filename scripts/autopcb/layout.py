@@ -449,9 +449,10 @@ class Layout:
         """Save a stored preview through the guarded publisher.
 
         Outputs:
-            A ``layout_apply`` report with production_approved False. Raises ValueError
-            when the ID names no preview, and RuntimeError with the publisher's message
-            when the preview was not saved as work in progress.
+            A ``layout_apply`` report with production_approved False. Its ``record_error``
+            is None, or says why the run's record could not follow the saved board. Raises
+            ValueError when the ID names no preview, and RuntimeError with the publisher's
+            message when the preview was not saved as work in progress.
         """
         self._stored(run_id)
         with tempfile.TemporaryDirectory(prefix="autopcb-apply-result-") as folder:

@@ -589,7 +589,10 @@ class WorkingSave:
                 backup_dir.mkdir(parents=True, exist_ok=True)
                 taken = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
                 backup = backup_dir / f"{taken}-{board_path.name}"
-                backup.write_bytes(expected_source)
+                with backup.open("wb") as stream:
+                    stream.write(expected_source)
+                    stream.flush()
+                    os.fsync(stream.fileno())
                 if backup.read_bytes() != expected_source:
                     raise RuntimeError("The recovery copy did not verify")
                 _check_sources(

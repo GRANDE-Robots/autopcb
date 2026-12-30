@@ -5,6 +5,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 """
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,7 @@ from unittest.mock import Mock, patch
 import pcbnew
 
 from autopcb.native_worker import BoardGeometry, PreviewComparison
+from core.pcb_io import BoardSaveGuard
 from pcb.net_routing.native import sha
 from pcb.net_routing.runner import run_project
 from pcb.net_routing.working_save import save_working
@@ -72,6 +74,18 @@ class SingleNetSearchTests(unittest.TestCase):
         path.write_text(json.dumps(state), encoding="utf-8")
         return run_id, path
 
+    def routed_run(self, project):
+        """Create a project with a run whose preview connects both nets.
+
+        Inputs:
+            project: Folder that receives the project files.
+        Outputs:
+            The board path, the run ID and the path of the run's record.
+        """
+        source = self.project(project)
+        run_id = run_project(project, max_rounds=1, workers=2)["run_id"]
+        return source, run_id, project / "results" / "autoroute" / f"{run_id}.json"
+
     def test_single_net_planning_is_resumable_and_keeps_saved_board(self):
         with tempfile.TemporaryDirectory() as temporary:
             project = Path(temporary)
@@ -123,6 +137,35 @@ class SingleNetSearchTests(unittest.TestCase):
             self.assertEqual(
                 {str(track.GetNetname()) for track in tracks}, {"SIGNAL", "OTHER"}
             )
+
+    def test_the_board_before_is_on_the_disk_when_the_board_is_replaced(self):
+        flush, flushed = os.fsync, []
+
+        def fsync(descriptor):
+            """Remember which file is flushed."""
+            flushed.append(os.fstat(descriptor))
+            flush(descriptor)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            source, run_id, record = self.routed_run(project)
+
+            def replace(*_):
+                """Lose the power where the board would be replaced."""
+                (copy,) = (record.parent / "preimages").iterdir()
+                self.assertEqual(copy.read_bytes(), source.read_bytes())
+                self.assertTrue(
+                    any(os.path.samestat(copy.stat(), file) for file in flushed)
+                )
+                raise KeyboardInterrupt
+
+            with (
+                patch.object(OpenEditor, "holding", return_value=None),
+                patch.object(os, "fsync", fsync),
+                patch.object(BoardSaveGuard, "save", side_effect=replace),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                save_working(project, run_id, apply=True, progress=lambda _: None)
 
     def test_a_new_run_starts_with_one_plan_for_every_net(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -183,7 +183,11 @@ class DesktopWorkflowTests(unittest.TestCase):
         )
         self.assertAlmostEqual(via_drill.rect().width(), 0.30)
         marked = [item for item in items if item.toolTip() == "Open: J1.1 to a via"]
-        self.assertEqual(len(marked), 3)
+        solid = self.qt.Qt.PenStyle.SolidLine
+        # A dashed line, not a colour alone, tells it from a track; its two ends are rings.
+        self.assertEqual(
+            [item.pen().style() == solid for item in marked], [True, True, False]
+        )
 
     def test_the_window_has_its_icon_and_fills_a_screen_that_is_too_small(self):
         from autopcb.desktop import Desktop

@@ -13,8 +13,11 @@
 "status_untrusted" = "电脑出示的证书与配对时不同。如果您没有删除那台电脑上 AutoPCB 保存的证书，则可能有人正在拦截连接。请仅使用您自己的电脑屏幕上显示的链接重新配对。";
 "status_not_autopcb" = "该地址不是受支持的 AutoPCB 服务器。";
 "status_token_rejected" = "电脑拒绝了访问令牌。请使用最新的链接重新配对。";
+"status_checking" = "正在检查电脑…";
+"camera_unavailable" = "相机不可用。请改为粘贴链接。";
+"forget_warning" = "重新配对时，您需要 autopcb serve 显示的链接或二维码。";
 "about" = "关于和许可证";
 "pair_title" = "与您的电脑配对";
 "link_field" = "配对链接";
-"camera_unavailable" = "相机不可用。请改为粘贴链接。";
 "keychain_failed" = "无法将配对信息保存到钥匙串。";
+"cancel" = "取消";

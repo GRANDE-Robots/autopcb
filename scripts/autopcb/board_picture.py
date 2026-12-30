@@ -144,13 +144,13 @@ class BoardPicture:
         """An open connection, as wide on screen at every zoom.
 
         Outputs:
-            A line of 2 pixels, or a dot of 8 pixels when the ends coincide, as they do
-            for a connection to a copper area.
+            A dashed line of 2 pixels, or a dot of 8 pixels when the ends coincide, as
+            they do for a connection to a copper area.
         """
         start, end = connection["start"], connection["end"]
         width = 8 if start == end else 2
         line = self.line(start, end, width, BoardColors.OPEN).removesuffix("/>")
-        return f'{line} vector-effect="non-scaling-stroke"/>'
+        return f'{line} vector-effect="non-scaling-stroke" stroke-dasharray="5 5"/>'
 
     def drills(self, board: dict) -> list[str]:
         """The drill holes of the vias and pads."""

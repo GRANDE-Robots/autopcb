@@ -57,6 +57,8 @@ class HeldRunner(JobRunner):
 class ServeTests(unittest.TestCase):
     """Tests of the phone page: the token, the workspace projects and the job limits."""
 
+    TIME = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d"  # the local time before a line of the log
+
     def setUp(self):
         """Create a temporary workspace with one project.
 
@@ -162,6 +164,7 @@ class ServeTests(unittest.TestCase):
             log.getvalue().count("wrong access token from a\n"),
             TokenLockout.ATTEMPTS + 1,
         )
+        self.assertRegex(log.getvalue(), rf"^{self.TIME} autopcb serve: wrong access")
 
     def test_info_always_answers_and_its_wrong_tokens_count(self):
         wrong = {"Authorization": "Bearer wrong"}
@@ -332,11 +335,132 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(job.status, "paused")
         self.assertEqual(job.report, {"status": "paused", "best_preview_opens": 2})
 
-    def test_a_job_s_report_leaves_out_the_list_of_findings(self):
+    def test_a_job_s_report_counts_the_findings_and_leaves_out_their_list(self):
         counted = {"passed": False, "open_connections": 2}
-        report = {"status": "blocked", "native": {**counted, "findings": [{}, {}]}}
+        warning = {"check": "DRC", "severity": "warning", "positions_mm": []}
+        findings = [{**warning, "description": text} for text in ("Small", "Near")]
+        report = {"status": "blocked", "native": {**counted, "findings": findings}}
         job = self.run_command(f"print({json.dumps(report)!r})")
-        self.assertEqual(job.report, {"status": "blocked", "native": counted})
+        self.assertEqual(
+            job.report,
+            {
+                "status": "blocked",
+                "native": counted,
+                "found": "0 other errors · 2 warnings",
+            },
+        )
+
+    def test_a_job_ends_as_failed_whatever_went_wrong(self):
+        job = Job("apply", self.entry)
+        with mock.patch.object(self.runner, "command", side_effect=TypeError("odd")):
+            JobRunner._run(self.runner, job, 5)
+        self.assertEqual((job.status, job.report), ("failed", {"error": "odd"}))
+        self.assertIsNotNone(job.finished)
+
+    def test_a_job_tells_for_how_long_it_runs_or_ran(self):
+        job = Job("route", self.entry, started=100.0)
+        with mock.patch("time.time", return_value=142.7):
+            self.assertEqual(job.as_dict()["seconds"], 42)
+        job.finished = 105.5
+        self.assertEqual(job.as_dict()["seconds"], 5)
+
+    def cancelled(self, action: str, code: str, ready: str = "") -> tuple[dict, dict]:
+        """Cancel a job that runs some Python code.
+
+        Inputs:
+            action: Action of the job.
+            code: What its command runs.
+            ready: Name of the file that the command writes when it may be cancelled;
+                empty to cancel it before its process is there.
+        Outputs:
+            The job as the server answers the wish, and as it is once it has ended.
+        """
+        runner = JobRunner(self.runner.workspace)
+        self.app.runner = runner
+        command = [sys.executable, "-I", "-c", code]
+        held = threading.Event()
+
+        def made(*_):
+            """The command, once the test lets the job start its process."""
+            held.wait(10)
+            return command
+
+        with mock.patch.object(runner, "command", made):
+            job = runner.start(action, self.entry)
+            if ready:
+                held.set()
+                for _ in range(1000):
+                    if Path(ready).exists():
+                        break
+                    time.sleep(0.02)
+            status, answer = self.call("POST", "/api/cancel", {"job": job.id})
+            held.set()
+            for _ in range(1000):
+                if job.finished:
+                    break
+                time.sleep(0.02)
+        self.assertEqual(status, 200)
+        return json.loads(answer), job.as_dict()
+
+    def test_a_running_search_or_check_can_be_cancelled(self):
+        ready = Path(self.folder.name) / "ready"
+        scratch = Path(self.folder.name) / "scratch"
+        code = (
+            "import pathlib, tempfile, time\n"
+            f"pathlib.Path({str(scratch)!r}).write_text(tempfile.mkdtemp())\n"
+            f"pathlib.Path({str(ready)!r}).touch()\n"
+            "time.sleep(60)"
+        )
+        for action in ("route", "verify"):
+            for moment in ("", str(ready)):
+                with self.subTest(action=action, moment=moment):
+                    ready.unlink(missing_ok=True)
+                    asked, ended = self.cancelled(action, code, moment)
+                    self.assertEqual(
+                        (asked["status"], asked["can_cancel"]), ("running", False)
+                    )
+                    self.assertEqual(
+                        (ended["status"], ended["report"]), ("cancelled", {})
+                    )
+                    self.assertLess(ended["seconds"], 30)
+        # A process that Windows ends by force cannot delete its own files.
+        self.assertFalse(Path(scratch.read_text(encoding="utf-8")).exists())
+
+    def test_a_server_that_stops_leaves_no_temporary_folder_of_its_job(self):
+        code = (
+            "import sys, threading, time\n"
+            "from autopcb.serve import JobRunner\n"
+            "runner = JobRunner(None)\n"
+            "work = [sys.executable, '-I', '-c', 'import time; time.sleep(0.5)']\n"
+            "runner.command = lambda *_: work\n"
+            "asked = 'verify', 'a'\n"  # by a request, whose thread is a daemon
+            "threading.Thread(target=runner.start, args=asked, daemon=True).start()\n"
+            "while not any(job.process for job in [*runner.jobs.values()]):\n"
+            "    time.sleep(0.01)"
+        )
+        scratch = Path(self.folder.name) / "scratch"
+        scratch.mkdir()
+        temporary = dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(scratch))
+        environment = {**JobRunner.environment(), **temporary}
+        subprocess.run([sys.executable, "-c", code], env=environment, check=True)
+        self.assertEqual(list(scratch.iterdir()), [])
+
+    def test_a_job_that_changes_or_writes_files_is_not_cancelled(self):
+        asked, ended = self.cancelled("export", """print('{"status": "draft"}')""")
+        self.assertEqual((asked["can_cancel"], ended["status"]), (False, "draft"))
+        self.assertEqual(self.call("POST", "/api/cancel", {"job": "none"})[0], 404)
+
+    def test_a_job_that_ended_before_the_wish_keeps_its_result(self):
+        ready = Path(self.folder.name) / "ready"
+        code = (
+            "import pathlib, signal, time\n"
+            "signal.signal(signal.SIGTERM, lambda *_: None)\n"
+            """print('{"status": "paused"}', flush=True)\n"""
+            f"pathlib.Path({str(ready)!r}).touch()\n"
+            "time.sleep(1)"
+        )
+        ended = self.cancelled("route", code, str(ready))[1]
+        self.assertEqual(ended["status"], "paused")
 
     def test_a_running_preview_tells_how_far_it_is(self):
         seen = []
@@ -397,6 +521,18 @@ class ServeTests(unittest.TestCase):
                 b"POST /api/jobs HTTP/1.1\r\nContent-Length: 9999999\r\n\r\n"
             )
             self.assertIn(b" 401 ", client.recv(100))
+
+    def test_a_client_that_says_nothing_is_dropped_after_a_minute(self):
+        server = Server(self.app, "127.0.0.1", 0)
+        handler = server.http.RequestHandlerClass
+        self.assertEqual(handler.timeout, 60)
+        threading.Thread(target=server.run, daemon=True).start()
+        self.addCleanup(server.http.shutdown)
+        with (
+            mock.patch.object(handler, "timeout", 0.1),
+            socket.create_connection(server.http.server_address[:2], 10) as client,
+        ):
+            self.assertEqual(client.recv(1), b"")
 
     def test_server_starts_without_looking_up_a_host_name(self):
         with mock.patch("socket.getfqdn") as lookup:
@@ -574,6 +710,62 @@ globalThis.setInterval = (callback) => timers.push(callback);
 globalThis.clearInterval = (id) => { timers[id - 1] = null; };
 """
 
+    SCREEN = """
+/** An element that remembers what the page puts into it. */
+class Part {
+  constructor(tag, parts = []) { Object.assign(this, { tag, parts, words: "", marks: {}, built: 0, dataset: {}, style: {} }); }
+  get textContent() { return this.words + this.parts.map((part) => part.textContent ?? part).join(""); }
+  set textContent(words) { Object.assign(this, { words, parts: [] }); }
+  append(...parts) { this.parts.push(...parts); }
+  replaceChildren(...parts) { this.textContent = ""; this.append(...parts); this.built += 1; }
+  setAttribute(name, value) { this.marks[name] = value; }
+  removeAttribute(name) { delete this[name]; }
+  querySelector() { return this.inner ||= new Part("p"); }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  all() { return [this, ...this.parts.flatMap((part) => part.all ? part.all() : [])]; }
+}
+const parts = {}, actions = ["verify", "route", "export"].map(() => new Part("button"));
+const part = (id) => parts[id] ||= new Part(id);
+document.getElementById = part;
+document.createElement = (tag) => new Part(tag);
+document.querySelector = part;
+document.querySelectorAll = (which) => which === ".project" ? part("projects").parts : [
+  ...actions, ...(which.startsWith("main") ? part("jobs").all().filter((node) => node.tag === "button") : []),
+];
+URL.createObjectURL = (blob) => blob;
+URL.revokeObjectURL = () => {};
+globalThis.scrollTo = (across, down) => { part("scrolled").to = down; };
+const asked = [];
+const lost = async () => { throw new TypeError("Failed to fetch"); };
+const says = (body, status = 200) => async () => ({ ok: status < 400, status, json: async () => body, blob: async () => body });
+let answers = {};  // by path, for the requests to come
+globalThis.fetch = async (path, { body }) => {
+  const name = path.split("?")[0].slice(5) + (body ? "+" : "");
+  asked.push(body ? `${name} ${body}` : name);
+  return (answers[name] || says({ jobs: [], projects: [] }))();
+};
+const settled = () => new Promise((done) => setTimeout(done, 5));
+"""
+
+    def screen_output(self, *steps: str) -> list:
+        """What the page's document says after its script and some steps ran in Node.js.
+
+        Inputs:
+            steps: Script of each step, which returns a value.
+        Outputs:
+            The value of each step.
+        """
+        runs = "\n".join(
+            f"told.push(await (async () => {{ {step} }})());" for step in steps
+        )
+        tail = (
+            f"(async () => {{ {self.SCREEN}\nawait settled(); refresh(); await settled();"
+            f" asked.length = 0; const told = [];\n{runs}\n"
+            "console.log(JSON.stringify(told)); })();"
+        )
+        return json.loads(self.page_output(tail).splitlines()[-1])
+
     def page_output(self, tail: str, status: str = "200") -> str:
         """Run the page's script in Node.js and return what it prints.
 
@@ -661,11 +853,195 @@ setImmediate(async () => {
             self.page_output(tail).splitlines()[-4:],
             [
                 f"{silent}|{silent}",
-                "Board|No jobs yet.",
+                "Board|No jobs yet. Tap a project to begin.",
                 f"Board|{silent}",
-                "Board|No jobs yet.",
+                "Board|No jobs yet. Tap a project to begin.",
             ],
         )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_buttons_are_pale_until_the_server_has_answered(self):
+        preview = {"run_id": "r", "saved_board_opens": 4, "best_preview_opens": 0}
+        route = {"id": 1, "action": "route", "project": "a", "status": "paused"}
+        jobs = json.dumps({"jobs": [{**route, "finished": 1, "report": preview}]})
+        pale = "return document.querySelectorAll('main .act').map((node) => node.disabled);"
+        steps = (
+            f"answers.jobs = says({jobs}); await loadJobs(); {pale}",
+            f"answers['jobs+'] = lost; start('verify', {{}}, 'a'); {pale}",
+            f"await settled(); {pale}",
+            "return asked;",
+        )
+        before, waiting, after, asked = self.screen_output(*steps)
+        self.assertEqual((before[3:], waiting), ([False], [True] * 4))
+        self.assertEqual(after, [False] * 4)
+        self.assertEqual(
+            asked, ["jobs", 'jobs+ {"action":"verify","project":"a"}', "jobs"]
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_job_list_is_built_anew_only_when_a_job_has_changed(self):
+        job = {"id": 1, "action": "route", "project": "a", "status": "running"}
+        first = {**job, "seconds": 59}
+        step = {"event": "step", "step": "check"}
+        show = (
+            "answers.jobs = says({{ jobs: [{}] }}); await loadJobs();"
+            "return [part('jobs').built, part('jobs').textContent];"
+        )
+        shown = self.screen_output(
+            *(
+                show.format(json.dumps(state))
+                for state in (
+                    first,
+                    {**job, "seconds": 62},
+                    {**job, "seconds": 65, "report": {"step": step}},
+                )
+            ),
+            "answers.jobs = lost; await loadJobs(); return part('jobs').built;",
+            show.format(json.dumps(first)),
+        )
+        builds = [count for count, _ in (*shown[:3], shown[4])]
+        self.assertEqual(
+            [count - builds[0] for count in (*builds, shown[3])], [0, 0, 1, 3, 2]
+        )
+        for (_, text), clock in zip((*shown[:3], shown[4]), ("0:59", "1:02", "1:05")):
+            self.assertIn(clock, text)
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_only_the_time_of_a_running_job_is_kept_from_a_screen_reader(self):
+        job = {"id": 1, "action": "route", "project": "a", "status": "running"}
+        ended = {**job, "id": 2, "status": "paused", "finished": 1798628400}
+        jobs = json.dumps({"jobs": [{**job, "seconds": 5}, ended]})
+        silent, dated = self.screen_output(
+            f"answers.jobs = says({jobs}); await loadJobs();"
+            "return part('jobs').all().filter((node) => node.marks?.['aria-live'])"
+            ".map((node) => [node.marks['aria-live'], node.textContent]);",
+            "return part('jobs').textContent;",
+        )
+        self.assertEqual(silent, [["off", "0:05"]])
+        self.assertRegex(dated, r"Dec (29|30|31), \d+:\d\d")
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_job_that_can_be_cancelled_has_a_button_for_it(self):
+        job = {"id": "j", "action": "route", "project": "a", "status": "running"}
+        for can_cancel, pressed in (
+            (True, ['cancel+ {"job":"j"}', "jobs"]),
+            (False, []),
+        ):
+            jobs = json.dumps({"jobs": [{**job, "can_cancel": can_cancel}]})
+            with self.subTest(can_cancel=can_cancel):
+                buttons, asked = self.screen_output(
+                    f"answers.jobs = says({jobs}); await loadJobs(); asked.length = 0;"
+                    "globalThis.stop = part('jobs').all().filter((node) => node.tag === 'button');"
+                    "return stop.map((node) => node.textContent);",
+                    "stop.forEach((node) => node.onclick()); await settled(); return asked;",
+                )
+                self.assertEqual(buttons, ["Cancel"] if can_cancel else [])
+                self.assertEqual(asked, pressed)
+
+    CHOSEN = """
+part("projects").append(part("row"));
+part("header").offsetHeight = 50;
+part("selected").offsetTop = 600;
+const seen = () => [part("board").hidden, part("board").src || "", part("board-state").textContent];
+globalThis.seen = seen;
+answers["board.svg"] = () => new Promise((done, fail) => { globalThis.drawn = done; globalThis.failed = fail; });
+choose({ path: "a", name: "A" }, part("row"));
+await settled();
+"""
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_line_below_a_board_tells_whether_it_is_drawn(self):
+        loading, drawn, place = self.screen_output(
+            f"{self.CHOSEN} return seen();",
+            "drawn(await says('picture')()); await settled(); return seen();",
+            "return part('scrolled').to;",
+        )
+        self.assertEqual(loading, [True, "", "Loading…"])
+        self.assertEqual(drawn, [False, "picture", "Tap the board to enlarge it."])
+        # The chosen board is moved to just below the title bar.
+        self.assertEqual(place, 600 - 50 - 16)
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_board_is_asked_for_again_only_after_a_lost_connection(self):
+        for ending, told, again in (
+            (
+                "failed(new TypeError('Failed to fetch'))",
+                "Cannot reach",
+                ["Loading…", 1],
+            ),
+            ("drawn(await says({ error: 'No board' }, 400)())", "No board", None),
+        ):
+            with self.subTest(ending=ending):
+                shown, later = self.screen_output(
+                    f"{self.CHOSEN} {ending}; await settled(); asked.length = 0; return seen();",
+                    "await refresh(); await settled();"
+                    "return [part('board-state').textContent,"
+                    " asked.filter((name) => name === 'board.svg').length];",
+                )
+                self.assertTrue(shown[0])
+                self.assertTrue(shown[2].startswith(told), shown)
+                self.assertEqual(later, again or [told, 0])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_message_that_nothing_answered_goes_when_the_job_turns_up(self):
+        old = {"id": 1, "action": "verify", "project": "a", "status": "blocked"}
+        new = {**old, "id": 2, "action": "route", "status": "running"}
+        other = {**new, "id": 3, "project": "b"}
+        told = "await settled(); return part('message').open || false;"
+        steps = [
+            f"answers.jobs = says({{ jobs: {json.dumps(jobs)} }}); await loadJobs(); {told}"
+            for jobs in ([old], [other, old], [new, other, old])
+        ]
+        steps.insert(1, f"answers['jobs+'] = lost; start('route', {{}}, 'a'); {told}")
+        self.assertEqual(self.screen_output(*steps), [False, True, True, False])
+        refused = "answers['jobs+'] = says({ error: 'busy' }, 409);"
+        steps[1] = f"{refused} start('route', {{}}, 'a'); {told}"
+        self.assertEqual(self.screen_output(*steps), [False, True, True, True])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_preview_that_is_being_drawn_says_so(self):
+        report = {"run_id": "r", "saved_board_opens": 4, "best_preview_opens": 0}
+        route = {"id": 1, "action": "route", "project": "a", "status": "paused"}
+        jobs = json.dumps({"jobs": [{**route, "finished": 1, "report": report}]})
+        button = "return part('jobs').all().find((node) => node.tag === 'button').textContent;"
+        self.assertEqual(
+            self.screen_output(
+                f"answers.jobs = says({jobs}); await loadJobs(); {button}",
+                "answers['board.svg'] = () => new Promise((done) => { globalThis.drawn = done; });"
+                f"review('a', 'A', 'r'); await settled(); {button}",
+                f"drawn(await says('picture')()); await settled(); {button}",
+            ),
+            ["See the preview", "Loading…", "Apply this preview"],
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_red_and_green_are_kept_for_what_failed_and_what_is_done(self):
+        colors = {
+            "ok": ("native_passed", "preview_zero_opens", "saved_work_in_progress"),
+            "bad": ("blocked", "failed", "interrupted"),
+            "": ("running", "paused", "stalled", "cancelled", "draft"),
+        }
+        for color, states in colors.items():
+            jobs = [{"id": n, "action": "x", "status": s} for n, s in enumerate(states)]
+            shown = self.screen_output(
+                f"answers.jobs = says({{ jobs: {json.dumps(jobs)} }}); await loadJobs();"
+                "return part('jobs').all().map((node) => node.className || '')"
+                ".filter((name) => name.startsWith('pill'));"
+            )[0]
+            self.assertEqual(shown, [f"pill {color}"] * len(states))
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_both_dialogs_have_a_name_for_a_screen_reader(self):
+        page = PAGE.read_text("utf-8")
+        self.assertIn(
+            '<dialog id="message" aria-labelledby="reason"><p id="reason">', page
+        )
+        tail = """
+viewer.dialog = { setAttribute: (name, value) => console.log(name, value), showModal() {} };
+viewer.show = () => {};
+viewer.open({ naturalWidth: 1, naturalHeight: 1, src: "", alt: "Board preview of A" });
+"""
+        self.assertEqual(self.page_output(tail), "aria-label Board preview of A")
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_itself_tells_why_an_action_was_refused(self):
@@ -755,6 +1131,37 @@ answers.slow();
 Promise.all(drawn).then(() => console.log(picture.src));
 """
         self.assertEqual(self.page_output(tail).splitlines()[-1], "quick")
+
+    def told(self, job: dict) -> str:
+        """The page's words on a job."""
+        return self.page_output(f"console.log(summary({json.dumps(job)}));")
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_names_the_copy_of_the_board_before_an_apply(self):
+        for path in ("/home/a/preimages/1-A.kicad_pcb", "C:\\a\\1-A.kicad_pcb"):
+            self.assertEqual(
+                self.told({"action": "apply", "report": {"preimage": path}}),
+                "the board before is kept as 1-A.kicad_pcb",
+            )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_counts_what_a_check_found(self):
+        native = {"open_connections": 0, "passed": False}
+        report = {"native": native, "found": "0 errors · 2 warnings", "blockers": ["x"]}
+        self.assertEqual(
+            self.told({"action": "verify", "report": report}),
+            "0 open, checks do not pass · 0 errors · 2 warnings",
+        )
+        report = {"native": {**native, "passed": True}, "found": ""}
+        self.assertEqual(self.told({"report": report}), "0 open, checks pass")
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_tells_what_a_draft_still_lacks(self):
+        report = {"blockers": ["a", "b", "c", "d"], "package": "/results/draft"}
+        self.assertEqual(
+            self.told({"action": "export", "report": report}),
+            "a · b · c · more reasons: 1 · /results/draft",
+        )
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_says_once_why_nets_stay_open(self):
@@ -920,7 +1327,9 @@ place();
                 if log.getvalue():
                     break
                 time.sleep(0.02)
-        self.assertRegex(log.getvalue(), r"^Dropped a connection from 127\.0\.0\.1: ")
+        self.assertRegex(
+            log.getvalue(), rf"^{self.TIME} Dropped a connection from 127\.0\.0\.1: "
+        )
         self.assertNotIn("Traceback", log.getvalue())
         presented = ssl.get_server_certificate(server.http.server_address[:2])
         der = ssl.PEM_cert_to_DER_cert(presented)
@@ -931,7 +1340,10 @@ place();
     ):
         server = Server(self.app, "127.0.0.1", 0)
         self.addCleanup(server.http.server_close)
-        with mock.patch("sys.stderr", new_callable=io.StringIO) as log:
+        with (
+            mock.patch("sys.stderr", new_callable=io.StringIO) as log,
+            mock.patch("time.strftime", side_effect=("first", "second")),
+        ):
             for phone in ("192.168.1.7", "192.168.1.7", "192.168.1.8"):
                 try:
                     raise ssl.SSLError(1, "certificate unknown")
@@ -939,7 +1351,10 @@ place();
                     server.http.handle_error(None, (phone, 50000))
         self.assertEqual(
             [line.split(":")[0] for line in log.getvalue().splitlines()],
-            [f"Dropped a connection from 192.168.1.{phone}" for phone in (7, 8)],
+            [
+                f"{at} Dropped a connection from 192.168.1.{phone}"
+                for at, phone in (("first", 7), ("second", 8))
+            ],
         )
 
 

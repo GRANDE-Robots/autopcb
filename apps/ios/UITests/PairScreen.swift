@@ -21,9 +21,15 @@ struct PairScreen {
     func launchUnpaired() {
         launch(languages: "(en)")
         if !app.buttons["pairButton"].waitForExistence(timeout: 10) {
-            app.buttons["Forget this computer"].tap()
+            forget()
         }
         XCTAssertTrue(app.buttons["pairButton"].waitForExistence(timeout: 10))
+    }
+
+    /// Taps Forget this computer on the main screen and confirms it.
+    func forget() {
+        app.buttons["Forget this computer"].tap()
+        app.alerts.buttons["Forget this computer"].tap()
     }
 
     /// Types a link into the pair screen and taps Pair.

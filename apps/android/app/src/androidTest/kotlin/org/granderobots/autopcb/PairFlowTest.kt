@@ -1,6 +1,7 @@
 /*
  * PairFlowTest.kt: drives the pair and main screens against a FakeServer: ready, token
- * rejected, unreachable, and a stored token the server no longer accepts.
+ * rejected, unreachable, a stored token the server no longer accepts, and a pairing
+ * that is forgotten.
  *
  * Copyright: GRANDE Robots and Aaron John Sabu
  */
@@ -9,7 +10,9 @@ package org.granderobots.autopcb
 
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.Espresso.openActionBarOverflowOrOptionsMenu
 import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.action.ViewActions.scrollTo
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
@@ -82,11 +85,32 @@ class PairFlowTest {
             screen.eventually { onView(withId(R.id.overlay_text)).check(matches(withText(R.string.status_token_rejected))) }
             onView(withId(R.id.retry_button)).check(matches(not(isDisplayed())))
             assertEquals("old-token", store.load()?.token)
-            onView(withId(R.id.pair_again_button)).perform(click())
+            onView(withId(R.id.pair_again_button)).perform(scrollTo(), click())
             screen.pairWith("http://127.0.0.1:${server.port}/#token=$token")
             screen.eventually { assertEquals("\"AutoPCB\"", screen.evaluateOnMainScreen(pageText)) }
         }
         assertEquals(token, store.load()?.token)
+    }
+
+    /** Opens the menu of the main screen and taps Forget this computer. */
+    private fun askToForget() {
+        openActionBarOverflowOrOptionsMenu(InstrumentationRegistry.getInstrumentation().targetContext)
+        onView(withText(R.string.forget)).perform(click())
+        onView(withText(R.string.forget_warning)).check(matches(isDisplayed()))
+    }
+
+    @Test
+    fun aComputerIsForgottenOnlyAfterAYes() {
+        store.save(PairingLink(Origin("http", "127.0.0.1", server.port), token))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            askToForget()
+            onView(withText(android.R.string.cancel)).perform(click())
+            assertEquals(token, store.load()?.token)
+            askToForget()
+            onView(withId(android.R.id.button1)).perform(click())
+            screen.eventually { onView(withId(R.id.pair_button)).check(matches(isDisplayed())) }
+            assertNull(store.load())
+        }
     }
 
     @Test

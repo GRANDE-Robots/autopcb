@@ -19,8 +19,10 @@
     <string name="status_untrusted">The computer presented a different certificate than when you paired. If you did not delete AutoPCB\'s saved certificate on that computer, someone may be intercepting the connection. Pair again only with a link shown on your own computer\'s screen.</string>
     <string name="status_not_autopcb">That address is not a supported AutoPCB server.</string>
     <string name="status_token_rejected">The computer rejected the access token. Pair again with the newest link.</string>
+    <string name="status_checking">Checking the computer…</string>
+    <string name="camera_unavailable">The camera is not available. Paste the link instead.</string>
+    <string name="forget_warning">To pair again you need the link or the QR code that autopcb serve shows.</string>
     <string name="about">About and licenses</string>
     <string name="scan_prompt">Scan the QR code shown by autopcb serve</string>
-    <string name="status_checking">Checking the computer…</string>
     <string name="status_ready">Paired.</string>
 </resources>

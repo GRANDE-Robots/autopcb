@@ -115,6 +115,7 @@ class Desktop(QMainWindow):
         "route": "Preparing the routing preview",
         "compare": "Drawing the preview",
         "apply": "Saving the routing to the KiCad board",
+        "undo": "Putting back the board from before the Apply",
         "verify": "Checking the saved board with KiCad",
         "export": "Making the fabrication package",
     }
@@ -368,6 +369,26 @@ class Desktop(QMainWindow):
         self.stand_out(self.apply_button, ready)
         self.stand_out(self.preview_button, not ready)
 
+    @staticmethod
+    def moment(time: str) -> str:
+        """An ISO 8601 time as date and time of day on this computer."""
+        return f"{datetime.fromisoformat(time).astimezone():%Y-%m-%d %H:%M}"
+
+    def offer_undo(self, step: dict | None) -> None:
+        """Allow undoing the Apply that wrote the saved board, if one did.
+
+        Inputs:
+            step: ``undo`` of an inspect report.
+        """
+        self.undoable = step
+        self.undo_button.setEnabled(bool(step))
+        self.undo_button.setToolTip(
+            "Puts back the board from before the Apply of "
+            f"{self.moment(step['applied_at'])} and keeps a copy of the present one."
+            if step
+            else "There is no Apply to undo on this board."
+        )
+
     def _requirements(self):
         """Build the New board tab: the requirements text and its three buttons."""
         page, box = self._panel("What should the board do?", self)
@@ -441,8 +462,13 @@ class Desktop(QMainWindow):
         self.offer_apply(False)
         self.preview_button.setEnabled(False)
         box.addLayout(bar)
-        # Beside the buttons it would keep the window from getting narrow.
-        box.addWidget(self.move_parts)
+        # Beside the buttons these would keep the window from getting narrow.
+        below = QHBoxLayout()
+        below.addWidget(self.move_parts)
+        below.addStretch()
+        self.undo_button = self.button("Undo apply", self.undo_apply, below)
+        self.offer_undo(None)
+        box.addLayout(below)
         split = QSplitter()
         original, a = self._panel("Saved", self)
         candidate, b = self._panel("Preview", self)
@@ -851,6 +877,7 @@ class Desktop(QMainWindow):
         self.project_label.setText(self.location.name)
         self.run_id = self.reviewed = None
         self.offer_apply(False)
+        self.offer_undo(None)
         self.resume.setEnabled(False)
         self.findings.clear()
         self.last_check = LastCheck(self.CHECKS)
@@ -865,11 +892,12 @@ class Desktop(QMainWindow):
         self.start("inspect", loaded or self.show_saved)
         self.selected.emit(self.location)
 
-    def show_saved(self, result):
+    def show_saved(self, result, said=""):
         """Show the saved board and its size, and say whether it can be routed.
 
         Inputs:
             result: Inspect report.
+            said: What to say instead, after a job that replaced the board.
         """
         geometry = result["geometry"]
         self.unrouted = []
@@ -882,6 +910,7 @@ class Desktop(QMainWindow):
         self.before.tell("The saved board has nothing to show yet.")
         self.before.show_board(geometry)
         self.preview_button.setEnabled(result["schematic"])
+        self.offer_undo(result.get("undo"))
         if not result["schematic"]:
             name = self.location.with_suffix(".kicad_sch").name
             text = (
@@ -902,11 +931,11 @@ class Desktop(QMainWindow):
                 "Its folder is write-protected, so Apply cannot save there. Copy the "
                 "project to a folder of your own and open the copy."
             )
-        self.say(f"{text} {protected}".strip())
+        self.say(said or f"{text} {protected}".strip())
         if (kept := result.get("kept_preview")) and not self.reviewed:
             self.parts_fixed = kept["keep_placement"]
-            ended = datetime.fromisoformat(kept["ended_at"]).astimezone()
-            note = f"An earlier run left this preview on {ended:%Y-%m-%d %H:%M}."
+            ended = self.moment(kept["ended_at"])
+            note = said or f"An earlier run left this preview on {ended}."
             self.route_ready(kept, f"{note} {protected}".strip())
 
     @staticmethod
@@ -1156,7 +1185,7 @@ class Desktop(QMainWindow):
             result: Report of the preview, or the ``kept_preview`` of an inspect report. A
                 preview with fewer opens than the saved board is compared with it. The
                 status says how the run ended.
-            note: What else to say about the preview.
+            note: What to say before the outcome.
         """
         self.run_id = result["run_id"]
         self.cautions = self.ended = ""
@@ -1166,20 +1195,21 @@ class Desktop(QMainWindow):
             result.get("best_preview_opens"),
         )
         self.resume.setEnabled(result["status"] != "preview_zero_opens")
-        note = note or result.get("failure", "")
+        failure = result.get("failure", "")
         if not isinstance(before, int) or not isinstance(after, int):
             self.say(
-                note or self.why_open(result) or "The board could not be read.",
+                failure or self.why_open(result) or "The board could not be read.",
                 failed=True,
             )
             return
         more_to_try = {"paused": True, "stalled": False}.get(result["status"])
         outcome = RunOutcome(before, after, more_to_try, self.parts_fixed)()
         if after < before:
-            self.review((self.run_id, before, after), f"{outcome} {note}".strip())
+            told = " ".join(filter(None, (note, outcome, failure)))
+            self.review((self.run_id, before, after), told)
             return
         self.show_counts(before, after)
-        self.say(f"{outcome} {note or self.why_open(result)}".strip())
+        self.say(f"{outcome} {failure or self.why_open(result)}".strip())
 
     def show_counts(self, before: int, after: int) -> None:
         """Name the open connections of the saved board and the preview above them."""
@@ -1332,26 +1362,56 @@ class Desktop(QMainWindow):
                 the board before, and whether a KiCad window that has the board open
                 shows it.
         """
-        copy = Path(result["preimage"])
         outcome = self.open_connections(result["saved_opens"], result["preview_opens"])
+        self.board_replaced(
+            result, "Saved to the KiCad board.", outcome, "Undo apply puts it back."
+        )
+
+    def undo_apply(self):
+        """Put back the board from before the Apply that wrote the saved one.
+
+        That can be taken back too, so there is no question. The copy names the Apply, so
+        that a board which another window has changed since stays as it is.
+        """
+        if self.undoable:
+            copy = Path(self.undoable["preimage"]).name
+            self.start("undo", self.undone, copy)
+
+    def undone(self, result):
+        """Reload the board that came back.
+
+        Inputs:
+            result: Undo report with the time of the Apply, and as after an Apply the copy
+                of the board before and what KiCad shows.
+        """
+        when = self.moment(result["applied_at"])
+        said = f"The board from before the Apply of {when} is saved again."
+        self.board_replaced(result, said)
+
+    def board_replaced(self, result, said: str, outcome="", way_back="") -> None:
+        """Load the saved board again and say what a job did to it.
+
+        Inputs:
+            result: Apply or undo report.
+            said: What the job did.
+            outcome: How the open connections changed.
+            way_back: How to get the board before again.
+        """
+        copy = Path(result["preimage"])
         window = {
             None: "",
-            True: " KiCad shows it.",
-            False: " Choose File > Revert in KiCad now: its window still shows the old "
+            True: "KiCad shows it.",
+            False: "Choose File > Revert in KiCad now: its window still shows the old "
             "board, and saving there would put it back.",
         }[result["shown_in_kicad"]]
-
-        def loaded(inspected):
-            """Show the reloaded board and the outcome of the save."""
-            self.show_saved(inspected)
-            self.say(
-                f"Saved to the KiCad board.{window} {outcome} The board before is kept "
-                f"as {copy.name} in {copy.parent}."
-            )
-
-        self.select_project(self.location, loaded)
+        kept = f"The replaced board is kept as {copy.name} in {copy.parent}."
+        texts = (said, window, outcome, kept, way_back, result.get("record_error"))
+        told = " ".join(filter(None, texts))
+        self.select_project(
+            self.location, lambda inspected: self.show_saved(inspected, told)
+        )
         if window:
-            self.notice(window.strip())
+            self.notice(window)
 
     def findings_ready(self, result):
         """List what a verification found in the Verify tab, one row for each message.

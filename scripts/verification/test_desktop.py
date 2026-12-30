@@ -822,13 +822,17 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.assertIn(
                     f"kept as before.kicad_pcb in {copy.parent}.", window.status.text()
                 )
+                self.assertIn("Undo apply puts it back.", window.status.text())
                 self.assertFalse(window.apply_button.isEnabled())
                 self.assertTrue(window.preview_button.property("primary"))
                 self.assertIn(
                     "Open connections: 13 before, 1 after", window.status.text()
                 )
-                window.preview_saved({**report, "shown_in_kicad": False})
+                old = {"shown_in_kicad": False, "record_error": "The record is old."}
+                window.preview_saved({**report, **old})
                 self.assertIn("Choose File > Revert in KiCad", window.status.text())
+                start.call_args.args[1](self.inspected())
+                self.assertIn("The record is old.", window.status.text())
 
     def test_a_window_without_a_project_asks_for_one(self):
         from autopcb.desktop import Desktop
@@ -1154,6 +1158,74 @@ class DesktopWorkflowTests(unittest.TestCase):
                 window.show_saved(loaded)
                 self.assertEqual(order, [loaded["geometry"]])
 
+    def test_an_apply_can_be_undone_and_says_what_it_did(self):
+        window = self._window()
+        window.location = window.location / "amp.kicad_pro"
+        self.assertFalse(window.undo_button.isEnabled())
+        self.assertIn("no Apply to undo", window.undo_button.toolTip())
+        step = {
+            "preimage": str(window.location.parent / "first.kicad_pcb"),
+            "applied_at": "2026-12-30T10:00:00.500000+00:00",
+        }
+        kept = {
+            "run_id": "a" * 32,
+            "status": "preview_zero_opens",
+            "saved_board_opens": 9,
+            "best_preview_opens": 0,
+            "keep_placement": True,
+            "ended_at": "2026-12-30T10:00:00+00:00",
+        }
+        undone = {
+            "status": "undone",
+            "applied_at": step["applied_at"],
+            "preimage": str(window.location.parent / "second.kicad_pcb"),
+            "record_error": None,
+        }
+        with (
+            patch.object(window, "start", return_value=True) as start,
+            patch.object(window.before, "show_board"),
+        ):
+            window.show_saved({**self.inspected(0), "undo": step})
+            self.assertTrue(window.undo_button.isEnabled())
+            self.assertRegex(window.undo_button.toolTip(), r"Apply of 2026-12-\d\d \d")
+            window.undo_button.click()
+            start.assert_called_once_with("undo", window.undone, "first.kicad_pcb")
+
+            for shown, error, window_text in (
+                (None, None, ""),
+                (True, None, "KiCad shows it."),
+                (False, "The record is old.", "Choose File > Revert in KiCad now"),
+            ):
+                with self.subTest(shown=shown):
+                    window.undone(
+                        {**undone, "shown_in_kicad": shown, "record_error": error}
+                    )
+                    self.assertFalse(window.undo_button.isEnabled())
+                    action, loaded = start.call_args.args
+                    self.assertEqual(action, "inspect")
+                    loaded({**self.inspected(9), "kept_preview": kept, "undo": None})
+                    action, compared, run_id = start.call_args.args
+                    self.assertEqual((action, run_id), ("compare", kept["run_id"]))
+                    compared(
+                        {
+                            "before": {},
+                            "after": {},
+                            "moved_parts": [],
+                            "pairs_side_by_side": [],
+                            "pairs_as_tracks": [],
+                            "rules_left_to_kicad": [],
+                            "measured": {},
+                        }
+                    )
+                    told = window.status.text()
+                    self.assertRegex(told, r"^The board from before the Apply of 2026")
+                    self.assertIn("is kept as second.kicad_pcb in", told)
+                    self.assertIn("Apply preview saves the board to KiCad.", told)
+                    self.assertNotIn("An earlier run left", told)
+                    self.assertIn(window_text, told)
+                    self.assertIn(error or "", told)
+                    self.assertTrue(window.apply_button.isEnabled())
+
     @staticmethod
     def verified(opens=0, findings=()) -> dict:
         """A verify report of the board that ``inspected`` reports."""
@@ -1301,6 +1373,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         for action, told in (
             ("export", "Wait for the active job or cancel it before closing."),
             ("apply", "Wait until the job has ended, then close."),
+            ("undo", "Wait until the job has ended, then close."),
         ):
             with self.subTest(action=action), patch.object(window, "_launch", launch):
                 window.start(action)

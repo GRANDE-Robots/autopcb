@@ -875,7 +875,9 @@ class ServeTests(unittest.TestCase):
         ):
             status = cli.main([*chosen, *before, "serve", "--port", "0", *arguments])
         printed.flush()
-        return status, printed.buffer.getvalue().decode(encoding)
+        # Windows ends each line with CR LF, which a reader of the output takes off.
+        text = printed.buffer.getvalue().decode(encoding)
+        return status, text.replace("\r\n", "\n")
 
     def test_serve_keeps_its_token_across_restarts_until_a_new_one_is_asked_for(self):
         first = self.serve()

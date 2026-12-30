@@ -5,6 +5,7 @@ Regression coverage for portable project selection and the native product flow.
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+import errno
 from hashlib import sha256
 import io
 import json
@@ -243,8 +244,35 @@ class ProjectIntakeTests(unittest.TestCase):
                 ProjectProfile.declared_pairs(root, {"P", "/P", "N"})
 
 
+class FullDisk(io.FileIO):
+    """A new file on a disk without free space."""
+
+    def write(self, _data):
+        """Refuse every write."""
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+
 class WorkspaceTests(unittest.TestCase):
     """Tests for the command line workspace, its exit codes and managed projects."""
+
+    def test_a_new_record_is_whole_or_missing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "autopcb.json"
+
+            def full(path, mode, **options):
+                """Open a file that cannot be written."""
+                return io.TextIOWrapper(io.BufferedWriter(FullDisk(path, mode)))
+
+            with (
+                mock.patch.object(Path, "open", full),
+                self.assertRaisesRegex(OSError, "No space left"),
+            ):
+                jobs.write_json(target, {"schema": 1})
+            self.assertFalse(target.exists())
+            jobs.write_json(target, {"schema": 1})
+            with self.assertRaises(FileExistsError):
+                jobs.write_json(target, {"schema": 2})
+            self.assertEqual(json.loads(target.read_text()), {"schema": 1})
 
     def test_route_exit_status_distinguishes_zero_opens_from_exhaustion(self):
         with mock.patch("signal.signal"), mock.patch("builtins.print"):

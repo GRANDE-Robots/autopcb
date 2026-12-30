@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+
 from core.kicad_campaign import CampaignPlanner
 from core.pcb_io import copper_boundary
 from core.project import native_path

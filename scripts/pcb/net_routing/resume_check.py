@@ -7,19 +7,20 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 from pathlib import Path
+
 from core.project import native_path
 from pcb.net_routing.controller import new_style_issues
 from pcb.net_routing.isolation import run_native
-from pcb.net_routing.native import Snapshot
-from pcb.net_routing.native import sha
+from pcb.net_routing.native import Snapshot, sha
 from pcb.net_routing.native_preview import NativePreview
 from pcb.net_routing.prepare import prepare_project
 from pcb.net_routing.report_check import verify_resume_reports
-from pcb.net_routing.style import audit_style
-from pcb.net_routing.style import normalize_segment_identities
-from pcb.route_validation import _broken_existing_connections
-from pcb.route_validation import _net_identities
-from pcb.route_validation import _segment_identities
+from pcb.net_routing.style import audit_style, normalize_segment_identities
+from pcb.route_validation import (
+    _broken_existing_connections,
+    _net_identities,
+    _segment_identities,
+)
 
 
 class SameSnapshotInputs:

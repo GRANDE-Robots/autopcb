@@ -8,20 +8,13 @@ from __future__ import annotations
 import heapq
 import itertools
 import math
-from typing import Callable
-from typing import TYPE_CHECKING
-from pcb.grid.copper import Segment
-from pcb.grid.copper import Via
-from pcb.grid.headings import DIRECTIONS
-from pcb.grid.headings import staircase_history
-from pcb.grid.points import Point
-from pcb.grid.points import _guide_distance
-from pcb.grid.points import _octilinear_lower_bound
-from pcb.grid.route import NoGridRoute
-from pcb.grid.route import Route
-from pcb.grid.route import SearchLimitReached
-from pcb.grid.units import NM_PER_MM
-from pcb.grid.units import to_mm
+from typing import TYPE_CHECKING, Callable
+
+from pcb.grid.copper import Segment, Via
+from pcb.grid.headings import DIRECTIONS, staircase_history
+from pcb.grid.points import Point, _guide_distance, _octilinear_lower_bound
+from pcb.grid.route import NoGridRoute, Route, SearchLimitReached
+from pcb.grid.units import NM_PER_MM, to_mm
 
 if TYPE_CHECKING:
     from pcb.grid.router import GridRouter

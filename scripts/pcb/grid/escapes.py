@@ -9,8 +9,8 @@ import itertools
 import math
 from collections.abc import Set
 from functools import partial
-from typing import Iterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterator
+
 from pcb.grid.points import Point
 from pcb.grid.route import NoGridRoute
 

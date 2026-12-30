@@ -10,11 +10,11 @@ import tempfile
 import time
 from itertools import product
 from pathlib import Path
+
 from core.kicad_campaign import CampaignPlanner
 from core.pcb_io import copper_boundary
 from core.project import native_path
-from pcb.widths.proofs import ConnectivityRegression
-from pcb.widths.proofs import EditProofs
+from pcb.widths.proofs import ConnectivityRegression, EditProofs
 from pcb.widths.route_ends import RouteEnds
 from pcb.widths.series import SeriesRuns
 

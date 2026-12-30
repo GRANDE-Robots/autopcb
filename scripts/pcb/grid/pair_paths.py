@@ -7,6 +7,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 from contextlib import contextmanager
+
 from pcb.grid.route import Route
 
 

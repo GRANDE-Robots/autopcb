@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+
 from core.console import RefusalMessage
 from core.paths import required_policy
 from core.pcb_io import quiet_duplicate_image_handlers

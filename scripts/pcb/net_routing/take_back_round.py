@@ -11,17 +11,18 @@ import math
 import threading
 from collections.abc import Callable
 from typing import TYPE_CHECKING
-from pcb.net_routing.branch_checks import _branch_measurements
-from pcb.net_routing.branch_checks import _validated_board
-from pcb.net_routing.branch_checks import _verify_cumulative_reference_native
-from pcb.net_routing.branch_checks import insert_reference_repairs
+
+from pcb.net_routing.branch_checks import (
+    _branch_measurements,
+    _validated_board,
+    _verify_cumulative_reference_native,
+    insert_reference_repairs,
+)
 from pcb.net_routing.controller import make_work_plan
 from pcb.net_routing.coupled_pairs import drawn_pairs
 from pcb.net_routing.isolation import run_native
-from pcb.net_routing.native import Snapshot
-from pcb.net_routing.native import sha
-from pcb.net_routing.native_preview import NativePreview
-from pcb.net_routing.native_preview import _replan
+from pcb.net_routing.native import Snapshot, sha
+from pcb.net_routing.native_preview import NativePreview, _replan
 from pcb.net_routing.prepare import prepare_project
 from pcb.net_routing.preview_judge import PreviewJudge
 from pcb.net_routing.resources import MIN_NATIVE_BYTES
@@ -30,9 +31,7 @@ from pcb.net_routing.round_queue import RoundQueue
 from pcb.net_routing.search_budget import apply_search_budget
 from pcb.net_routing.search_round import SearchRound
 from pcb.net_routing.steps import StepNews
-from pcb.net_routing.take_back import TakeBackTurns
-from pcb.net_routing.take_back import TrimmedDraft
-from pcb.net_routing.take_back import take_back
+from pcb.net_routing.take_back import TakeBackTurns, TrimmedDraft, take_back
 
 if TYPE_CHECKING:
     from pcb.net_routing.runner import RunSession

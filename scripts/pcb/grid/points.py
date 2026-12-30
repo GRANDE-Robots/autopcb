@@ -8,9 +8,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from typing import Iterable
-from pcb.grid.units import NM_PER_MM
-from pcb.grid.units import mm
-from pcb.grid.units import to_mm
+
+from pcb.grid.units import NM_PER_MM, mm, to_mm
 
 
 class OctilinearLowerBound:

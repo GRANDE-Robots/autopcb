@@ -9,6 +9,7 @@ import json
 import re
 from collections import Counter
 from decimal import Decimal
+
 from pcb.widths.proofs import ConnectivityRegression
 
 

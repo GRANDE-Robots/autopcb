@@ -9,11 +9,10 @@ import math
 from collections import OrderedDict
 from collections.abc import Set
 from functools import cached_property
-from typing import Callable
-from typing import ClassVar
+from typing import Callable, ClassVar
+
 from pcb.grid.obstacle import Obstacle
-from pcb.grid.points import Point
-from pcb.grid.points import _point_near_segment
+from pcb.grid.points import Point, _point_near_segment
 
 
 class Coverage:

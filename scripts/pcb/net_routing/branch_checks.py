@@ -9,10 +9,10 @@ from __future__ import annotations
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
+
 from core.kicad_campaign import CampaignPlanner
 from core.project import native_path
-from pcb.net_routing.native import Snapshot
-from pcb.net_routing.native import sha
+from pcb.net_routing.native import Snapshot, sha
 from pcb.net_routing.native_preview import NativePreview
 from pcb.net_routing.reference_repair import compile_reference_repairs
 

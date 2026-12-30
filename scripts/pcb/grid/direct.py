@@ -6,16 +6,13 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import math
-from typing import Callable
-from typing import Iterable
+from typing import Callable, Iterable
+
 from core.compat import strict_zip
-from pcb.grid.copper import Segment
-from pcb.grid.copper import Via
-from pcb.grid.points import Point
-from pcb.grid.points import _guide_distance
+from pcb.grid.copper import Segment, Via
+from pcb.grid.points import Point, _guide_distance
 from pcb.grid.route import Route
-from pcb.grid.units import NM_PER_MM
-from pcb.grid.units import mm
+from pcb.grid.units import NM_PER_MM, mm
 
 
 class DirectRoutes:

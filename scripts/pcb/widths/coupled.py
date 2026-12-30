@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
-from core.project import PROFILE_NAME
-from core.project import native_path
+
+from core.project import PROFILE_NAME, native_path
 from pcb.widths.edit import WidthEdit
 from pcb.widths.reroute import WidthReroute
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+
 from pcb.widths.coupled import CoupledWidening
 from pcb.widths.edit import WidthEdit
 from pcb.widths.findings import DrcFindings

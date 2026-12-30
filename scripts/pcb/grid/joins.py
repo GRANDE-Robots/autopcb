@@ -6,6 +6,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import math
+
 from pcb.grid.copper import Segment
 from pcb.grid.points import _guide_distance
 from pcb.grid.route import Route

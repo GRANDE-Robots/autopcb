@@ -6,6 +6,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import math
+
 from core.pcb_io import typed_copper
 
 

@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from pcb.grid.copper import Segment
-from pcb.grid.copper import Via
+
+from pcb.grid.copper import Segment, Via
 
 
 @dataclass(frozen=True)

@@ -6,10 +6,9 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import math
-from collections import defaultdict
-from collections import deque
-from core.pcb_io import copper_boundary
-from core.pcb_io import typed_copper
+from collections import defaultdict, deque
+
+from core.pcb_io import copper_boundary, typed_copper
 
 
 class SeriesRuns:

@@ -8,16 +8,17 @@ from __future__ import annotations
 
 import hashlib
 from copy import deepcopy
+
 from core.project import native_path
 from pcb.move_scope import MoveScope
-from pcb.net_routing.branch_checks import _branch_measurements
-from pcb.net_routing.branch_checks import _validated_board
-from pcb.net_routing.branch_checks import _verify_cumulative_reference_native
+from pcb.net_routing.branch_checks import (
+    _branch_measurements,
+    _validated_board,
+    _verify_cumulative_reference_native,
+)
 from pcb.net_routing.isolation import run_native
-from pcb.net_routing.native import Snapshot
-from pcb.net_routing.native import sha
-from pcb.net_routing.native_preview import NativePreview
-from pcb.net_routing.native_preview import _replan
+from pcb.net_routing.native import Snapshot, sha
+from pcb.net_routing.native_preview import NativePreview, _replan
 from pcb.net_routing.preview_judge import PreviewJudge
 from pcb.net_routing.protection import ProtectedState
 from pcb.net_routing.resume_check import verify_resume_board

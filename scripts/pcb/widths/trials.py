@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+
 from core.kicad_campaign import CampaignPlanner
 from pcb.widths.covered import CoveredCopper
 from pcb.widths.edit import WidthEdit
 from pcb.widths.findings import DrcFindings
 from pcb.widths.necks import NeckRegions
-from pcb.widths.proofs import ConnectivityRegression
-from pcb.widths.proofs import EditProofs
+from pcb.widths.proofs import ConnectivityRegression, EditProofs
 
 
 class TrialChecks:

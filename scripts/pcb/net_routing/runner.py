@@ -12,38 +12,33 @@ import time
 import uuid
 from copy import deepcopy
 from pathlib import Path
-from core.paths import asset_root
-from core.paths import config_path
-from core.paths import results_path
+
+from core.paths import asset_root, config_path, results_path
 from core.project import native_path
-from pcb.move_scope import MoveScope
-from pcb.move_scope import moved_parts
-from pcb.net_routing.branch_checks import _reference_repairs_native
-from pcb.net_routing.branch_checks import insert_reference_repairs
+from pcb.move_scope import MoveScope, moved_parts
+from pcb.net_routing.branch_checks import (
+    _reference_repairs_native,
+    insert_reference_repairs,
+)
 from pcb.net_routing.class_dimensions import board_policy
-from pcb.net_routing.controller import conflict_policy
-from pcb.net_routing.controller import encode_checkpoint
-from pcb.net_routing.controller import make_work_plan
+from pcb.net_routing.controller import (
+    conflict_policy,
+    encode_checkpoint,
+    make_work_plan,
+)
 from pcb.net_routing.coupled_pairs import drawn_pairs
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.model import Limits
-from pcb.net_routing.native import Snapshot
-from pcb.net_routing.native import sha
+from pcb.net_routing.native import Snapshot, sha
 from pcb.net_routing.pair_round import PairRound
 from pcb.net_routing.prepare import prepare_project
 from pcb.net_routing.protection import ProtectedState
 from pcb.net_routing.recovery import RecoveryPolicy
-from pcb.net_routing.run_progress import _progress_elapsed
-from pcb.net_routing.run_progress import _progress_sample
+from pcb.net_routing.run_progress import _progress_elapsed, _progress_sample
 from pcb.net_routing.run_restore import RunRestore
-from pcb.net_routing.run_sources import _check_sources
-from pcb.net_routing.run_sources import _source_hashes
-from pcb.net_routing.run_status import PreviewStatus
-from pcb.net_routing.run_status import read_status
-from pcb.net_routing.run_store import RunState
-from pcb.net_routing.run_store import _exclusive
-from pcb.net_routing.run_store import _run_id
-from pcb.net_routing.run_store import _save
+from pcb.net_routing.run_sources import _check_sources, _source_hashes
+from pcb.net_routing.run_status import PreviewStatus, read_status
+from pcb.net_routing.run_store import RunState, _exclusive, _run_id, _save
 from pcb.net_routing.search_budget import apply_search_budget
 from pcb.net_routing.search_round import SearchRound
 from pcb.net_routing.take_back import TakeBackTurns

@@ -7,16 +7,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from core.paths import asset_root
-from core.paths import config_path
-from core.paths import stored_result
+
+from core.paths import asset_root, config_path, stored_result
 from core.project import native_path
-from pcb.net_routing.native import Snapshot
-from pcb.net_routing.native import sha
+from pcb.net_routing.native import Snapshot, sha
 from pcb.net_routing.pair_round import PairRound
 from pcb.net_routing.run_sources import _source_hashes
-from pcb.net_routing.run_store import _exclusive
-from pcb.net_routing.run_store import _run_id
+from pcb.net_routing.run_store import _exclusive, _run_id
 from pcb.net_routing.take_back import TakeBackTurns
 
 

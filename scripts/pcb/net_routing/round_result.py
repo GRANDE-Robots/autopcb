@@ -6,11 +6,14 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import time
+
 from core.compat import strict_zip
 from pcb.net_routing.attempt_summary import summarize_attempts
-from pcb.net_routing.branch_checks import _reference_repairs_native
-from pcb.net_routing.branch_checks import _validated_board
-from pcb.net_routing.branch_checks import insert_reference_repairs
+from pcb.net_routing.branch_checks import (
+    _reference_repairs_native,
+    _validated_board,
+    insert_reference_repairs,
+)
 from pcb.net_routing.controller import encode_checkpoint
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.lookahead import _neutral_lookahead
@@ -18,8 +21,7 @@ from pcb.net_routing.native import sha
 from pcb.net_routing.native_preview import _replan
 from pcb.net_routing.preview_judge import PreviewJudge
 from pcb.net_routing.round_queue import RoundQueue
-from pcb.net_routing.run_progress import _progress_elapsed
-from pcb.net_routing.run_progress import _progress_sample
+from pcb.net_routing.run_progress import _progress_elapsed, _progress_sample
 from pcb.net_routing.run_store import _save
 from pcb.net_routing.take_back import TakeBackTurns
 

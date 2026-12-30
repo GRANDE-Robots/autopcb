@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import collections
 import json
-from pcb.route_validation import _new_dangling_indices
-from pcb.route_validation import added_violation_keys
-from pcb.route_validation import changed_errors
+
+from pcb.route_validation import (
+    _new_dangling_indices,
+    added_violation_keys,
+    changed_errors,
+)
 
 
 class NativeErrorCheck:

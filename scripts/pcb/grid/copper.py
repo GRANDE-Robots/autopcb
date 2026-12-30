@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import cached_property
-from typing import ClassVar
-from typing import Iterator
+from typing import ClassVar, Iterator
+
 from pcb.grid.points import Point
 
 

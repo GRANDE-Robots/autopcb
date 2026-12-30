@@ -6,10 +6,9 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 from copy import deepcopy
+
 from core.compat import strict_zip
-from pcb.net_routing.recovery import RecoveryPolicy
-from pcb.net_routing.recovery import next_stage
-from pcb.net_routing.recovery import recovery_preference
+from pcb.net_routing.recovery import RecoveryPolicy, next_stage, recovery_preference
 
 
 class RoundQueue:

@@ -6,28 +6,28 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING
+
 from core.paths import stored_result
-from pcb.net_routing.branch_checks import _reference_repairs_native
-from pcb.net_routing.branch_checks import insert_reference_repairs
-from pcb.net_routing.controller import conflict_policy
-from pcb.net_routing.controller import decode_checkpoint
-from pcb.net_routing.controller import encode_checkpoint
-from pcb.net_routing.coupled_pairs import drawn_pairs
-from pcb.net_routing.coupled_pairs import remeasured_pair
+from pcb.net_routing.branch_checks import (
+    _reference_repairs_native,
+    insert_reference_repairs,
+)
+from pcb.net_routing.controller import (
+    conflict_policy,
+    decode_checkpoint,
+    encode_checkpoint,
+)
+from pcb.net_routing.coupled_pairs import drawn_pairs, remeasured_pair
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.native import sha
 from pcb.net_routing.native_preview import _replan
 from pcb.net_routing.protection import ProtectedState
-from pcb.net_routing.recovery import RecoveryPolicy
-from pcb.net_routing.recovery import renew_queue
-from pcb.net_routing.recovery import search_key
+from pcb.net_routing.recovery import RecoveryPolicy, renew_queue, search_key
 from pcb.net_routing.resume_check import verify_resume_board
 from pcb.net_routing.round_queue import RoundQueue
-from pcb.net_routing.run_store import RunState
-from pcb.net_routing.run_store import _run_id
-from pcb.net_routing.run_store import _save
+from pcb.net_routing.run_store import RunState, _run_id, _save
 from pcb.net_routing.take_back import TakeBackTurns
-from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pcb.net_routing.runner import RunSession

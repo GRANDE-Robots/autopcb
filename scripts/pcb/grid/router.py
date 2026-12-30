@@ -12,13 +12,11 @@ import math
 from collections import OrderedDict
 from collections.abc import Set
 from copy import copy
-from typing import Callable
-from typing import ClassVar
-from typing import Iterable
+from typing import Callable, ClassVar, Iterable
+
 from pcb.grid.chains import ChainRules
 from pcb.grid.clearance import EdgeClearance
-from pcb.grid.copper import COPPER_LAYERS
-from pcb.grid.copper import PadCopper
+from pcb.grid.copper import COPPER_LAYERS, PadCopper
 from pcb.grid.direct import DirectRoutes
 from pcb.grid.escapes import GridEscapes
 from pcb.grid.headings import DIRECTIONS
@@ -26,10 +24,8 @@ from pcb.grid.joins import OffGridJoins
 from pcb.grid.obstacle import Obstacle
 from pcb.grid.off_grid import OffGridRoutes
 from pcb.grid.points import Point
-from pcb.grid.raster import CellRaster
-from pcb.grid.raster import Coverage
-from pcb.grid.route import Route
-from pcb.grid.route import Weights
+from pcb.grid.raster import CellRaster, Coverage
+from pcb.grid.route import Route, Weights
 from pcb.grid.search import CellSearch
 from pcb.grid.two_via import TwoViaRoutes
 from pcb.grid.units import mm

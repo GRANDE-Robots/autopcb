@@ -7,10 +7,13 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 from typing import Iterable
+
 from pcb.grid.copper import Segment
-from pcb.grid.headings import is_staircase_triplet
-from pcb.grid.headings import is_standard_dogleg
-from pcb.grid.headings import staircase_history
+from pcb.grid.headings import (
+    is_staircase_triplet,
+    is_standard_dogleg,
+    staircase_history,
+)
 from pcb.grid.points import Point
 
 

@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import time
 from typing import TYPE_CHECKING
+
 from pcb.net_routing.isolation import run_native
 from pcb.net_routing.native_preview import NativePreview
 from pcb.net_routing.preview_judge import PreviewJudge
-from pcb.net_routing.recovery import prioritize_recovery_requests
-from pcb.net_routing.recovery import search_key
+from pcb.net_routing.recovery import prioritize_recovery_requests, search_key
 from pcb.net_routing.round_queue import RoundQueue
 from pcb.net_routing.round_result import RoundResult
 from pcb.net_routing.search_budget import apply_search_budget

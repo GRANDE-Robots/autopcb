@@ -11,27 +11,24 @@ import multiprocessing
 from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
+
 import pcbnew
+
 from core.compat import strict_zip
 from core.kicad_campaign import CampaignPlanner
 from core.project import native_path
-from pcb.net_routing.batch import _search
-from pcb.net_routing.batch import preview_round
+from pcb.net_routing.batch import _search, preview_round
 from pcb.net_routing.controller import make_work_plan
 from pcb.net_routing.inventory import inventory_board
-from pcb.net_routing.isolation import end_with_parent
-from pcb.net_routing.isolation import run_native
-from pcb.net_routing.native import Snapshot
-from pcb.net_routing.native import sha
+from pcb.net_routing.isolation import end_with_parent, run_native
+from pcb.net_routing.native import Snapshot, sha
 from pcb.net_routing.pair_leg import PairBlocked
-from pcb.net_routing.pair_tree import PairOutOfTime
-from pcb.net_routing.pair_tree import pair_search
+from pcb.net_routing.pair_tree import PairOutOfTime, pair_search
 from pcb.net_routing.preview_judge import PreviewJudge
 from pcb.net_routing.protection import unqualified_working_nets
 from pcb.net_routing.reference import reference_report
 from pcb.net_routing.reroute import compile_reroutes
-from pcb.net_routing.scheduler import SearchWindow
-from pcb.net_routing.scheduler import work_from_board
+from pcb.net_routing.scheduler import SearchWindow, work_from_board
 from pcb.net_routing.search_budget import apply_search_budget
 from pcb.net_routing.steps import tell_step
 

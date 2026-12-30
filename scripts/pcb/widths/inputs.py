@@ -6,11 +6,11 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import json
+
 from core.compat import file_sha256
 from core.paths import data_path
 from core.pcb_io import BoardSaveGuard
-from core.project import PROFILE_NAME
-from core.project import ProjectProfile
+from core.project import PROFILE_NAME, ProjectProfile
 from pcb.widths.coupled import CoupledWidening
 from pcb.widths.covered import CoveredCopper
 from pcb.widths.edit import WidthEdit

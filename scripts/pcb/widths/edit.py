@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from pathlib import Path
+
 from core.kicad_campaign import CampaignPlanner
 from core.kicad_sexpr import parse
 

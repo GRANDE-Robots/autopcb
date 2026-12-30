@@ -6,6 +6,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 from collections import deque
+
 from pcb.widths.proofs import ConnectivityRegression
 
 

@@ -6,9 +6,9 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 from pathlib import Path
+
 from core.paths import data_path
-from pcb.net_routing.native import Snapshot
-from pcb.net_routing.native import sha
+from pcb.net_routing.native import Snapshot, sha
 
 
 class SourceHashes:

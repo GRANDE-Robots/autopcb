@@ -7,18 +7,13 @@ from __future__ import annotations
 
 import itertools
 import math
-from typing import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
+
 from core.compat import strict_zip
-from pcb.grid.copper import Segment
-from pcb.grid.copper import Via
+from pcb.grid.copper import Segment, Via
 from pcb.grid.headings import DIRECTIONS
-from pcb.grid.points import Point
-from pcb.grid.points import _point_near_segment
-from pcb.grid.points import _segments_intersect
-from pcb.grid.route import NoGridRoute
-from pcb.grid.route import Route
-from pcb.grid.route import SearchLimitReached
+from pcb.grid.points import Point, _point_near_segment, _segments_intersect
+from pcb.grid.route import NoGridRoute, Route, SearchLimitReached
 from pcb.grid.units import mm
 
 if TYPE_CHECKING:

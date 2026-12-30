@@ -6,12 +6,11 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 import math
+
 from pcb.grid.copper import Segment
 from pcb.grid.headings import DIRECTIONS
 from pcb.grid.obstacle import Obstacle
-from pcb.grid.points import Point
-from pcb.grid.points import _point_near_segment
-from pcb.grid.points import _segments_intersect
+from pcb.grid.points import Point, _point_near_segment, _segments_intersect
 
 
 class EdgeClearance:

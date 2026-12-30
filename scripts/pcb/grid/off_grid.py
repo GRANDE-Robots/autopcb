@@ -8,18 +8,13 @@ from __future__ import annotations
 import itertools
 import math
 from dataclasses import replace
-from typing import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
+
 from pcb.grid.copper import Segment
 from pcb.grid.escapes import GridAccesses
 from pcb.grid.pair_paths import PairPaths
-from pcb.grid.points import Point
-from pcb.grid.points import _guide_distance
-from pcb.grid.points import _octilinear_lower_bound
-from pcb.grid.route import NoGridRoute
-from pcb.grid.route import Route
-from pcb.grid.route import SearchBudgetExceeded
-from pcb.grid.route import SearchLimitReached
+from pcb.grid.points import Point, _guide_distance, _octilinear_lower_bound
+from pcb.grid.route import NoGridRoute, Route, SearchBudgetExceeded, SearchLimitReached
 from pcb.grid.units import NM_PER_MM
 
 if TYPE_CHECKING:

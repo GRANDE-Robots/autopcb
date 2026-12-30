@@ -146,7 +146,8 @@ class UndoApplyTests(unittest.TestCase):
         window = editor_fixtures.PretendBoard(self.board)
         self.opened.return_value = [window]
         self.assertTrue(undo_apply(self.project)["shown_in_kicad"])
-        self.assertEqual(window.held.encode(), self.boards[1])
+        self.assertEqual(self.board.read_bytes(), self.boards[1])
+        self.assertEqual(window.held, self.board.read_text(encoding="utf-8"))
 
     def test_changes_that_only_kicad_has_stop_an_undo(self):
         window = editor_fixtures.PretendBoard(self.board)

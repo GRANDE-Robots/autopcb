@@ -9,14 +9,14 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import gc
 import json
 import re
-from dataclasses import dataclass
-from typing import Iterator
+import threading
+from typing import Iterator, NamedTuple
 
 
-@dataclass(frozen=True)
-class Atom:
+class Atom(NamedTuple):
     """A quoted or unquoted token in the original text."""
 
     start: int
@@ -24,8 +24,7 @@ class Atom:
     value: str
 
 
-@dataclass(frozen=True)
-class Form:
+class Form(NamedTuple):
     """One complete parenthesized expression and its direct contents."""
 
     start: int
@@ -64,6 +63,7 @@ class KiCadString:
     """Encodes text as a quoted KiCad string and decodes quoted tokens."""
 
     ESCAPES = {'"': '"', "\\": "\\", "n": "\n", "r": "\r", "t": "\t"}
+    ESCAPED = re.compile(r"\\([\s\S])")
 
     def __call__(self, value: str) -> str:
         """Encode a text property as a quoted KiCad string."""
@@ -75,88 +75,37 @@ class KiCadString:
         Inputs:
             text: A token including its surrounding quotes.
         """
-        value: list[str] = []
-        index = 1
-        while index < len(text) - 1:
-            character = text[index]
-            if character == "\\" and index + 1 < len(text) - 1:
-                following = text[index + 1]
-                value.append(self.ESCAPES.get(following, "\\" + following))
-                index += 2
-            else:
-                value.append(character)
-                index += 1
-        return "".join(value)
+        value = text[1:-1]
+        if "\\" not in value:
+            return value
+        return self.ESCAPED.sub(
+            lambda escape: self.ESCAPES.get(escape[1], escape[0]), value
+        )
 
 
 quote = KiCadString()
 
-
-class DirectChildren:
-    """Selects a document's root children by name without building the full tree."""
-
-    SCAN_TOKEN = re.compile(r'\s+|\(|\)|"(?:[^"\\]|\\[\s\S])*"|[^()\s"]+')
-
-    def __call__(self, source: str, name: str) -> tuple[str, ...]:
-        """Select root children while validating syntax without building the full tree.
-
-        Inputs:
-            source: The whole S-expression text.
-            name: The child expression name to select.
-        Outputs:
-            The source text of each matching direct child, in order. Raises
-            ValueError for a missing source or name, or for text that is not
-            exactly one balanced expression.
-        """
-        if not isinstance(source, str) or not isinstance(name, str) or not name:
-            raise ValueError("A source and nonempty child name are required")
-        cursor = 1 if source.startswith("﻿") else 0
-        pending: list[bool] = []
-        starts: list[int] = []
-        selected: list[bool] = []
-        result: list[str] = []
-        root_closed = False
-        for token in self.SCAN_TOKEN.finditer(source, cursor):
-            if token.start() != cursor:
-                raise ValueError(f"Unexpected character at {cursor}")
-            cursor = token.end()
-            first = source[token.start()]
-            if first.isspace():
-                continue
-            if first == "(":
-                if root_closed or (pending and pending[-1]):
-                    raise ValueError(f"Invalid expression at {token.start()}")
-                starts.append(token.start())
-                pending.append(True)
-                selected.append(False)
-            elif first == ")":
-                if not pending or pending[-1]:
-                    raise ValueError(f"Invalid closing expression at {token.start()}")
-                if len(pending) == 2 and selected[-1]:
-                    result.append(source[starts[-1] : token.end()])
-                starts.pop()
-                pending.pop()
-                selected.pop()
-                if not pending:
-                    root_closed = True
-            else:
-                if not pending:
-                    raise ValueError(
-                        f"Unexpected text outside S-expression at {token.start()}"
-                    )
-                if pending[-1] and len(pending) == 2:
-                    atom = token.group()
-                    selected[-1] = (
-                        quote.decode(atom) if first == '"' else atom
-                    ) == name
-                pending[-1] = False
-        if cursor != len(source) or pending or not root_closed:
-            raise ValueError("Unclosed, malformed, or missing S-expression")
-        return tuple(result)
+# The pattern of a quoted string.
+STRING = r'"[^"\\]*(?:\\[\s\S][^"\\]*)*"'
 
 
 class SExpressionParser:
-    """Parses one KiCad S-expression into forms that keep their source spans."""
+    """Parses one KiCad S-expression into forms that keep their source spans.
+
+    It keeps the forms of the texts it read last, because the steps of a run ask for the
+    same documents again and again. A text is known by its whole content.
+    """
+
+    # A word, "(", ")", a quoted string, or the quote of a string without an end.
+    TOKEN = re.compile(rf'\s*(?:([^()\s"]+)|(\()|(\))|({STRING})|("))')
+    # The forms take about 28 bytes for each character, so these take 110 MB.
+    KEPT_CHARACTERS = 4_000_000
+
+    def __init__(self):
+        """Start without any kept text."""
+        self._kept: dict[str, Form] = {}
+        self._size = 0
+        self._lock = threading.Lock()
 
     def __call__(self, source: str) -> Form:
         """Parse exactly one expression, rejecting extra or unbalanced text.
@@ -166,71 +115,128 @@ class SExpressionParser:
             a second top-level expression, an unnamed or unclosed expression,
             or an unterminated string.
         """
-        stack: list[tuple[int, list[Atom | Form]]] = []
+        with self._lock:
+            root = self._kept.pop(source, None)
+            if root is not None:
+                self._kept[source] = root
+                return root
+        # Forms hold no cycles, and each collection would visit all of them again.
+        collecting = gc.isenabled()
+        gc.disable()
+        try:
+            root = self._read(source)
+        finally:
+            if collecting:
+                gc.enable()
+        if len(source) <= self.KEPT_CHARACTERS:
+            with self._lock:
+                if source not in self._kept:
+                    self._kept[source] = root
+                    self._size += len(source)
+                while self._size > self.KEPT_CHARACTERS:
+                    oldest = next(iter(self._kept))
+                    del self._kept[oldest]
+                    self._size -= len(oldest)
+        return root
+
+    def _read(self, source: str) -> Form:
+        """Build the forms of a text, as ``__call__`` describes them."""
+        word, opening, closing, string = range(1, 5)  # The groups of TOKEN.
+        enclosing: list[tuple[int, list[Atom | Form] | None]] = []
         root: Form | None = None
-        index = 0
-        while index < len(source):
-            character = source[index]
-            if character.isspace() or (index == 0 and character == "﻿"):
-                index += 1
-                continue
-            if character == "(":
-                if root is not None and not stack:
+        start, items = 0, None  # The innermost open expression.
+        for token in self.TOKEN.finditer(
+            source, 1 if source.startswith("\ufeff") else 0, len(source.rstrip())
+        ):
+            kind = token.lastindex
+            if kind == opening:
+                if root is not None:
                     raise ValueError("Multiple top-level S-expressions")
-                stack.append((index, []))
-                index += 1
+                enclosing.append((start, items))
+                start, items = token.start(kind), []
                 continue
-            if character == ")":
-                if not stack:
-                    raise ValueError(f"Unexpected ')' at character {index}")
-                start, items = stack.pop()
+            begin, end = token.span(kind)
+            if items is None:
+                raise ValueError(
+                    f"Unexpected ')' at character {begin}"
+                    if kind == closing
+                    else f"Unexpected text outside S-expression at character {begin}"
+                )
+            if kind == word:
+                items.append(Atom(begin, end, token[kind]))
+            elif kind == string:
+                items.append(Atom(begin, end, quote.decode(token[kind])))
+            elif kind == closing:
                 if not items or not isinstance(items[0], Atom):
                     raise ValueError(f"Expression has no name at character {start}")
-                form = Form(start, index + 1, tuple(items))
-                if stack:
-                    stack[-1][1].append(form)
-                elif root is None:
+                form = Form(start, end, tuple(items))
+                start, items = enclosing.pop()
+                if items is None:
                     root = form
                 else:
-                    raise ValueError("Multiple top-level S-expressions")
-                index += 1
-                continue
-            if not stack:
-                raise ValueError(
-                    f"Unexpected text outside S-expression at character {index}"
-                )
-            start = index
-            if character == '"':
-                index += 1
-                escaped = False
-                while index < len(source):
-                    current = source[index]
-                    index += 1
-                    if escaped:
-                        escaped = False
-                    elif current == "\\":
-                        escaped = True
-                    elif current == '"':
-                        break
-                else:
-                    raise ValueError(f"Unterminated quoted string at character {start}")
-                token = source[start:index]
-                value = quote.decode(token)
+                    items.append(form)
             else:
-                while (
-                    index < len(source)
-                    and not source[index].isspace()
-                    and source[index] not in '()"'
-                ):
-                    index += 1
-                if index == start:
-                    raise ValueError(f"Unexpected character at {index}")
-                value = source[start:index]
-            stack[-1][1].append(Atom(start, index, value))
-        if stack or root is None:
+                raise ValueError(f"Unterminated quoted string at character {begin}")
+        if root is None:
             raise ValueError("Unclosed or missing S-expression")
         return root
 
 
-select_direct_children = DirectChildren()
 parse = SExpressionParser()
+
+
+class DirectChildren:
+    """Selects a document's root children by name without building the full tree."""
+
+    CONTENT = rf'[^()"]*(?:{STRING}[^()"]*)*'
+    # The start of an expression, with its end if it holds no other one, or an end; each
+    # with what follows up to the next parenthesis.
+    PART = re.compile(
+        rf'\(\s*([^()\s"]+|{STRING}){CONTENT}(?:(\)){CONTENT})?|\){CONTENT}'
+    )
+
+    def __call__(self, source: str, name: str) -> tuple[str, ...]:
+        """Select root children while checking the syntax of the whole text.
+
+        Inputs:
+            source: The whole S-expression text.
+            name: The child expression name to select.
+        Outputs:
+            The source text of each matching direct child, in order. Raises the
+            ValueError of the parser for text that is not exactly one expression.
+        """
+        selected: list[str] = []
+        begin = depth = cursor = 0
+        for part in self.PART.finditer(source):
+            if part.start() != cursor:
+                break
+            cursor = part.end()
+            title, closed = part.groups()
+            if title is None:
+                depth -= 1
+                end = part.start() + 1
+                if depth == 1 and begin:
+                    selected.append(source[begin:end])
+                    begin = 0
+                elif not depth:
+                    if source[end:].strip():
+                        break
+                    return tuple(selected)
+                continue
+            if depth == 1 and name == (
+                quote.decode(title) if title[0] == '"' else title
+            ):
+                if closed:
+                    selected.append(source[part.start() : part.end(2)])
+                else:
+                    begin = part.start()
+            if not closed:
+                depth += 1
+            elif not depth:
+                break
+        return tuple(
+            source[form.start : form.end] for form in parse(source).children(name)
+        )
+
+
+select_direct_children = DirectChildren()

@@ -21,8 +21,6 @@ from autopcb.desktop import Desktop, DesktopLauncher
 class WindowPictures:
     """Presses the buttons of the desktop window as a user would."""
 
-    VERIFY = 3
-
     def __init__(self, application: QApplication, project: Path, output: Path):
         """Open the project in a new window.
 
@@ -81,7 +79,7 @@ class WindowPictures:
         self.press("Preview routing", "routing")
         self.save("preview")
         self.press("Apply preview")
-        self.window.tabs.setCurrentIndex(self.VERIFY)
+        self.window.places.show_page(Desktop.VERIFY)
         self.press("Run independent verification")
         self.save("verified")
         self.window.close()

@@ -127,7 +127,9 @@ class DesktopWorkflowTests(unittest.TestCase):
             window: desktop window.
             label: text of the one enabled button with that text on the tab.
         """
-        buttons = window.tabs.currentWidget().findChildren(self.widgets.QPushButton)
+        buttons = window.places.pages.currentWidget().findChildren(
+            self.widgets.QPushButton
+        )
         matches = [button for button in buttons if button.text() == label]
         self.assertEqual(len(matches), 1, label)
         self.assertTrue(matches[0].isEnabled(), window.status.text())
@@ -447,7 +449,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             (0, window.requirements, "#fbfdf9", "#285b50"),
         ):
             with self.subTest(view=view.accessibleName(), tab=tab):
-                window.tabs.setCurrentIndex(tab)
+                window.places.show_page(tab)
                 window.open_button.setFocus()
                 size = view.viewport().size()
                 view.setFocus()
@@ -468,7 +470,7 @@ class DesktopWorkflowTests(unittest.TestCase):
 
         window = self._window()
         window.after_title.setMinimumWidth(400)
-        window.tabs.setCurrentIndex(2)
+        window.places.show_page(2)
         window.show_preview(self.board(10))
         window.show()
         self.app.processEvents()
@@ -879,7 +881,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         window = Desktop(Path(folder.name), None, None)
         self.addCleanup(window.close)
-        self.assertEqual(window.tabs.tabText(window.tabs.currentIndex()), "Route")
+        self.assertEqual(window.places.word(window.places.current), "Route")
         self.assertIn("Open a KiCad project", window.project_label.text())
         self.assertTrue(window.open_button.property("primary"))
         self.assertIn("Open a KiCad project", window.before.hint)
@@ -1422,19 +1424,19 @@ class DesktopWorkflowTests(unittest.TestCase):
 
         def click(item):
             """Click the message of a finding on the Verify tab."""
-            window.tabs.setCurrentIndex(3)
+            window.places.show_page(3)
             place = view.visualItemRect(item).center()
             place.setX(view.columnViewportPosition(1) + 5)
             self.qtest.mouseClick(view.viewport(), left, pos=place)
 
         click(error)
-        self.assertEqual(window.tabs.currentIndex(), 3)
+        self.assertEqual(window.places.current, 3)
         self.assertEqual(
             window.status.text(),
             "This place is on the schematic. Open it in KiCad.",
         )
         click(group)
-        self.assertEqual(window.tabs.currentIndex(), 2)
+        self.assertEqual(window.places.current, 2)
         marked = window.before.highlight.rect().center()
         self.assertAlmostEqual(marked.x(), 30.0)
         self.assertAlmostEqual(marked.y(), 25.0)
@@ -1568,10 +1570,32 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.assertIn("Full disk", window.status.text())
             window.requirements.clear()
 
+    def test_the_main_places_stand_at_the_left_with_an_icon_and_one_word(self):
+        window = self._window()
+        window.show()
+        self.app.processEvents()
+        places = window.places
+        words = [places.word(index) for index in range(len(places.buttons))]
+        self.assertEqual(words, ["Describe", "Proposal", "Route", "Verify", "Export"])
+        bar, pages = places.bar.geometry(), places.pages.geometry()
+        self.assertLess(bar.right(), pages.left() + 1)
+        tops = [button.y() for button in places.buttons]
+        self.assertEqual(tops, sorted(set(tops)))
+        self.assertEqual(len({button.width() for button in places.buttons}), 1)
+        for index, button in enumerate(places.buttons):
+            self.assertFalse(button.icon().isNull())
+            self.assertIn(f"Ctrl+{index + 1}", button.toolTip())
+        first, second = places.buttons[:2]
+        first.click()
+        first.setFocus()
+        self.qtest.keyClick(first, self.qt.Qt.Key.Key_Down)
+        self.assertEqual(places.current, 1)
+        self.assertTrue(second.isChecked())
+
     def test_the_tab_key_goes_on_from_the_requirements(self):
         window = self._window()
         window.show()
-        window.tabs.setCurrentIndex(0)
+        window.places.show_page(0)
         window.requirements.setFocus()
         self.qtest.keyClick(window.requirements, self.qt.Qt.Key.Key_Tab)
         self.assertEqual(window.requirements.toPlainText(), "")
@@ -1590,6 +1614,8 @@ class DesktopWorkflowTests(unittest.TestCase):
             (window.findings, window.CHECKS),
             (window.exports, "Fabrication and assembly package"),
             (window.busy, "A job is running"),
+            (window.places.bar, "Places"),
+            (window.places.buttons[2], "Route"),
         ):
             with self.subTest(name=name):
                 read = QAccessible.queryAccessibleInterface(part)
@@ -1608,7 +1634,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 getattr(self.qt.Qt.Key, f"Key_{number}"),
                 self.qt.Qt.KeyboardModifier.ControlModifier,
             )
-            self.assertEqual(window.tabs.currentIndex(), number - 1)
+            self.assertEqual(window.places.current, number - 1)
         native = QKeySequence.SequenceFormat.NativeText
         buttons = {
             button.text(): button
@@ -1763,7 +1789,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             4: "Export checked package",
         }
         for tab, step in steps.items():
-            window.tabs.setCurrentIndex(tab)
+            window.places.show_page(tab)
             self.assertEqual(filled(), ["Open KiCad project"] if tab else [step])
         board = window.location / "board.kicad_pro"
         board.write_text("{}", encoding="utf-8")
@@ -1771,13 +1797,13 @@ class DesktopWorkflowTests(unittest.TestCase):
             window.select_project(board)
         window.preview_button.setEnabled(True)
         for tab, step in steps.items():
-            window.tabs.setCurrentIndex(tab)
+            window.places.show_page(tab)
             self.assertEqual(filled(), [step])
 
     def test_the_first_tabs_say_where_their_content_comes_from(self):
         window = self._window()
-        self.assertEqual(window.tabs.tabText(1), "Proposal")
-        self.assertIn("New board tab", window.proposal.placeholderText())
+        self.assertEqual(window.places.word(1), "Proposal")
+        self.assertIn("Describe tab", window.proposal.placeholderText())
         self.assertIn("Run independent verification", window.verdict.text())
 
     def test_the_window_says_that_it_waits_for_an_answer_of_kicad(self):
@@ -1840,7 +1866,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             window.show()
             try:
                 window.requirements.setPlainText(requirements)
-                window.tabs.setCurrentIndex(0)
+                window.places.show_page(0)
                 self._click(window, "Save requirements")
                 self.assertEqual(
                     window.workspace.requirements.read_text(encoding="utf-8").strip(),
@@ -1903,7 +1929,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                     {project.board.name},
                 )
 
-                window.tabs.setCurrentIndex(3)
+                window.places.show_page(3)
                 self._click(window, "Run independent verification")
                 report = json.loads(
                     (storage.results / "verification.json").read_text(encoding="utf-8")
@@ -1923,12 +1949,12 @@ class DesktopWorkflowTests(unittest.TestCase):
                     )
                     self.assertEqual(len(rows), 1, name)
                     window.findings.itemActivated.emit(rows[0], 1)
-                    self.assertEqual(window.tabs.currentIndex(), 2)
+                    self.assertEqual(window.places.current, 2)
                     marker = window.before.highlight.rect().center()
                     self.assertAlmostEqual(marker.x(), span["position_mm"]["x"])
                     self.assertAlmostEqual(marker.y(), span["position_mm"]["y"])
 
-                window.tabs.setCurrentIndex(4)
+                window.places.show_page(4)
                 self._click(window, "Export draft package")
                 draft = Path(window.package)
                 self.assertEqual(draft.parent, workspace / "results" / "exports")

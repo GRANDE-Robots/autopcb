@@ -36,6 +36,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QDesktopServices, QFont, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QCheckBox,
     QDialogButtonBox,
     QFileDialog,
@@ -49,7 +50,6 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSplitter,
-    QTabWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -64,6 +64,7 @@ from autopcb.findings import LastCheck, VerificationFindings
 from autopcb.jobs import ElectricalReview
 from autopcb.kicad_button import KiCadButton
 from autopcb.native import Native, own_command
+from autopcb.places import PlaceIcons, Places
 from autopcb.requirements_file import RequirementsDraft, RequirementsFile
 from autopcb.run_outcome import RunOutcome
 from autopcb.saved_files import SavedFiles
@@ -75,11 +76,13 @@ from core.project import ProjectPaths
 
 
 class Desktop(QMainWindow):
-    """The main window: tabs that run AutoPCB jobs and show their reports."""
+    """The main window: places that run AutoPCB jobs and show their reports."""
 
     # Emitted with the file of a project that the window now shows.
     selected = Signal(Path)
     SIZE = QSize(1280, 820)
+    # The places in the order of their buttons.
+    DESCRIBE, PROPOSAL, ROUTE, VERIFY, EXPORT = range(5)
     ICON = Path(__file__).with_name("autopcb.svg")
     EXAMPLE = "Two-layer I2C temperature sensor at 3.3 V"
     CHECKS = "Not checked yet. Run independent verification to see what KiCad finds."
@@ -204,10 +207,12 @@ class Desktop(QMainWindow):
         logo.setObjectName("title")
         header.addWidget(logo)
         self.project_label = QLabel(
-            "Open a KiCad project, or describe a board on the New board tab"
+            "Open a KiCad project, or describe a board on the Describe tab"
         )
         self.project_label.setObjectName("projectLabel")
         self.project_label.setWordWrap(True)
+        # A long name wraps here instead of widening the window.
+        self.project_label.setMinimumWidth(160)
         header.addWidget(self.project_label, 1)
         self.open_button = self.button(
             "Open KiCad project",
@@ -218,15 +223,13 @@ class Desktop(QMainWindow):
         self.cancel_button = self.button("Cancel job", self.cancel, header)
         self.cancel_button.setEnabled(False)
         structure.addLayout(header)
-        self.tabs = QTabWidget()
-        structure.addWidget(self.tabs, 1)
+        self.places = Places(root)
         self.busy = QProgressBar(textVisible=False, maximum=0)
         kept = self.busy.sizePolicy()
         kept.setRetainSizeWhenHidden(True)
         self.busy.setSizePolicy(kept)
         self.busy.setAccessibleName("A job is running")
         self.busy.hide()
-        structure.addWidget(self.busy)
         told = QHBoxLayout()
         self.failed = QLabel("!  Not done")
         self.failed.setObjectName("failed")
@@ -240,12 +243,19 @@ class Desktop(QMainWindow):
             | Qt.TextInteractionFlag.LinksAccessibleByMouse
         )
         told.addWidget(self.status, 1)
-        structure.addLayout(told)
-        self._requirements()
-        self._design()
-        self._route_tab()
-        self._verify()
-        self._export()
+        body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        column = QVBoxLayout()
+        column.addWidget(self.places.pages, 1)
+        column.addWidget(self.busy)
+        column.addLayout(told)
+        body.addWidget(self.places.bar)
+        body.addLayout(column, 1)
+        structure.addLayout(body, 1)
+        self._place("Describe", PlaceIcons.pencil(), self._requirements())
+        self._place("Proposal", PlaceIcons.parts(), self._design())
+        self._place("Route", PlaceIcons.track(), self._route_tab())
+        self._place("Verify", PlaceIcons.tick(), self._verify())
+        self._place("Export", PlaceIcons.package(), self._export())
         tools = self.menuBar().addMenu("Tools")
         tools.addAction(
             "Write the routing policy without routing",
@@ -260,14 +270,25 @@ class Desktop(QMainWindow):
         self.in_kicad.setChecked(self.kicad_button.shown)
         self.in_kicad.triggered.connect(self.show_in_kicad)
         self.menuBar().addMenu("Help").addAction("About AutoPCB", self.about)
-        for index in range(self.tabs.count()):
-            keys = QKeySequence(f"Ctrl+{index + 1}")
-            self.tabs.setTabToolTip(index, self.named(self.tabs.tabText(index), keys))
-            QShortcut(keys, self, lambda tab=index: self.tabs.setCurrentIndex(tab))
-        self.tabs.currentChanged.connect(self.show_next_step)
-        self.tabs.setCurrentIndex(2)
+        self.places.changed.connect(self.show_next_step)
+        self.places.show_page(self.ROUTE)
+        self.places.buttons[self.ROUTE].setFocus()
         if self.location.is_file():
             self.select_project(self.location)
+
+    def _place(self, word: str, drawing, page: QWidget) -> None:
+        """Add a main place with its icon, shown by its button or by Ctrl and its number.
+
+        Inputs:
+            word: Name of the place.
+            drawing: Its icon, on a 24 by 24 grid.
+            page: What the place shows.
+        """
+        button = self.places.add(page, word, drawing)
+        index = len(self.places.buttons) - 1
+        keys = QKeySequence(f"Ctrl+{index + 1}")
+        button.setToolTip(self.named(word, keys))
+        QShortcut(keys, self, lambda: self.places.show_page(index))
 
     def open(self) -> None:
         """Show the window, maximized on a screen that is too small for its normal size."""
@@ -363,7 +384,8 @@ class Desktop(QMainWindow):
     def show_next_step(self) -> None:
         """Let one button stand out: that of the tab, or the one that opens a project."""
         opened = not self.location.is_dir()
-        self.stand_out(self.open_button, not opened and self.tabs.currentIndex() > 1)
+        first = self.places.current > self.PROPOSAL
+        self.stand_out(self.open_button, not opened and first)
         for button in (self.verify_button, self.checked_button):
             self.stand_out(button, opened)
 
@@ -401,8 +423,8 @@ class Desktop(QMainWindow):
             else "There is no Apply to undo on this board."
         )
 
-    def _requirements(self):
-        """Build the New board tab: the requirements text and its three buttons."""
+    def _requirements(self) -> QWidget:
+        """Build the Describe tab: the requirements text and its three buttons."""
         page, box = self._panel("What should the board do?", self)
         self.requirements = QPlainTextEdit(tabChangesFocus=True)
         page.findChild(QLabel).setBuddy(self.requirements)
@@ -422,7 +444,7 @@ class Desktop(QMainWindow):
         self.button("Save requirements", self.save_requirements, buttons)
         self.button("Propose design", self.propose, buttons, primary=True)
         box.addLayout(buttons)
-        self.tabs.addTab(page, "New board")
+        return page
 
     def restore_requirements(self) -> None:
         """Show the saved requirements, or what was typed after them and not saved.
@@ -481,13 +503,13 @@ class Desktop(QMainWindow):
         self.unkept = False
         return True
 
-    def _design(self):
+    def _design(self) -> QWidget:
         """Build the Proposal tab: its text and the draft and create buttons."""
         page, box = self._panel("Proposed parts and connections", self)
         self.proposal = QPlainTextEdit(readOnly=True)
         page.findChild(QLabel).setBuddy(self.proposal)
         self.proposal.setPlaceholderText(
-            "Describe a board on the New board tab. The proposed parts appear here."
+            "Describe a board on the Describe tab. The proposed parts appear here."
         )
         box.addWidget(self.proposal, 1)
         buttons = QHBoxLayout()
@@ -501,9 +523,9 @@ class Desktop(QMainWindow):
         )
         self.create_button.setEnabled(False)
         box.addLayout(buttons)
-        self.tabs.addTab(page, "Proposal")
+        return page
 
-    def _route_tab(self):
+    def _route_tab(self) -> QWidget:
         """Build the Route tab: preview controls above the saved and preview boards."""
         page = QWidget(self)
         box = QVBoxLayout(page)
@@ -580,9 +602,9 @@ class Desktop(QMainWindow):
         )
         self.legend.setWordWrap(True)
         box.addWidget(self.legend)
-        self.tabs.addTab(page, "Route")
+        return page
 
-    def _verify(self):
+    def _verify(self) -> QWidget:
         """Build the Verify tab: the verification button and a tree of findings."""
         page = QWidget(self)
         box = QVBoxLayout(page)
@@ -615,9 +637,9 @@ class Desktop(QMainWindow):
             | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
         )
         box.addWidget(self.guide)
-        self.tabs.addTab(page, "Verify")
+        return page
 
-    def _export(self):
+    def _export(self) -> QWidget:
         """Build the Export tab: the package buttons and what the last package has."""
         page, box = self._panel("Fabrication and assembly package", self)
         bar = QHBoxLayout()
@@ -640,7 +662,7 @@ class Desktop(QMainWindow):
             "production. A checked package needs passing checks and an electrical review."
         )
         box.addWidget(self.exports, 1)
-        self.tabs.addTab(page, "Export")
+        return page
 
     def start_on_project(self, action, callback, *options) -> None:
         """Run an action on the open project, or ask for a project without one.
@@ -957,7 +979,7 @@ class Desktop(QMainWindow):
         self.after_title.setText("Preview")
         self.before.show_board({})
         self.show_preview({})
-        self.tabs.setCurrentIndex(2)
+        self.places.show_page(self.ROUTE)
         self.start("inspect", loaded or self.show_saved)
         self.selected.emit(self.location)
 
@@ -1173,9 +1195,9 @@ class Desktop(QMainWindow):
         if result["status"] != "proposed":
             self.say(
                 "The requirements leave open questions, listed at the end. Answer them "
-                "on the New board tab and propose again."
+                "on the Describe tab and propose again."
             )
-        self.tabs.setCurrentIndex(1)
+        self.places.show_page(self.PROPOSAL)
 
     def create(self):
         """Ask for a project name and create the approved proposal as a KiCad project."""
@@ -1593,7 +1615,7 @@ class Desktop(QMainWindow):
         """Mark the place of a finding, or the first of several, on the Route tab."""
         point = item.data(0, Qt.ItemDataRole.UserRole)
         if point:
-            self.tabs.setCurrentIndex(2)
+            self.places.show_page(self.ROUTE)
             self.before.locate(*point)
         elif point is not None:
             self.say("This place is on the schematic. Open it in KiCad.")
@@ -1783,8 +1805,13 @@ class DesktopLauncher:
         QPushButton[primary="true"]:focus { border-color: #d9a441; }
         QPushButton:disabled, QPushButton[primary="true"]:disabled { color: #74867d;
             background: #e4eae5; border-color: #c6d3cb; }
-        QTabBar::tab { background: #e1eae4; padding: 10px 20px; color: #204639; }
-        QTabBar::tab:selected { background: #285b50; color: #f9fffb; }
+        QWidget#places { background: #e1eae4; border-radius: 8px; }
+        QToolButton#place { background: transparent; color: #204639;
+            border: 2px solid transparent; border-radius: 6px; padding: 4px 6px; }
+        QToolButton#place:hover { background: #dcece2; }
+        QToolButton#place:focus { border-color: #285b50; }
+        QToolButton#place:checked { background: #285b50; color: #f9fffb; }
+        QToolButton#place:checked:focus { border-color: #d9a441; }
         QPlainTextEdit, QTreeWidget { background: #fbfdf9; padding: 7px;
             border: 2px solid #c3d2c6; selection-background-color: #285b50;
             selection-color: #f9fffb; }
@@ -1792,7 +1819,6 @@ class DesktopLauncher:
         QPlainTextEdit:focus, QTreeWidget:focus { border-color: #285b50; }
         QHeaderView::section { background: #eef1eb; border: none; padding: 5px;
             font-weight: 600; }
-        QTabWidget::pane { border: 1px solid #c3d2c6; }
         QGraphicsView { border: 2px solid #32483d; }
         QGraphicsView:focus { border-color: #d9a441; }
         QProgressBar { background: #dde6df; border: none; max-height: 4px; }

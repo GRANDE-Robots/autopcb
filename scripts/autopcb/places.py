@@ -7,14 +7,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QObject, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (
-    QFrame,
-    QScrollArea,
-    QSizePolicy,
-    QStackedWidget,
-    QToolButton,
-    QWidget,
-)
+from PySide6.QtWidgets import QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from autopcb.reflow import Reflow
 
@@ -106,8 +99,21 @@ class PlaceIcons:
         return icon
 
 
+class PlaceButton(QToolButton):
+    """The button of one place, no wider than its word needs, so that five fit a row."""
+
+    def sizeHint(self) -> QSize:
+        """The size for the icon above the word."""
+        words = self.fontMetrics().horizontalAdvance(self.text())
+        return QSize(max(48, words + 10), super().sizeHint().height())
+
+    def minimumSizeHint(self) -> QSize:
+        """As ``sizeHint``; the word stays whole."""
+        return self.sizeHint()
+
+
 class PlaceBar(QWidget):
-    """The buttons of the places, in a column as wide as the widest of them."""
+    """The buttons of the places: a column as wide as the widest of them, or a row."""
 
     def __init__(self, parent: QWidget):
         """Create an empty bar with the name that a screen reader says for it."""
@@ -119,18 +125,40 @@ class PlaceBar(QWidget):
         self.row.setContentsMargins(4, 4, 4, 4)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
 
+    def lay(self, narrow: bool) -> None:
+        """Lay the buttons in a row across the bottom, or in a column at the left.
+
+        Inputs:
+            narrow: Whether the window is narrow; the row then goes on in a second one
+                when the words are large.
+        """
+        self.row.column = not narrow
+        policy = QSizePolicy.Policy
+        self.setSizePolicy(
+            policy.Preferred if narrow else policy.Fixed,
+            policy.Minimum if narrow else policy.Preferred,
+        )
+        self.row.invalidate()
+        self.updateGeometry()
+
     def widest(self) -> int:
-        """The width of the widest button with the margins, in pixels."""
+        """The width of the column: the widest button, its breathing room and the
+        margins, in pixels.
+        """
         margins = self.row.contentsMargins()
         widths = (item.sizeHint().width() for _, item in self.row.shown())
-        return max(widths, default=0) + margins.left() + margins.right()
+        return max(widths, default=0) + 16 + margins.left() + margins.right()
 
     def sizeHint(self) -> QSize:
-        """The size of the column."""
+        """The size of the column, or of one row."""
+        if not self.row.column:
+            return self.row.sizeHint()
         return QSize(self.widest(), self.row.heightForWidth(self.widest()))
 
     def minimumSizeHint(self) -> QSize:
-        """A column is never narrower than its widest button."""
+        """A column is never narrower than its widest button; a row can wrap."""
+        if not self.row.column:
+            return self.row.minimumSize()
         return self.sizeHint()
 
 
@@ -140,16 +168,23 @@ class Places(QObject):
     changed = Signal(int)
 
     def __init__(self, parent: QWidget):
-        """Create the bar of the buttons and the stack of the pages."""
+        """Create the bar of the buttons and the widget that holds the pages.
+
+        Only the current page is shown, so that the others take no room.
+        """
         super().__init__(parent)
         self.bar = PlaceBar(parent)
-        self.pages = QStackedWidget(parent)
+        self.pages = QWidget(parent)
+        self.stack = QVBoxLayout(self.pages)
+        self.stack.setContentsMargins(0, 0, 0, 0)
         self.buttons: list[QToolButton] = []
+        self.shown: list[QWidget] = []
+        self.current = 0
 
     @property
-    def current(self) -> int:
-        """The index of the page on screen."""
-        return self.pages.currentIndex()
+    def page(self) -> QWidget:
+        """The page on screen."""
+        return self.shown[self.current]
 
     def word(self, index: int) -> str:
         """The name of a place."""
@@ -159,13 +194,13 @@ class Places(QObject):
         """Add a place after those that there are.
 
         Inputs:
-            page: What the place shows; it scrolls when the window is too low.
+            page: What the place shows.
             word: Its name, one word.
             drawing: Its icon, on a 24 by 24 grid.
         Outputs:
             Its button.
         """
-        button = QToolButton(self.bar)
+        button = PlaceButton(self.bar)
         button.setObjectName("place")
         button.setText(word)
         button.setIcon(PlaceIcons()(drawing))
@@ -176,24 +211,26 @@ class Places(QObject):
         button.setAutoExclusive(True)
         button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         # A tool button keeps its own width unless its policy lets it grow.
-        button.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         index = len(self.buttons)
         button.clicked.connect(lambda: self.show_page(index))
         self.buttons.append(button)
         self.bar.row.addWidget(button)
-        area = QScrollArea(widgetResizable=True)
-        area.setFrameShape(QFrame.Shape.NoFrame)
-        area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        area.setWidget(page)
-        self.pages.addWidget(area)
-        if not index:
-            button.setChecked(True)
+        self.shown.append(page)
+        self.stack.addWidget(page)
+        page.setVisible(not index)
+        button.setChecked(not index)
         return button
+
+    def lay(self, narrow: bool) -> None:
+        """Put the places at the bottom of a narrow window, else at its left."""
+        self.bar.lay(narrow)
 
     def show_page(self, index: int) -> None:
         """Show the page of a place and mark its button."""
         self.buttons[index].setChecked(True)
         if index != self.current:
-            self.pages.setCurrentIndex(index)
+            self.page.hide()
+            self.current = index
+            self.page.show()
             self.changed.emit(index)

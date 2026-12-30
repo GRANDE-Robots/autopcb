@@ -389,27 +389,25 @@ class JointPlanTests(unittest.TestCase):
         self.assertEqual(tries, [("A", [True]), ("B", [False]), ("A", [False])])
 
     def test_a_pad_under_a_straightened_track_is_no_longer_open(self):
-        def wall(bottom):
-            """Copper from a height in mm to the top of the grid."""
-            low, high = site(3.8, bottom).point, site(4.2, 12).point
-            return Obstacle(low, high, ("F.Cu",), "WALL")
-
-        nets = {
-            "A": [(2, 5.2), (4, 5.2), (5.5, 5.2)],
-            "C": [(2, 8), (6.5, 7.5)],
-            "D": [(2, 7.5), (5.5, 7.5)],
-        }
-        request = PlannedRequest(nets, (wall(6), wall(5.9)), alone=True)
-        routed = ()
-        for name in request.plan.order:
-            routed += TerminalRefinement()(
-                next(net for net in request.nets if net.name == name),
-                routed,
-                request.backend,
-                request.budget,
-                joint=request.plan,
+        request = PlannedRequest(
+            {"A": [(2, 5.2), (4, 5.2), (5.5, 5.2)], "B": [(2, 8), (5, 8)]}, alone=True
+        )
+        net, _ = request.nets
+        corners = [(2, 5.2), (2.7, 4.5), (4.8, 4.5), (5.5, 5.2)]
+        bent = request.backend.combine(
+            net,
+            (
+                replace(
+                    EMPTY_ROUTE,
+                    segments=tuple(map(segment, corners, corners[1:])),
+                ),
+            ),
+        )
+        found = NetPlan("A", bent, parts=(frozenset({0, 2}), frozenset({1})))
+        with patch.object(PlannedTreeSearch, "__call__", return_value=(found,)):
+            (plan,) = TerminalRefinement()(
+                net, (), request.backend, request.budget, joint=request.plan
             )
-        (plan,) = (plan for plan in routed if plan.net == "A")
         self.assertEqual(plan.route.segments, (segment((2, 5.2), (5.5, 5.2)),))
         self.assertEqual(plan.left_open, 0)
 
@@ -480,7 +478,11 @@ class JointPlanTests(unittest.TestCase):
         self.assertEqual([plan.left_open for plan in board.plans], [1, 0, 0])
 
     def test_a_connection_that_meets_its_net_again_leaves_no_loop(self):
-        nets = {"A": [(5, 2), (1, 5), (7, 6)], "B": [(6, 4), (0, 1)]}
+        nets = {
+            "A": [(6, 5), (4, 1), (4, 6)],
+            "B": [(4, 5), (8, 3)],
+            "C": [(7, 6), (1, 3)],
+        }
         pads = [
             Obstacle(
                 site(x - 0.25, y - 0.25).point,
@@ -492,7 +494,7 @@ class JointPlanTests(unittest.TestCase):
             for name, places in nets.items()
             for x, y in places
         ]
-        for refused, tracks in ((False, 5), (True, 6)):
+        for refused, tracks in ((False, 5), (True, 7)):
             with self.subTest(refused=refused):
                 shorten = RouteGeometryError("staircase") if refused else lean_path
                 with patch("pcb.net_routing.joint_plan.lean_path", side_effect=shorten):
@@ -714,7 +716,7 @@ class JointPlanBoardTests(unittest.TestCase):
 
     def test_a_connection_without_an_end_leaves_time_for_a_last_pass(self):
         connect, call = PlannedTreeSearch._connect, PlannedTreeSearch.completed
-        last = []
+        begun, last = set(), []
 
         def completed(search, *others):
             """Note that the last pass has begun."""
@@ -722,8 +724,9 @@ class JointPlanBoardTests(unittest.TestCase):
             return call(search, *others)
 
         def stall(search, net, beside, backend, budget, *others):
-            """Never end the search for net SIGNAL before the last pass."""
-            while net.name == "SIGNAL" and not last:
+            """Never end the search for the third net before the last pass."""
+            begun.add(net.name)
+            while len(begun) == 3 and not last:
                 budget.check()
             return connect(search, net, beside, backend, budget, *others)
 

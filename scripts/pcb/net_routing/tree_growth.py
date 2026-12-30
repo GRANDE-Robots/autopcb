@@ -12,7 +12,7 @@ import heapq
 from itertools import product
 import math
 
-from pcb.net_routing.congestion import Claims, GridShape, Prices
+from pcb.net_routing.congestion import Claims, CopperSize, GridShape, Prices
 from pcb.route_optimizer import DIRECTIONS
 
 # What a diagonal step costs beyond a straight one of the same number of columns.
@@ -30,6 +30,7 @@ class PlanningNet:
         islands: states of each group of pads or copper that is already joined.
         layer_cost: cost per cell of travel on each layer.
         via_cost: cost of one via, in cells of travel.
+        size: the size of its copper.
     """
 
     name: str
@@ -38,6 +39,7 @@ class PlanningNet:
     islands: tuple[frozenset[int], ...]
     layer_cost: tuple[float, ...]
     via_cost: float
+    size: CopperSize
 
 
 @dataclass(frozen=True)
@@ -109,12 +111,18 @@ class TreeGrowth:
         """Create a search for one grid.
 
         Inputs:
-            shape: size and spacing of the grid.
+            shape: size of the grid.
         """
         self.shape = shape
         self._steps = {
             (left, right, up, down): tuple(
-                (dy * shape.columns + dx, math.hypot(dx, dy))
+                (
+                    dy * shape.columns + dx,
+                    math.hypot(dx, dy),
+                    dx
+                    and dy
+                    and shape.states + min(dy, 0) * shape.columns + min(dx, 0),
+                )
                 for dx, dy in DIRECTIONS
                 if (left, True, right)[dx + 1] and (up, True, down)[dy + 1]
             )
@@ -182,7 +190,7 @@ class TreeGrowth:
         shape, blocked = self.shape, net.blocked
         columns, area = shape.columns, shape.area
         track_history, via_history, price = prices.tracks, prices.vias, prices.present
-        claimed = claims.tracks
+        claimed, vias_claimed = claims.counts(net.name)
         # Tracks may enter blocked places of the net's own islands, vias may not.
         shut = bytearray(blocked)
         for state in frozenset().union(*net.islands):
@@ -214,7 +222,7 @@ class TreeGrowth:
                 heapq.heappush(queue, (value + ahead[cell], value, state))
                 continue
             if state in goals:
-                path = self._backtrack(state, cost, parent)
+                path = self._backtrack(state, cost, parent, claimed, track_history)
                 begin = set(path)
                 # Its neighbours have yet to be looked at from here.
                 cost[state] = math.inf
@@ -235,16 +243,23 @@ class TreeGrowth:
             closed[state] = 1
             row, column = divmod(cell, columns)
             travel = net.layer_cost[layer]
-            for offset, length in self._around(column, row):
+            for offset, length, middle in self._around(column, row):
                 following = state + offset
                 if closed[following]:
                     continue
-                updated = value + (
-                    length
-                    * travel
-                    * (1.0 + track_history[following])
-                    * (1.0 + price * claimed[following])
-                )
+                history, others = track_history[following], claimed[following]
+                if middle:
+                    # A diagonal step costs what the dearer of its two places does.
+                    middle += state
+                    if track_history[middle] > history:
+                        history = track_history[middle]
+                    if claimed[middle] > others:
+                        others = claimed[middle]
+                updated = value + length * travel
+                if history or others:
+                    updated = value + (
+                        length * travel * (1.0 + history) * (1.0 + price * others)
+                    )
                 if updated < cost[following]:
                     cost[following] = updated
                     parent[following] = state
@@ -256,7 +271,7 @@ class TreeGrowth:
             updated = value + (
                 net.via_cost
                 * (1.0 + via_history[cell])
-                * (1.0 + price * claims.vias[cell])
+                * (1.0 + price * vias_claimed[cell])
             )
             for following in range(cell, len(blocked), area):
                 if not blocked[following] and updated < cost[following]:
@@ -306,7 +321,7 @@ class TreeGrowth:
                 return None
             state = front.pop()
             row, column = divmod(state % shape.area, shape.columns)
-            beside = [state + offset for offset, _ in self._around(column, row)]
+            beside = [state + offset for offset, *_ in self._around(column, row)]
             if shape.layers > 1 and not net.via_blocked[state % shape.area]:
                 beside += range(state % shape.area, len(net.blocked), shape.area)
             for following in beside:
@@ -317,11 +332,12 @@ class TreeGrowth:
                     front.append(following)
         return reached
 
-    def _around(self, column: int, row: int) -> tuple[tuple[int, float], ...]:
+    def _around(self, column: int, row: int) -> tuple[tuple[int, float, int], ...]:
         """The steps from a cell that stay on the grid.
 
         Outputs:
-            For each, the change of the state and the length in cells.
+            For each, the change of the state, the length in cells and how far the track
+            place in its middle is from the state. The last is 0 for a straight step.
         """
         return self._steps[
             column > 0,
@@ -338,13 +354,16 @@ class TreeGrowth:
             return defaultdict(float)
         return Approach(self.shape, waiting.values(), min(net.layer_cost))
 
-    def _backtrack(self, state: int, cost: list, parent: list) -> tuple[int, ...]:
+    def _backtrack(
+        self, state: int, cost: list, parent: list, claimed: list, history: list
+    ) -> tuple[int, ...]:
         """Follow a finished search back from a goal, going straight on where costs tie.
 
         Inputs:
             state: the goal reached.
             cost: cheapest cost of every state reached.
             parent: the state before each one, or -1 at a start.
+            claimed, history: what makes each track place dearer.
         """
         columns, area = self.shape.columns, self.shape.area
         path, heading = [state], None
@@ -354,10 +373,17 @@ class TreeGrowth:
                 dx, dy, length = heading
                 column, row = state % columns - dx, state % area // columns - dy
                 straight = state - dy * columns - dx
-                # Every step into a state costs the same for each cell of travel.
+                middle = self.shape.middle(straight, state)
+                # Steps into a state cost the same for each cell of travel, unless the
+                # middle of a diagonal one is dearer.
                 if (
                     0 <= column < columns
                     and 0 <= row < self.shape.rows
+                    and (
+                        middle is None
+                        or claimed[middle] <= claimed[state]
+                        and history[middle] <= history[state]
+                    )
                     and math.isclose(
                         (cost[state] - cost[straight]) / length,
                         (cost[state] - cost[before]) / step[2],

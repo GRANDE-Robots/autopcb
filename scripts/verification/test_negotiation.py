@@ -12,7 +12,7 @@ import math
 import random
 import unittest
 
-from pcb.net_routing.congestion import Claims, GridShape, Prices
+from pcb.net_routing.congestion import Claims, CopperSize, GridShape, Prices
 from pcb.net_routing.negotiation import NegotiatedPlan
 from pcb.net_routing.tree_growth import PlanningNet, TreeGrowth
 
@@ -24,17 +24,24 @@ class PlanningCase:
     nets may not enter it.
     """
 
-    def __init__(self, *layers: tuple[str, ...], reach: float = 1.5, via: float = 6.0):
+    def __init__(
+        self,
+        *layers: tuple[str, ...],
+        reach: float = 1.5,
+        via: float = 6.0,
+        widths: dict[str, float] | None = None,
+    ):
         """Read the drawing.
 
         Inputs:
             layers: rows of each layer.
             reach: distance in cells that copper of different nets must exceed.
             via: cost of a via in cells of travel.
+            widths: track widths in cells, which come on top of the reach. A net that is
+                not named has lines without a width.
         """
-        self.shape = GridShape(
-            len(layers[0][0]), len(layers[0]), len(layers), reach, reach, reach
-        )
+        self.shape = GridShape(len(layers[0][0]), len(layers[0]), len(layers))
+        self.reach, self.widths = reach, widths or {}
         text = "".join("".join(rows) for rows in layers)
         area = self.shape.area
         names = sorted(set(text) - set(".#"))
@@ -53,6 +60,7 @@ class PlanningCase:
                 ),
                 (1.0,) * len(layers),
                 via,
+                CopperSize(self.widths.get(name, 0.0), 0.0, reach),
             )
             for name in names
         )
@@ -62,22 +70,30 @@ class PlanningCase:
         return NegotiatedPlan(self.shape)(self.nets, expired, leave_out=leave_out)
 
     def spacing(self, result) -> float:
-        """Smallest distance in cells between planned copper of two nets on a layer."""
-        placed = {
-            name: {state for link in links for state in link.states}
-            for name, links in result.connections.items()
-        }
+        """Smallest distance in cells between the lines of two nets on a layer.
+
+        Lines on a grid are closest at a grid point of one of them or in the middle of
+        a diagonal step.
+        """
         area, columns = self.shape.area, self.shape.columns
+        placed = {}
+        for name, links in result.connections.items():
+            points = placed[name] = set()
+            for link in links:
+                path = [
+                    (s // area, s % columns, s % area // columns) for s in link.states
+                ]
+                points.update(path)
+                points.update(
+                    (one[0], (one[1] + two[1]) / 2, (one[2] + two[2]) / 2)
+                    for one, two in zip(path, path[1:])
+                )
         return min(
-            (
-                (a % columns - b % columns) ** 2
-                + (a % area // columns - b % area // columns) ** 2
-            )
-            ** 0.5
+            math.hypot(a[1] - b[1], a[2] - b[2])
             for one, other in itertools.combinations(placed, 2)
             for a in placed[one]
             for b in placed[other]
-            if a // area == b // area
+            if a[0] == b[0]
         )
 
 
@@ -108,6 +124,41 @@ class NegotiationTests(unittest.TestCase):
         self.assertTrue(PlanningCase(rows, reach=1.99)().converged)
         self.assertFalse(PlanningCase(rows, reach=2)().converged)
 
+    def test_two_nets_do_not_cross_between_the_grid_points(self):
+        # The nets change sides. On one layer, only one of them can.
+        crossed = ("A..B", "....", "....", "B..A")
+        case = PlanningCase(crossed, reach=0.999)
+        self.assertFalse(case().converged)
+        case = PlanningCase(crossed, ("....",) * 4, reach=0.999)
+        result = case()
+        self.assertTrue(result.converged)
+        self.assertGreater(case.spacing(result), 0.999)
+
+    def test_a_diagonal_step_keeps_clear_of_a_grid_point_beside_it(self):
+        # The short way of net A passes 0.71 cells from the pad of net B.
+        case = PlanningCase(("AB.B", ".A..", "...."), reach=0.999)
+        result = case()
+        self.assertTrue(result.converged)
+        self.assertGreater(case.spacing(result), 0.999)
+        case = PlanningCase(("AB.B", ".A..", "...."), reach=0.7)
+        self.assertEqual(len(case().connections["A"][0].states), 2)
+
+    def test_only_a_wide_net_needs_more_room(self):
+        # The gap is four rows high. A wide track keeps two rows from the next one.
+        rows = (
+            "A.....#.....A",
+            ".............",
+            ".............",
+            "B...........B",
+            ".............",
+            "......#......",
+            "C.....#.....C",
+        )
+        for wide, fits in (("C", True), ("ABC", False)):
+            with self.subTest(wide=wide):
+                case = PlanningCase(rows, reach=0.9, widths=dict.fromkeys(wide, 0.8))
+                self.assertEqual(case().converged, fits)
+
     def test_a_path_goes_straight_where_costs_tie(self):
         case = PlanningCase(("A.........", *("..........",) * 4, ".........A"))
         (link,) = case().connections["A"]
@@ -137,10 +188,13 @@ class NegotiationTests(unittest.TestCase):
                 tuple(ends),
                 (1.0, 1.5),
                 4.0,
+                CopperSize(0.0, 0.0, 1.5),
             )
-            claims, prices = Claims(shape), Prices(shape, 2.0)
-            claims.tracks = [int(generator.random() < 0.2) for _ in states]
-            prices.tracks = [generator.choice((0.0, 0.0, 1.5)) for _ in states]
+            claims, prices = Claims(shape, {"A": net.size}), Prices(shape, 2.0)
+            tracks, _ = claims.counts("A")
+            for place in range(2 * len(states)):
+                tracks[place] = int(generator.random() < 0.2)
+                prices.tracks[place] = generator.choice((0.0, 0.0, 1.5))
             given_up = set()
             tree = TreeGrowth(shape)(net, claims, prices, lambda: False, given_up, True)
             links = tuple(
@@ -205,13 +259,19 @@ class NegotiationTests(unittest.TestCase):
                     and 0 <= y < shape.rows
                     and (last in ends or not net.blocked[last])
                 ):
+                    places = [last]
+                    if dx and dy:
+                        # The middle of a diagonal step, by the corner of its square.
+                        corner = min(row, y) * shape.columns + min(column, x)
+                        places.append(shape.states + layer * shape.area + corner)
+                    tracks, _ = claims.counts(net.name)
                     yield (
                         state,
                         last,
                         math.hypot(dx, dy)
                         * net.layer_cost[layer]
-                        * (1 + prices.tracks[last])
-                        * (1 + prices.present * claims.tracks[last]),
+                        * (1 + max(prices.tracks[place] for place in places))
+                        * (1 + prices.present * max(tracks[place] for place in places)),
                     )
             other = (state + shape.area) % (2 * shape.area)
             if not net.via_blocked[cell] and not net.blocked[other]:
@@ -331,10 +391,11 @@ class NegotiationTests(unittest.TestCase):
         """A net with the given islands on one open row of a planning grid."""
         clear = bytearray(columns)
         islands = tuple(frozenset(island) for island in islands)
-        return PlanningNet(name, clear, clear, islands, (1.0,), 6.0)
+        size = CopperSize(0.0, 0.0, 1.5)
+        return PlanningNet(name, clear, clear, islands, (1.0,), 6.0, size)
 
     def test_an_island_outside_the_grid_is_left_open(self):
-        planner = NegotiatedPlan(GridShape(9, 1, 1, 1.5, 1.5, 1.5))
+        planner = NegotiatedPlan(GridShape(9, 1, 1))
         for islands in ([{0}, {5}, set()], [set(), {0}, {5}]):
             with self.subTest(islands=islands):
                 net = self.net("A", islands, 9)
@@ -345,7 +406,7 @@ class NegotiationTests(unittest.TestCase):
                 self.assertEqual(result.unreachable, "A")
 
     def test_islands_that_share_a_place_stay_joined_when_a_connection_goes(self):
-        planner = NegotiatedPlan(GridShape(100, 1, 1, 1.5, 1.5, 1.5))
+        planner = NegotiatedPlan(GridShape(100, 1, 1))
         net = self.net("A", [{0, 1}, {1, 2}, {40}, {42}, {95}], 100)
         tree = planner((net,), lambda: False).connections["A"]
         kept, apart = planner._uncontested(net, tree, {70: 1}, {})

@@ -57,7 +57,7 @@ class NegotiatedPlan:
         """Create a planner for one grid.
 
         Inputs:
-            shape: size and spacing of the grid.
+            shape: size of the grid.
         """
         self.shape = shape
         self.grow = TreeGrowth(shape)
@@ -82,7 +82,8 @@ class NegotiatedPlan:
             The negotiation. Without ``leave_out`` it does not converge when a net has
             no path even alone, when more rounds stop helping or when the time is up.
         """
-        claims, prices = Claims(self.shape), Prices(self.shape)
+        claims = Claims(self.shape, {net.name: net.size for net in nets})
+        prices = Prices(self.shape)
         trees: dict[str, tuple[Connection, ...]] = {}
         alone: dict[str, float] = {}
         shared_states = []
@@ -125,7 +126,9 @@ class NegotiatedPlan:
                     False,
                     tuple(shared_states),
                     contested={
-                        name: frozenset((*tracks, *vias))
+                        name: frozenset(
+                            place % self.shape.states for place in (*tracks, *vias)
+                        )
                         for name, (tracks, vias) in contested.items()
                     },
                     out_of_time=late,
@@ -184,16 +187,17 @@ class NegotiatedPlan:
         return tuple(net.name for net in sorted(nets, key=diversion))
 
     def _copper(self, tree: tuple[Connection, ...]) -> tuple[set[int], set[int]]:
-        """The track centre states and via centre cells of a tree."""
+        """The track places and via centre cells of a tree."""
         area = self.shape.area
-        states = {state for connection in tree for state in connection.states}
-        vias = {
-            first % area
-            for connection in tree
-            for first, second in zip(connection.states, connection.states[1:])
-            if first % area == second % area
-        }
-        return states, vias
+        tracks = {state for connection in tree for state in connection.states}
+        vias = set()
+        for connection in tree:
+            for first, second in zip(connection.states, connection.states[1:]):
+                if first % area == second % area:
+                    vias.add(first % area)
+                elif (middle := self.shape.middle(first, second)) is not None:
+                    tracks.add(middle)
+        return tracks, vias
 
     def _length(self, net: PlanningNet, tree: tuple[Connection, ...]) -> float:
         """The cost of a tree without any congestion price, in cells of travel."""
@@ -214,7 +218,7 @@ class NegotiatedPlan:
         """Find the planned copper that is too close to another net's.
 
         Outputs:
-            Track states and via cells with their number of other nets, by net, for the
+            Track places and via cells with their number of other nets, by net, for the
             contested nets.
         """
         places = {
@@ -230,11 +234,11 @@ class NegotiatedPlan:
 
         Inputs:
             connection: a planned connection.
-            tracks, vias: contested track states and via cells of its net with their
+            tracks, vias: contested track places and via cells of its net with their
                 number of other nets.
         """
-        states, cells = self._copper((connection,))
-        return sum(tracks.get(state, 0) for state in states) + sum(
+        places, cells = self._copper((connection,))
+        return sum(tracks.get(place, 0) for place in places) + sum(
             vias.get(cell, 0) for cell in cells
         )
 
@@ -308,7 +312,7 @@ class NegotiatedPlan:
         Inputs:
             net: the net of the tree.
             tree: its planned connections.
-            tracks: contested track states.
+            tracks: contested track places.
             vias: contested via cells.
         Outputs:
             The connections of the part and the islands outside it.

@@ -1,6 +1,6 @@
 # packaging
 
-Builds and checks the desktop distribution of AutoPCB. Building needs Python 3.12, whose license text the bundle carries. On macOS, set `AUTOPCB_CODESIGN_IDENTITY` to a signing identity to sign the app and the disk image; without it the app gets an ad-hoc signature, which names nobody, and the image none.
+Builds and checks the desktop distribution of AutoPCB. Building needs Python 3.14, whose license text the bundle carries; python.org ships 3.14 with OpenSSL 3.5. On macOS, set `AUTOPCB_CODESIGN_IDENTITY` to a signing identity to sign the app and the disk image; without it the app gets an ad-hoc signature, which names nobody, and the image none.
 
 `build_desktop.py` runs PyInstaller with `autopcb.spec`, collects the license texts with `third_party.py`, and wraps the program folder in the installer of the system it runs on. `check_installed.py` then checks the installed program the same way on every system.
 

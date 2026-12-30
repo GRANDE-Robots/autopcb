@@ -72,7 +72,7 @@ With an installer you need only KiCad 10. From the source tree:
 
   On Linux, set `KICAD10_FOOTPRINT_DIR` if the footprint libraries are not in KiCad's standard location.
 - Optional extras in `pyproject.toml`: `desktop` (PySide6), `phone` (segno, cryptography), `benchmark` (psutil), `docs` (markdown-it-py) and `desktop-build` (PySide6-Essentials, PyInstaller, segno, cryptography).
-- Building an installer needs Python 3.12, and Inno Setup 6 on Windows.
+- Building an installer needs Python 3.14, and Inno Setup 6 on Windows.
 
 ## Installation
 

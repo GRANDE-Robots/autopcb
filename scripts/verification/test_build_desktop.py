@@ -304,6 +304,26 @@ class ThirdPartyLicensesTests(unittest.TestCase):
         )
         self.assertEqual(oct(copied), oct(own))
 
+    def test_the_installers_are_built_with_the_python_whose_license_they_carry(self):
+        root = PACKAGING.parent
+        workflow = (root / ".github" / "workflows" / "installers.yml").read_text(
+            encoding="utf-8"
+        )
+        built = re.search(r'INSTALLER_PYTHON: "(3\.\d+)"', workflow).group(1)
+        self.assertEqual(
+            set(re.findall(r"python-version: (.+)", workflow)),
+            {"${{ env.INSTALLER_PYTHON }}"},
+        )
+        license = (PACKAGING / "licenses" / "python.txt").read_text(encoding="utf-8")
+        self.assertTrue(license.startswith(f"License of Python {built} and"), built)
+        for guide, mention in (
+            ("README.md", r"installer needs Python (3\.\d+)"),
+            ("packaging/README.md", r"needs Python (3\.\d+)"),
+            ("packaging/licenses/README.md", r"license of Python (3\.\d+)"),
+        ):
+            text = (root / guide).read_text(encoding="utf-8")
+            self.assertEqual(set(re.findall(mention, text)), {built}, guide)
+
     def test_the_release_notes_name_the_source_code_of_the_qt_that_is_bundled(self):
         project = (PACKAGING.parent / "pyproject.toml").read_text(encoding="utf-8")
         pinned = re.search(r"PySide6-Essentials==([\d.]+)\"", project).group(1)

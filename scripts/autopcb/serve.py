@@ -29,6 +29,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -36,9 +37,11 @@ from socketserver import TCPServer
 from urllib.parse import parse_qs, urlsplit
 
 from autopcb.board_picture import BoardPicture
+from autopcb.kept_preview import KeptPreview
 from autopcb.native import engine_path, own_command
 from autopcb.version import VERSION
 from autopcb.workspace import Workspace
+from core.project import ProjectPaths
 
 PAGE = Path(__file__).with_name("serve.html")
 
@@ -212,6 +215,30 @@ class JobRunner:
             self.jobs[job.id] = job
         threading.Thread(target=self._run, args=(job, run_id), daemon=True).start()
         return job
+
+    def recall(self, entries: Iterable[Path]) -> None:
+        """List the preview that an earlier run left for each project as a finished job.
+
+        A preview outlives the server that made it. The jobs of this server are newer.
+
+        Inputs:
+            entries: Project entries. One that cannot be read is passed over.
+        """
+        for entry in entries:
+            storage = self.workspace.storage(entry)
+            if not any(KeptPreview(ProjectPaths(entry), storage).records()):
+                continue
+            try:
+                kept = self.read(str(entry), "inspect")["kept_preview"]
+            except (OSError, ValueError) as error:
+                print(f"No preview for {entry.name}: {error}", file=sys.stderr)
+                continue
+            if kept:
+                ended = datetime.datetime.fromisoformat(kept["ended_at"]).timestamp()
+                job = Job("route", str(entry), status=kept["status"], started=ended)
+                job.finished, job.report = ended, kept
+                with self.lock:
+                    self.jobs = {job.id: job, **self.jobs}
 
 
 class TokenLockout:
@@ -755,7 +782,13 @@ class Server:
         return f"http://{host}:{port}/#token={self.app.token}"
 
     def run(self) -> None:
-        """Serve until interrupted, then close the socket."""
+        """Serve until interrupted, then close the socket.
+
+        Previews of earlier runs join the jobs as soon as they are read.
+        """
+        threading.Thread(
+            target=self.app.runner.recall, args=(self.app.entries(),), daemon=True
+        ).start()
         try:
             self.http.serve_forever()
         finally:

@@ -884,7 +884,18 @@ class NativeWorker:
         """
         args = self.args
         if args.operation == "inspect":
-            return BoardGeometry(args.board).saved()
+            geometry = BoardGeometry(args.board).saved()
+            if args.argument:
+                from autopcb.kept_preview import KeptPreview
+                from core.paths import ProjectStorage
+                from core.project import ENTRY_ENV, ProjectPaths
+
+                # The board is a private copy; the runs are those of the project.
+                paths = ProjectPaths(Path(args.argument))
+                os.environ[ENTRY_ENV] = str(paths.entry)
+                storage = ProjectStorage.bound(paths.root)
+                geometry["kept_preview"] = KeptPreview(paths, storage)()
+            return geometry
         if args.operation == "reference":
             return ReferenceScreen(args.board).run()
         if args.operation == "pair-seed":

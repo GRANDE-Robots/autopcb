@@ -467,7 +467,7 @@ class ActionRunner:
         project = workspace.project(args.project)
         storage = workspace.storage(project.entry)
         if args.action == "inspect":
-            return jobs.inspect(native, project)
+            return jobs.inspect(native, project, storage)
         if args.action == "verify":
             report = jobs.verify(native, project, storage=storage)
             target = storage.results / "verification.json"

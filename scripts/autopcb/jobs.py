@@ -434,15 +434,22 @@ class GeometryInspection:
                 return f"KiCad cannot read {board.name}: {told}"
         return ""
 
-    def __call__(self, native: Native, paths: ProjectPaths) -> dict:
+    def __call__(
+        self,
+        native: Native,
+        paths: ProjectPaths,
+        storage: ProjectStorage | None = None,
+    ) -> dict:
         """Read a project's board geometry in an isolated copy.
 
         Inputs:
             native: KiCad toolchain.
             paths: Project to inspect.
+            storage: Where its routing runs are kept; None leaves them alone.
         Outputs:
             An inspect report with the source hashes, the geometry in mm, whether the
-            project has a ``schematic``, which routing needs, and the toolchain. Raises
+            project has a ``schematic``, which routing needs, and the toolchain. With
+            ``storage`` it names the ``kept_preview`` of an earlier run, if any. Raises
             ValueError when no board is saved and RuntimeError when KiCad cannot read it
             or the saved sources change during the job.
         """
@@ -451,12 +458,21 @@ class GeometryInspection:
         snapshot = SourceSnapshot.capture(paths)
         with IsolatedCopy.open(paths, snapshot) as working:
             output = working.root / "autopcb-geometry.json"
+            kept = (paths.entry,) if storage else ()
             try:
-                native.worker("inspect", working.board, output, output=output)
+                native.worker(
+                    "inspect",
+                    working.board,
+                    output,
+                    *kept,
+                    output=output,
+                    storage=storage,
+                )
             except RuntimeError as error:
                 reason = self.unreadable(native, working.board)
                 raise RuntimeError(reason or str(error)) from error
             geometry = json.loads(output.read_text(encoding="utf-8"))
+        kept = {"kept_preview": geometry.pop("kept_preview")} if kept else {}
         return {
             "schema_version": 1,
             "kind": "inspect",
@@ -466,6 +482,7 @@ class GeometryInspection:
             "geometry": geometry,
             "schematic": paths.schematic.is_file(),
             "toolchain": native.status(),
+            **kept,
         }
 
 

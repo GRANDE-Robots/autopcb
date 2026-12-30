@@ -1220,7 +1220,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                     told = window.status.text()
                     self.assertRegex(told, r"^The board from before the Apply of 2026")
                     self.assertIn("is kept as second.kicad_pcb in", told)
-                    self.assertIn("Apply preview saves the board to KiCad.", told)
+                    self.assertIn("The preview is still there. All 9 open", told)
                     self.assertNotIn("An earlier run left", told)
                     self.assertIn(window_text, told)
                     self.assertIn(error or "", told)

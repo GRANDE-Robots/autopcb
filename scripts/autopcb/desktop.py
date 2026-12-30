@@ -935,7 +935,11 @@ class Desktop(QMainWindow):
         if (kept := result.get("kept_preview")) and not self.reviewed:
             self.parts_fixed = kept["keep_placement"]
             ended = self.moment(kept["ended_at"])
-            note = said or f"An earlier run left this preview on {ended}."
+            note = (
+                f"{said} The preview is still there."
+                if said
+                else f"An earlier run left this preview on {ended}."
+            )
             self.route_ready(kept, f"{note} {protected}".strip())
 
     @staticmethod

@@ -140,7 +140,7 @@ The `checkpoint` object inside the record is the retained candidate board. It ho
 
 `undo` puts the board from before the last `apply` back, and called again the one before that, as long as each copy leads to the next. It saves with the same steps as `apply`: it takes `active.lock`, stops when KiCad holds the board with other content, copies the board that it replaces to `preimages/`, replaces the file in one step, and lets an open KiCad window load it. It changes only the `.kicad_pcb` file. It works only while the saved board is, byte for byte, the one that `apply` wrote. After any later change it says so, names the copy and changes nothing. `undo COPY` undoes only the apply that kept this copy. The report has the `status` `undone`, the `run_id` and the time `applied_at` of the apply, the copy that was put back in `restored`, and `preimage`, `shown_in_kicad` and `record_error` as after an apply. The run gets its record from before the apply back, so its preview can be applied again; a run that has found another board since keeps its record.
 
-A copy without a `.json` file of the same name is from an older AutoPCB, and `undo` does not know it. A project that was renamed, or moved without its workspace, gets another key, so its copies stay in the folder of the old one. In both cases close KiCad and copy the file over the board yourself.
+A copy without a `.json` file of the same name is from an older AutoPCB, and `undo` does not know it. `undo` still works when the whole workspace was moved. A project that was renamed, or moved in any other way, gets another key, so its copies stay in the folder of the old one. In both cases close KiCad and copy the file over the board yourself.
 
 ## results/exports/
 

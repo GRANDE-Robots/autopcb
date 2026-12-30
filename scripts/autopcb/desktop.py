@@ -86,7 +86,8 @@ class Desktop(QMainWindow):
     REVIEW = "A person has to review the circuit. The guide linked on the Verify tab says how."
     GUIDE = (
         "A checked package also needs a person's review of the circuit: "
-        f'<a href="{About.SOURCE}#evidence-for-a-checked-export">'
+        '<a style="color: #285b50" '
+        f'href="{About.SOURCE}#evidence-for-a-checked-export">'
         "Evidence for a checked export</a>"
     )
     # A message stays this long before a running job shows its progress again.
@@ -460,6 +461,8 @@ class Desktop(QMainWindow):
         b.addWidget(self.after, 1)
         split.addWidget(original)
         split.addWidget(candidate)
+        # Equal shares; without them the longer title gets the wider board.
+        split.setSizes([1000, 1000])
         box.addWidget(split, 1)
         copper = BoardColors.copper
         dots = " &nbsp; ".join(

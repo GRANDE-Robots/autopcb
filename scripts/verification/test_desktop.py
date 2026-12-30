@@ -452,6 +452,17 @@ class DesktopWorkflowTests(unittest.TestCase):
         placeholder = window.requirements.palette().color(role.PlaceholderText)
         self.assertGreater(self.contrast(placeholder, QColor("#fbfdf9")), 4.5)
 
+    def test_both_boards_get_the_same_width_whatever_their_titles_say(self):
+        from PySide6.QtWidgets import QSplitter
+
+        window = self._window()
+        window.after_title.setMinimumWidth(400)
+        window.tabs.setCurrentIndex(2)
+        window.show()
+        self.app.processEvents()
+        saved, preview = window.findChild(QSplitter).sizes()
+        self.assertAlmostEqual(saved, preview, delta=1)
+
     def test_the_legend_has_the_colours_of_the_drawing(self):
         from autopcb.board_picture import BoardColors
         from PySide6.QtGui import QColor

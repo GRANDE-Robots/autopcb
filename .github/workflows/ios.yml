@@ -6,7 +6,7 @@ name: iOS
 
 on:
   pull_request:
-    paths: ["apps/ios/**", "apps/pairing_servers.sh", "scripts/autopcb/serve.py", "scripts/autopcb/serve.html", "scripts/autopcb/cli.py", "apps/texts.json", "scripts/utils/app_texts.py", "scripts/verification/test_app_texts.py", ".github/workflows/ios.yml"]
+    paths: ["apps/ios/**", "apps/pairing_servers.sh", "scripts/autopcb/serve.py", "scripts/autopcb/serve.html", "scripts/autopcb/phone_sentences.json", "scripts/autopcb/cli.py", "apps/texts.json", "scripts/utils/app_texts.py", "scripts/verification/test_app_texts.py", ".github/workflows/ios.yml"]
   workflow_dispatch:
   workflow_call:
 

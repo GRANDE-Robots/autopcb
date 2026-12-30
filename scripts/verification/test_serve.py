@@ -30,13 +30,16 @@ from pathlib import Path
 from unittest import mock
 
 from autopcb import cli
+from autopcb.jobs import ElectricalReview, publish_report
 from autopcb.board_picture import BoardColors
 from autopcb.kept_preview import KeptPreview
 from autopcb.serve import (
     PAGE,
+    SENTENCES,
     Job,
     JobRunner,
     PairingCode,
+    PrivateFile,
     ServeApp,
     ServeCertificate,
     ServeToken,
@@ -45,6 +48,13 @@ from autopcb.serve import (
 )
 from autopcb.version import VERSION
 from autopcb.workspace import UserData, Workspace
+from core.project import ProjectPaths, SourceSnapshot
+from pcb.net_routing.apply_history import ApplyHistory
+from pcb.net_routing.controller import CheckpointDecoder
+from pcb.net_routing.coupled_pairs import CoupledPairs
+from pcb.net_routing.resources import GIB, AvailableMemory, MemoryBudget
+from pcb.policy_reader import read_config
+from pcb.open_editor import OpenEditor
 
 
 class HeldRunner(JobRunner):
@@ -269,6 +279,12 @@ class ServeTests(unittest.TestCase):
                 with mock.patch.object(self.runner, "command", return_value=command):
                     JobRunner._run(self.runner, job, "a" * 32)
                 self.assertEqual((job.status, job.report), ("failed", {"error": told}))
+        # The same for Undo, which saves the board as Apply does.
+        job = Job("undo", self.entry)
+        command = [sys.executable, "-I", "-c", full]
+        with mock.patch.object(self.runner, "command", return_value=command):
+            JobRunner._run(self.runner, job, "a" * 32)
+        self.assertEqual((job.status, job.report), ("failed", {"error": untouched}))
         # Python raises this before the command starts, when one disk holds everything.
         none = FileNotFoundError(2, "No usable temporary directory found in ['/tmp']")
         job = Job("apply", self.entry)
@@ -281,6 +297,11 @@ class ServeTests(unittest.TestCase):
         with mock.patch("sys.stderr", new_callable=io.StringIO) as log:
             status, _, _ = self.app.handle("GET", "/api/projects", odd, b"", "a")
         self.assertEqual((status, log.getvalue().count("\n")), (401, 1))
+
+    def test_the_jobs_place_says_loading_until_the_server_has_named_them(self):
+        page = self.call("GET", "/", headers={})[1].decode()
+        # Else it says that there are no jobs while that is not known.
+        self.assertRegex(page, '<div id="jobs"[^>]* data-text="loading">')
 
     def test_page_announces_changes_and_shows_keyboard_focus(self):
         page = self.call("GET", "/", headers={})[1].decode()
@@ -371,6 +392,118 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(
             self.runner.command(self.entry, "verify")[-3:],
             ["--project", self.entry, "verify"],
+        )
+
+    def test_undo_runs_autopcb_undo_for_the_copy_the_page_names(self):
+        for request, argument in (
+            (
+                {"copy": "20261230T100000Z-Board.kicad_pcb"},
+                ["--", "20261230T100000Z-Board.kicad_pcb"],
+            ),
+            ({"copy": "--help"}, ["--", "--help"]),
+        ):
+            with self.subTest(request=request):
+                request = {**request, "action": "undo", "project": self.entry}
+                status, _ = self.call("POST", "/api/jobs", request)
+                self.assertEqual(status, 202)
+                job, given = self.runner.last
+                printed = """print('{"status": "undone"}')"""
+                command = [sys.executable, "-I", "-c", printed]
+                with mock.patch.object(
+                    self.runner, "command", return_value=command
+                ) as asked:
+                    JobRunner._run(self.runner, job, given)
+                asked.assert_called_once_with(self.entry, "undo", *argument)
+                self.assertEqual(job.status, "undone")
+                self.assertFalse(job.can_cancel)
+
+    def test_undo_without_the_copy_is_refused_so_a_second_tap_undoes_nothing(self):
+        for request in ({}, {"copy": ""}, {"copy": None}):
+            with self.subTest(request=request):
+                request = {**request, "action": "undo", "project": self.entry}
+                self.assertEqual(self.call("POST", "/api/jobs", request)[0], 400)
+        self.assertEqual(json.loads(self.call("GET", "/api/jobs")[1])["jobs"], [])
+
+    def test_the_jobs_tell_which_apply_the_saved_board_can_undo(self):
+        entry = Path(self.entry)
+        board = entry.with_suffix(".kicad_pcb")
+
+        def offers():
+            """The copies that the server offers to put back."""
+            return json.loads(self.call("GET", "/api/jobs")[1])["undo"]
+
+        self.assertEqual(offers(), {})
+        results = self.app.workspace.storage(entry).results
+        history = ApplyHistory(results / "autoroute" / "preimages")
+        board.write_bytes(b"routed")
+        copy = history.keep("apply", board.name, b"bare", b"routed", run_id="a" * 32)
+        self.assertEqual(offers(), {self.entry: copy.name})
+        board.write_bytes(b"routed, then drawn on in KiCad")
+        self.assertEqual(offers(), {})
+        board.write_bytes(b"routed")
+        board.unlink()
+        self.assertEqual(offers(), {})
+
+    def checked(self, findings: list, opens: int = 0) -> Path:
+        """Publish a check of the project's files with these findings, as verify does."""
+        entry = Path(self.entry)
+        report = self.app.workspace.storage(entry).results / "verification.json"
+        native = {"passed": False, "open_connections": opens, "findings": findings}
+        hashes = SourceSnapshot.capture(ProjectPaths(entry)).hashes
+        publish_report(report, {"native": native, "inputs": hashes})
+        return report
+
+    def problems(self) -> tuple[int, dict]:
+        """The answer to the page's question for the project's problems."""
+        url = "/api/problems?" + urllib.parse.urlencode({"project": self.entry})
+        status, payload = self.call("GET", url)
+        return status, json.loads(payload)
+
+    def test_the_problems_of_the_last_check_are_listed_with_their_places(self):
+        self.assertEqual(self.problems()[1], {"checked": None, "rows": []})
+        found = {"check": "violations", "severity": "warning", "description": "Clipped"}
+        places = [
+            {**found, "positions_mm": [{"x": n, "y": 2, "description": f"Line {n}"}]}
+            for n in range(60)
+        ]
+        sheet = {
+            "check": "erc",
+            "severity": "error",
+            "description": "Pin not connected",
+            "positions_mm": [{"x": 1, "y": 1, "description": "Pin 1"}],
+        }
+        report = self.checked([*places, sheet])
+        status, listed = self.problems()
+        self.assertEqual((status, listed["changed"]), (200, False))
+        self.assertEqual(listed["checked"], report.stat().st_mtime)
+        error, warning = listed["rows"]
+        self.assertEqual(
+            error,
+            {
+                "check": "Schematic",
+                "severity": "error",
+                "message": "Pin not connected",
+                "on_board": False,
+                "count": 1,
+                "places": [{"name": "Pin 1", "at": [1, 1]}],
+            },
+        )
+        self.assertEqual((warning["check"], warning["count"]), ("Board", 60))
+        self.assertEqual(len(warning["places"]), 50)
+        self.assertEqual(warning["places"][0], {"name": "Line 0", "at": [0, 2]})
+        board = Path(self.entry).with_suffix(".kicad_pcb")
+        board.write_text("drawn on since", encoding="utf-8")
+        self.assertTrue(self.problems()[1]["changed"])
+        board.unlink()
+        self.assertTrue(self.problems()[1]["changed"])
+
+    def test_a_check_report_that_cannot_be_read_is_told(self):
+        report = self.checked([])
+        report.write_text('{"inputs": {}}', encoding="utf-8")
+        status, answer = self.problems()
+        self.assertEqual(status, 400)
+        self.assertEqual(
+            answer["error"], f"The report of the last check cannot be read: {report}"
         )
 
     def test_a_board_picture_shows_the_saved_board_or_a_preview(self):
@@ -603,7 +736,7 @@ class ServeTests(unittest.TestCase):
         with urllib.request.urlopen(
             urllib.request.Request(base + "/api/jobs", headers=self.auth)
         ) as response:
-            self.assertEqual(json.loads(response.read()), {"jobs": []})
+            self.assertEqual(json.loads(response.read()), {"jobs": [], "undo": {}})
         with self.assertRaises(urllib.error.HTTPError) as refused:
             urllib.request.urlopen(base + "/api/jobs?token=wrong")
         self.assertEqual(refused.exception.code, 401)
@@ -690,11 +823,11 @@ class ServeTests(unittest.TestCase):
         Inputs:
             arguments: Extra command-line arguments.
         Outputs:
-            The token in the printed link.
+            The token in the pairing link.
         """
-        status, printed = self.start(*arguments)
+        status, _ = self.start(*arguments)
         self.assertEqual(status, 0)
-        return re.search(r"#token=([^&\s]+)", printed).group(1)
+        return re.search(r"#token=([^&\s]+)", self.links[0][0]).group(1)
 
     def refused(self, *arguments):
         """The error of a ``serve`` command that must not start."""
@@ -703,24 +836,40 @@ class ServeTests(unittest.TestCase):
         self.assertEqual((status, report["status"]), (2, "blocked"))
         return report["error"]
 
-    def start(self, *arguments, before=(), workspace=True, encoding="utf-8"):
+    def start(
+        self, *arguments, before=(), workspace=True, encoding="utf-8", terminal=False
+    ):
         """Run ``serve`` once and return its exit status and what it printed.
 
         The per-user folder is ``user`` in the temporary folder and the socket is
-        closed without serving a request.
+        closed without serving a request. ``links`` then holds what a running server
+        had in its pairing link files, with the files' permissions.
 
         Inputs:
             arguments: Extra command-line arguments.
             before: Arguments that stand before ``serve``.
             workspace: Whether the command names the temporary folder as workspace.
             encoding: Encoding of the output.
+            terminal: Whether the output is a terminal.
         """
         user = Path(self.folder.name) / "user"
         printed = io.TextIOWrapper(io.BytesIO(), encoding=encoding)
+        printed.isatty = lambda: terminal
         chosen = ("--workspace", self.folder.name) if workspace else ()
+        self.links = []
+
+        def serve(server):
+            """Read the link files as a client would, and close the socket."""
+            for path in Path(self.folder.name).rglob("pairing-link-*.txt"):
+                mode = path.stat().st_mode & 0o777
+                self.links.append((path.read_text(encoding="utf-8"), mode))
+            if terminal:
+                self.links.append((server.url, None))
+            server.http.server_close()
+
         with (
             mock.patch.object(UserData, "__call__", return_value=user),
-            mock.patch.object(Server, "run", lambda server: server.http.server_close()),
+            mock.patch.object(Server, "run", serve),
             mock.patch("signal.signal"),
             contextlib.redirect_stdout(printed),
         ):
@@ -763,8 +912,50 @@ class ServeTests(unittest.TestCase):
             mock.patch.object(ServeCertificate, "__call__", return_value=False),
             mock.patch.object(PairingCode, "draw", return_value="\u2588"),
         ):
-            status, _ = self.start("--host", "0.0.0.0", encoding="cp1252")
+            status, _ = self.start(
+                "--host", "0.0.0.0", encoding="cp1252", terminal=True
+            )
         self.assertEqual(status, 0)
+
+    def test_serve_keeps_the_token_out_of_output_that_is_not_a_terminal(self):
+        with (
+            mock.patch.object(ServeCertificate, "__call__", return_value=False),
+            mock.patch.object(PairingCode, "draw", return_value="the code") as draw,
+        ):
+            status, printed = self.start("--host", "0.0.0.0")
+        self.assertEqual(status, 0)
+        ((link, mode),) = self.links
+        self.assertRegex(link, r"^http://[^/]+:\d+/#token=[\w-]{22}\n$")
+        address, token = link.strip().split("/#token=")
+        self.assertNotIn(token, printed)
+        self.assertNotIn("#token", printed)
+        self.assertIn(f"Address without the token: {address}/", printed)
+        path = re.search(r"^(.+pairing-link-\d+\.txt)$", printed, re.M).group(1)
+        self.assertEqual(
+            Path(path).parent, Path(self.folder.name).resolve() / "results" / "serve"
+        )
+        self.assertFalse(Path(path).exists(), "the link goes when the server stops")
+        if os.name == "posix":
+            self.assertEqual(mode, 0o600)
+        draw.assert_not_called()
+
+    def test_serve_prints_the_link_and_its_code_in_a_terminal(self):
+        with (
+            mock.patch.object(ServeCertificate, "__call__", return_value=False),
+            mock.patch.object(PairingCode, "draw", return_value="the code"),
+        ):
+            status, printed = self.start("--host", "0.0.0.0", terminal=True)
+        self.assertEqual(status, 0)
+        self.assertIn(self.links[-1][0], printed)
+        self.assertIn("the code", printed)
+        self.assertEqual(list(Path(self.folder.name).rglob("pairing-link-*")), [])
+
+    def test_serve_stops_when_the_link_can_be_told_nowhere(self):
+        with mock.patch.object(PrivateFile, "write", side_effect=OSError("no room")):
+            with mock.patch.object(ServeToken, "__call__", return_value="k" * 22):
+                error = self.refused()
+        self.assertIn("no room", error)
+        self.assertIn("in a terminal", error)
 
     def test_an_installed_server_opens_the_workspace_of_the_desktop(self):
         with (
@@ -789,12 +980,17 @@ class ServeTests(unittest.TestCase):
 
     BROWSER = """
 const box = () => ({ textContent: process.argv.at(-2), replaceChildren() {}, append() {}, setAttribute() {}, addEventListener() {}, querySelector: box });
+const tabs = ["board", "jobs", "problems"].map((place) => (
+  { dataset: { place }, marks: {}, setAttribute(name, value) { this.marks[name] = value; } }));
+globalThis.stage = { tabs, latest: box(), check: box() };
 globalThis.document = {
-  documentElement: {}, getElementById: box, createElement: box, querySelector: box, querySelectorAll: () => [],
+  documentElement: {}, createElement: box, querySelector: box,
+  getElementById: (id) => stage[id] || box(),
+  querySelectorAll: (which) => which === "nav button" ? tabs : [],
 };
 Object.defineProperty(globalThis, "navigator", { value: { languages: ["en"] } });
 globalThis.location = { hash: "#token=old", pathname: "/" };
-globalThis.history = { replaceState() {} };
+globalThis.history = { replaceState() {}, pushState(state) { this.state = state; } };
 globalThis.sessionStorage = { setItem() {}, getItem: () => "" };
 let asked = 0;
 globalThis.fetch = async () => {
@@ -817,18 +1013,30 @@ class Part {
   setAttribute(name, value) { this.marks[name] = value; }
   removeAttribute(name) { delete this[name]; }
   querySelector() { return this.inner ||= new Part("p"); }
+  scrollIntoView() {}
+  focus() { this.focused = true; }
   showModal() { this.open = true; }
-  close() { this.open = false; }
+  close() { this.open = false; this.onclose?.(); }
   all() { return [this, ...this.parts.flatMap((part) => part.all ? part.all() : [])]; }
 }
-const parts = {}, actions = ["verify", "route", "export"].map(() => new Part("button"));
+const parts = {}, actions = ["verify", "route", "export", "undo"].map(() => new Part("button"));
 const part = (id) => parts[id] ||= new Part(id);
+const tabs = stage.tabs;
+parts.latest = stage.latest;  // the page gave these their handlers when it loaded
+parts.check = stage.check;
+Object.assign(marks, { picture: part("board"), line: part("marked") });
+Object.assign(problems, { head: part("problems-head"), box: part("problems"), check: part("check") });
+actions.forEach((button, n) => {
+  const action = ["verify", "route", "export", "undo"][n];
+  button.onclick = () => start(action, action === "undo" ? { copy: offers[selected.path] } : {});
+});
+parts.undo = actions.at(-1);
 document.getElementById = part;
 document.createElement = (tag) => new Part(tag);
-document.querySelector = part;
-document.querySelectorAll = (which) => which === ".project" ? part("projects").parts : [
-  ...actions, ...(which.startsWith("main") ? part("jobs").all().filter((node) => node.tag === "button") : []),
-];
+document.querySelector = (which) => which === "dialog[open]" ? globalThis.top : part(which);
+document.querySelectorAll = (which) => which === ".project" ? part("projects").parts
+  : which === "dialog[open]" ? [part("viewer"), part("message")].filter((dialog) => dialog.open)
+  : [...actions, ...(which.startsWith("main") ? part("jobs").all().filter((node) => node.tag === "button") : [])];
 URL.createObjectURL = (blob) => blob;
 URL.revokeObjectURL = () => {};
 globalThis.scrollTo = (across, down) => { part("scrolled").to = down; };
@@ -872,10 +1080,12 @@ const settled = () => new Promise((done) => setTimeout(done, 5));
         page = PAGE.read_text("utf-8")
         script = re.search(r"<script>(.*)</script>", page, re.S)
         texts = re.search(r'<script id="texts".*?>(.*?)</script>', page, re.S)
+        sentences = json.dumps(SENTENCES.read_text(encoding="utf-8"))
+        browser = f"{self.BROWSER}stage.sentences = {{ textContent: {sentences} }};"
         return subprocess.run(
             ["node", "-", texts.group(1), status],
             # A command line on Windows holds at most 32,767 characters.
-            input=self.BROWSER + script.group(1) + tail,
+            input=browser + script.group(1) + tail,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -900,6 +1110,140 @@ loadJobs().then(() => console.log(JSON.stringify(made.map(([tag, node]) => [tag,
     def apply_buttons(self, jobs: list[dict]) -> int:
         """Count the buttons on the page's job list; ``jobs`` as for ``job_list``."""
         return sum(tag == "button" for tag, _ in self.job_list(jobs))
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_shows_each_sentence_of_the_program_in_its_language(self):
+        catalogue = json.loads(SENTENCES.read_text(encoding="utf-8"))["sentences"]
+        # Each sentence with a value in each place, as the program fills it.
+        rows = [
+            {
+                language: re.sub(
+                    r"\{(\w+)\}",
+                    lambda name: "7" if name[1] == "count" else f"<{name[1]}>",
+                    text,
+                )
+                for language, text in row.items()
+            }
+            for row in catalogue
+        ]
+        english = json.dumps([row["en"] for row in rows])
+        for language in ("es", "hi", "zh-Hans"):
+            tail = f"""
+const page = new Localization(local.catalogue, ["{language}"],
+  JSON.parse(stage.sentences.textContent).sentences);
+console.log(JSON.stringify({english}.map((sentence) => page.explain(sentence))));
+"""
+            with self.subTest(language=language):
+                self.assertEqual(
+                    json.loads(self.page_output(tail).splitlines()[-1]),
+                    [row[language] for row in rows],
+                )
+
+    def stops(self) -> list[str]:
+        """What most often stops a route or an apply, as the program writes it."""
+        folder = Path(self.folder.name)
+        (folder / "autopcb.json").write_text("{", encoding="utf-8")
+        sheet = '(kicad_sch (sheet (property "Sheetfile" "sub.kicad_sch")))'
+        (folder / "top.kicad_sch").write_text(sheet, encoding="utf-8")
+        said = [
+            CheckpointDecoder.changed_files({"a.kicad_pcb": "1"}, {}),
+            CheckpointDecoder.changed_files({"a": "1", "b": "1"}, {}),
+            CheckpointDecoder.changed_files(dict.fromkeys("abcde", "1"), {}),
+            f"The routing settings have {CheckpointDecoder.CHANGED}",
+        ]
+        room = AvailableMemory(physical=8 * GIB, commit=GIB)
+        for call in (
+            lambda: read_config(folder / "autopcb.json"),
+            lambda: ProjectPaths(folder / "top.kicad_sch").sheets(),
+            lambda: MemoryBudget.plan(room, memory_gib=1),
+            lambda: MemoryBudget.plan(room, memory_gib=3),
+        ):
+            with self.assertRaises((ValueError, MemoryError)) as stopped:
+                call()
+            said.append(str(stopped.exception))
+        return said
+
+    # Written where only KiCad's Python can bring them about.
+    STOPS_IN_KICAD = (
+        "An older KiCad saved this board, and routing cannot tell the new file format "
+        "from a change. Open the board in KiCad's PCB editor, save it once, and route "
+        "again.",
+        "The board gives several items the same ID, among them pad 1 of R1. Open the "
+        "board in KiCad's PCB editor, which gives each its own ID, then save it and "
+        "retry.",
+        "a.kicad_dru is not saved as UTF-8, so KiCad can skip a rule in it (line 3). "
+        "Save the file as UTF-8 in a text editor.",
+        "KiCad cannot read a.kicad_dru and would check the board without any of its "
+        "rules. In KiCad's PCB editor, open File > Board Setup > Custom Rules, choose "
+        "Check Rule Syntax and correct what it names.",
+        "Routing inputs or policy changed; discard this result and retry",
+        "Routing policy or design evidence changed during preparation",
+        "Routing tools changed; use run --renew RUN_ID to revalidate the preview "
+        "with current code",
+        "KiCad DRC timed out after 1800 seconds. ",
+    )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_translates_what_most_often_stops_a_route_or_an_apply(self):
+        reasons = [*self.stops(), *self.STOPS_IN_KICAD]
+        tail = f"""
+const hindi = new Localization(local.catalogue, ["hi"],
+  JSON.parse(stage.sentences.textContent).sentences);
+console.log(JSON.stringify({json.dumps(reasons)}.map((one) => hindi.explain(one))));
+"""
+        shown = json.loads(self.page_output(tail).splitlines()[-1])
+        for reason, words in zip(reasons, shown):
+            with self.subTest(reason=reason[:60]):
+                self.assertRegex(words, "[\u0900-\u097f]")
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_translates_the_program_s_reasons_and_leaves_kicad_s(self):
+        refusal = ApplyHistory(Path(self.folder.name) / "none").refusal("0" * 64)
+        reasons = [
+            ElectricalReview.MISSING,
+            refusal,
+            f"differential pair /A+ / /A-: {CoupledPairs.DRAWN}",
+            "The board in KiCad has changes that are not saved (a track). KiCad makes "
+            "some itself when it opens a board of an older version. "
+            + OpenEditor.BEFORE_UNDO,
+        ]
+        kicad = "Missing connection between items"
+        report = {
+            "error": refusal,
+            "action": "undo",
+        }
+        export = {
+            "blockers": [ElectricalReview.MISSING, kicad],
+            "found": "0 errors · 2 warnings",
+        }
+        tail = f"""
+const hindi = new Localization(local.catalogue, ["hi"],
+  JSON.parse(stage.sentences.textContent).sentences);
+console.log(JSON.stringify({json.dumps([*reasons, kicad])}.map((one) => hindi.explain(one))));
+local.sentences = hindi.sentences;
+console.log(summary({json.dumps({"report": report})}));
+console.log(summary({json.dumps({"action": "export", "report": export})}));
+"""
+        said, error, blockers = self.page_output(tail).splitlines()[-3:]
+        said = json.loads(said)
+        for reason, shown in zip(reasons, said):
+            self.assertRegex(shown, "[\u0900-\u097f]", reason)
+            self.assertNotIn("KiCad makes some", shown)
+        self.assertEqual(said[-1], kicad)
+        self.assertEqual(error, said[1])
+        catalogue = json.loads(SENTENCES.read_text(encoding="utf-8"))["sentences"]
+        hi = {row["en"]: row["hi"] for row in catalogue}
+        self.assertEqual(
+            blockers,
+            " · ".join(
+                (
+                    hi["{count} errors"].replace("{count}", "0"),
+                    hi["{count} warnings"].replace("{count}", "2"),
+                    said[0],
+                    kicad,
+                )
+            ),
+        )
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_stops_asking_once_its_token_is_refused(self):
@@ -945,9 +1289,9 @@ setImmediate(async () => {
             self.page_output(tail).splitlines()[-4:],
             [
                 f"{silent}|{silent}",
-                "Board|No jobs yet. Tap a project to begin.",
+                "Board|No jobs yet. Tap a project on Board to begin.",
                 f"Board|{silent}",
-                "Board|No jobs yet. Tap a project to begin.",
+                "Board|No jobs yet. Tap a project on Board to begin.",
             ],
         )
 
@@ -964,8 +1308,8 @@ setImmediate(async () => {
             "return asked;",
         )
         before, waiting, after, asked = self.screen_output(*steps)
-        self.assertEqual((before[3:], waiting), ([False], [True] * 4))
-        self.assertEqual(after, [False] * 4)
+        self.assertEqual((before[4:], waiting), ([False], [True] * 5))
+        self.assertEqual(after, [False] * 5)
         self.assertEqual(
             asked, ["jobs", 'jobs+ {"action":"verify","project":"a"}', "jobs"]
         )
@@ -1032,8 +1376,6 @@ setImmediate(async () => {
 
     CHOSEN = """
 part("projects").append(part("row"));
-part("header").offsetHeight = 50;
-part("selected").offsetTop = 600;
 const seen = () => [part("board").hidden, part("board").src || "", part("board-state").textContent];
 globalThis.seen = seen;
 answers["board.svg"] = () => new Promise((done, fail) => { globalThis.drawn = done; globalThis.failed = fail; });
@@ -1041,17 +1383,326 @@ choose({ path: "a", name: "A" }, part("row"));
 await settled();
 """
 
+    PLACES = (
+        "return [places.current, ...['board', 'jobs', 'problems']"
+        ".map((name) => !part('place-' + name).hidden),"
+        " tabs.map((tab) => tab.marks['aria-current']).join()];"
+    )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_place_takes_the_screen_and_back_returns_to_the_one_before(self):
+        back = "onpopstate({ state: history.state = null }); " + self.PLACES
+        jobs, again, board = self.screen_output(
+            f"tabs[1].onclick(); {self.PLACES}",
+            "globalThis.steps = 0; history.pushState = () => steps += 1;"
+            "tabs[1].onclick(); return steps;",
+            back,
+        )
+        self.assertEqual(jobs, ["jobs", False, True, False, "false,page,false"])
+        self.assertEqual(again, 0)  # a tap on the place shown is no new step
+        self.assertEqual(board, ["board", True, False, False, "page,false,false"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_back_closes_a_dialog_on_top_and_keeps_the_place(self):
+        opened, shown = self.screen_output(
+            "tabs[1].onclick(); places.over(part('viewer')); return history.state;",
+            "onpopstate({ state: history.state = { place: 'jobs' } });"
+            "return [part('viewer').open, places.current];",
+        )
+        # The dialog is a step of its own, so Back closes it also on the first place.
+        self.assertEqual(opened, {"place": "jobs", "dialog": True})
+        self.assertEqual(shown, [False, "jobs"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_message_is_a_step_too_that_goes_when_it_is_closed_by_its_button(self):
+        opened, closed, stacked = self.screen_output(
+            "globalThis.went = 0; history.back = () => went += 1;"
+            "tell(new Error('No')); return [history.state.dialog, part('message').open];",
+            "part('message').close(); return went;",
+            # A message over the enlarged board adds no step, and closing it takes none.
+            "history.state = null; places.over(part('viewer'));"
+            "globalThis.steps = 0; history.pushState = () => steps += 1;"
+            "globalThis.top = part('viewer'); tell(new Error('No'));"
+            "globalThis.top = part('viewer'); part('message').close(); return [steps, went];",
+        )
+        self.assertEqual((opened, closed, stacked), ([True, True], 1, [0, 1]))
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_started_job_is_shown_and_a_refused_one_stays_with_the_board(self):
+        refused, started = self.screen_output(
+            "answers['jobs+'] = says({ error: 'busy' }, 409);"
+            f"await start('verify', {{}}, 'a'); {self.PLACES}",
+            "answers['jobs+'] = says({ id: 1 }, 202);"
+            f"await start('verify', {{}}, 'a'); {self.PLACES}",
+        )
+        self.assertEqual((refused[0], started[0]), ("board", "jobs"))
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_newest_job_of_the_chosen_project_is_named_below_its_board(self):
+        route = {"id": 2, "action": "route", "project": "a", "status": "running"}
+        other = {**route, "id": 3, "project": "b"}
+        check = {**route, "id": 1, "action": "verify", "status": "blocked"}
+        jobs = json.dumps(
+            {"jobs": [other, {**route, "seconds": 7}, {**check, "finished": 1}]}
+        )
+        line = "return [part('latest').hidden, part('latest').textContent];"
+        nothing, named, tapped = self.screen_output(
+            f"await loadJobs(); {line}",
+            f"{self.CHOSEN} answers.jobs = says({jobs}); await loadJobs(); {line}",
+            f"part('latest').onclick(); {self.PLACES}",
+        )
+        self.assertEqual(nothing, [True, ""])
+        self.assertEqual(named, [False, "Preview routing · Running · 0:07"])
+        self.assertEqual(tapped[0], "jobs")
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_board_place_says_when_the_computer_is_out_of_reach(self):
+        route = {"id": 1, "action": "route", "project": "a", "status": "running"}
+        jobs = json.dumps({"jobs": [{**route, "seconds": 7}]})
+        line = "return [part('latest').hidden, part('latest').textContent];"
+        offline, back = self.screen_output(
+            f"{self.CHOSEN} answers.jobs = says({jobs}); await loadJobs();"
+            f"answers.jobs = lost; await loadJobs(); {line}",
+            f"answers.jobs = says({jobs}); await loadJobs(); {line}",
+        )
+        # Else the job's last state stands there as if it were still so.
+        self.assertEqual(offline[0], False)
+        self.assertTrue(offline[1].startswith("Cannot reach"), offline)
+        self.assertEqual(back, [False, "Preview routing · Running · 0:07"])
+
+    SVG = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"'
+        ' width="300" height="200"></svg>'
+    )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_problem_marks_its_place_on_the_board(self):
+        found = {
+            "checked": 1798628400,
+            "changed": False,
+            "rows": [
+                {
+                    "check": "Board",
+                    "severity": "error",
+                    "message": "Short",
+                    "on_board": True,
+                    "count": 1,
+                    "places": [{"name": "Via", "at": [12, 7]}],
+                }
+            ],
+        }
+        ring = 'return marks.picture.src.text().then((svg) => (svg.match(/cx="12" cy="7"/g) || []).length);'
+        shown, place, rings, told, after = self.screen_output(
+            f"{self.CHOSEN} drawn(await says(new Blob([{json.dumps(self.SVG)}]))());"
+            f"await settled(); answers.problems = says({json.dumps(found)});"
+            "tabs[2].onclick(); await settled();"
+            "return part('problems').all().filter((node) => node.tag === 'button')"
+            ".map((node) => node.textContent);",
+            "part('problems').all().find((node) => node.tag === 'button').onclick();"
+            "await settled(); return places.current;",
+            ring,
+            "return [part('marked').hidden, part('marked').querySelector().textContent];",
+            f"marks.put(null); await settled(); {ring}",
+        )
+        self.assertEqual((shown, place), (["Show on board"], "board"))
+        self.assertEqual((rings, after), (2, 0))  # a dark ring under a light one
+        self.assertEqual(told, [False, "Marked: Error · Board · Short · Via"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_jump_to_a_problem_takes_the_focus_to_the_board_that_names_it(self):
+        page = PAGE.read_text("utf-8")
+        # Else the focus falls on the page's body, and nothing tells what is marked.
+        self.assertRegex(page, '<img id="board"[^>]* aria-describedby="mark-words"')
+        self.assertIn('<span id="mark-words"></span>', page)
+        focused = self.screen_output(
+            f"{self.CHOSEN} answers.problems = says({json.dumps(self.LISTED)});"
+            "tabs[2].onclick(); await settled();"
+            "part('problems').all().find((node) => node.tag === 'button').onclick();"
+            "return [places.current, part('board').focused || false];"
+        )
+        self.assertEqual(focused, [["board", True]])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_mark_from_a_check_of_other_files_says_so(self):
+        older = json.dumps({**self.LISTED, "changed": True})
+        told = self.screen_output(
+            f"{self.CHOSEN} answers.problems = says({older});"
+            "tabs[2].onclick(); await settled();"
+            "part('problems').all().find((node) => node.tag === 'button').onclick();"
+            "return part('marked').querySelector().textContent;"
+        )
+        # The place may have moved or be mended since.
+        self.assertEqual(
+            told,
+            [
+                "Marked: Error · Board · Short · A · "
+                "the files have changed since this check"
+            ],
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_problems_place_tells_how_it_stands(self):
+        listed = {
+            "checked": 1798628400,
+            "changed": True,
+            "rows": [
+                {
+                    "check": "Schematic",
+                    "severity": "warning",
+                    "message": "Pin",
+                    "on_board": False,
+                    "count": 1,
+                    "places": [{"name": "Pin 1", "at": [1, 1]}],
+                },
+                {
+                    "check": "Open connection",
+                    "severity": "error",
+                    "message": "Missing",
+                    "on_board": True,
+                    "count": 9,
+                    "places": [{"name": "A", "at": [1, 1]}, {"name": "", "at": [2, 2]}],
+                },
+            ],
+        }
+        state = (
+            "return [part('problems-head').textContent, part('problems').textContent,"
+            " part('check').hidden];"
+        )
+        unchosen, unchecked, found, none, failed = self.screen_output(
+            f"tabs[2].onclick(); await settled(); {state}",
+            f"tabs[0].onclick(); {self.CHOSEN} answers.problems = says({{ checked: null, rows: [] }});"
+            f"tabs[2].onclick(); await settled(); {state}",
+            f"answers.problems = says({json.dumps(listed)}); await problems.load('a'); {state}",
+            "answers.problems = says({ checked: 1, changed: false, rows: [] });"
+            f"await problems.load('a'); {state}",
+            f"answers.problems = says({{ error: 'gone' }}, 404); await problems.load('a'); {state}",
+        )
+        self.assertEqual(unchosen, ["", "Choose a project on Board first.", True])
+        self.assertEqual(
+            unchecked, ["", "This project has not been checked yet.", False]
+        )
+        self.assertRegex(found[0], r"^Checked Dec .*the files have changed since")
+        self.assertEqual(
+            found[1],
+            "WarningSchematicPinOn the schematic. Open it in KiCad."
+            "ErrorOpen connectionMissing9 placesAPlace 2more places: 7",
+        )
+        self.assertEqual(none[1:], ["The last check found nothing.", True])
+        self.assertEqual(failed, ["", "gone", True])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_line_about_the_check_is_written_only_when_it_changes(self):
+        told = self.screen_output(
+            "let writes = 0, words = '';"
+            "Object.defineProperty(part('problems-head'), 'textContent',"
+            " { get: () => words, set: (now) => { writes += 1; words = now; } });"
+            "for (const running of [true, true, false, false]) problems.title(running);"
+            "return writes;"
+        )
+        self.assertEqual(told, [2])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_finished_check_is_read_into_the_problems_place_that_is_shown(self):
+        check = {"id": 1, "action": "verify", "project": "a", "status": "running"}
+        done = {**check, "status": "blocked", "finished": 1}
+        running = json.dumps({"jobs": [check]})
+        finished = json.dumps({"jobs": [done]})
+        before, told, after = self.screen_output(
+            f"{self.CHOSEN} answers.jobs = says({running}); await loadJobs();"
+            "tabs[2].onclick(); await settled(); asked.length = 0; await loadJobs();"
+            "return [...asked];",
+            "return part('problems-head').textContent;",
+            f"asked.length = 0; answers.jobs = says({finished}); await loadJobs();"
+            "await settled(); return asked;",
+        )
+        self.assertEqual(before, ["jobs"])
+        self.assertEqual(told, "a new check is running")
+        self.assertEqual(after, ["jobs", "problems"])
+
+    LISTED = {
+        "checked": 1798628400,
+        "changed": False,
+        "rows": [
+            {
+                "check": "Board",
+                "severity": "error",
+                "message": "Short",
+                "on_board": True,
+                "count": 2,
+                "places": [{"name": "A", "at": [1, 1]}, {"name": "B", "at": [2, 2]}],
+            }
+        ],
+    }
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_same_findings_stay_listed_so_opened_places_stay_open(self):
+        built = "await problems.load('a'); return part('problems').built;"
+        other = {**self.LISTED, "rows": []}
+        answer = "answers.problems = says({}, {});"
+        shown = self.screen_output(
+            answer.format(json.dumps(self.LISTED), 200) + built,
+            answer.format(json.dumps({**self.LISTED, "checked": 1}), 200) + built,
+            answer.format(json.dumps(other), 200) + built,
+            answer.format(json.dumps({"error": "gone"}), 404) + built,
+            answer.format(json.dumps(other), 200) + built,
+        )
+        first = shown[0]
+        self.assertEqual([n - first for n in shown], [0, 0, 1, 1, 2])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_problems_are_read_again_once_the_computer_is_back(self):
+        found = json.dumps(self.LISTED)
+        offline, online = self.screen_output(
+            f"{self.CHOSEN} answers.problems = answers.jobs = lost;"
+            "tabs[2].onclick(); await settled(); await loadJobs(); await settled();"
+            "return part('problems').textContent;",
+            f"answers.problems = says({found}); delete answers.jobs;"
+            "await loadJobs(); await settled(); return part('problems').textContent;",
+        )
+        self.assertTrue(offline.startswith("Cannot reach"), offline)
+        self.assertTrue(online.startswith("ErrorBoardShort2 places"), online)
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_no_check_is_offered_while_one_runs(self):
+        check = {"id": 1, "action": "verify", "project": "a", "status": "running"}
+        failed = {**check, "status": "failed", "finished": 1}
+        unchecked = "answers.problems = says({ checked: null, rows: [] });"
+        jobs = (
+            "answers.jobs = says({{ jobs: [{}] }}); await loadJobs(); await settled();"
+        )
+        running, ended = self.screen_output(
+            f"{self.CHOSEN} {unchecked} {jobs.format(json.dumps(check))}"
+            "tabs[2].onclick(); await settled(); return part('check').hidden;",
+            f"{jobs.format(json.dumps(failed))} return part('check').hidden;",
+        )
+        self.assertEqual((running, ended), (True, False))
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_ring_shows_a_place_also_off_the_board(self):
+        tail = f"""
+const svg = {json.dumps(self.SVG)};
+console.log(/viewBox="[^"]*" width="[^"]*" height="[^"]*"/.exec(BoardMark.ringed(svg, [15, 10]))[0]);
+console.log(/viewBox="[^"]*" width="[^"]*" height="[^"]*"/.exec(BoardMark.ringed(svg, [40, 10]))[0]);
+"""
+        self.assertEqual(
+            self.page_output(tail).splitlines(),
+            [
+                'viewBox="0 0 30 20" width="300" height="200"',
+                'viewBox="0 0 42 20" width="420" height="200"',
+            ],
+        )
+
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_the_line_below_a_board_tells_whether_it_is_drawn(self):
         loading, drawn, place = self.screen_output(
             f"{self.CHOSEN} return seen();",
             "drawn(await says('picture')()); await settled(); return seen();",
-            "return part('scrolled').to;",
+            "return [part('scrolled').to, part('chooser').open];",
         )
         self.assertEqual(loading, [True, "", "Loading…"])
         self.assertEqual(drawn, [False, "picture", "Tap the board to enlarge it."])
-        # The chosen board is moved to just below the title bar.
-        self.assertEqual(place, 600 - 50 - 16)
+        # The list folds away, and the page shows the chosen board at its top.
+        self.assertEqual(place, [0, False])
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_a_board_is_asked_for_again_only_after_a_lost_connection(self):
@@ -1184,6 +1835,99 @@ start("route", {}, "a").then(() => console.log(dialog.open, line.textContent));
         ):
             texts = [text or "" for _, text in self.job_list(listed)]
             self.assertTrue(any(text.startswith(told) for text in texts), texts)
+
+    UNDO = (
+        "return [part('undo').hidden, part('undo').disabled,"
+        " part('jobs').all().filter((node) => node.textContent === 'Undo apply'"
+        " && node.tag === 'button').map((node) => node.disabled)];"
+    )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_undo_apply_stands_by_the_board_and_its_apply_while_it_can_be_done(self):
+        applied = {"id": 1, "action": "apply", "project": "a", "finished": 1}
+        applied["status"] = "saved_work_in_progress"
+        applied["report"] = {"preimage": "/p/1-A.kicad_pcb"}
+        running = {"id": 2, "action": "verify", "project": "a", "status": "running"}
+        answer = "answers.jobs = says({{ jobs: {}, undo: {} }}); await loadJobs(); "
+        offered = {"a": "1-A.kicad_pcb"}
+        shown = self.screen_output(
+            *(
+                self.CHOSEN * (n == 0)
+                + answer.format(json.dumps(jobs), json.dumps(undo))
+                + self.UNDO
+                for n, (jobs, undo) in enumerate(
+                    (
+                        ([applied], offered),
+                        ([running, applied], offered),
+                        ([applied], {"a": "0-A.kicad_pcb"}),
+                        ([applied], {}),
+                    )
+                )
+            )
+        )
+        self.assertEqual(
+            shown,
+            [
+                [False, False, [False]],
+                [False, True, [True]],
+                [False, False, []],  # an older copy, so not of this job
+                [True, False, []],
+            ],
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_undo_apply_sends_the_copy_and_shows_the_jobs(self):
+        applied = {"id": 1, "action": "apply", "project": "a", "finished": 1}
+        applied["status"] = "saved_work_in_progress"
+        applied["report"] = {"preimage": "/p/1-A.kicad_pcb"}
+        jobs = json.dumps({"jobs": [applied], "undo": {"a": "1-A.kicad_pcb"}})
+        sent = 'jobs+ {"action":"undo","project":"a","copy":"1-A.kicad_pcb"}'
+        for tap in (
+            "actions.at(-1).onclick();",
+            "part('jobs').all().find((node) => node.textContent === 'Undo apply').onclick();",
+        ):
+            with self.subTest(tap=tap):
+                asked, place = self.screen_output(
+                    f"{self.CHOSEN} answers.jobs = says({jobs}); await loadJobs();"
+                    "answers['jobs+'] = says({ id: 2 }, 202); asked.length = 0;"
+                    f"{tap} await settled(); return asked;",
+                    "return places.current;",
+                )
+                self.assertEqual((asked[0], place), (sent, "jobs"))
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_undo_apply_goes_with_the_project_that_it_was_offered_for(self):
+        offered = json.dumps({"jobs": [], "undo": {"a": "1-A.kicad_pcb"}})
+        of_a, of_b = self.screen_output(
+            f"{self.CHOSEN} answers.jobs = says({offered}); await loadJobs();"
+            "return part('undo').hidden;",
+            # The server has yet to answer for the project chosen now.
+            "answers.jobs = () => new Promise(() => {});"
+            "choose({ path: 'b', name: 'B' }, part('row')); return part('undo').hidden;",
+        )
+        self.assertEqual((of_a, of_b), (False, True))
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_an_undone_apply_says_so_and_offers_the_preview_again(self):
+        report = {"run_id": "r", "saved_board_opens": 4, "best_preview_opens": 0}
+        route = {"action": "route", "status": "preview_zero_opens", "finished": 1}
+        apply = {"action": "apply", "status": "saved_work_in_progress", "finished": 2}
+        apply["report"] = {"preimage": "/p/1-A.kicad_pcb"}
+        undone = {"action": "undo", "status": "undone", "finished": 3}
+        undone["report"] = {
+            "restored": "/p/1-A.kicad_pcb",
+            "preimage": "/p/2-A.kicad_pcb",
+        }
+        jobs = [
+            {**job, "project": "a", "report": job.get("report", report)}
+            for job in (undone, apply, route)
+        ]
+        self.assertEqual(self.apply_buttons(jobs), 1)
+        self.assertIn(
+            "the board from before the Apply is saved again · "
+            "the replaced board is kept as 2-A.kicad_pcb",
+            [text for _, text in self.job_list(jobs)],
+        )
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_a_preview_cannot_be_applied_while_a_job_of_its_project_runs(self):
@@ -1422,7 +2166,7 @@ place();
         context.verify_mode = ssl.CERT_NONE
         request = urllib.request.Request(base + "/api/jobs", headers=self.auth)
         with urllib.request.urlopen(request, context=context) as response:
-            self.assertEqual(json.loads(response.read()), {"jobs": []})
+            self.assertEqual(json.loads(response.read()), {"jobs": [], "undo": {}})
         with mock.patch("sys.stderr", new_callable=io.StringIO) as log:
             with socket.create_connection(server.http.server_address[:2]) as plain:
                 plain.sendall(b"GET / HTTP/1.1\r\n\r\n")

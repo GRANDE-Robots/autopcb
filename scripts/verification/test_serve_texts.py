@@ -1,14 +1,16 @@
 """test_serve_texts.py: tests of the phone page's texts and language choice.
 
-Every language holds every text with the same placeholders, the errors the page
-translates are the sentences the server sends, and a browser that prefers Spanish,
-Hindi or Simplified Chinese is shown the page in that language.
+Every language holds every text with the same placeholders, each sentence that the page
+translates is one that the program writes, and a browser that prefers Spanish, Hindi or
+Simplified Chinese is shown the page in that language.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
 from __future__ import annotations
 
+import ast
+import errno
 import json
 import re
 import shutil
@@ -18,8 +20,20 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from autopcb.serve import PAGE, Job, JobRunner, ServeApp, Server, TokenLockout
+from autopcb.findings import VerificationFindings
+from autopcb.layout import Layout
+from autopcb.serve import (
+    PAGE,
+    SENTENCES,
+    Job,
+    JobRunner,
+    ServeApp,
+    Server,
+    TokenLockout,
+)
 from autopcb.workspace import Workspace
+from pcb.net_routing.apply_history import write_failure
+from pcb.net_routing.controller import CheckpointDecoder, conflict_policy
 from pcb.net_routing.steps import StepNews
 from utils.build_pdf import RenderTools
 
@@ -36,11 +50,116 @@ class PageTexts:
             re.DOTALL,
         )
         self.by_language: dict[str, dict[str, str]] = json.loads(block.group(1))
+        catalogue = json.loads(SENTENCES.read_text(encoding="utf-8"))
+        # The program's sentences, each by the English that it writes.
+        self.sentences = {row["en"]: row for row in catalogue["sentences"]}
+        self.count = len(catalogue["sentences"])
 
     @staticmethod
     def placeholders(text: str) -> list[str]:
         """The sorted ``{name}`` placeholders of one text."""
         return sorted(re.findall(r"\{(\w+)\}", text))
+
+
+class WrittenSentences:
+    """The texts that the product writes, to check the sentences that the page knows."""
+
+    FOLDERS = ("autopcb", "core", "pcb")
+
+    @classmethod
+    def template(cls, node: ast.AST) -> str | None:
+        """A text of the sources with {} where a value goes; None for other code."""
+        if isinstance(node, ast.Constant):
+            return node.value if isinstance(node.value, str) else None
+        if isinstance(node, ast.JoinedStr):
+            return "".join(cls.template(part) or "{}" for part in node.values)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            sides = cls.template(node.left), cls.template(node.right)
+            if sides != (None, None):
+                return "".join("{}" if side is None else side for side in sides)
+        return None
+
+    def sources(self) -> set[str]:
+        """Every text and f-string of the product's Python sources, as templates."""
+        scripts = Path(__file__).resolve().parents[1]
+        return {
+            text
+            for folder in self.FOLDERS
+            for path in (scripts / folder).rglob("*.py")
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if (text := self.template(node)) is not None
+        }
+
+    @staticmethod
+    def counts() -> list[str]:
+        """Every phrase that counts what a check found, for one finding and two."""
+        found = []
+        for number, severity, opens in (
+            (number, severity, opens)
+            for number in (1, 2)
+            for severity in ("error", "warning", "blocked", "review")
+            for opens in (0, 1)
+        ):
+            item = {"check": "violations", "description": "x", "positions_mm": []}
+            native = {
+                "passed": False,
+                "open_connections": opens,
+                "findings": [{**item, "severity": severity}] * number,
+            }
+            found += VerificationFindings({"native": native}).counts()
+        return found
+
+    @staticmethod
+    def composed() -> list[str]:
+        """Messages that the program puts together from parts."""
+        kept = "AutoPCB cannot keep a copy of the board in"
+        pad = [{"reference": "J1", "pad": "2"}]
+        trace = {"net": "/D+", "signal_layer": "F.Cu", "reference_layer": "B.Cu"}
+        gap = {"type": "sampled_reference_gap", "position_mm": {"x": 1, "y": 1}}
+        findings = [
+            {**trace, **gap, "gap_spans": [{**gap, "endpoint_pads": pads}]}
+            for pads in (pad, [])
+        ]
+        findings += [
+            {**trace, "type": kind, "positions_mm": [], **spans}
+            for kind, spans in (
+                ("sampled_reference_gap", {"gap_spans": []}),
+                ("sampled_reference_gap", {}),
+                ("via_transition", {}),
+                ("unsupported_trace", {}),
+            )
+        ]
+        report = {
+            "native": {"passed": True, "open_connections": 0, "findings": []},
+            "reference_screen": {"findings": findings},
+        }
+        pair = {"nets": ["/A+", "/A-"], "unreached": {"R1": "why"}, "legs": []}
+        reasons = conflict_policy({}, {}, [{**pair, "reason": None}])["open_pairs"]
+        return [
+            *(row.message for row in VerificationFindings(report).rows()),
+            # The state of a pair, which follows its names.
+            *(reason.split(": ", 1)[1] for reason in reasons.values()),
+            *(Layout._failure("", code) for code in (-9, -15, 3)),
+            *(
+                CheckpointDecoder.changed_files(dict.fromkeys(names, ""), {})
+                for names in ("a", "ab", "abcde")
+            ),
+            f"The routing settings have {CheckpointDecoder.CHANGED}",
+            *(
+                write_failure(number, what, changed, place)
+                for number, what, changed, place in (
+                    (errno.ENOSPC, "AutoPCB could not save", False, "folder"),
+                    (errno.EACCES, "AutoPCB cannot save in /p", False, "folder"),
+                    (errno.EACCES, "AutoPCB cannot save /p/b.kicad_pcb", False, "file"),
+                    (errno.ENOSPC, "AutoPCB could not finish", True, "folder"),
+                    (errno.EACCES, "AutoPCB could not finish", True, "folder"),
+                    (errno.EACCES, "AutoPCB could not finish", True, "file"),
+                    (errno.ENOSPC, f"{kept} /p", False, "folder"),
+                    (errno.EACCES, f"{kept} /p", False, "folder"),
+                )
+            ),
+            f"{kept} /p: why. The board was not changed.",
+        ]
 
 
 class ServeTextTests(unittest.TestCase):
@@ -78,10 +197,41 @@ class ServeTextTests(unittest.TestCase):
         asked |= set(JobRunner.ACTIONS)
         asked.remove("step_")
         asked |= {f"step_{step}" for step in StepNews.TEXTS}
-        coded = {key for key in self.english if key.startswith(("status_", "error_"))}
+        prefixes = "status_", "severity_"
+        coded = {key for key in self.english if key.startswith(prefixes)}
         self.assertEqual(asked | coded, set(self.english))
         self.assertIn('textOr("status_" + job.status, job.status)', self.texts.source)
-        self.assertIn('name.startsWith("error_")', self.texts.source)
+        self.assertIn('textOr("severity_" + row.severity', self.texts.source)
+
+    def test_every_sentence_is_in_every_language_with_the_same_placeholders(self):
+        self.assertEqual(len(self.texts.sentences), self.texts.count)
+        for english, row in self.texts.sentences.items():
+            self.assertEqual(list(row), list(self.texts.by_language), english)
+            names = PageTexts.placeholders(english)
+            self.assertEqual(len(names), len(set(names)), english)
+            for language, text in row.items():
+                self.assertTrue(text.strip(), (language, english))
+                self.assertEqual(PageTexts.placeholders(text), names, (language, text))
+                # They stand in a script block of the page.
+                self.assertNotIn("<", text)
+
+    def test_every_sentence_that_the_page_translates_is_one_the_program_writes(self):
+        written = WrittenSentences()
+        sources = written.sources()
+        produced = written.counts() + written.composed()
+        for english in self.texts.sentences:
+            if re.sub(r"\{\w+\}", "{}", english) in sources:
+                continue
+            parts = re.split(r"\{(\w+)\}", english)
+            pattern = "".join(
+                re.escape(part)
+                if at % 2 == 0
+                else (r"\d+" if part == "count" else ".*?")
+                for at, part in enumerate(parts)
+            )
+            self.assertTrue(
+                any(re.fullmatch(pattern, message) for message in produced), english
+            )
 
 
 class ServedBoardCase(unittest.TestCase):
@@ -101,13 +251,15 @@ class ServedBoardCase(unittest.TestCase):
         workspace = Workspace(root)
         cls.runner = JobRunner(workspace)
         checks = {"native": {"open_connections": 3, "passed": False}}
+        error = {"error": "Routing needs a saved schematic and PCB"}
         for job in (
             Job("verify", cls.entry, status="blocked", finished=1.0, report=checks),
             Job("route", cls.entry, status="preview_zero_opens", finished=2.0),
+            Job("route", cls.entry, status="blocked", finished=3.0, report=error),
         ):
             cls.runner.jobs[job.id] = job
         cls.app = ServeApp(workspace, "secret", cls.runner)
-        cls.texts = PageTexts().by_language
+        cls.texts, cls.sentences = PageTexts().by_language, PageTexts().sentences
 
     def setUp(self):
         """Forget wrong tokens counted by an earlier test."""
@@ -115,7 +267,7 @@ class ServedBoardCase(unittest.TestCase):
 
 
 class ServeErrorTextTests(ServedBoardCase):
-    """Tests that the errors the page translates are the ones the server sends."""
+    """Tests that the page translates the errors that the server sends."""
 
     def error(self, method: str, url: str, token: str, body: bytes = b"") -> str:
         """The ``error`` sentence the server answers one request with."""
@@ -125,25 +277,29 @@ class ServeErrorTextTests(ServedBoardCase):
                 "error"
             ]
 
+    def test_the_served_page_holds_the_sentences(self):
+        page = self.app.handle("GET", "/", {}, b"")[2].decode("utf-8")
+        block = re.search('<script id="sentences"[^>]*>(.*?)</script>', page, re.S)
+        sent = [row["en"] for row in json.loads(block[1])["sentences"]]
+        self.assertEqual(sent, list(self.sentences))
+
     def test_translated_errors_are_the_sentences_the_server_sends(self):
         running = Job("verify", self.entry)
         self.runner.jobs[running.id] = running
         self.addCleanup(self.runner.jobs.pop, running.id)
         start = json.dumps({"action": "route", "project": self.entry}).encode()
-        sent = {
-            "error_unknown_project": self.error(
-                "GET", "/api/board.svg?project=elsewhere.kicad_pro", "secret"
-            ),
-            "error_job_running": self.error("POST", "/api/jobs", "secret", start),
-            "error_wrong_token": self.error("GET", "/api/projects", "wrong"),
-        }
+        stop = json.dumps({"job": "unknown"}).encode()
+        sent = [
+            self.error("GET", "/api/board.svg?project=elsewhere.kicad_pro", "secret"),
+            self.error("POST", "/api/jobs", "secret", start),
+            self.error("POST", "/api/cancel", "secret", stop),
+            self.error("GET", "/api/projects", "wrong"),
+        ]
         for _ in range(TokenLockout.ATTEMPTS):
             again = self.error("GET", "/api/projects", "wrong")
-        self.assertEqual(again, sent["error_wrong_token"])
-        english = self.texts["en"]
-        self.assertEqual(
-            sent, {key: english[key] for key in english if key.startswith("error_")}
-        )
+        self.assertEqual(again, sent[-1])
+        for sentence in sent:
+            self.assertIn(sentence, self.sentences)
 
 
 @unittest.skipUnless(
@@ -161,13 +317,16 @@ class ServeLanguageTests(ServedBoardCase):
         threading.Thread(target=cls.server.run, daemon=True).start()
         cls.addClassCleanup(cls.server.http.shutdown)
 
-    def page(self, accept: str, token: str = "secret", hint: str = "") -> str:
+    def page(
+        self, accept: str, token: str = "secret", hint: str = "", size: str = ""
+    ) -> str:
         """The page's document after its script ran in a browser.
 
         Inputs:
             accept: The browser's preferred languages, most preferred first.
             token: Access token placed in the link.
             hint: Language an app adds to the link as ``lang``; empty for none.
+            size: Width and height of the window; the browser's own when empty.
         Outputs:
             The serialized document without the block that holds the texts of every
             language, read 5 s of page time after loading.
@@ -182,6 +341,7 @@ class ServeLanguageTests(ServedBoardCase):
                     "--no-first-run",
                     f"--user-data-dir={profile}",
                     f"--accept-lang={accept}",
+                    *([f"--window-size={size}"] if size else []),
                     "--virtual-time-budget=5000",
                     "--dump-dom",
                     self.server.url.replace("secret", token)
@@ -214,6 +374,8 @@ class ServeLanguageTests(ServedBoardCase):
                 self.assertIn(f'"pill bad">{texts["status_blocked"]}<', page)
                 self.assertIn(f'"pill ok">{texts["status_preview_zero_opens"]}<', page)
                 self.assertIn(texts["native_blocked"].replace("{open}", "3"), page)
+                reason = "Routing needs a saved schematic and PCB"
+                self.assertIn(f">{self.sentences[reason][language]}<", page)
                 self.assertIn(f"{texts['route']} · Board<", page)
 
     def test_the_language_an_app_puts_in_the_link_comes_before_the_browser_languages(
@@ -233,27 +395,39 @@ class ServeLanguageTests(ServedBoardCase):
     def test_a_narrow_phone_holds_text_of_twice_the_size_and_buttons_for_a_finger(self):
         widest = """<style>body { width: 320px; }</style><script>setTimeout(() => {
           document.getElementById("selected").hidden = false;
-          const nodes = [...document.querySelectorAll("main *")];
+          latest.show("Preview routing · Running · 12:34");
+          const nodes = [...document.querySelectorAll("body *")].filter((node) => !node.closest("dialog, script, svg"));
           const sizes = nodes.map((node) => parseFloat(getComputedStyle(node).fontSize));
-          const buttons = [...document.querySelectorAll("main button")];
-          const lowest = Math.min(...buttons.map((node) => node.getBoundingClientRect().height));
           nodes.forEach((node, at) => node.style.fontSize = 2 * sizes[at] + "px");
-          const right = Math.max(...nodes.map((node) => node.getBoundingClientRect().right));
-          const broken = buttons.flatMap(({ firstChild }) => [...firstChild.data.matchAll(/\\S+/g)].filter((word) => {
-            const range = new Range();
-            range.setStart(firstChild, word.index);
-            range.setEnd(firstChild, word.index + word[0].length);
-            return new Set([...range.getClientRects()].map(({ top }) => top)).size > 1;
-          }).map(String));
-          document.title = JSON.stringify({ right, lowest, broken });
+          const found = { right: 0, lowest: 999, broken: [] };
+          for (const place of Places.NAMES) {
+            places.show(place);
+            const shown = nodes.filter((node) => node.getClientRects().length);
+            found.right = Math.max(found.right, ...shown.map((node) => node.getBoundingClientRect().right));
+            for (const button of shown.filter((node) => node.matches("button, summary"))) {
+              found.lowest = Math.min(found.lowest, button.getBoundingClientRect().height);
+              const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+              for (let part = walker.nextNode(); part; part = walker.nextNode()) {
+                for (const word of part.data.matchAll(/\\S+/g)) {
+                  const range = new Range();
+                  range.setStart(part, word.index);
+                  range.setEnd(part, word.index + word[0].length);
+                  if (new Set([...range.getClientRects()].map(({ top }) => top)).size > 1) found.broken.push(word[0]);
+                }
+              }
+            }
+          }
+          document.title = JSON.stringify(found);
         }, 4000)</script>"""
         larger = Path(self.folder.name) / "larger.html"
         larger.write_text(PAGE.read_text("utf-8") + widest, encoding="utf-8")
         with mock.patch("autopcb.serve.PAGE", larger):
             for language in self.texts:
                 with self.subTest(language=language):
-                    title = re.search("<title>(.*)</title>", self.page(language))
-                    found = json.loads(title.group(1))
+                    # An upright window, as media queries see it, with a body as narrow
+                    # as a small phone: the window itself is never under 500 pixels.
+                    shown = self.page(language, size="500,1000")
+                    found = json.loads(re.search("<title>(.*)</title>", shown)[1])
                     self.assertLessEqual(found["right"], 320)
                     self.assertGreaterEqual(found["lowest"], 48)
                     # Chinese has no spaces, and a line may end after any sign.
@@ -283,7 +457,11 @@ class ServeLanguageTests(ServedBoardCase):
             with self.subTest(accept=accept):
                 with mock.patch("sys.stderr"):
                     page = self.page(accept, token="wrong")
-                self.assertIn(self.texts[language]["error_wrong_token"], page)
+                wrong = (
+                    "Missing or wrong access token. Open the newest link that "
+                    "autopcb serve prints."
+                )
+                self.assertIn(self.sentences[wrong][language], page)
 
 
 if __name__ == "__main__":

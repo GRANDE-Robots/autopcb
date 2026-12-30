@@ -11,9 +11,26 @@
 :root { --bg: #f6f7f9; --card: #fff; --ink: #1d2330; --muted: #5d6675; --line: #dde1e7; --accent: #285b50; --ok: #1a7f37; --bad: #cf222e; }
 @media (prefers-color-scheme: dark) { :root { --bg: #0f1218; --card: #181c24; --ink: #e6e9ef; --muted: #9aa3b2; --line: #2a303b; --accent: #3a7f6d; --ok: #3fb950; --bad: #f85149; } }
 * { box-sizing: border-box; }
-body { margin: 0; font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
 header { position: sticky; top: 0; padding: 12px 16px calc(12px + env(safe-area-inset-top) * 0); background: var(--card); border-bottom: 1px solid var(--line); font-weight: 600; }
-main { max-width: 720px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+main { flex: 1; width: 100%; max-width: 720px; margin: 0 auto; padding: 16px; }
+.place { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.place[hidden] { display: none; }
+nav { position: sticky; bottom: 0; display: flex; background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+nav button { flex: 1 1 auto; min-width: 48px; min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 6px 2px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; }
+nav button[aria-current="page"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 3px var(--accent); }
+nav svg { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#place-board > section:first-child { padding-block: 0; }
+summary { min-height: 48px; padding: 12px 0; cursor: pointer; }
+summary h2 { display: inline; }
+details[open] > summary { margin-bottom: 8px; }
+.latest { display: block; width: 100%; min-height: 48px; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--muted); border-radius: 10px; background: none; color: var(--ink); font: inherit; text-align: left; }
+.latest[hidden] { display: none; }
+.quiet { min-height: 48px; padding: 6px 14px; border: 1px solid var(--muted); border-radius: 10px; background: none; color: var(--ink); font: inherit; }
+.finding .quiet { display: block; width: 100%; margin-top: 8px; text-align: left; }
+#marked { margin-top: 8px; }
+#marked[hidden], #check[hidden] { display: none; }
+#check { width: 100%; margin-top: 12px; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; overflow-wrap: anywhere; }
 h2 { margin: 0 0 10px; font-size: 15px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 #name { text-transform: none; letter-spacing: 0; color: var(--ink); }
@@ -22,6 +39,7 @@ h2 { margin: 0 0 10px; font-size: 15px; color: var(--muted); font-weight: 600; t
 .board { width: 100%; min-height: 120px; border-radius: 8px; background: #101418; display: block; }
 .board[hidden] { display: none; }
 .board[hidden] + :not(.error) { aspect-ratio: 3 / 2; }
+#board { max-height: max(160px, calc(100dvh - 160px)); object-fit: contain; }
 img.board { cursor: zoom-in; }
 #viewer { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: #101418; touch-action: pinch-zoom; }
 #viewer img { width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; cursor: grab; user-select: none; }
@@ -31,6 +49,7 @@ img.board { cursor: zoom-in; }
 #message button { width: 100%; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .actions .act { flex: 1 30%; }
+.actions [data-action="undo"] { flex-basis: 100%; margin-top: 8px; }  /* apart from the common ones */
 button.act { min-height: 48px; border: 1px solid var(--muted); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-weight: 600; overflow-wrap: normal; }
 button.main { border-color: var(--accent); background: var(--accent); color: #fff; }
 button.act:disabled { opacity: .5; }
@@ -47,32 +66,102 @@ button.act:disabled { opacity: .5; }
 header h1 { margin: 0; font-size: 17px; }
 footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-area-inset-bottom)); overflow-wrap: anywhere; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+/* A tablet, a desktop or a phone held sideways: the places stand at the left. */
+@media (min-width: 768px), (min-width: 500px) and (max-height: 500px) {
+  body { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto 1fr auto; grid-template-areas: "places header" "places main" "places footer"; }
+  header { grid-area: header; }
+  main { grid-area: main; max-width: 1200px; }
+  footer { grid-area: footer; }
+  nav { grid-area: places; flex-direction: column; align-self: start; top: 0; height: 100vh; height: 100dvh; border-top: 0; border-right: 1px solid var(--line); padding: env(safe-area-inset-top) 0 0 env(safe-area-inset-left); }
+  nav button { flex: none; min-width: 88px; }
+  nav button[aria-current="page"] { box-shadow: inset 3px 0 var(--accent); }
+  #place-jobs, #place-problems { width: 100%; max-width: 720px; margin: 0 auto; }
+}
+/* Where the screen is wide or low, the actions stand beside the board, which gets the room. */
+@media (min-width: 1000px), (min-width: 500px) and (max-height: 500px) {
+  #selected { display: grid; grid-template-columns: minmax(0, 1fr) minmax(128px, 25%); grid-template-rows: auto auto auto auto 1fr; grid-template-areas: "name name" "board actions" "state actions" "mark actions" "latest actions"; column-gap: 16px; }
+  #selected[hidden] { display: none; }
+  #name { grid-area: name; }
+  #board, .board[hidden] + #board-state { grid-area: board; }
+  #board-state { grid-area: state; }
+  #marked { grid-area: mark; }
+  #latest { grid-area: latest; align-self: start; }
+  .actions { grid-area: actions; flex-direction: column; flex-wrap: nowrap; justify-content: flex-start; margin-top: 0; }
+  .actions .act { flex: none; }
+  .actions [data-action="undo"] { flex-basis: auto; }
+}
 </style>
 </head>
 <body>
 <header><h1>AutoPCB</h1></header>
 <main>
-  <section aria-labelledby="projects-title"><h2 id="projects-title" data-text="projects"></h2><div id="projects" class="empty" aria-live="polite" data-text="loading"></div></section>
-  <section id="selected" aria-labelledby="name" hidden>
-    <h2 id="name"></h2>
-    <img id="board" class="board" alt="" hidden>
-    <div id="board-state" class="detail" aria-live="polite"></div>
-    <div class="actions" role="group">
-      <button class="act" data-action="verify"></button>
-      <button class="act main" data-action="route"></button>
-      <button class="act" data-action="export"></button>
-    </div>
-  </section>
-  <section aria-labelledby="jobs-title"><h2 id="jobs-title" data-text="jobs"></h2><div id="jobs" class="empty" role="status" aria-live="polite" data-text="no_jobs"></div></section>
+  <div id="place-board" class="place">
+    <section aria-labelledby="projects-title">
+      <details id="chooser" open>
+        <summary><h2 id="projects-title" data-text="projects"></h2></summary>
+        <div id="projects" class="empty" aria-live="polite" data-text="loading"></div>
+      </details>
+    </section>
+    <section id="selected" aria-labelledby="name" hidden>
+      <h2 id="name"></h2>
+      <img id="board" class="board" alt="" hidden aria-describedby="mark-words">
+      <div id="board-state" class="detail" aria-live="polite"></div>
+      <div id="marked" class="detail" aria-live="polite" hidden><span id="mark-words"></span> <button type="button" class="quiet" data-text="remove_mark"></button></div>
+      <button type="button" id="latest" class="latest" hidden></button>
+      <div class="actions" role="group">
+        <button class="act" data-action="verify"></button>
+        <button class="act main" data-action="route"></button>
+        <button class="act" data-action="export"></button>
+        <button class="act" data-action="undo" id="undo" hidden></button>
+      </div>
+    </section>
+  </div>
+  <div id="place-jobs" class="place" hidden>
+    <section aria-labelledby="jobs-title"><h2 id="jobs-title" data-text="jobs"></h2><div id="jobs" class="empty" role="status" aria-live="polite" data-text="loading"></div></section>
+  </div>
+  <div id="place-problems" class="place" hidden>
+    <section aria-labelledby="problems-title">
+      <h2 id="problems-title" data-text="problems"></h2>
+      <div id="problems-head" class="detail" aria-live="polite"></div>
+      <div id="problems" class="empty" data-text="no_project"></div>
+      <button type="button" class="act main" id="check" data-text="verify" hidden></button>
+    </section>
+  </div>
 </main>
 <footer class="detail" data-text="notice"></footer>
+<nav>
+  <button type="button" data-place="board" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h4l3 6h3"/><circle cx="7" cy="9" r="1"/><circle cx="17" cy="15" r="1"/></svg><span data-text="board"></span></button>
+  <button type="button" data-place="jobs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg><span data-text="jobs"></span></button>
+  <button type="button" data-place="problems"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2 20h20Z"/><path d="M12 10v4M12 17h.01"/></svg><span data-text="problems"></span></button>
+</nav>
 <dialog id="viewer"><img alt="" draggable="false"><button class="act" data-text="close"></button></dialog>
 <dialog id="message" aria-labelledby="reason"><p id="reason"></p><form method="dialog"><button class="act" data-text="close"></button></form></dialog>
 <!-- Every text the page shows. es, hi and zh-Hans are machine translations that no native speaker has reviewed. -->
+<!-- The server puts the sentences that the program writes, from phone_sentences.json, into the block "sentences". -->
+<script id="sentences" type="application/json"></script>
 <script id="texts" type="application/json">
 {
  "en": {
   "projects": "Projects",
+  "board": "Board",
+  "problems": "Problems",
+  "no_project": "Choose a project on Board first.",
+  "no_check": "This project has not been checked yet.",
+  "no_problems": "The last check found nothing.",
+  "checked_at": "Checked {time}",
+  "changed_since": "the files have changed since this check",
+  "checking": "a new check is running",
+  "severity_error": "Error",
+  "severity_warning": "Warning",
+  "severity_blocked": "Switched off",
+  "severity_review": "Review",
+  "show_place": "Show on board",
+  "places": "{count} places",
+  "more_places": "more places: {count}",
+  "place_n": "Place {number}",
+  "on_schematic": "On the schematic. Open it in KiCad.",
+  "marked": "Marked: {what}",
+  "remove_mark": "Remove mark",
   "loading": "Loading…",
   "no_projects": "No KiCad projects in this workspace. To show a board, start this on the computer: autopcb --project board.kicad_pro serve --host ADDRESS",
   "run_group": "Run on this project",
@@ -80,8 +169,9 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "route": "Preview routing",
   "export": "Export draft",
   "apply": "Apply",
+  "undo": "Undo apply",
   "jobs": "Jobs",
-  "no_jobs": "No jobs yet. Tap a project to begin.",
+  "no_jobs": "No jobs yet. Tap a project on Board to begin.",
   "native_pass": "{open} open, checks pass",
   "native_blocked": "{open} open, checks do not pass",
   "preview_open": "preview {open} open",
@@ -106,6 +196,8 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "see_preview": "See the preview",
   "apply_preview": "Apply this preview",
   "kept_as": "the board before is kept as {name}",
+  "undone": "the board from before the Apply is saved again",
+  "replaced_as": "the replaced board is kept as {name}",
   "revert_in_kicad": "Choose File > Revert in KiCad now: its window still shows the old board, and saving there would put it back.",
   "status_running": "Running",
   "status_failed": "Failed",
@@ -118,14 +210,31 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "status_cancelled": "Cancelled",
   "status_saved_work_in_progress": "Saved, work in progress",
   "status_draft": "Draft",
+  "status_undone": "Undone",
   "unreachable": "Cannot reach the computer. Check that autopcb serve is running and that this phone is on the same network or Tailscale.",
-  "notice": "Copyright (C) 2026 GRANDE Robots and Aaron John Sabu. AutoPCB is free software under the GNU General Public License, version 3 or later, and comes without any warranty: www.gnu.org/licenses/gpl-3.0.html",
-  "error_wrong_token": "Missing or wrong access token. Open the newest link that autopcb serve prints.",
-  "error_unknown_project": "That project is not in this workspace",
-  "error_job_running": "A job is already running for this project"
+  "notice": "Copyright (C) 2026 GRANDE Robots and Aaron John Sabu. AutoPCB is free software under the GNU General Public License, version 3 or later, and comes without any warranty: www.gnu.org/licenses/gpl-3.0.html"
  },
  "es": {
   "projects": "Proyectos",
+  "board": "Placa",
+  "problems": "Problemas",
+  "no_project": "Primero elija un proyecto en Placa.",
+  "no_check": "Este proyecto todavía no se ha verificado.",
+  "no_problems": "La última verificación no encontró nada.",
+  "checked_at": "Verificado: {time}",
+  "changed_since": "los archivos cambiaron después de esta verificación",
+  "checking": "hay una verificación nueva en curso",
+  "severity_error": "Error",
+  "severity_warning": "Advertencia",
+  "severity_blocked": "Desactivada",
+  "severity_review": "Revisar",
+  "show_place": "Mostrar en la placa",
+  "places": "Lugares: {count}",
+  "more_places": "más lugares: {count}",
+  "place_n": "Lugar {number}",
+  "on_schematic": "Está en el esquema. Ábralo en KiCad.",
+  "marked": "Marcado: {what}",
+  "remove_mark": "Quitar la marca",
   "loading": "Cargando…",
   "no_projects": "No hay proyectos de KiCad en este espacio de trabajo. Para mostrar una placa, ejecute esto en la computadora: autopcb --project board.kicad_pro serve --host ADDRESS",
   "run_group": "Ejecutar en este proyecto",
@@ -133,8 +242,9 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "route": "Vista previa del enrutado",
   "export": "Exportar borrador",
   "apply": "Aplicar",
+  "undo": "Deshacer la aplicación",
   "jobs": "Tareas",
-  "no_jobs": "Aún no hay tareas. Toque un proyecto para empezar.",
+  "no_jobs": "Aún no hay tareas. Toque un proyecto en Placa para empezar.",
   "native_pass": "Conexiones sin enrutar: {open}; comprobaciones superadas",
   "native_blocked": "Conexiones sin enrutar: {open}; comprobaciones no superadas",
   "preview_open": "Vista previa: {open} sin enrutar",
@@ -159,6 +269,8 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "see_preview": "Ver la vista previa",
   "apply_preview": "Aplicar esta vista previa",
   "kept_as": "la placa anterior se conserva como {name}",
+  "undone": "se guardó de nuevo la placa anterior a la aplicación",
+  "replaced_as": "la placa reemplazada se conserva como {name}",
   "revert_in_kicad": "Elija ahora Archivo > Revertir en KiCad: la ventana de KiCad aún muestra la placa anterior y, si guarda allí, sobrescribirá la nueva.",
   "status_running": "En curso",
   "status_failed": "Falló",
@@ -171,14 +283,31 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "status_cancelled": "Cancelado",
   "status_saved_work_in_progress": "Guardado; diseño sin terminar",
   "status_draft": "Borrador",
+  "status_undone": "Deshecho",
   "unreachable": "No se puede conectar con la computadora. Compruebe que autopcb serve esté en ejecución y que este teléfono esté en la misma red o en Tailscale.",
-  "notice": "Copyright (C) 2026 GRANDE Robots y Aaron John Sabu. AutoPCB es software libre bajo la Licencia Pública General de GNU, versión 3 o posterior, y se ofrece sin ninguna garantía: www.gnu.org/licenses/gpl-3.0.html",
-  "error_wrong_token": "Falta el token de acceso o es incorrecto. Abra el enlace más reciente que muestra autopcb serve.",
-  "error_unknown_project": "Ese proyecto no está en este espacio de trabajo",
-  "error_job_running": "Ya hay una tarea en curso para este proyecto"
+  "notice": "Copyright (C) 2026 GRANDE Robots y Aaron John Sabu. AutoPCB es software libre bajo la Licencia Pública General de GNU, versión 3 o posterior, y se ofrece sin ninguna garantía: www.gnu.org/licenses/gpl-3.0.html"
  },
  "hi": {
   "projects": "प्रोजेक्ट",
+  "board": "बोर्ड",
+  "problems": "समस्याएँ",
+  "no_project": "पहले बोर्ड में कोई प्रोजेक्ट चुनें।",
+  "no_check": "इस प्रोजेक्ट की अभी तक जाँच नहीं हुई है।",
+  "no_problems": "पिछली जाँच में कुछ नहीं मिला।",
+  "checked_at": "जाँच का समय: {time}",
+  "changed_since": "इस जाँच के बाद फ़ाइलें बदल गई हैं",
+  "checking": "एक नई जाँच चल रही है",
+  "severity_error": "त्रुटि",
+  "severity_warning": "चेतावनी",
+  "severity_blocked": "बंद की गई जाँच",
+  "severity_review": "समीक्षा करें",
+  "show_place": "बोर्ड पर दिखाएँ",
+  "places": "जगहें: {count}",
+  "more_places": "और जगहें: {count}",
+  "place_n": "जगह {number}",
+  "on_schematic": "यह स्कीमैटिक पर है। इसे KiCad में खोलें।",
+  "marked": "चिह्नित: {what}",
+  "remove_mark": "निशान हटाएँ",
   "loading": "लोड हो रहा है…",
   "no_projects": "इस कार्यक्षेत्र में कोई KiCad प्रोजेक्ट नहीं है। बोर्ड दिखाने के लिए कंप्यूटर पर यह चलाएँ: autopcb --project board.kicad_pro serve --host ADDRESS",
   "run_group": "इस प्रोजेक्ट पर चलाएँ",
@@ -186,8 +315,9 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "route": "रूटिंग का पूर्वावलोकन",
   "export": "ड्राफ़्ट निर्यात करें",
   "apply": "लागू करें",
+  "undo": "लागू करना वापस लें",
   "jobs": "जॉब",
-  "no_jobs": "अभी तक कोई जॉब नहीं है। शुरू करने के लिए किसी प्रोजेक्ट पर टैप करें।",
+  "no_jobs": "अभी तक कोई जॉब नहीं है। शुरू करने के लिए बोर्ड में किसी प्रोजेक्ट पर टैप करें।",
   "native_pass": "अनरूटेड कनेक्शन: {open}; जाँचें सफल",
   "native_blocked": "अनरूटेड कनेक्शन: {open}; जाँचें विफल",
   "preview_open": "पूर्वावलोकन: {open} अनरूटेड",
@@ -212,6 +342,8 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "see_preview": "पूर्वावलोकन देखें",
   "apply_preview": "यह पूर्वावलोकन लागू करें",
   "kept_as": "पहले वाला बोर्ड {name} नाम से रखा गया है",
+  "undone": "लागू करने से पहले वाला बोर्ड फिर से सहेज दिया गया है",
+  "replaced_as": "बदला गया बोर्ड {name} नाम से रखा गया है",
   "revert_in_kicad": "KiCad में अभी फ़ाइल > वापस लाएँ (File > Revert) चुनें: उसकी विंडो में अब भी पुराना बोर्ड दिख रहा है, और वहाँ सहेजने पर नए बोर्ड की जगह फिर से पुराना बोर्ड सहेजा जाएगा।",
   "status_running": "चल रहा है",
   "status_failed": "विफल",
@@ -224,14 +356,31 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "status_cancelled": "रद्द किया गया",
   "status_saved_work_in_progress": "सहेजा गया, बोर्ड पर काम बाकी",
   "status_draft": "ड्राफ़्ट",
+  "status_undone": "वापस लिया गया",
   "unreachable": "कंप्यूटर तक पहुँचा नहीं जा सका। जाँचें कि autopcb serve चल रहा है और यह फ़ोन उसी नेटवर्क या Tailscale पर है।",
-  "notice": "कॉपीराइट (C) 2026 GRANDE Robots और Aaron John Sabu। AutoPCB एक मुक्त सॉफ़्टवेयर है, जो GNU जनरल पब्लिक लाइसेंस (संस्करण 3 या उसके बाद) के अंतर्गत है और बिना किसी वारंटी के मिलता है: www.gnu.org/licenses/gpl-3.0.html",
-  "error_wrong_token": "एक्सेस टोकन नहीं है या गलत है। autopcb serve का दिया हुआ सबसे नया लिंक खोलें।",
-  "error_unknown_project": "वह प्रोजेक्ट इस कार्यक्षेत्र में नहीं है",
-  "error_job_running": "इस प्रोजेक्ट के लिए एक जॉब पहले से चल रहा है"
+  "notice": "कॉपीराइट (C) 2026 GRANDE Robots और Aaron John Sabu। AutoPCB एक मुक्त सॉफ़्टवेयर है, जो GNU जनरल पब्लिक लाइसेंस (संस्करण 3 या उसके बाद) के अंतर्गत है और बिना किसी वारंटी के मिलता है: www.gnu.org/licenses/gpl-3.0.html"
  },
  "zh-Hans": {
   "projects": "工程",
+  "board": "电路板",
+  "problems": "问题",
+  "no_project": "请先在“电路板”中选择一个工程。",
+  "no_check": "此工程尚未检查。",
+  "no_problems": "上次检查未发现任何问题。",
+  "checked_at": "检查时间：{time}",
+  "changed_since": "此次检查之后文件已更改",
+  "checking": "正在进行新的检查",
+  "severity_error": "错误",
+  "severity_warning": "警告",
+  "severity_blocked": "已关闭的检查",
+  "severity_review": "需复核",
+  "show_place": "在电路板上显示",
+  "places": "{count} 处位置",
+  "more_places": "另有 {count} 处",
+  "place_n": "位置 {number}",
+  "on_schematic": "位于原理图上。请在 KiCad 中打开。",
+  "marked": "已标记：{what}",
+  "remove_mark": "移除标记",
   "loading": "加载中…",
   "no_projects": "此工作区中没有 KiCad 工程。要显示电路板，请在电脑上运行：autopcb --project board.kicad_pro serve --host ADDRESS",
   "run_group": "在此工程上运行",
@@ -239,8 +388,9 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "route": "预览布线",
   "export": "导出草稿",
   "apply": "应用",
+  "undo": "撤销应用",
   "jobs": "作业",
-  "no_jobs": "暂无作业。点按一个工程即可开始。",
+  "no_jobs": "暂无作业。在“电路板”中点按一个工程即可开始。",
   "native_pass": "未布线连接：{open}；检查通过",
   "native_blocked": "未布线连接：{open}；检查未通过",
   "preview_open": "预览：{open} 个未布线连接",
@@ -265,6 +415,8 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "see_preview": "查看预览",
   "apply_preview": "应用此预览",
   "kept_as": "之前的电路板已保留为 {name}",
+  "undone": "应用之前的电路板已重新保存",
+  "replaced_as": "被替换的电路板已保留为 {name}",
   "revert_in_kicad": "请立即在 KiCad 中选择“文件 > 放弃变更”（File > Revert）以载入新电路板：KiCad 窗口仍显示旧电路板，如果在那里保存，旧电路板会覆盖新电路板。",
   "status_running": "运行中",
   "status_failed": "失败",
@@ -277,11 +429,9 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "status_cancelled": "已取消",
   "status_saved_work_in_progress": "已保存，设计尚未定稿",
   "status_draft": "草稿",
+  "status_undone": "已撤销",
   "unreachable": "无法连接到电脑。请确认 autopcb serve 正在运行，并且这部手机与电脑在同一网络或 Tailscale 上。",
-  "notice": "版权所有 (C) 2026 GRANDE Robots 和 Aaron John Sabu。AutoPCB 是自由软件，按照 GNU 通用公共许可证第 3 版或更高版本发布，不提供任何担保：www.gnu.org/licenses/gpl-3.0.html",
-  "error_wrong_token": "访问令牌缺失或错误。请打开 autopcb serve 输出的最新链接。",
-  "error_unknown_project": "该工程不在此工作区中",
-  "error_job_running": "此工程已有作业在运行"
+  "notice": "版权所有 (C) 2026 GRANDE Robots 和 Aaron John Sabu。AutoPCB 是自由软件，按照 GNU 通用公共许可证第 3 版或更高版本发布，不提供任何担保：www.gnu.org/licenses/gpl-3.0.html"
  }
 }
 </script>
@@ -290,12 +440,26 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
 class Localization {
   /**
    * Inputs: catalogue: texts by key for each language name, with English as "en";
-   * tags: language tags, most preferred first. Invalid tags are skipped.
+   * tags: language tags, most preferred first. Invalid tags are skipped. sentences:
+   * the program's, each as its English with {names} and its translations.
    */
-  constructor(catalogue, tags) {
+  constructor(catalogue, tags, sentences = []) {
     this.catalogue = catalogue;
     this.language = tags.map((tag) => this.offered(tag)).find(Boolean) || "en";
     this.texts = catalogue[this.language];
+    // The ones with the most words of their own are tried first.
+    this.sentences = this.language === "en" ? [] : sentences
+      .map(({ en, [this.language]: words }) => ({ words, pattern: Localization.pattern(en), own: en.replace(/\{\w+\}/g, "").length }))
+      .sort((one, other) => other.own - one.own);
+  }
+  /** What matches a sentence of the program; {count} stands for a number. */
+  static pattern(english) {
+    const source = english.split(/(\{\w+\})/).map((part, at) => {
+      if (at % 2 === 0) return part.replace(/[.*+?^$()[\]{}|\\]/g, "\\$&");
+      const name = part.slice(1, -1);
+      return `(?<${name}>${name === "count" ? "\\d+" : ".*?"})`;
+    });
+    return new RegExp(`^${source.join("")}$`, "s");
   }
   /** The catalogue's name for a language tag, or undefined when it is not offered. */
   offered(tag) {
@@ -311,11 +475,14 @@ class Localization {
   textOr(key, fallback) {
     return this.texts[key] || fallback;
   }
-  /** A server error in the page's language; an error without a translation is unchanged. */
+  /** A sentence of the program in the page's language; any other, such as KiCad's, stays. */
   explain(message) {
-    const english = this.catalogue.en;
-    const key = Object.keys(english).find((name) => name.startsWith("error_") && english[name] === message);
-    return key ? this.texts[key] : message;
+    for (const { words, pattern } of this.sentences) {
+      const found = pattern.exec(message);
+      // A {reason} is a sentence of the program too.
+      if (found) return words.replace(/\{(\w+)\}/g, (match, name) => name === "reason" ? this.explain(found.groups[name]) : found.groups[name]);
+    }
+    return message;
   }
   /** Fill the page's fixed texts and set its language. */
   show() {
@@ -367,7 +534,7 @@ class BoardViewer {
     this.picture.alt = picture.alt;
     this.dialog.setAttribute("aria-label", picture.alt);
     this.fingers.clear();
-    this.dialog.showModal();
+    places.over(this.dialog);
     this.show({ x: 0, y: 0, scale: 1 });
   }
   /** Move and zoom the board with the fingers that are down. */
@@ -413,10 +580,200 @@ class BoardViewer {
     };
   }
 }
+/**
+ * The places of the page: Board, Jobs and Problems. Each change of place is a step of the
+ * history, so that Back returns to the one before.
+ */
+class Places {
+  static NAMES = ["board", "jobs", "problems"];
+  /** Inputs: buttons: one for each place, named by data-place. */
+  constructor(buttons) {
+    this.buttons = [...buttons];
+    this.current = "board";
+    this.scrolled = {};  // where each place was left
+    for (const button of this.buttons) button.onclick = () => this.open(button.dataset.place);
+    this.shown = () => {};
+  }
+  /** Go to a place, as a tap on its button does. */
+  open(place) {
+    if (place === this.current) return;
+    history.pushState({ place }, "");
+    this.show(place);
+  }
+  /**
+   * Show a dialog over the place. It is a step of the history too, so that Back closes it
+   * also where there is no place to go back to. A second one over it adds no step.
+   */
+  over(dialog) {
+    if (!document.querySelector("dialog[open]")) history.pushState({ place: this.current, dialog: true }, "");
+    dialog.onclose = () => this.closed();
+    dialog.showModal();
+  }
+  /** The step of a dialog goes when the last one was closed otherwise than by Back. */
+  closed() {
+    if (history.state?.dialog && !document.querySelector("dialog[open]")) history.back();
+  }
+  /** Put a place on the screen; the others keep what they hold. ``shown`` is told. */
+  show(place) {
+    this.scrolled[this.current] = globalThis.scrollY;
+    this.current = place;
+    for (const button of this.buttons) button.setAttribute("aria-current", button.dataset.place === place ? "page" : "false");
+    for (const name of Places.NAMES) document.getElementById("place-" + name).hidden = name !== place;
+    scrollTo(0, this.scrolled[place] || 0);
+    this.shown(place);
+  }
+}
+/**
+ * The newest job of the chosen project, named below its board, or why the jobs cannot be
+ * told; a tap goes to the jobs.
+ */
+class LatestJob {
+  /** Inputs: button: where it is named. places: the places of the page. */
+  constructor(button, places) {
+    this.button = button;
+    button.onclick = () => places.open("jobs");
+  }
+  /** Say ``words``, or nothing without any. */
+  show(words) {
+    this.button.hidden = !words;
+    this.button.textContent = words;
+  }
+}
+/** The ring on the saved board's picture around the place of a finding. */
+class BoardMark {
+  /** Inputs: picture: the saved board. line: where the mark is told, with a button to remove it. */
+  constructor(picture, line) {
+    this.picture = picture;
+    this.line = line;
+    this.mark = null;
+    line.querySelector("button").onclick = () => this.put(null);
+  }
+  /** Mark a place, as its ``at`` in mm and ``words``, or nothing. */
+  put(mark) {
+    this.mark = mark;
+    this.line.hidden = !mark;
+    this.line.querySelector("span").textContent = mark ? local.text("marked", { what: mark.words }) : "";
+    return this.paint();
+  }
+  /** Show the saved board as it was drawn, with the ring of the mark. */
+  async paint() {
+    const { drawn } = this.picture;
+    if (!drawn) return;
+    const image = this.mark ? new Blob([BoardMark.ringed(await drawn.text(), this.mark.at)], { type: "image/svg+xml" }) : drawn;
+    URL.revokeObjectURL(this.picture.src);
+    this.picture.src = URL.createObjectURL(image);
+  }
+  /** A board picture with a ring around a place in mm, which it shows also off the board. */
+  static ringed(svg, [x, y]) {
+    const [left, top, width, height] = /viewBox="([^"]*)"/.exec(svg)[1].split(" ").map(Number);
+    const radius = Math.max(width, height) / 30;
+    const from = [Math.min(left, x - 2 * radius), Math.min(top, y - 2 * radius)];
+    const size = [Math.max(left + width, x + 2 * radius) - from[0], Math.max(top + height, y + 2 * radius) - from[1]];
+    const ring = (color, px) => `<circle cx="${x}" cy="${y}" r="${radius}" fill="none" stroke="${color}" stroke-width="${px}" vector-effect="non-scaling-stroke"/>`;
+    return svg
+      .replace(/viewBox="[^"]*" width="[^"]*" height="[^"]*"/, `viewBox="${from.join(" ")} ${size.join(" ")}" width="${size[0] * 10}" height="${size[1] * 10}"`)
+      .replace("</svg>", ring("#000", 8) + ring("#fff", 4) + "</svg>");
+  }
+}
+/** The Problems place: the findings of the last check of the chosen project. */
+class Problems {
+  /**
+   * Inputs: head: the line about the check. box: the list. check: the button that starts
+   * one. jump: called with a finding and its place when one is tapped.
+   */
+  constructor(head, box, check, jump) {
+    this.head = head;
+    this.box = box;
+    this.check = check;
+    this.jump = jump;
+    this.when = "";  // of the listed check
+    this.running = false;
+  }
+  /** Ask for the findings of a project and list them. */
+  async load(project) {
+    const asked = this.asked = {};
+    this.lost = false;  // whether the computer could not be reached
+    if (!project) return this.tell(local.text("no_project"), "empty");
+    if (this.project !== project) this.tell(local.text("loading"), "empty");
+    this.project = project;
+    try {
+      const found = await api("/api/problems?" + new URLSearchParams({ project }));
+      if (this.asked === asked) this.list(found);
+    } catch (error) {
+      if (this.asked !== asked) return;
+      this.project = null;
+      this.lost = !!error.lost;
+      this.tell(error.message, "error");
+    }
+  }
+  /** Put one message in the place of the list. */
+  tell(words, className) {
+    this.when = "";
+    this.listed = null;  // no findings are on the screen
+    this.unchecked = false;  // whether a first check is to be offered
+    this.head.textContent = "";
+    this.check.hidden = true;
+    this.box.className = className;
+    this.box.textContent = words;
+  }
+  list({ checked, changed, rows }) {
+    if (checked === null) {
+      this.tell(local.text("no_check"), "empty");
+      this.unchecked = true;
+      this.title();
+      return;
+    }
+    this.when = [local.text("checked_at", { time: moment(checked) }), changed ? local.text("changed_since") : ""].filter(Boolean).join(" · ");
+    this.unchecked = false;
+    this.changed = changed;  // whether the files are no longer the checked ones
+    this.title();
+    // Built anew only for other findings, else an opened group of places closes again.
+    const now = JSON.stringify(rows);
+    if (now === this.listed) return;
+    this.listed = now;
+    this.box.className = rows.length ? "" : "empty";
+    this.box.replaceChildren(...rows.length ? rows.map((row) => this.entry(row)) : [text("div", local.text("no_problems"))]);
+  }
+  /** Say above the list how old it is, and whether a new check runs. */
+  title(running = this.running) {
+    this.running = running;
+    this.check.hidden = running || !this.unchecked;
+    const words = [this.when, running ? local.text("checking") : ""].filter(Boolean).join(" · ");
+    // Written only when it changes, else a screen reader says it again at every refresh.
+    if (this.head.textContent !== words) this.head.textContent = words;
+  }
+  /** The list's entry of the findings with one message. */
+  entry(row) {
+    const item = text("div", "", "job finding");
+    const kind = text("div", "", "row");
+    const severity = local.textOr("severity_" + row.severity, row.severity);
+    kind.append(text("span", severity, "pill " + (row.severity === "error" ? "bad" : "")), text("span", local.explain(row.check), "detail"));
+    item.append(kind, text("div", local.explain(row.message)));
+    const places = row.on_board ? row.places.filter((place) => place.at) : [];
+    if (!row.on_board) item.append(text("div", local.text("on_schematic"), "detail"));
+    else if (row.count === 1 && places.length) {
+      item.append(text("div", places[0].name, "detail"), this.tap(local.text("show_place"), row, places[0]));
+    } else if (places.length) {
+      const all = document.createElement("details");
+      all.append(text("summary", local.text("places", { count: row.count })));
+      all.append(...places.map((place, n) => this.tap(place.name || local.text("place_n", { number: n + 1 }), row, place)));
+      if (row.count > row.places.length) all.append(text("div", local.text("more_places", { count: row.count - row.places.length }), "detail"));
+      item.append(all);
+    }
+    return item;
+  }
+  tap(words, row, place) {
+    const button = text("button", words, "quiet");
+    button.type = "button";
+    button.onclick = () => this.jump(row, place);
+    return button;
+  }
+}
 const fragment = new URLSearchParams(location.hash.slice(1));
 const local = new Localization(
   JSON.parse(document.getElementById("texts").textContent),
   [fragment.get("lang"), ...navigator.languages],
+  JSON.parse(document.getElementById("sentences").textContent || "{}").sentences,
 );
 local.show();
 const tokenKey = "autopcb-token";
@@ -427,8 +784,31 @@ if (linkToken) {
 }
 let token = linkToken || "";
 try { token = token || sessionStorage.getItem(tokenKey) || ""; } catch (error) { /* private mode */ }
+const places = new Places(document.querySelectorAll("nav button"));
+const latest = new LatestJob(document.getElementById("latest"), places);
+// Back closes what is on top and then goes to the place before. Android closes a dialog itself.
+globalThis.onpopstate = (event) => {
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  places.show(event.state?.place || "board");
+};
+if (history.state?.place) places.show(history.state.place);  // a reload stays where it was
+places.closed();  // and leaves the step of a dialog that it no longer shows
 const viewer = new BoardViewer(document.getElementById("viewer"));
 viewer.attach(document.getElementById("board"));
+const marks = new BoardMark(document.getElementById("board"), document.getElementById("marked"));
+const problems = new Problems(
+  document.getElementById("problems-head"), document.getElementById("problems"), document.getElementById("check"),
+  (row, place) => {
+    const severity = local.textOr("severity_" + row.severity, row.severity);
+    const age = problems.changed && local.text("changed_since");
+    const words = [severity, local.explain(row.check), local.explain(row.message), place.name, age].filter(Boolean).join(" · ");
+    marks.put({ at: place.at, words });
+    places.open("board");
+    const board = document.getElementById("board");
+    board.scrollIntoView({ block: "nearest" });
+    board.focus({ preventScroll: true });  // the button that was tapped is gone with its place
+  },
+);
 const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
 let selected = null;
 const names = {};  // of the projects, by path
@@ -437,6 +817,7 @@ let listed = false;  // whether the server has named its projects
 let refreshing = false;
 let poll = null;
 let known = [];  // the jobs that the server named last, newest first
+let offers = {};  // by project, the copy that undo would put back
 let built = "";  // what the job list was built from
 let clocks = {};  // the elements with the running times, by job
 let waiting = false;  // whether the server still has to answer a tap
@@ -467,7 +848,7 @@ function tell(error) {
   unanswered = null;
   const dialog = document.getElementById("message");
   dialog.querySelector("p").textContent = error.message;
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) places.over(dialog);
 }
 
 /** Load a board into an img element: the project's saved one, or that of a routing run. True once it is there. */
@@ -479,6 +860,7 @@ async function draw(picture, board) {
   if (answer instanceof Error) throw answer;
   URL.revokeObjectURL(picture.src);
   picture.src = URL.createObjectURL(answer);
+  picture.drawn = answer;
   return true;
 }
 
@@ -491,6 +873,7 @@ async function showBoard() {
     if (!await draw(picture, { project: selected.path })) return;
     picture.hidden = false;
     state.textContent = local.text("enlarge");
+    marks.paint();
   } catch (error) {
     picture.hidden = true;
     state.className = "detail error";
@@ -529,6 +912,11 @@ function firstOf(names) {
   return names.slice(0, 3).join(", ") + (names.length > 3 ? ", …" : "");
 }
 
+/** The name of a file, of its path on any system. */
+function fileName(path = "") {
+  return (path || "").split(/[\\/]/).pop();
+}
+
 /** The number of some pairs of nets and the names of the first three. */
 function named(pairs) {
   return { count: pairs.length, nets: firstOf(pairs.map((pair) => pair.join(" / "))) };
@@ -545,10 +933,11 @@ function reached(open, saved, applied) {
 
 function summary(job, applied) {
   const r = job.report || {};
-  if (r.error) return r.error;
+  if (r.error) return local.explain(r.error);
   const parts = [];
+  if (job.status === "undone") parts.push(local.text("undone"));
   if (r.native) parts.push(local.text(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
-  if (r.found) parts.push(r.found);
+  if (r.found) parts.push(...r.found.split(" · ").map((count) => local.explain(count)));
   if (r.best_preview_opens !== undefined) parts.push(reached(r.best_preview_opens, r.saved_board_opens, applied));
   if (r.step) parts.push(local.text("step_" + r.step.step, r.step));
   // Each open pair has a reason of its own, which would hide those of other nets.
@@ -556,7 +945,7 @@ function summary(job, applied) {
   const lacks = job.action === "export" && r.blockers || [];
   const reasons = [...new Set([...lacks, ...(r.policy_notes || []), ...Object.values(r.blocked_nets || {})])]
     .sort((a, b) => ofPair(a) - ofPair(b));
-  parts.push(...reasons.slice(0, 3));
+  parts.push(...reasons.slice(0, 3).map((reason) => local.explain(reason)));
   if (reasons.length > 3) parts.push(local.text("more_reasons", { count: reasons.length - 3 }));
   const drawn = (r.coupled_pairs || []).filter((pair) => pair.legs.length).map((pair) => pair.nets);
   if (drawn.length) parts.push(local.text("pairs_side_by_side", named(drawn)));
@@ -564,9 +953,10 @@ function summary(job, applied) {
   if (single.length) parts.push(local.text("pairs_as_tracks", named(single)));
   const rules = r.rules_left_to_kicad || [];
   if (rules.length) parts.push(local.text("rules_left_to_kicad", { count: rules.length, names: firstOf(rules) }));
-  if (r.record_error) parts.push(r.record_error);
+  if (r.record_error) parts.push(local.explain(r.record_error));
   if (r.shown_in_kicad === false) parts.push(local.text("revert_in_kicad"));
-  if (r.preimage) parts.push(local.text("kept_as", { name: r.preimage.split(/[\\/]/).pop() }));
+  const name = fileName(r.preimage);
+  if (r.preimage) parts.push(job.status === "undone" ? local.text("replaced_as", { name }) : local.text("kept_as", { name }));
   if (r.package) parts.push(r.package);
   return parts.join(" · ");
 }
@@ -591,14 +981,19 @@ async function loadProjects() {
 function choose(project, button) {
   selected = { path: project.path };
   document.querySelectorAll(".project").forEach((node) => node.setAttribute("aria-pressed", String(node === button)));
+  document.getElementById("chooser").open = false;  // the board gets the room
+  latest.show("");
+  document.getElementById("undo").hidden = true;  // until the server offers it for this one
   const section = document.getElementById("selected");
   section.hidden = false;
   document.getElementById("name").textContent = project.name;
   const picture = document.getElementById("board");
   picture.asked = null;  // the answer for the board shown before comes too late
+  picture.drawn = null;
+  marks.put(null);
   picture.hidden = true;
   picture.alt = local.text("board_alt", { name: project.name });
-  scrollTo(0, section.offsetTop - document.querySelector("header").offsetHeight - 16);
+  scrollTo(0, 0);  // the list has folded away, so the board is at the top
   showBoard();
   loadJobs();
 }
@@ -608,31 +1003,46 @@ function newest(project) {
   return (known.find((job) => job.project === project) || {}).id;
 }
 
-/** Send a wish to the server. The buttons are pale until it has answered. */
+/** Send a wish to the server. The buttons are pale until it has answered. True when it did it. */
 async function send(path, wish) {
   const before = newest(wish.project);
+  let done = false;
   waiting = true;
   document.querySelectorAll("main .act").forEach((button) => button.disabled = true);
-  try { await api(path, { method: "POST", body: JSON.stringify(wish) }); }
-  catch (error) {
+  try {
+    await api(path, { method: "POST", body: JSON.stringify(wish) });
+    done = true;
+  } catch (error) {
     tell(error);
     if (error.lost) unanswered = { project: wish.project, before };
   }
   waiting = false;
-  document.querySelectorAll(".actions .act").forEach((button) => button.disabled = false);
+  document.querySelectorAll(".actions .act, #check").forEach((button) => button.disabled = false);
   built = "";
   loadJobs();
+  return done;
 }
 
+/** Start a job, and show the jobs once the server has taken it. */
 async function start(action, extra = {}, project = selected && selected.path) {
-  if (project) await send("/api/jobs", { action, project, ...extra });
+  if (project && await send("/api/jobs", { action, project, ...extra })) places.open("jobs");
+}
+
+/** A time of the server, in seconds since 1970, as day and time of day. */
+function moment(seconds) {
+  const parts = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+  return new Date(seconds * 1000).toLocaleString(local.language, parts);
 }
 
 /** For how long a job runs, as 0:42, or when it ended. */
 function timeOf({ finished, seconds }) {
   if (!finished) return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-  const parts = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
-  return new Date(finished * 1000).toLocaleString(local.language, parts);
+  return moment(finished);
+}
+
+/** The action of a job and its status, as one line. */
+function headline(job) {
+  return [local.textOr(job.action, job.action), local.textOr("status_" + job.status, job.status), job.finished ? "" : timeOf(job)].filter(Boolean).join(" · ");
 }
 
 /** The list's entry of a job, with what can be done about it. */
@@ -643,7 +1053,7 @@ function entry(job, applied, busy) {
   row.className = "row";
   const name = names[job.project] || "";
   row.append(text("strong", `${local.textOr(job.action, job.action)} · ${name}`));
-  const ok = ["native_passed", "preview_zero_opens", "created", "saved_work_in_progress", "measured"].includes(job.status);
+  const ok = ["native_passed", "preview_zero_opens", "created", "saved_work_in_progress", "undone", "measured"].includes(job.status);
   const plain = ["running", "paused", "stalled", "cancelled", "draft"].includes(job.status);
   row.append(text("span", local.textOr("status_" + job.status, job.status), "pill " + (plain ? "" : ok ? "ok" : "bad")));
   const detail = text("div", "", "detail"), time = text("span", timeOf(job)), told = summary(job, applied);
@@ -672,26 +1082,53 @@ function entry(job, applied, busy) {
     next.onclick = () => picture ? start("apply", { run_id: runId }, job.project) : review(job.project, name, runId);
     item.append(...[picture, next].filter(Boolean));
   }
+  if (job.action === "apply" && offers[job.project] && fileName(report.preimage) === offers[job.project]) {
+    const undo = text("button", local.text("undo"), "act");
+    undo.disabled = waiting || busy;
+    undo.onclick = () => start("undo", { copy: offers[job.project] }, job.project);
+    item.append(undo);
+  }
   return item;
 }
 
 async function loadJobs() {
   const box = document.getElementById("jobs");
   try {
-    const { jobs } = await api("/api/jobs");
+    const { jobs, undo = {} } = await api("/api/jobs");
     known = jobs;
+    offers = undo;
     if (unanswered && newest(unanswered.project) !== unanswered.before) {  // it was started after all
       unanswered = null;
       document.getElementById("message").close();
     }
-    const saves = jobs.filter((job) => job.project === (selected || {}).path && job.status === "saved_work_in_progress").length;
+    const project = (selected || {}).path;
+    // Changes when a job or somebody else saved the board: its Apply can be undone, or not.
+    const saves = [offers[project], ...jobs.filter((job) => job.project === project && ["saved_work_in_progress", "undone"].includes(job.status)).map((job) => job.id)].join();
+    const checks = jobs.filter((job) => job.project === project && job.action === "verify" && job.finished).map((job) => job.id).join();
+    let again = false;  // whether the problems have to be read anew
     if (selected && selected.saves !== saves) {
       const anew = selected.saves !== undefined;  // changed by an apply, or lost on its way
+      again = anew;
       selected.saves = saves;
-      if (anew) showBoard();
+      if (anew) {
+        marks.put(null);  // the place was on the board before
+        showBoard();
+      }
     }
+    if (selected && selected.checks !== checks) {
+      again = again || selected.checks !== undefined;
+      selected.checks = checks;
+    }
+    problems.title(jobs.some((job) => job.project === project && job.action === "verify" && !job.finished));
+    if ((again || problems.lost) && places.current === "problems") problems.load(project);
+    const last = jobs.find((job) => job.project === project);
+    latest.show(last ? headline(last) : "");
+    const busy = new Set(jobs.filter((job) => !job.finished).map((job) => job.project));
+    const undoing = document.getElementById("undo");
+    undoing.hidden = !offers[project];
+    undoing.disabled = waiting || busy.has(project);
     // Only what has changed is built anew, else a screen reader reads it again and the focus is lost.
-    const now = JSON.stringify([jobs, preview, names], (key, value) => key === "seconds" ? undefined : value);
+    const now = JSON.stringify([jobs, preview, names, offers], (key, value) => key === "seconds" ? undefined : value);
     if (now === built) {
       for (const job of jobs) if (!job.finished) clocks[job.id].textContent = timeOf(job);
       return;
@@ -700,21 +1137,26 @@ async function loadJobs() {
     clocks = {};
     box.replaceChildren();
     if (!jobs.length) box.append(text("div", local.text("no_jobs"), "empty"));
-    const saved = new Set();
-    const busy = new Set(jobs.filter((job) => !job.finished).map((job) => job.project));
+    const saved = new Set();  // projects whose board a job saved, and no later one undid
+    const restored = new Set(jobs.filter((job) => job.status === "undone").map((job) => fileName(job.report.restored)));
     for (const job of jobs) {  // newest first
-      if (job.status === "saved_work_in_progress") saved.add(job.project);
+      if (job.status === "saved_work_in_progress" && !restored.has(fileName((job.report || {}).preimage))) saved.add(job.project);
       box.append(entry(job, saved.has(job.project), busy.has(job.project)));
     }
   } catch (error) {
     built = "";
     box.replaceChildren(text("div", error.message, "error"));
+    latest.show(selected ? error.message : "");  // else a job's old state stands by the board
   }
 }
 
+places.shown = (place) => { if (place === "problems") problems.load(selected && selected.path); };
+places.shown(places.current);  // a reload may have opened on the problems
+document.getElementById("check").onclick = () => start("verify");
 document.querySelectorAll(".actions .act").forEach((button) => {
-  button.textContent = local.text(button.dataset.action);
-  button.onclick = () => start(button.dataset.action);
+  const action = button.dataset.action;
+  button.textContent = local.text(action);
+  button.onclick = () => start(action, action === "undo" ? { copy: offers[selected.path] } : {});
 });
 /** Show the jobs, and the projects until the server has named them. */
 async function refresh() {

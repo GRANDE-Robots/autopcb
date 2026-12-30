@@ -634,7 +634,7 @@ class WorkingSave:
                     checked,
                     policy,
                 )
-                if state_path.read_bytes() != state_bytes:
+                if source_state.read_bytes() != state_bytes:
                     raise RuntimeError("the record changed during saving")
                 _save(state_path, rebound)
             except (OSError, RuntimeError, ValueError) as error:

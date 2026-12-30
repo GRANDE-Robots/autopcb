@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 import pcbnew
 
 from autopcb.native_worker import BoardGeometry, PreviewComparison
+from core.paths import ENTRY_ENV, WORKSPACE_ENV, stored_result
 from core.pcb_io import BoardSaveGuard
 from pcb.net_routing.native import sha
 from pcb.net_routing.runner import run_project
@@ -192,6 +193,31 @@ class SingleNetSearchTests(unittest.TestCase):
             self.assertNotEqual(source.read_bytes(), before)
             self.assertEqual(record.read_bytes(), recorded)
             window.show.assert_called_once_with()
+
+    def test_the_record_of_a_run_in_the_older_folder_follows_the_saved_board(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project, workspace = Path(temporary, "board"), Path(temporary, "workspace")
+            project.mkdir()
+            workspace.mkdir()
+            source, run_id, older = self.routed_run(project)
+            (older.parent / "active.lock").unlink()
+            recorded = older.read_bytes()
+            variables = {ENTRY_ENV: str(source), WORKSPACE_ENV: str(workspace)}
+            with (
+                patch.dict(os.environ, variables),
+                patch.object(OpenEditor, "holding", return_value=None),
+            ):
+                saved = save_working(
+                    project, run_id, apply=True, progress=lambda _: None
+                )
+                record = stored_result(project, "autoroute", older.name)
+            self.assertIsNone(saved["record_error"])
+            self.assertTrue(record.is_relative_to(workspace.resolve()))
+            self.assertEqual(
+                json.loads(record.read_text())["checkpoint"]["inputs"][source.name],
+                sha(source),
+            )
+            self.assertEqual(older.read_bytes(), recorded)
 
     def test_an_error_after_the_board_was_replaced_names_the_copy_of_it(self):
         save = BoardSaveGuard.save

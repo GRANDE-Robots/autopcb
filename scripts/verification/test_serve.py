@@ -1145,6 +1145,19 @@ Promise.all(drawn).then(() => console.log(picture.src));
             )
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_says_that_the_record_of_a_saved_run_is_old(self):
+        report = {"preimage": "/a/1-A.kicad_pcb", "record_error": "Start a new one."}
+        self.assertEqual(
+            self.told({"action": "apply", "report": report}),
+            "Start a new one. · the board before is kept as 1-A.kicad_pcb",
+        )
+        report["record_error"] = None
+        self.assertEqual(
+            self.told({"action": "apply", "report": report}),
+            "the board before is kept as 1-A.kicad_pcb",
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_counts_what_a_check_found(self):
         native = {"open_connections": 0, "passed": False}
         report = {"native": native, "found": "0 errors · 2 warnings", "blockers": ["x"]}

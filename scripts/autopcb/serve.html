@@ -564,6 +564,7 @@ function summary(job, applied) {
   if (single.length) parts.push(local.text("pairs_as_tracks", named(single)));
   const rules = r.rules_left_to_kicad || [];
   if (rules.length) parts.push(local.text("rules_left_to_kicad", { count: rules.length, names: firstOf(rules) }));
+  if (r.record_error) parts.push(r.record_error);
   if (r.shown_in_kicad === false) parts.push(local.text("revert_in_kicad"));
   if (r.preimage) parts.push(local.text("kept_as", { name: r.preimage.split(/[\\/]/).pop() }));
   if (r.package) parts.push(r.package);

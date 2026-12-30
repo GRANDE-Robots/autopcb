@@ -267,7 +267,7 @@ class PlannedTreeSearch:
 
     STARTS = 3
     ENDS = 2
-    # Of one path search, in cells of a relaxed map: up to about a second at 2.1 GHz.
+    # Of one path search, in cells of a relaxed map: about a second at 2.1 GHz.
     WORK = 300_000
 
     def __init__(

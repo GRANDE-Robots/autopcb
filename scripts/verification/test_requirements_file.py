@@ -1,0 +1,54 @@
+"""test_requirements_file.py: check how the desktop keeps the requirements text.
+
+Copyright: GRANDE Robots and Aaron John Sabu
+"""
+
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+
+from autopcb.requirements_file import RequirementsFile
+
+
+class RequirementsFileTests(unittest.TestCase):
+    """Tests of the requirements file of a workspace."""
+
+    def setUp(self):
+        """Name a file in a folder that does not exist yet."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "data" / "requirements.txt"
+        self.file = RequirementsFile(self.path)
+
+    def test_a_saved_text_is_read_again(self):
+        self.assertEqual(self.file.read(), "")
+        self.file.save(" A 5 V board, 20 °C\n\n")
+        self.assertEqual(self.path.read_bytes(), "A 5 V board, 20 °C\n".encode())
+        self.assertEqual(RequirementsFile(self.path).read(), "A 5 V board, 20 °C\n")
+
+    def test_a_full_disk_leaves_the_old_text_and_nothing_else(self):
+        self.file.save("The old text")
+        with (
+            mock.patch("os.fsync", side_effect=OSError(28, "No space left on device")),
+            self.assertRaises(OSError),
+        ):
+            self.file.save("The new text")
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "The old text\n")
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+        self.assertTrue(self.file.unsaved("The new text"))
+
+    def test_only_a_text_that_the_file_lacks_is_unsaved(self):
+        self.assertFalse(self.file.unsaved(" \n"))
+        self.assertTrue(self.file.unsaved("Two relays"))
+        self.file.save("Two relays")
+        self.assertFalse(self.file.unsaved("Two relays\n"))
+        self.assertTrue(self.file.unsaved("Three relays"))
+        self.path.write_text("Written by hand", encoding="utf-8")
+        again = RequirementsFile(self.path)
+        again.read()
+        self.assertFalse(again.unsaved("Written by hand"))
+
+
+if __name__ == "__main__":
+    unittest.main()

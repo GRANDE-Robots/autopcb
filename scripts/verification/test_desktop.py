@@ -6,6 +6,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 """
 
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -374,7 +375,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         from autopcb import desktop
 
         source = Path(desktop.__file__).read_text(encoding="utf-8")
-        started = re.findall(r'self\.start\(\s*"([\w-]+)"', source)
+        started = re.findall(r'self\.start\w*\(\s*"([\w-]+)"', source)
         self.assertEqual(set(started), desktop.Desktop.ACTIVITIES.keys())
 
     def test_a_menu_has_a_border_and_marks_the_entry_under_the_mouse(self):
@@ -399,6 +400,18 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.assertNotEqual(marked, other)
             row = menu.actionGeometry(entries[0]).center().y()
             self.assertNotEqual(image.pixelColor(0, row), other)
+
+    def test_a_long_check_names_the_step_that_it_is_at(self):
+        window = self._window()
+        record = {"event": "stage", "message": "Step 2 of 3: board check"}
+        lines = f"{json.dumps(record)}\n".encode()
+        with (
+            patch.object(window, "_launch"),
+            patch.object(window.process, "readAllStandardError", return_value=lines),
+        ):
+            window.start("verify")
+            window.engine_message()
+        self.assertRegex(window.status.text(), r"^Step 2 of 3: board check +0:0\d$")
 
     def test_a_message_stays_while_a_job_reports_its_time(self):
         from autopcb.desktop import Desktop
@@ -438,11 +451,15 @@ class DesktopWorkflowTests(unittest.TestCase):
             window.verdict.setText("KiCad's checks pass")
             window.before_title.setText("Saved · 9 open connections")
             window.unrouted = [{"label": "A"}]
+            window.exported({"package": folder, "blockers": [], "artifacts": {}})
             with (
                 patch.object(window, "start") as start,
                 patch.object(window.before, "show_board"),
             ):
                 window.select_project(Path(folder) / "other.kicad_pro")
+                self.assertIsNone(window.package)
+                self.assertEqual(window.exports.toPlainText(), "")
+                self.assertFalse(window.package_button.isEnabled())
                 self.assertEqual(window.verdict.text(), window.CHECKS)
                 self.assertEqual(window.before_title.text(), "Saved")
                 window.show_counts(9, 5)
@@ -462,6 +479,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.assertEqual(window.requirements.toPlainText(), window.EXAMPLE)
             window.requirements.undo()
             self.assertEqual(window.requirements.toPlainText(), "My own board")
+            window.requirements.clear()
 
     def test_a_proposal_with_open_questions_says_how_to_go_on(self):
         from autopcb.desktop import Desktop
@@ -607,7 +625,10 @@ class DesktopWorkflowTests(unittest.TestCase):
             for code, text in (
                 ("import sys; sys.exit('No KiCad found')", "No KiCad found"),
                 ("import sys; sys.stderr.write('12')", "12"),
-                ("raise SystemExit(3)", "Job stopped with exit code 3."),
+                (
+                    "raise SystemExit(3)",
+                    "The job ended without a result. Run it again.",
+                ),
             ):
                 self.assertEqual(self._ended(window, code).status.text(), text)
 
@@ -882,7 +903,8 @@ class DesktopWorkflowTests(unittest.TestCase):
             "older_format": older,
             "outline": [[[20, 20], [55, 20], [55, 45.4], [20, 45.4]]],
         }
-        return {"geometry": geometry, "schematic": schematic}
+        inputs = {"amp.kicad_pcb": str(opens)}
+        return {"geometry": geometry, "schematic": schematic, "inputs": inputs}
 
     def test_a_loaded_board_tells_whether_it_can_be_routed(self):
         from autopcb.desktop import Desktop
@@ -996,6 +1018,509 @@ class DesktopWorkflowTests(unittest.TestCase):
                     ],
                 )
 
+    def _window(self):
+        """A window on a folder without a project, closed when the test ends."""
+        from autopcb.desktop import Desktop
+
+        folder = tempfile.TemporaryDirectory(prefix="autopcb-window-")
+        self.addCleanup(folder.cleanup)
+        window = Desktop(Path(folder.name).resolve(), None, None)
+        self.addCleanup(window.close)
+        return window
+
+    def test_a_loaded_board_offers_the_preview_of_an_earlier_run(self):
+        window = self._window()
+        window.location = window.location / "amp.kicad_pro"
+        kept = {
+            "run_id": "a" * 32,
+            "status": "paused",
+            "saved_board_opens": 9,
+            "best_preview_opens": 3,
+            "keep_placement": False,
+            "ended_at": "2026-12-30T10:00:00+00:00",
+        }
+        empty = {"before": {}, "after": {}, "moved_parts": [], "measured": {}}
+        compared = {
+            **empty,
+            "pairs_side_by_side": [],
+            "pairs_as_tracks": [],
+            "rules_left_to_kicad": [],
+        }
+        for status, again in (("paused", True), ("preview_zero_opens", False)):
+            order = []
+
+            def start(action, callback, *options):
+                """Note the job that the window starts."""
+                order.append((action, callback, *options))
+                return True
+
+            loaded = {**self.inspected(9), "kept_preview": {**kept, "status": status}}
+            with (
+                self.subTest(status=status),
+                patch.object(window, "start", start),
+                patch.object(
+                    window.before, "show_board", lambda board: order.append(board)
+                ),
+            ):
+                window.reviewed = None
+                window.show_saved(loaded)
+                board, (action, callback, run_id) = order
+                self.assertEqual(board, loaded["geometry"])
+                self.assertEqual((action, run_id), ("compare", kept["run_id"]))
+                callback(compared)
+                self.assertTrue(window.apply_button.isEnabled())
+                self.assertEqual(window.resume.isEnabled(), again)
+                self.assertFalse(window.parts_fixed)
+                self.assertIn("An earlier run left this preview", window.status.text())
+                self.assertIn("2026-12-", window.status.text())
+                self.assertIn("3 of 9 open connections remain", window.status.text())
+                del order[:]
+                window.show_saved(loaded)
+                self.assertEqual(order, [loaded["geometry"]])
+
+    @staticmethod
+    def verified(opens=0, findings=()) -> dict:
+        """A verify report of the board that ``inspected`` reports."""
+        return {
+            "status": "blocked",
+            "native": {
+                "open_connections": opens,
+                "passed": False,
+                "findings": findings,
+            },
+            "inputs": {"amp.kicad_pcb": str(opens)},
+        }
+
+    def test_the_verdict_tells_its_age_and_whether_the_files_have_changed(self):
+        window = self._window()
+        window.location = window.location / "amp.kicad_pro"
+        changed = "The files have changed since this check"
+        with patch.object(window.before, "show_board"):
+            window.show_saved(self.inspected(9))
+            window.findings_ready(self.verified(9))
+            told = window.verdict.text()
+            self.assertRegex(told, r"^9 open connections .*checked \d{4}-\d\d-\d\d \d")
+            self.assertNotIn(changed, told)
+            with patch.object(window, "_launch"):
+                window.start("verify")
+                self.assertTrue(window.verdict.text().startswith("Checking…"))
+                window.cancelled = True
+                window.finished(0, None)
+            self.assertEqual(window.verdict.text(), told)
+            window.show_saved(self.inspected(4))
+            self.assertIn(changed, window.verdict.text())
+            window.show_saved(self.inspected(9))
+            self.assertEqual(window.verdict.text(), told)
+
+    def test_a_check_of_newer_files_loads_the_board_again(self):
+        window = self._window()
+        window.location = window.location / "amp.kicad_pro"
+        with (
+            patch.object(window.before, "show_board"),
+            patch.object(window, "start") as start,
+        ):
+            window.findings_ready(self.verified(4))
+            window.show_saved(self.inspected(4))
+            window.findings_ready(self.verified(4))
+            start.assert_not_called()
+            window.reviewed = ("a" * 32, 9, 4)
+            window.findings_ready(self.verified(9))
+            start.assert_not_called()
+            window.reviewed = None
+            window.say("The saved board is not ready for production yet.")
+            window.findings_ready(self.verified(9))
+            action, loaded = start.call_args.args
+            self.assertEqual(action, "inspect")
+            loaded(self.inspected(9))
+            self.assertIn("not ready for production", window.status.text())
+            self.assertNotIn("changed", window.verdict.text())
+
+    def test_one_click_on_a_finding_shows_its_place(self):
+        window = self._window()
+        window.show()
+        places = [{"x": 30.0, "y": 25.0}], [{"x": 40.0, "y": 26.0}]
+        found = {"severity": "warning", "description": "Silkscreen over copper"}
+        board = [
+            {**found, "check": "violations", "positions_mm": place} for place in places
+        ]
+        sheet = {
+            "check": "erc",
+            "severity": "error",
+            "description": "Pin not connected",
+            "positions_mm": places[0],
+        }
+        window.findings_ready(self.verified(9, [*board, sheet]))
+        window.before.scene().addRect(20, 20, 35, 25)
+        error, group = map(window.findings.topLevelItem, range(2))
+        self.assertEqual(error.text(0), "Error · Schematic")
+        self.assertEqual(group.text(0), "Warning · Board")
+        view, left = window.findings, self.qt.Qt.MouseButton.LeftButton
+
+        def click(item):
+            """Click the message of a finding on the Verify tab."""
+            window.tabs.setCurrentIndex(3)
+            place = view.visualItemRect(item).center()
+            place.setX(view.columnViewportPosition(1) + 5)
+            self.qtest.mouseClick(view.viewport(), left, pos=place)
+
+        click(error)
+        self.assertEqual(window.tabs.currentIndex(), 3)
+        self.assertEqual(
+            window.status.text(),
+            "This place is on the schematic. Open it in KiCad.",
+        )
+        click(group)
+        self.assertEqual(window.tabs.currentIndex(), 2)
+        marked = window.before.highlight.rect().center()
+        self.assertAlmostEqual(marked.x(), 30.0)
+        self.assertAlmostEqual(marked.y(), 25.0)
+        # A double-click on the list ends on the drawing, which then stays there.
+        drawing = window.before.viewport()
+        self.qtest.mouseDClick(drawing, left)
+        self.assertFalse(window.before.fitted)
+        self.qtest.qWait(self.app.doubleClickInterval() + 50)
+        self.qtest.mouseDClick(drawing, left)
+        self.assertTrue(window.before.fitted)
+
+    def test_a_located_place_stands_out_on_every_colour(self):
+        from autopcb.board_view import BoardView
+
+        view = BoardView("Empty")
+        self.addCleanup(view.close)
+        view.scene().addRect(0, 0, 100, 50)
+        view.locate(30, 20)
+        ring = view.highlight
+        (dark,) = ring.childItems()
+        self.assertEqual(dark.rect(), ring.rect())
+        self.assertGreater(dark.pen().widthF(), ring.pen().widthF())
+        self.assertLess(dark.pen().color().lightness(), 60)
+        self.assertGreater(ring.pen().color().lightness(), 200)
+        self.assertTrue(
+            dark.flags() & dark.GraphicsItemFlag.ItemStacksBehindParent,
+        )
+
+    def test_the_window_links_to_the_guide_for_the_review(self):
+        window = self._window()
+        report = {
+            **self.verified(),
+            "electrical_review_blocker": ElectricalReview.MISSING,
+        }
+        output = json.dumps(report).encode()
+        window.callbacks["verify"], window.action = window.findings_ready, "verify"
+        with patch.object(window.process, "readAllStandardOutput", return_value=output):
+            window.finished(0, None)
+        text = window.findings.topLevelItem(0).text(1)
+        self.assertIn("The guide linked on the Verify tab says how", text)
+        self.assertNotIn("autopcb review", text)
+        self.assertIn("#evidence-for-a-checked-export", window.guide.text())
+        self.assertTrue(window.guide.openExternalLinks())
+
+    def test_a_running_job_can_be_cancelled_unless_it_changes_files(self):
+        window = self._window()
+
+        def launch(process, *_):
+            """Run a job that waits for its end."""
+            process.start(sys.executable, ["-I", "-c", "import time; time.sleep(60)"])
+
+        for action, told in (
+            ("export", "Wait for the active job or cancel it before closing."),
+            ("apply", "Wait until the job has ended, then close."),
+        ):
+            with self.subTest(action=action), patch.object(window, "_launch", launch):
+                window.start(action)
+                self.assertFalse(window.close())
+                self.assertEqual(window.status.text(), told)
+                self.assertEqual(window.cancel_button.isEnabled(), action == "export")
+                window.cancel()
+                self._wait_for_job(window)
+
+    def test_closing_asks_about_requirements_that_are_not_saved(self):
+        answers = self.widgets.QMessageBox.StandardButton
+        saved = "Two relays\n"
+        for text, answer, closed, kept in (
+            ("", None, True, None),
+            ("EXAMPLE", None, True, None),
+            ("Two relays", answers.Cancel, False, None),
+            ("Two relays", answers.Discard, True, None),
+            ("Two relays", answers.Save, True, saved),
+        ):
+            with (
+                self.subTest(text=text, answer=answer),
+                patch.object(
+                    self.widgets.QMessageBox, "question", return_value=answer
+                ) as question,
+            ):
+                window = self._window()
+                window.requirements.setPlainText(
+                    window.EXAMPLE if text == "EXAMPLE" else text
+                )
+                self.assertEqual(window.close(), closed)
+                self.assertEqual(question.called, answer is not None)
+                target = window.workspace.requirements
+                self.assertEqual(target.is_file(), kept is not None)
+                if kept:
+                    self.assertEqual(target.read_text(encoding="utf-8"), kept)
+                window.requirements.clear()
+
+    def test_the_tab_key_goes_on_from_the_requirements(self):
+        window = self._window()
+        window.show()
+        window.tabs.setCurrentIndex(0)
+        window.requirements.setFocus()
+        self.qtest.keyClick(window.requirements, self.qt.Qt.Key.Key_Tab)
+        self.assertEqual(window.requirements.toPlainText(), "")
+        self.assertFalse(window.requirements.hasFocus())
+
+    def test_a_screen_reader_gets_a_name_for_every_part(self):
+        from PySide6.QtGui import QAccessible
+
+        window = self._window()
+        window.show_counts(9, 0)
+        for part, name in (
+            (window.requirements, "What should the board do?"),
+            (window.proposal, "Proposed parts and connections"),
+            (window.before, "Saved · 9 open connections"),
+            (window.after, "Preview · 0 open connections"),
+            (window.findings, window.CHECKS),
+            (window.exports, "Fabrication and assembly package"),
+            (window.busy, "A job is running"),
+        ):
+            with self.subTest(name=name):
+                read = QAccessible.queryAccessibleInterface(part)
+                self.assertEqual(read.text(QAccessible.Text.Name), name)
+
+    def test_common_commands_have_a_key_that_their_tooltip_names(self):
+        from PySide6.QtGui import QKeySequence
+
+        window = self._window()
+        window.show()
+        window.activateWindow()
+        self.assertTrue(self.qtest.qWaitForWindowActive(window))
+        for number in range(5, 0, -1):
+            self.qtest.keyClick(
+                window,
+                getattr(self.qt.Qt.Key, f"Key_{number}"),
+                self.qt.Qt.KeyboardModifier.ControlModifier,
+            )
+            self.assertEqual(window.tabs.currentIndex(), number - 1)
+        native = QKeySequence.SequenceFormat.NativeText
+        buttons = {
+            button.text(): button
+            for button in window.findChildren(self.widgets.QPushButton)
+        }
+        for text, keys in (
+            ("Open KiCad project", "Ctrl+O"),
+            ("Load saved board", "F5"),
+            ("Preview routing", "Ctrl+R"),
+        ):
+            shortcut = buttons[text].shortcut()
+            self.assertEqual(shortcut, QKeySequence(keys))
+            self.assertIn(shortcut.toString(native), buttons[text].toolTip())
+        self.assertTrue(buttons["Cancel job"].shortcut().isEmpty())
+
+    def test_plus_and_minus_zoom_a_board(self):
+        from autopcb.board_view import BoardView
+
+        view = BoardView("Empty")
+        self.addCleanup(view.close)
+        view.resize(400, 300)
+        view.scene().addRect(0, 0, 100, 50)
+        view.fit()
+        whole = view.transform().m11()
+        self.qtest.keyClick(view, self.qt.Qt.Key.Key_Plus)
+        self.assertGreater(view.transform().m11(), whole)
+        self.assertFalse(view.fitted)
+        self.qtest.keyClick(view, self.qt.Qt.Key.Key_Minus)
+        self.assertAlmostEqual(view.transform().m11(), whole)
+
+    def test_a_job_that_needs_a_text_or_a_project_says_what_to_do_first(self):
+        window = self._window()
+        project = "Open a KiCad project first."
+        text = "Describe your board first, or press Fill in an example."
+        policy = window.menuBar().actions()[0].menu().actions()[0]
+        buttons = {
+            button.text(): button
+            for button in window.findChildren(self.widgets.QPushButton)
+        }
+        needs = {
+            "Propose design": text,
+            "Load saved board": project,
+            "Run independent verification": project,
+            "Export draft package": project,
+            "Export checked package": project,
+        }
+        with patch.object(window, "_launch") as launch:
+            for press, told in [
+                *((buttons[name].click, told) for name, told in needs.items()),
+                (policy.trigger, project),
+            ]:
+                window.say("")
+                press()
+                self.assertEqual(window.status.text(), told)
+                self.assertFalse(window.failed.isHidden())
+            launch.assert_not_called()
+            # A window that was started on the folder of one project works with that.
+            entry = window.location / "amp.kicad_pro"
+            entry.write_text("{}", encoding="utf-8")
+            buttons["Run independent verification"].click()
+            self.assertEqual(launch.call_args.args[1], "verify")
+
+    def test_a_failure_has_a_sign_and_stands_where_it_happened(self):
+        window = self._window()
+        self.assertTrue(window.failed.isHidden())
+
+        def ended(action, code):
+            """The window after an action ran some Python code."""
+
+            def launch(process, *_):
+                """Run the code in place of the job."""
+                process.start(sys.executable, ["-I", "-c", code])
+
+            with patch.object(window, "_launch", launch):
+                window.start(action, lambda _report: None)
+                self._wait_for_job(window)
+
+        ended("inspect", "import sys; sys.exit('No such board')")
+        self.assertFalse(window.failed.isHidden())
+        self.assertIn("Not done", window.failed.text())
+        self.assertEqual(window.before.hint, "No such board")
+        ended("doctor", "print('{}')")
+        self.assertTrue(window.failed.isHidden())
+
+        window.exported({"package": "old", "blockers": [], "artifacts": {}})
+        refused = {"status": "blocked", "error": "Export blocked. Review it."}
+        ended("export", f"print({json.dumps(refused)!r}); raise SystemExit(2)")
+        self.assertFalse(window.failed.isHidden())
+        self.assertIn(refused["error"], window.exports.toPlainText())
+        self.assertFalse(window.package_button.isEnabled())
+
+        window.action, window.cancelled = "verify", True
+        window.say("")
+        window.stopped(window.CANCELLED)
+        self.assertTrue(window.failed.isHidden())
+        window.say("Not good", failed=True)
+        window.notice("Saved.")
+        self.assertTrue(window.failed.isHidden())
+
+    def test_the_status_text_can_be_copied(self):
+        flags = self._window().status.textInteractionFlags()
+        self.assertTrue(flags & self.qt.Qt.TextInteractionFlag.TextSelectableByMouse)
+
+    def test_a_new_project_needs_a_name(self):
+        window = self._window()
+        window.proposal_file, window.proposal_id = Path("proposal.json"), "id"
+        seen = []
+
+        def answer(dialog):
+            """Note the button for each name and accept the last one."""
+            button = next(
+                button
+                for button in dialog.findChildren(self.widgets.QPushButton)
+                if button.text().replace("&", "") == "Create project"
+            )
+            for name in ("", " ", "Amp"):
+                dialog.setTextValue(name)
+                seen.append(button.isEnabled())
+            return True
+
+        with (
+            patch.object(self.widgets.QInputDialog, "exec", answer),
+            patch.object(window, "start") as start,
+        ):
+            window.create()
+        self.assertEqual(seen, [False, False, True])
+        self.assertEqual(start.call_args.args[-1], "Amp")
+        with (
+            patch.object(self.widgets.QInputDialog, "exec", return_value=False),
+            patch.object(window, "start") as start,
+        ):
+            window.create()
+        start.assert_not_called()
+
+    def test_one_button_of_a_tab_is_the_next_step(self):
+        window = self._window()
+        window.show()
+
+        def filled():
+            """The buttons that stand out and can be pressed."""
+            return [
+                button.text()
+                for button in window.findChildren(self.widgets.QPushButton)
+                if button.isVisible() and button.isEnabled()
+                if button.property("primary")
+            ]
+
+        steps = {
+            0: "Propose design",
+            2: "Preview routing",
+            3: "Run independent verification",
+            4: "Export checked package",
+        }
+        for tab, step in steps.items():
+            window.tabs.setCurrentIndex(tab)
+            self.assertEqual(filled(), ["Open KiCad project"] if tab else [step])
+        board = window.location / "board.kicad_pro"
+        board.write_text("{}", encoding="utf-8")
+        with patch.object(window, "_launch"):
+            window.select_project(board)
+        window.preview_button.setEnabled(True)
+        for tab, step in steps.items():
+            window.tabs.setCurrentIndex(tab)
+            self.assertEqual(filled(), [step])
+
+    def test_the_first_tabs_say_where_their_content_comes_from(self):
+        window = self._window()
+        self.assertEqual(window.tabs.tabText(1), "Proposal")
+        self.assertIn("New board tab", window.proposal.placeholderText())
+        self.assertIn("Run independent verification", window.verdict.text())
+
+    def test_the_window_says_that_it_waits_for_an_answer_of_kicad(self):
+        from autopcb import desktop
+
+        window = self._window()
+        window.location = window.location / "board.kicad_pro"
+        (window.location.parent / "~board.kicad_pcb.lck").touch()
+        window.say("The saved board is loaded.")
+        seen = []
+
+        def ask(_board):
+            """Note what the window shows while KiCad is asked."""
+            seen.append(window.status.text())
+            return []
+
+        with (
+            patch.object(desktop, "OpenBoards", return_value=ask),
+            patch.object(self.widgets.QMessageBox, "exec"),
+            patch.object(window, "start") as start,
+        ):
+            window.preview_route()
+        self.assertEqual(seen, ["Asking KiCad whether it has the board open…"])
+        start.assert_not_called()
+        self.assertEqual(window.status.text(), "The saved board is loaded.")
+
+    def test_an_unexpected_error_reaches_the_window(self):
+        from autopcb.desktop import UnexpectedError
+
+        window = self._window()
+        window.show()
+        for stream in (io.StringIO(), None):
+            with (
+                self.subTest(console=stream is not None),
+                patch.object(sys, "stderr", stream),
+                patch.object(sys, "excepthook", UnexpectedError(window)),
+                patch.object(
+                    window, "propose", side_effect=OSError("The disk is full")
+                ),
+            ):
+                window.say("")
+                button = self.widgets.QPushButton(window)
+                button.clicked.connect(lambda: window.propose())
+                button.click()
+            self.assertIn("The disk is full", window.status.text())
+            self.assertFalse(window.failed.isHidden())
+            if stream:
+                self.assertIn("Traceback", stream.getvalue())
+
     def test_requirements_to_verified_draft_package(self):
         from autopcb.desktop import Desktop
 
@@ -1018,7 +1543,9 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self._click(window, "Propose design")
                 self.assertTrue(window.create_button.isEnabled(), window.status.text())
                 with patch.object(
-                    self.widgets.QInputDialog, "getText", return_value=(name, True)
+                    self.widgets.QInputDialog,
+                    "exec",
+                    lambda dialog: dialog.setTextValue(name) or True,
                 ):
                     self._click(window, "Approve and create KiCad project")
                 project = window.workspace.project(window.location)

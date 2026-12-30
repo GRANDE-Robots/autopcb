@@ -108,6 +108,7 @@ The unit tests and the audit tools. Run the whole suite with `python scripts/run
 | [`test_readme_structure.py`](test_readme_structure.py) | Check the audit's README table and root section rules. | `audit_code_health` | `run.py test`, `rules.yml` |
 | [`test_render_views.py`](test_render_views.py) | Check how the rendered views are bound to their source files. | `core/export_helpers`, `core/paths`, `review/render_views` | `run.py test` |
 | [`test_replace_file.py`](test_replace_file.py) | Check that a replaced file stays readable for the same people. | `core/replace_file` | `run.py test` |
+| [`test_requirements_file.py`](test_requirements_file.py) | Check how the desktop keeps the requirements text. | `autopcb/requirements_file` | `run.py test` |
 | [`test_research.py`](test_research.py) | Check what a source lookup downloads and refuses. | `autopcb/research` | `run.py test`, `tests.yml` |
 | [`test_rounding.py`](test_rounding.py) | Tests of bounded joint rounding and its proof. | `core/kicad_campaign`, `pcb`, `pcb/net_routing/rounding`, `pcb/net_routing/style`, `pcb/route_optimizer`, `pcbnew` | `run.py test` |
 | [`test_routability.py`](test_routability.py) | Check the proofs that no route joins pads while every part stays put. | `pcb/routability`, `pcb/route_optimizer`, `test_route_optimizer`, `pcbnew`, `pcb/net_routing/model`, `pcb/net_routing/workflow` | `run.py test` |

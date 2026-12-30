@@ -819,12 +819,17 @@ class ServeTests(unittest.TestCase):
 
     BROWSER = """
 const box = () => ({ textContent: process.argv.at(-2), replaceChildren() {}, append() {}, setAttribute() {}, addEventListener() {}, querySelector: box });
+const tabs = ["board", "jobs", "problems"].map((place) => (
+  { dataset: { place }, marks: {}, setAttribute(name, value) { this.marks[name] = value; } }));
+globalThis.stage = { tabs, latest: box() };
 globalThis.document = {
-  documentElement: {}, getElementById: box, createElement: box, querySelector: box, querySelectorAll: () => [],
+  documentElement: {}, createElement: box, querySelector: box,
+  getElementById: (id) => id === "latest" ? stage.latest : box(),
+  querySelectorAll: (which) => which === "nav button" ? tabs : [],
 };
 Object.defineProperty(globalThis, "navigator", { value: { languages: ["en"] } });
 globalThis.location = { hash: "#token=old", pathname: "/" };
-globalThis.history = { replaceState() {} };
+globalThis.history = { replaceState() {}, pushState(state) { this.state = state; } };
 globalThis.sessionStorage = { setItem() {}, getItem: () => "" };
 let asked = 0;
 globalThis.fetch = async () => {
@@ -853,6 +858,8 @@ class Part {
 }
 const parts = {}, actions = ["verify", "route", "export"].map(() => new Part("button"));
 const part = (id) => parts[id] ||= new Part(id);
+const tabs = stage.tabs;
+parts.latest = stage.latest;  // the page gave these their handlers when it loaded
 document.getElementById = part;
 document.createElement = (tag) => new Part(tag);
 document.querySelector = part;
@@ -975,9 +982,9 @@ setImmediate(async () => {
             self.page_output(tail).splitlines()[-4:],
             [
                 f"{silent}|{silent}",
-                "Board|No jobs yet. Tap a project to begin.",
+                "Board|No jobs yet. Tap a project on Board to begin.",
                 f"Board|{silent}",
-                "Board|No jobs yet. Tap a project to begin.",
+                "Board|No jobs yet. Tap a project on Board to begin.",
             ],
         )
 
@@ -1062,8 +1069,6 @@ setImmediate(async () => {
 
     CHOSEN = """
 part("projects").append(part("row"));
-part("header").offsetHeight = 50;
-part("selected").offsetTop = 600;
 const seen = () => [part("board").hidden, part("board").src || "", part("board-state").textContent];
 globalThis.seen = seen;
 answers["board.svg"] = () => new Promise((done, fail) => { globalThis.drawn = done; globalThis.failed = fail; });
@@ -1071,17 +1076,64 @@ choose({ path: "a", name: "A" }, part("row"));
 await settled();
 """
 
+    PLACES = (
+        "return [places.current, ...['board', 'jobs', 'problems']"
+        ".map((name) => !part('place-' + name).hidden),"
+        " tabs.map((tab) => tab.marks['aria-current']).join()];"
+    )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_place_takes_the_screen_and_back_returns_to_the_one_before(self):
+        back = "onpopstate({ state: history.state = null }); " + self.PLACES
+        jobs, again, board = self.screen_output(
+            f"tabs[1].onclick(); {self.PLACES}",
+            "globalThis.steps = 0; history.pushState = () => steps += 1;"
+            "tabs[1].onclick(); return steps;",
+            back,
+        )
+        self.assertEqual(jobs, ["jobs", False, True, False, "false,page,false"])
+        self.assertEqual(again, 0)  # a tap on the place shown is no new step
+        self.assertEqual(board, ["board", True, False, False, "page,false,false"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_started_job_is_shown_and_a_refused_one_stays_with_the_board(self):
+        refused, started = self.screen_output(
+            "answers['jobs+'] = says({ error: 'busy' }, 409);"
+            f"await start('verify', {{}}, 'a'); {self.PLACES}",
+            "answers['jobs+'] = says({ id: 1 }, 202);"
+            f"await start('verify', {{}}, 'a'); {self.PLACES}",
+        )
+        self.assertEqual((refused[0], started[0]), ("board", "jobs"))
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_newest_job_of_the_chosen_project_is_named_below_its_board(self):
+        route = {"id": 2, "action": "route", "project": "a", "status": "running"}
+        other = {**route, "id": 3, "project": "b"}
+        check = {**route, "id": 1, "action": "verify", "status": "blocked"}
+        jobs = json.dumps(
+            {"jobs": [other, {**route, "seconds": 7}, {**check, "finished": 1}]}
+        )
+        line = "return [part('latest').hidden, part('latest').textContent];"
+        nothing, named, tapped = self.screen_output(
+            f"await loadJobs(); {line}",
+            f"{self.CHOSEN} answers.jobs = says({jobs}); await loadJobs(); {line}",
+            f"part('latest').onclick(); {self.PLACES}",
+        )
+        self.assertEqual(nothing, [True, ""])
+        self.assertEqual(named, [False, "Preview routing · Running · 0:07"])
+        self.assertEqual(tapped[0], "jobs")
+
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_the_line_below_a_board_tells_whether_it_is_drawn(self):
         loading, drawn, place = self.screen_output(
             f"{self.CHOSEN} return seen();",
             "drawn(await says('picture')()); await settled(); return seen();",
-            "return part('scrolled').to;",
+            "return [part('scrolled').to, part('chooser').open];",
         )
         self.assertEqual(loading, [True, "", "Loading…"])
         self.assertEqual(drawn, [False, "picture", "Tap the board to enlarge it."])
-        # The chosen board is moved to just below the title bar.
-        self.assertEqual(place, 600 - 50 - 16)
+        # The list folds away, and the page shows the chosen board at its top.
+        self.assertEqual(place, [0, False])
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_a_board_is_asked_for_again_only_after_a_lost_connection(self):

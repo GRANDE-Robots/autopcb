@@ -161,13 +161,16 @@ class ServeLanguageTests(ServedBoardCase):
         threading.Thread(target=cls.server.run, daemon=True).start()
         cls.addClassCleanup(cls.server.http.shutdown)
 
-    def page(self, accept: str, token: str = "secret", hint: str = "") -> str:
+    def page(
+        self, accept: str, token: str = "secret", hint: str = "", size: str = ""
+    ) -> str:
         """The page's document after its script ran in a browser.
 
         Inputs:
             accept: The browser's preferred languages, most preferred first.
             token: Access token placed in the link.
             hint: Language an app adds to the link as ``lang``; empty for none.
+            size: Width and height of the window; the browser's own when empty.
         Outputs:
             The serialized document without the block that holds the texts of every
             language, read 5 s of page time after loading.
@@ -182,6 +185,7 @@ class ServeLanguageTests(ServedBoardCase):
                     "--no-first-run",
                     f"--user-data-dir={profile}",
                     f"--accept-lang={accept}",
+                    *([f"--window-size={size}"] if size else []),
                     "--virtual-time-budget=5000",
                     "--dump-dom",
                     self.server.url.replace("secret", token)
@@ -233,27 +237,39 @@ class ServeLanguageTests(ServedBoardCase):
     def test_a_narrow_phone_holds_text_of_twice_the_size_and_buttons_for_a_finger(self):
         widest = """<style>body { width: 320px; }</style><script>setTimeout(() => {
           document.getElementById("selected").hidden = false;
-          const nodes = [...document.querySelectorAll("main *")];
+          latest.show("Preview routing · Running · 12:34");
+          const nodes = [...document.querySelectorAll("body *")].filter((node) => !node.closest("dialog, script, svg"));
           const sizes = nodes.map((node) => parseFloat(getComputedStyle(node).fontSize));
-          const buttons = [...document.querySelectorAll("main button")];
-          const lowest = Math.min(...buttons.map((node) => node.getBoundingClientRect().height));
           nodes.forEach((node, at) => node.style.fontSize = 2 * sizes[at] + "px");
-          const right = Math.max(...nodes.map((node) => node.getBoundingClientRect().right));
-          const broken = buttons.flatMap(({ firstChild }) => [...firstChild.data.matchAll(/\\S+/g)].filter((word) => {
-            const range = new Range();
-            range.setStart(firstChild, word.index);
-            range.setEnd(firstChild, word.index + word[0].length);
-            return new Set([...range.getClientRects()].map(({ top }) => top)).size > 1;
-          }).map(String));
-          document.title = JSON.stringify({ right, lowest, broken });
+          const found = { right: 0, lowest: 999, broken: [] };
+          for (const place of Places.NAMES) {
+            places.show(place);
+            const shown = nodes.filter((node) => node.getClientRects().length);
+            found.right = Math.max(found.right, ...shown.map((node) => node.getBoundingClientRect().right));
+            for (const button of shown.filter((node) => node.matches("button, summary"))) {
+              found.lowest = Math.min(found.lowest, button.getBoundingClientRect().height);
+              const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+              for (let part = walker.nextNode(); part; part = walker.nextNode()) {
+                for (const word of part.data.matchAll(/\\S+/g)) {
+                  const range = new Range();
+                  range.setStart(part, word.index);
+                  range.setEnd(part, word.index + word[0].length);
+                  if (new Set([...range.getClientRects()].map(({ top }) => top)).size > 1) found.broken.push(word[0]);
+                }
+              }
+            }
+          }
+          document.title = JSON.stringify(found);
         }, 4000)</script>"""
         larger = Path(self.folder.name) / "larger.html"
         larger.write_text(PAGE.read_text("utf-8") + widest, encoding="utf-8")
         with mock.patch("autopcb.serve.PAGE", larger):
             for language in self.texts:
                 with self.subTest(language=language):
-                    title = re.search("<title>(.*)</title>", self.page(language))
-                    found = json.loads(title.group(1))
+                    # An upright window, as media queries see it, with a body as narrow
+                    # as a small phone: the window itself is never under 500 pixels.
+                    shown = self.page(language, size="500,1000")
+                    found = json.loads(re.search("<title>(.*)</title>", shown)[1])
                     self.assertLessEqual(found["right"], 320)
                     self.assertGreaterEqual(found["lowest"], 48)
                     # Chinese has no spaces, and a line may end after any sign.

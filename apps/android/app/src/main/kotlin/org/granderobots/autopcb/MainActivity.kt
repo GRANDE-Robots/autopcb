@@ -67,10 +67,13 @@ class MainActivity : MenuActivity() {
         onBackPressedDispatcher.addCallback(this, back)
     }
 
-    /** Back closes the enlarged board of the page, and leaves the app when there is none. */
+    /**
+     * Back closes what is open in the page, then returns to the place it showed before,
+     * and leaves the app when there is neither.
+     */
     private val back = object : OnBackPressedCallback(true) {
-        override fun handleOnBackPressed() = webView.evaluateJavascript(CLOSE_BOARD) { closed ->
-            if (closed != "true") {
+        override fun handleOnBackPressed() = webView.evaluateJavascript(PAGE_BACK) { went ->
+            if (went != "true") {
                 isEnabled = false
                 onBackPressedDispatcher.onBackPressed()
                 isEnabled = true
@@ -144,8 +147,12 @@ class MainActivity : MenuActivity() {
     }
 
     private companion object {
-        /** Closes the page's open dialog and tells whether there was one. */
-        const val CLOSE_BOARD =
-            "(() => { const open = document.querySelector('dialog[open]'); open?.close(); return Boolean(open); })()"
+        /**
+         * Closes the page's open dialog, or else goes back in the page's history, which
+         * has a state for every place gone to, and tells whether there was either.
+         */
+        const val PAGE_BACK =
+            "(() => { const open = document.querySelector('dialog[open]'); if (open) { open.close(); return true; } " +
+                "if (history.state) { history.back(); return true; } return false; })()"
     }
 }

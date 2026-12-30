@@ -1,5 +1,6 @@
 /*
- * BackTest.kt: an enlarged board stays when the phone turns, and Back closes it before the app.
+ * BackTest.kt: an enlarged board stays when the phone turns, and Back closes it, or returns
+ * to the page's place before, before it leaves the app.
  *
  * Copyright: GRANDE Robots and Aaron John Sabu
  */
@@ -59,11 +60,26 @@ class BackTest {
         }
     }
 
+    @Test
+    fun backReturnsToThePlaceBeforeAndThenLeavesTheApp() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            pageShown()
+            screen.evaluateOnMainScreen("history.pushState({ place: 'jobs' }, '')")
+            pressBackUnconditionally()
+            screen.eventually { assertEquals("null", screen.evaluateOnMainScreen("history.state")) }
+            assertEquals(Lifecycle.State.RESUMED, scenario.state)
+            pressBackUnconditionally()
+            screen.eventually { assertNotEquals(Lifecycle.State.RESUMED, scenario.state) }
+        }
+    }
+
+    private fun pageShown() = screen.eventually {
+        assertEquals("\"AutoPCB\"", screen.evaluateOnMainScreen("document.body.textContent"))
+    }
+
     /** Opens a dialog in the page, as an enlarged board is one. */
     private fun openDialog() {
-        screen.eventually {
-            assertEquals("\"AutoPCB\"", screen.evaluateOnMainScreen("document.body.textContent"))
-        }
+        pageShown()
         screen.evaluateOnMainScreen("document.body.appendChild(document.createElement('dialog')).showModal()")
         assertEquals("1", openDialogs())
     }

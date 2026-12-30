@@ -1333,6 +1333,67 @@ class DesktopWorkflowTests(unittest.TestCase):
         loaded(self.inspected(4))
         self.assertIn(told, window.status.text())
 
+    def test_a_file_that_appears_after_a_preview_takes_apply_away(self):
+        for name in (
+            "amp.kicad_dru",
+            "autopcb.project.json",
+            "fp-lib-table",
+            "data/STACKUP_CURRENT.json",
+            "design/POWER_LOAD_BUDGET.csv",
+            "config/autopcb.json",
+        ):
+            with self.subTest(name=name):
+                window, board, _started = self._offered_preview()
+                new = board.parent / name
+                new.parent.mkdir(exist_ok=True)
+                new.write_text("{}", encoding="utf-8")
+                self.assertFalse(window.check_preview())
+                self.assertFalse(window.apply_button.isEnabled())
+                self.assertIn(f"{new.name} changed", window.status.text())
+
+    def test_an_earlier_preview_that_fits_again_is_told_apart_from_the_stale_one(self):
+        window, board, started = self._offered_preview()
+        board.write_text("(kicad_pcb (moved))", encoding="utf-8")
+        self.assertFalse(window.check_preview())
+        _action, loaded = started[-1]
+        kept = {
+            "run_id": "b" * 32,
+            "status": "paused",
+            "saved_board_opens": 9,
+            "best_preview_opens": 2,
+            "keep_placement": True,
+            "ended_at": "2026-12-30T10:00:00+00:00",
+        }
+        loaded({**self.inspected(9), "kept_preview": kept})
+        _action, compared, _run = started[-1]
+        compared(
+            {
+                "before": {},
+                "after": {},
+                "moved_parts": [],
+                "pairs_side_by_side": [],
+                "pairs_as_tracks": [],
+                "rules_left_to_kicad": [],
+                "measured": {},
+            }
+        )
+        told = window.status.text()
+        self.assertIn("amp.kicad_pcb changed, so the preview on screen was taken", told)
+        self.assertIn("An earlier run left this preview on 2026-12-30", told)
+        self.assertNotIn("cannot be applied", told)
+        self.assertNotIn("still there", told)
+        self.assertTrue(window.apply_button.isEnabled())
+
+    def test_a_cancelled_run_without_a_better_board_leaves_no_preview_half(self):
+        window = self._window()
+        with patch.object(window.after, "show_board"):
+            window.show_preview(self.board(10))  # The board of the running preview.
+            window.action = "route"
+            window.latest = {"run_id": "a" * 32, "saved_opens": 9, "preview_opens": 9}
+            window.stopped(window.CANCELLED)
+        self.assertTrue(window.preview_panel.isHidden())
+        self.assertEqual(window.after_title.text(), "Preview")
+
     def test_apply_looks_at_the_board_once_more(self):
         window, board, started = self._offered_preview()
         board.unlink()

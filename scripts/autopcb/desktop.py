@@ -67,6 +67,7 @@ from autopcb.jobs import ElectricalReview
 from autopcb.kicad_button import KiCadButton
 from autopcb.native import Native, own_command
 from autopcb.places import PlaceIcons, Places
+from autopcb.private_copy import EVIDENCE
 from autopcb.reflow import Reflow
 from autopcb.requirements_file import RequirementsDraft, RequirementsFile
 from autopcb.run_outcome import RunOutcome
@@ -82,7 +83,7 @@ from autopcb.window_widgets import (
 from autopcb.workspace import UserData, Workspace
 from core.kicad_editor import EditorError, OpenBoards, open_boards
 from core.paths import CACHE_ENV
-from core.project import ProjectPaths
+from core.project import LIBRARY_TABLES, PROFILE_NAME, ProjectPaths
 
 
 class Desktop(QMainWindow):
@@ -1096,6 +1097,10 @@ class Desktop(QMainWindow):
             more_to_try = True if offer[0] == self.run_id else None
             outcome = RunOutcome(*offer[1:], more_to_try, self.parts_fixed)()
             self.review(offer, f"{self.ended} {outcome}")
+        elif self.action in ("route", "compare"):
+            # A board that a run drew and that cannot be applied is no preview.
+            self.show_preview({})
+            self.after_title.setText("Preview")
 
     def open_project(self):
         """Ask for a KiCad project, board or schematic and select it.
@@ -1144,12 +1149,15 @@ class Desktop(QMainWindow):
         self.start("inspect", loaded or self.show_saved)
         self.selected.emit(self.location)
 
-    def show_saved(self, result, said=""):
+    def show_saved(self, result, said="", gone=""):
         """Show the saved board and its size, and say whether it can be routed.
 
         Inputs:
             result: Inspect report.
-            said: What to say instead, after a job that replaced the board.
+            said: What to say instead, after a job that replaced the board or a change
+                that took the preview away.
+            gone: With such a change, what to say before naming an earlier preview that
+                fits the files now.
         """
         geometry = result["geometry"]
         self.unrouted = []
@@ -1189,11 +1197,11 @@ class Desktop(QMainWindow):
         if (kept := result.get("kept_preview")) and not self.reviewed:
             self.parts_fixed = kept["keep_placement"]
             ended = self.moment(kept["ended_at"])
-            note = (
-                f"{said} The preview is still there."
-                if said
-                else f"An earlier run left this preview on {ended}."
-            )
+            earlier = f"An earlier run left this preview on {ended}."
+            if gone:
+                note = f"{gone} {earlier}"
+            else:
+                note = f"{said} The preview is still there." if said else earlier
             self.route_ready(kept, f"{note} {protected}".strip())
 
     @staticmethod
@@ -1515,14 +1523,29 @@ class Desktop(QMainWindow):
             self.sources = sources
 
     def preview_files(self) -> list[Path]:
-        """The saved files that a preview is made from, its routing policy included."""
+        """The saved files that a preview is made from, and the places where a run
+        would read one that is not there yet: custom rules, the routing policy, the
+        project profile, library tables and the engineering inputs.
+        """
         paths = ProjectPaths(self.location)
-        policy = self.workspace.storage(paths.entry).config_file("autopcb.json")
+        storage = self.workspace.storage(paths.entry)
+        legacy = storage.legacy
+        files = [
+            *paths.sources,
+            *(paths.root / name for name in (PROFILE_NAME, *LIBRARY_TABLES)),
+            *(f / "autopcb.json" for f in (storage.config, legacy / "config")),
+            *(
+                folder / name
+                for folder in (storage.data, legacy / "data", legacy / "design")
+                for name in EVIDENCE
+            ),
+        ]
         try:
-            return [*paths.audit_inputs(), policy]
+            files.extend(paths.audit_inputs())
         except (OSError, ValueError):
             # The compare job says what is wrong with such a project.
-            return [paths.board, policy]
+            pass
+        return files
 
     def check_preview(self) -> bool:
         """Take back the offer to apply a preview whose saved files have changed.
@@ -1542,12 +1565,13 @@ class Desktop(QMainWindow):
             f"{changed.name} changed after this preview was made, so it cannot be "
             "applied. Press Preview routing for a new one."
         )
+        gone = f"{changed.name} changed, so the preview on screen was taken away."
         self.reviewed, self.offers = None, []
         self.offer_apply(False)
         self.resume.setEnabled(False)
         self.show_preview({})
         self.after_title.setText("Preview")
-        self.start("inspect", lambda inspected: self.show_saved(inspected, told))
+        self.start("inspect", lambda inspected: self.show_saved(inspected, told, gone))
         self.notice(told)
         return False
 

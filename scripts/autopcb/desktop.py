@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from html import escape
 import json
+import os
 from pathlib import Path
 import signal
 import socket
@@ -683,11 +684,17 @@ class Desktop(QMainWindow):
             self.review(offer, f"{self.ended} {outcome}")
 
     def open_project(self):
-        """Ask for a KiCad project, board or schematic and select it."""
+        """Ask for a KiCad project, board or schematic and select it.
+
+        The dialog starts in the home folder while the workspace holds no project.
+        """
+        start = self.location
+        if start == self.workspace.root and not self.workspace.entries():
+            start = Path.home()
         target, _ = QFileDialog.getOpenFileName(
             self,
             "Open a KiCad project, board, or schematic",
-            str(self.location),
+            str(start),
             "KiCad files (*.kicad_pro *.kicad_pcb *.kicad_sch)",
         )
         if target:
@@ -743,6 +750,11 @@ class Desktop(QMainWindow):
             )
         else:
             text = f"The saved board is loaded. It has {opens}."
+        if not os.access(self.location.parent, os.W_OK):
+            text += (
+                " Its folder is write-protected, so Apply cannot save there. Copy the "
+                "project to a folder of your own and open the copy."
+            )
         self.status.setText(text)
 
     @staticmethod
@@ -897,12 +909,21 @@ class Desktop(QMainWindow):
             )
 
     def created(self, result):
-        """Open the new project and show its outline size in mm.
+        """Open the new project and tell its outline size in mm and its folder.
 
         Inputs:
             result: design_build report.
         """
-        self.select_project(Path(result["project"]))
+        project = Path(result["project"])
+
+        def loaded(inspected):
+            """Show the new board and say where its files are."""
+            self.show_saved(inspected)
+            self.status.setText(
+                f"{self.status.text()} Its KiCad project is in {project.parent}."
+            )
+
+        self.select_project(project, loaded)
         width, height = result["outline"]["size_mm"]
         self.project_label.setText(
             f"{self.location.name}   ·   {width:g} × {height:g} mm"
@@ -960,16 +981,12 @@ class Desktop(QMainWindow):
             result.get("saved_board_opens"),
             result.get("best_preview_opens"),
         )
-        # Each open pair has a reason of its own, which would hide those of other nets.
-        reasons = sorted(
-            {*result.get("policy_notes", ()), *result.get("blocked_nets", {}).values()},
-            key=lambda reason: (reason.startswith("differential pair "), reason),
-        )
-        reasons = self.listed(reasons, "; ")
         self.resume.setEnabled(result["status"] != "preview_zero_opens")
-        note = result.get("failure") or reasons
+        note = result.get("failure", "")
         if not isinstance(before, int) or not isinstance(after, int):
-            self.status.setText(note or "The board could not be read.")
+            self.status.setText(
+                note or self.why_open(result) or "The board could not be read."
+            )
             return
         more_to_try = {"paused": True, "stalled": False}.get(result["status"])
         outcome = RunOutcome(before, after, more_to_try, self.parts_fixed)()
@@ -977,7 +994,7 @@ class Desktop(QMainWindow):
             self.review((self.run_id, before, after), f"{outcome} {note}".strip())
             return
         self.show_counts(before, after)
-        self.status.setText(f"{outcome} {note}".strip())
+        self.status.setText(f"{outcome} {note or self.why_open(result)}".strip())
 
     def show_counts(self, before: int, after: int) -> None:
         """Name the open connections of the saved board and the preview above them."""
@@ -990,7 +1007,7 @@ class Desktop(QMainWindow):
         Inputs:
             preview: ID of its routing run and the open connections of the saved board
                 and the preview.
-            note: How the run ended and why connections stay open.
+            note: How the run ended.
         """
         self.start(
             "compare",
@@ -1025,8 +1042,27 @@ class Desktop(QMainWindow):
         )
         checked = self.board_check(result["measured"])
         self.status.setText(
-            " ".join(filter(None, (note, checked, drawn, self.cautions)))
+            " ".join(
+                filter(
+                    None, (note, self.why_open(result), checked, drawn, self.cautions)
+                )
+            )
         )
+
+    @classmethod
+    def why_open(cls, report: dict) -> str:
+        """A sentence with the reasons why nets stay open, or nothing without any.
+
+        Inputs:
+            report: Routing or comparison report. Each open pair has a reason of its own,
+                which would hide those of other nets, so the pairs come last.
+        """
+        reasons = sorted(
+            {*report.get("policy_notes", ()), *report.get("blocked_nets", {}).values()},
+            key=lambda reason: (reason.startswith("differential pair "), reason),
+        )
+        listed = cls.listed(reasons, "; ")
+        return f"Why connections stay open: {listed}." if reasons else ""
 
     @staticmethod
     def board_check(measured: dict) -> str:

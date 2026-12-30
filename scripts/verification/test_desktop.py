@@ -311,6 +311,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                     "pairs_side_by_side": [],
                     "pairs_as_tracks": [],
                     "rules_left_to_kicad": [],
+                    "blocked_nets": {"GRID": "update the board"},
                     "measured": {},
                 }
                 code = f"print({json.dumps(report)!r})"
@@ -339,6 +340,10 @@ class DesktopWorkflowTests(unittest.TestCase):
                         self.assertTrue(window.apply_button.isEnabled())
                         self.assertTrue(window.resume.isEnabled())
                         self.assertIn("No route", window.status.text())
+                        self.assertIn(
+                            "Why connections stay open: update the board.",
+                            window.status.text(),
+                        )
 
                 # The design has changed since the best of them.
                 changed.add("c")
@@ -625,7 +630,6 @@ class DesktopWorkflowTests(unittest.TestCase):
                         "status": "stalled",
                         "saved_board_opens": 13,
                         "best_preview_opens": 1,
-                        "blocked_nets": {"GRID": reason},
                     }
                 )
                 self.assertEqual(window.after_title.text(), "Preview")
@@ -638,6 +642,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                         "pairs_side_by_side": [["TX+", "TX-"]],
                         "pairs_as_tracks": [[f"D{n}+", f"D{n}-"] for n in range(5)],
                         "rules_left_to_kicad": ["old bridge"],
+                        "blocked_nets": {"GRID": reason},
                         "measured": {"errors": [1, 0], "warnings": [2, 2]},
                     }
                 )
@@ -652,7 +657,10 @@ class DesktopWorkflowTests(unittest.TestCase):
                 )
                 self.assertTrue(window.apply_button.property("primary"))
                 self.assertFalse(window.preview_button.property("primary"))
-                self.assertIn(reason, window.status.text())
+                self.assertIn(
+                    f"Why connections stay open: {reason}. KiCad's",
+                    window.status.text(),
+                )
                 self.assertIn(
                     "Pairs drawn side by side: TX+ / TX-.", window.status.text()
                 )
@@ -834,6 +842,40 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.assertEqual(window.preview_button.isEnabled(), routable)
                 self.assertIn("open connection", window.before_title.text())
 
+    def test_a_board_in_a_write_protected_folder_is_told_before_it_is_routed(self):
+        from autopcb.desktop import Desktop
+
+        folder = tempfile.TemporaryDirectory(prefix="autopcb-window-")
+        self.addCleanup(folder.cleanup)
+        window = Desktop(Path(folder.name), None, None)
+        self.addCleanup(window.close)
+        for writable in (True, False):
+            with (
+                self.subTest(writable=writable),
+                patch.object(window.before, "show_board"),
+                patch("autopcb.desktop.os.access", return_value=writable),
+            ):
+                window.show_saved(self.inspected(3))
+                told = "write-protected" in window.status.text()
+                self.assertEqual(told, not writable)
+
+    def test_the_open_dialog_starts_at_home_until_the_workspace_has_a_project(self):
+        from autopcb import desktop
+
+        folder = tempfile.TemporaryDirectory(prefix="autopcb-window-")
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name).resolve()
+        window = desktop.Desktop(root, None, None)
+        self.addCleanup(window.close)
+        with patch.object(
+            desktop.QFileDialog, "getOpenFileName", return_value=("", "")
+        ) as dialog:
+            window.open_project()
+            self.assertEqual(dialog.call_args.args[2], str(Path.home()))
+            (root / "amp.kicad_pro").write_text("{}", encoding="utf-8")
+            window.open_project()
+            self.assertEqual(dialog.call_args.args[2], str(root))
+
     def test_the_reasons_of_other_nets_come_before_those_of_pairs(self):
         from autopcb.desktop import Desktop
 
@@ -888,6 +930,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                     project.entry,
                     workspace / "results" / "projects" / name / (name + ".kicad_pro"),
                 )
+                self.assertIn(f"project is in {project.root}", window.status.text())
                 self.assertTrue((storage.config / "autopcb.json").is_file())
                 original = SourceSnapshot.capture(project)
                 self.assertGreater(

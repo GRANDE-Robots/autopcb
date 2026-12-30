@@ -30,11 +30,12 @@ from pathlib import Path
 from unittest import mock
 
 from autopcb import cli
-from autopcb.jobs import publish_report
+from autopcb.jobs import ElectricalReview, publish_report
 from autopcb.board_picture import BoardColors
 from autopcb.kept_preview import KeptPreview
 from autopcb.serve import (
     PAGE,
+    SENTENCES,
     Job,
     JobRunner,
     PairingCode,
@@ -49,6 +50,8 @@ from autopcb.version import VERSION
 from autopcb.workspace import UserData, Workspace
 from core.project import ProjectPaths, SourceSnapshot
 from pcb.net_routing.apply_history import ApplyHistory
+from pcb.net_routing.coupled_pairs import CoupledPairs
+from pcb.open_editor import OpenEditor
 
 
 class HeldRunner(JobRunner):
@@ -1027,10 +1030,12 @@ const settled = () => new Promise((done) => setTimeout(done, 5));
         page = PAGE.read_text("utf-8")
         script = re.search(r"<script>(.*)</script>", page, re.S)
         texts = re.search(r'<script id="texts".*?>(.*?)</script>', page, re.S)
+        sentences = json.dumps(SENTENCES.read_text(encoding="utf-8"))
+        browser = f"{self.BROWSER}stage.sentences = {{ textContent: {sentences} }};"
         return subprocess.run(
             ["node", "-", texts.group(1), status],
             # A command line on Windows holds at most 32,767 characters.
-            input=self.BROWSER + script.group(1) + tail,
+            input=browser + script.group(1) + tail,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -1055,6 +1060,83 @@ loadJobs().then(() => console.log(JSON.stringify(made.map(([tag, node]) => [tag,
     def apply_buttons(self, jobs: list[dict]) -> int:
         """Count the buttons on the page's job list; ``jobs`` as for ``job_list``."""
         return sum(tag == "button" for tag, _ in self.job_list(jobs))
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_shows_each_sentence_of_the_program_in_its_language(self):
+        catalogue = json.loads(SENTENCES.read_text(encoding="utf-8"))["sentences"]
+        # Each sentence with a value in each place, as the program fills it.
+        rows = [
+            {
+                language: re.sub(
+                    r"\{(\w+)\}",
+                    lambda name: "7" if name[1] == "count" else f"<{name[1]}>",
+                    text,
+                )
+                for language, text in row.items()
+            }
+            for row in catalogue
+        ]
+        english = json.dumps([row["en"] for row in rows])
+        for language in ("es", "hi", "zh-Hans"):
+            tail = f"""
+const page = new Localization(local.catalogue, ["{language}"],
+  JSON.parse(stage.sentences.textContent).sentences);
+console.log(JSON.stringify({english}.map((sentence) => page.explain(sentence))));
+"""
+            with self.subTest(language=language):
+                self.assertEqual(
+                    json.loads(self.page_output(tail).splitlines()[-1]),
+                    [row[language] for row in rows],
+                )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_translates_the_program_s_reasons_and_leaves_kicad_s(self):
+        refusal = ApplyHistory(Path(self.folder.name) / "none").refusal("0" * 64)
+        reasons = [
+            ElectricalReview.MISSING,
+            refusal,
+            f"differential pair /A+ / /A-: {CoupledPairs.DRAWN}",
+            "The board in KiCad has changes that are not saved (a track). KiCad makes "
+            "some itself when it opens a board of an older version. "
+            + OpenEditor.BEFORE_UNDO,
+        ]
+        kicad = "Missing connection between items"
+        report = {
+            "error": refusal,
+            "action": "undo",
+        }
+        export = {
+            "blockers": [ElectricalReview.MISSING, kicad],
+            "found": "0 errors · 2 warnings",
+        }
+        tail = f"""
+const hindi = new Localization(local.catalogue, ["hi"],
+  JSON.parse(stage.sentences.textContent).sentences);
+console.log(JSON.stringify({json.dumps([*reasons, kicad])}.map((one) => hindi.explain(one))));
+local.sentences = hindi.sentences;
+console.log(summary({json.dumps({"report": report})}));
+console.log(summary({json.dumps({"action": "export", "report": export})}));
+"""
+        said, error, blockers = self.page_output(tail).splitlines()[-3:]
+        said = json.loads(said)
+        for reason, shown in zip(reasons, said):
+            self.assertRegex(shown, "[\u0900-\u097f]", reason)
+            self.assertNotIn("KiCad makes some", shown)
+        self.assertEqual(said[-1], kicad)
+        self.assertEqual(error, said[1])
+        catalogue = json.loads(SENTENCES.read_text(encoding="utf-8"))["sentences"]
+        hi = {row["en"]: row["hi"] for row in catalogue}
+        self.assertEqual(
+            blockers,
+            " · ".join(
+                (
+                    hi["{count} errors"].replace("{count}", "0"),
+                    hi["{count} warnings"].replace("{count}", "2"),
+                    said[0],
+                    kicad,
+                )
+            ),
+        )
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_stops_asking_once_its_token_is_refused(self):

@@ -137,6 +137,8 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
 <dialog id="viewer"><img alt="" draggable="false"><button class="act" data-text="close"></button></dialog>
 <dialog id="message" aria-labelledby="reason"><p id="reason"></p><form method="dialog"><button class="act" data-text="close"></button></form></dialog>
 <!-- Every text the page shows. es, hi and zh-Hans are machine translations that no native speaker has reviewed. -->
+<!-- The server puts the sentences that the program writes, from phone_sentences.json, into the block "sentences". -->
+<script id="sentences" type="application/json"></script>
 <script id="texts" type="application/json">
 {
  "en": {
@@ -210,10 +212,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "status_draft": "Draft",
   "status_undone": "Undone",
   "unreachable": "Cannot reach the computer. Check that autopcb serve is running and that this phone is on the same network or Tailscale.",
-  "notice": "Copyright (C) 2026 GRANDE Robots and Aaron John Sabu. AutoPCB is free software under the GNU General Public License, version 3 or later, and comes without any warranty: www.gnu.org/licenses/gpl-3.0.html",
-  "error_wrong_token": "Missing or wrong access token. Open the newest link that autopcb serve prints.",
-  "error_unknown_project": "That project is not in this workspace",
-  "error_job_running": "A job is already running for this project"
+  "notice": "Copyright (C) 2026 GRANDE Robots and Aaron John Sabu. AutoPCB is free software under the GNU General Public License, version 3 or later, and comes without any warranty: www.gnu.org/licenses/gpl-3.0.html"
  },
  "es": {
   "projects": "Proyectos",
@@ -286,10 +285,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "status_draft": "Borrador",
   "status_undone": "Deshecho",
   "unreachable": "No se puede conectar con la computadora. Compruebe que autopcb serve esté en ejecución y que este teléfono esté en la misma red o en Tailscale.",
-  "notice": "Copyright (C) 2026 GRANDE Robots y Aaron John Sabu. AutoPCB es software libre bajo la Licencia Pública General de GNU, versión 3 o posterior, y se ofrece sin ninguna garantía: www.gnu.org/licenses/gpl-3.0.html",
-  "error_wrong_token": "Falta el token de acceso o es incorrecto. Abra el enlace más reciente que muestra autopcb serve.",
-  "error_unknown_project": "Ese proyecto no está en este espacio de trabajo",
-  "error_job_running": "Ya hay una tarea en curso para este proyecto"
+  "notice": "Copyright (C) 2026 GRANDE Robots y Aaron John Sabu. AutoPCB es software libre bajo la Licencia Pública General de GNU, versión 3 o posterior, y se ofrece sin ninguna garantía: www.gnu.org/licenses/gpl-3.0.html"
  },
  "hi": {
   "projects": "प्रोजेक्ट",
@@ -362,10 +358,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "status_draft": "ड्राफ़्ट",
   "status_undone": "वापस लिया गया",
   "unreachable": "कंप्यूटर तक पहुँचा नहीं जा सका। जाँचें कि autopcb serve चल रहा है और यह फ़ोन उसी नेटवर्क या Tailscale पर है।",
-  "notice": "कॉपीराइट (C) 2026 GRANDE Robots और Aaron John Sabu। AutoPCB एक मुक्त सॉफ़्टवेयर है, जो GNU जनरल पब्लिक लाइसेंस (संस्करण 3 या उसके बाद) के अंतर्गत है और बिना किसी वारंटी के मिलता है: www.gnu.org/licenses/gpl-3.0.html",
-  "error_wrong_token": "एक्सेस टोकन नहीं है या गलत है। autopcb serve का दिया हुआ सबसे नया लिंक खोलें।",
-  "error_unknown_project": "वह प्रोजेक्ट इस कार्यक्षेत्र में नहीं है",
-  "error_job_running": "इस प्रोजेक्ट के लिए एक जॉब पहले से चल रहा है"
+  "notice": "कॉपीराइट (C) 2026 GRANDE Robots और Aaron John Sabu। AutoPCB एक मुक्त सॉफ़्टवेयर है, जो GNU जनरल पब्लिक लाइसेंस (संस्करण 3 या उसके बाद) के अंतर्गत है और बिना किसी वारंटी के मिलता है: www.gnu.org/licenses/gpl-3.0.html"
  },
  "zh-Hans": {
   "projects": "工程",
@@ -438,10 +431,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "status_draft": "草稿",
   "status_undone": "已撤销",
   "unreachable": "无法连接到电脑。请确认 autopcb serve 正在运行，并且这部手机与电脑在同一网络或 Tailscale 上。",
-  "notice": "版权所有 (C) 2026 GRANDE Robots 和 Aaron John Sabu。AutoPCB 是自由软件，按照 GNU 通用公共许可证第 3 版或更高版本发布，不提供任何担保：www.gnu.org/licenses/gpl-3.0.html",
-  "error_wrong_token": "访问令牌缺失或错误。请打开 autopcb serve 输出的最新链接。",
-  "error_unknown_project": "该工程不在此工作区中",
-  "error_job_running": "此工程已有作业在运行"
+  "notice": "版权所有 (C) 2026 GRANDE Robots 和 Aaron John Sabu。AutoPCB 是自由软件，按照 GNU 通用公共许可证第 3 版或更高版本发布，不提供任何担保：www.gnu.org/licenses/gpl-3.0.html"
  }
 }
 </script>
@@ -450,12 +440,26 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
 class Localization {
   /**
    * Inputs: catalogue: texts by key for each language name, with English as "en";
-   * tags: language tags, most preferred first. Invalid tags are skipped.
+   * tags: language tags, most preferred first. Invalid tags are skipped. sentences:
+   * the program's, each as its English with {names} and its translations.
    */
-  constructor(catalogue, tags) {
+  constructor(catalogue, tags, sentences = []) {
     this.catalogue = catalogue;
     this.language = tags.map((tag) => this.offered(tag)).find(Boolean) || "en";
     this.texts = catalogue[this.language];
+    // The ones with the most words of their own are tried first.
+    this.sentences = this.language === "en" ? [] : sentences
+      .map(({ en, [this.language]: words }) => ({ words, pattern: Localization.pattern(en), own: en.replace(/\{\w+\}/g, "").length }))
+      .sort((one, other) => other.own - one.own);
+  }
+  /** What matches a sentence of the program; {count} stands for a number. */
+  static pattern(english) {
+    const source = english.split(/(\{\w+\})/).map((part, at) => {
+      if (at % 2 === 0) return part.replace(/[.*+?^$()[\]{}|\\]/g, "\\$&");
+      const name = part.slice(1, -1);
+      return `(?<${name}>${name === "count" ? "\\d+" : ".*?"})`;
+    });
+    return new RegExp(`^${source.join("")}$`, "s");
   }
   /** The catalogue's name for a language tag, or undefined when it is not offered. */
   offered(tag) {
@@ -471,11 +475,14 @@ class Localization {
   textOr(key, fallback) {
     return this.texts[key] || fallback;
   }
-  /** A server error in the page's language; an error without a translation is unchanged. */
+  /** A sentence of the program in the page's language; any other, such as KiCad's, stays. */
   explain(message) {
-    const english = this.catalogue.en;
-    const key = Object.keys(english).find((name) => name.startsWith("error_") && english[name] === message);
-    return key ? this.texts[key] : message;
+    for (const { words, pattern } of this.sentences) {
+      const found = pattern.exec(message);
+      // A {reason} is a sentence of the program too.
+      if (found) return words.replace(/\{(\w+)\}/g, (match, name) => name === "reason" ? this.explain(found.groups[name]) : found.groups[name]);
+    }
+    return message;
   }
   /** Fill the page's fixed texts and set its language. */
   show() {
@@ -737,6 +744,7 @@ const fragment = new URLSearchParams(location.hash.slice(1));
 const local = new Localization(
   JSON.parse(document.getElementById("texts").textContent),
   [fragment.get("lang"), ...navigator.languages],
+  JSON.parse(document.getElementById("sentences").textContent || "{}").sentences,
 );
 local.show();
 const tokenKey = "autopcb-token";
@@ -888,11 +896,11 @@ function reached(open, saved, applied) {
 
 function summary(job, applied) {
   const r = job.report || {};
-  if (r.error) return r.error;
+  if (r.error) return local.explain(r.error);
   const parts = [];
   if (job.status === "undone") parts.push(local.text("undone"));
   if (r.native) parts.push(local.text(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
-  if (r.found) parts.push(r.found);
+  if (r.found) parts.push(...r.found.split(" · ").map((count) => local.explain(count)));
   if (r.best_preview_opens !== undefined) parts.push(reached(r.best_preview_opens, r.saved_board_opens, applied));
   if (r.step) parts.push(local.text("step_" + r.step.step, r.step));
   // Each open pair has a reason of its own, which would hide those of other nets.
@@ -900,7 +908,7 @@ function summary(job, applied) {
   const lacks = job.action === "export" && r.blockers || [];
   const reasons = [...new Set([...lacks, ...(r.policy_notes || []), ...Object.values(r.blocked_nets || {})])]
     .sort((a, b) => ofPair(a) - ofPair(b));
-  parts.push(...reasons.slice(0, 3));
+  parts.push(...reasons.slice(0, 3).map((reason) => local.explain(reason)));
   if (reasons.length > 3) parts.push(local.text("more_reasons", { count: reasons.length - 3 }));
   const drawn = (r.coupled_pairs || []).filter((pair) => pair.legs.length).map((pair) => pair.nets);
   if (drawn.length) parts.push(local.text("pairs_side_by_side", named(drawn)));
@@ -908,7 +916,7 @@ function summary(job, applied) {
   if (single.length) parts.push(local.text("pairs_as_tracks", named(single)));
   const rules = r.rules_left_to_kicad || [];
   if (rules.length) parts.push(local.text("rules_left_to_kicad", { count: rules.length, names: firstOf(rules) }));
-  if (r.record_error) parts.push(r.record_error);
+  if (r.record_error) parts.push(local.explain(r.record_error));
   if (r.shown_in_kicad === false) parts.push(local.text("revert_in_kicad"));
   const name = fileName(r.preimage);
   if (r.preimage) parts.push(job.status === "undone" ? local.text("replaced_as", { name }) : local.text("kept_as", { name }));

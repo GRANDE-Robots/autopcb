@@ -52,6 +52,19 @@ from core.project import ProjectPaths
 from pcb.net_routing.apply_history import ApplyHistory
 
 PAGE = Path(__file__).with_name("serve.html")
+SENTENCES = Path(__file__).with_name("phone_sentences.json")
+
+
+class SentencePage:
+    """The page, with the sentences that the program writes in every language of it."""
+
+    EMPTY = b'<script id="sentences" type="application/json">'
+
+    def __call__(self) -> bytes:
+        """The page as it is sent: the sentences stand in their block."""
+        return PAGE.read_bytes().replace(
+            self.EMPTY, self.EMPTY + SENTENCES.read_bytes().strip()
+        )
 
 
 class ServeLog:
@@ -506,7 +519,7 @@ class ServeApp:
         parts = urlsplit(url)
         query = parse_qs(parts.query)
         if method == "GET" and parts.path == "/":
-            return 200, "text/html; charset=utf-8", PAGE.read_bytes()
+            return 200, "text/html; charset=utf-8", SentencePage()()
         info = method == "GET" and parts.path == "/api/info"
         authorized = self.authorized(headers)
         silenced = False

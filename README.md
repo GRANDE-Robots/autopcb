@@ -218,7 +218,7 @@ Each wrong token is logged to standard error with its time. After ten from one a
 
 [`apps/android`](apps/android/README.md) and [`apps/ios`](apps/ios/README.md) hold native shells that pair by scanning the code, keep the token in encrypted storage or the Keychain, and open the page in a view locked to the paired address.
 
-The page and both apps show their texts in English, Spanish, Hindi or Simplified Chinese, following the phone's language; any other language gets English. The Spanish, Hindi and Chinese texts are machine translations that no native speaker has reviewed. Messages from KiCad and the routing engine, the command line, the desktop app and this documentation are in English.
+The page and both apps show their texts in English, Spanish, Hindi or Simplified Chinese, following the phone's language; any other language gets English. The Spanish, Hindi and Chinese texts are machine translations that no native speaker has reviewed. The page also translates AutoPCB's own reasons, such as why a net stays open, why a package is not ready to order or why Apply refused; each is listed once with its translations in [`phone_sentences.json`](scripts/autopcb/phone_sentences.json). Messages from KiCad, anything not listed there, the command line, the desktop app and this documentation are in English.
 
 ### Evidence for a checked export
 

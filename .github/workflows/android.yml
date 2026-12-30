@@ -6,7 +6,7 @@ name: Android
 
 on:
   pull_request:
-    paths: ["apps/android/**", "pyproject.toml", "apps/pairing_servers.sh", "scripts/autopcb/serve.py", "scripts/autopcb/serve.html", "scripts/autopcb/cli.py", "apps/texts.json", "scripts/utils/app_texts.py", "scripts/verification/test_app_texts.py", ".github/workflows/android.yml"]
+    paths: ["apps/android/**", "pyproject.toml", "apps/pairing_servers.sh", "scripts/autopcb/serve.py", "scripts/autopcb/serve.html", "scripts/autopcb/phone_sentences.json", "scripts/autopcb/cli.py", "apps/texts.json", "scripts/utils/app_texts.py", "scripts/verification/test_app_texts.py", ".github/workflows/android.yml"]
   workflow_dispatch:
   workflow_call:
     # No repository secret has these names, so a pull request finds them empty.

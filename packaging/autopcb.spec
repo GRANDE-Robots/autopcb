@@ -19,7 +19,7 @@ analysis = Analysis(
     pathex=[str(SOURCES)],
     datas=[
         (str(SOURCES / "autopcb" / name), "autopcb")
-        for name in ("autopcb.svg", "catalog.json", "serve.html")
+        for name in ("autopcb.svg", "catalog.json", "phone_sentences.json", "serve.html")
     ],
     hookspath=[str(PACKAGING / "hooks")],
     # AutoPCB uses none of these, and Qt Network brings an OpenSSL from wherever the

@@ -21,13 +21,14 @@ class WorkerModules:
     """Chooses the folder of compiled modules for the workers of one engine and KiCad.
 
     Python takes a compiled module for current when its source has the time and size it
-    had, which an update can keep. So every content of the sources has its own folder.
+    had, which an update can keep. So every content of the sources has its own folder,
+    and so has every place of the engine, which macOS can change at each start.
     """
 
     PACKAGES = ("autopcb", "core", "pcb", "review")
     KEPT_FOLDERS = 4
-    # On a full disk, Python 3.9 and 3.12.3 keep incomplete modules, which end every
-    # later worker.
+    # On a full disk, Python 3.9 and 3.12.3 keep incomplete modules, which end the next
+    # worker.
     FREE_BYTES = 100_000_000
 
     def __call__(self, engine: Path, kicad_version: str) -> dict[str, str]:
@@ -56,9 +57,21 @@ class WorkerModules:
             return {"PYTHONDONTWRITEBYTECODE": "1"}
         return {"PYTHONDONTWRITEBYTECODE": "", "PYTHONPYCACHEPREFIX": str(folder)}
 
+    def forget(self, variables: dict[str, str]) -> None:
+        """Delete the modules of a worker that failed.
+
+        A power loss can cut a compiled module short, and Python would end every later
+        worker at it.
+
+        Inputs:
+            variables: What the worker got from this object.
+        """
+        if folder := variables.get("PYTHONPYCACHEPREFIX"):
+            shutil.rmtree(folder, ignore_errors=True)
+
     def _key(self, engine: Path, kicad_version: str) -> str:
-        """A digest of KiCad's version and of the name and content of every source."""
-        digest = hashlib.sha256(kicad_version.encode())
+        """A digest of KiCad's version, the engine's place and the content of its sources."""
+        digest = hashlib.sha256(kicad_version.encode() + b"\n" + os.fsencode(engine))
         for package in self.PACKAGES:
             for source in sorted((engine / package).rglob("*.py")):
                 content = hashlib.sha256(source.read_bytes()).hexdigest()

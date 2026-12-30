@@ -6,6 +6,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 import ast
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,18 +15,21 @@ from unittest import mock
 
 from autopcb.native import Native, engine_path
 from autopcb.worker_modules import WorkerModules, worker_modules
+from core.native_command import NativeCommandError
 
 
 class WorkerModulesTests(unittest.TestCase):
     """Tests with a small engine, whose workers run in this Python."""
 
     def setUp(self):
-        """Write an engine with one module, and take a new folder for the user's data."""
+        """Write an engine with a module, and take a new folder for the user's data."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.engine, self.data = Path(folder.name, "engine"), Path(folder.name, "data")
         self.source = self.engine / "core" / "part.py"
-        self.source.parent.mkdir(parents=True)
+        for package in ("autopcb", "core"):
+            (self.engine / package).mkdir(parents=True)
+            (self.engine / package / "__init__.py").touch()
         self.source.write_text("VALUE = 1\n", encoding="utf-8")
         user = mock.patch(
             "autopcb.worker_modules.UserData", return_value=lambda: self.data
@@ -75,12 +79,15 @@ class WorkerModulesTests(unittest.TestCase):
         self.assertEqual(self.source.stat().st_size, before.st_size)
         self.assertEqual(self.value(), "2")
 
-    def test_another_kicad_has_modules_of_its_own(self):
+    def test_another_kicad_or_place_has_modules_of_its_own(self):
+        moved = self.engine.with_name("moved")
+        shutil.copytree(self.engine, moved)
         folders = {
-            worker_modules(self.engine, version)["PYTHONPYCACHEPREFIX"]
-            for version in ("10.0.9", "10.0.10", "10.0.9")
+            worker_modules(engine, version)["PYTHONPYCACHEPREFIX"]
+            for engine in (self.engine, moved, self.engine)
+            for version in ("10.0.9", "10.0.10")
         }
-        self.assertEqual(len(folders), 2)
+        self.assertEqual(len(folders), 4)
 
     def test_nothing_is_kept_without_a_folder_or_on_a_full_disk(self):
         nothing = {"PYTHONDONTWRITEBYTECODE": "1"}
@@ -101,14 +108,21 @@ class WorkerModulesTests(unittest.TestCase):
             [folder.is_dir() for folder in folders], [True, False, True, True, True]
         )
 
-    def test_a_native_worker_gets_the_folder(self):
-        native = Native(Path("kicad-cli"), Path("python"), "10.0.9")
-        with mock.patch("autopcb.native.run_checked") as run:
-            native.worker("inspect", "board")
-        self.assertNotIn("-B", run.call_args.args[0])
-        environment = run.call_args.kwargs["env"]
-        self.assertEqual(environment["PYTHONDONTWRITEBYTECODE"], "")
-        self.assertIn(str(self.data), environment["PYTHONPYCACHEPREFIX"])
+    def test_a_module_that_was_cut_short_ends_only_one_worker(self):
+        (self.engine / "autopcb" / "native_worker.py").write_text(
+            "import core.part\n", encoding="utf-8"
+        )
+        native = Native(Path("kicad-cli"), Path(sys.executable), "10.0.9")
+        with (
+            mock.patch("autopcb.native.engine_path", return_value=self.engine),
+            mock.patch.dict(os.environ, {"PYTHONDONTWRITEBYTECODE": "1"}),
+        ):
+            native.worker("inspect")
+            (kept,) = self.compiled()
+            kept.write_bytes(kept.read_bytes()[:-9])
+            with self.assertRaises(NativeCommandError):
+                native.worker("inspect")
+            native.worker("inspect")
 
     def test_every_package_that_a_worker_can_import_counts(self):
         scripts, imported = engine_path(), set()

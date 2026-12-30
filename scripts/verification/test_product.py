@@ -758,8 +758,12 @@ class MachineBudgetTests(unittest.TestCase):
                 mock.patch.dict(os.environ, {"PYTHONDONTWRITEBYTECODE": "1"}),
             ):
                 self.layout(folder)._invoke("router", [])
-            (kept,) = Path(folder).rglob("part.*.pyc")
-            self.assertTrue(kept.is_relative_to(Path(folder, "Modules")))
+                (kept,) = Path(folder).rglob("part.*.pyc")
+                self.assertTrue(kept.is_relative_to(Path(folder, "Modules")))
+                kept.write_bytes(kept.read_bytes()[:-9])
+                with self.assertRaises(RuntimeError):
+                    self.layout(folder)._invoke("router", [])
+                self.layout(folder)._invoke("router", [])
 
     def test_a_router_that_ends_without_a_result_tells_why(self):
         stage = "print(json.dumps({'event': 'stage'}), file=sys.stderr, flush=True)\n"

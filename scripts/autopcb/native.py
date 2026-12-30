@@ -220,11 +220,12 @@ class Native:
             "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); "
             "runpy.run_module('autopcb.native_worker',run_name='__main__')"
         )
+        modules = self.module_cache()
         env = {
             **os.environ,
             "KICAD_CLI": str(self.cli),
             "KICAD_PYTHON": str(self.python),
-            **self.module_cache(),
+            **modules,
         }
         if storage is not None:
             env.update(storage.environment(Path(args[0])))
@@ -244,6 +245,7 @@ class Native:
                 env=env,
             )
         except NativeCommandError as failure:
+            worker_modules.forget(modules)
             try:
                 reason = json.loads(output.read_text(encoding="utf-8"))["error"]
             except (AttributeError, KeyError, OSError, TypeError, ValueError):

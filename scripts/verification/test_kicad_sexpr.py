@@ -67,11 +67,11 @@ class ReadingTests(unittest.TestCase):
             self.assertEqual(str(refused.exception), reason)
 
     def test_children_are_selected_without_the_forms_of_the_text(self):
-        text = '(root (a "(b)" 1) (b (a 2)) ("a" (c ")")) (a))\n'
+        text = '(root (a "(b)" 1) (b (a 2)) ("a" (c (d ")")) 3) (a))\n'
         with mock.patch("core.kicad_sexpr.parse", side_effect=AssertionError):
             self.assertEqual(
                 select_direct_children(text, "a"),
-                ('(a "(b)" 1)', '("a" (c ")"))', "(a)"),
+                ('(a "(b)" 1)', '("a" (c (d ")")) 3)', "(a)"),
             )
 
     def test_varied_documents_read_as_they_were_written(self):

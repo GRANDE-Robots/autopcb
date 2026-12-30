@@ -179,8 +179,10 @@ class Limits:
             seconds value that is not a positive finite number, or a count that is not
             an integer of at least 1 (0 for seed and smoothing_trials).
         """
-        if not isinstance(raw, dict) or set(raw) - {f.name for f in fields(cls)}:
-            raise ValueError("Unknown search limit or search must be an object")
+        if not isinstance(raw, dict):
+            raise ValueError("search must be an object")
+        if unknown := sorted(set(raw) - {field.name for field in fields(cls)}):
+            raise ValueError(f"Unknown search limits: {', '.join(unknown)}")
         values = dict(raw)
         # Older configurations used this as a hard cap. Preserve that meaning
         # unless they explicitly opt into a wider fallback sample.

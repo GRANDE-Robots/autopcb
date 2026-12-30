@@ -5,6 +5,8 @@ Work-in-progress saves require a real, independently checked improvement.
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -13,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 from pcb.board_copper import Trace, Via
 from pcb.net_routing.protection import protected_footprint_changes
-from pcb.net_routing.working_save import save_working, WorkingQualification
+from pcb.net_routing.working_save import main, save_working, WorkingQualification
 
 
 class WorkingSaveTests(unittest.TestCase):
@@ -444,6 +446,27 @@ class WorkingSaveTests(unittest.TestCase):
         )
         self.assertEqual(
             protected_footprint_changes(board, board, before, moved, ()), ("R5",)
+        )
+
+    def test_the_command_says_that_the_record_of_a_saved_run_is_old(self):
+        saved = {
+            "status": "saved_work_in_progress",
+            **dict.fromkeys(("saved_opens", "preview_opens"), 2),
+            **dict.fromkeys(("saved_warnings", "preview_warnings"), 0),
+            "preimage": "before.kicad_pcb",
+            "shown_in_kicad": None,
+            "record_error": "The record of this run could not be updated: No space.",
+        }
+        printed = io.StringIO()
+        with (
+            patch("pcb.net_routing.working_save.save_working", return_value=saved),
+            contextlib.redirect_stdout(printed),
+        ):
+            self.assertEqual(main(["--project", ".", "--run", "a", "--apply"]), 0)
+        self.assertIn(
+            "The board before this save: before.kicad_pcb\n"
+            "The record of this run could not be updated: No space.\n",
+            printed.getvalue(),
         )
 
     def test_editor_lock_stops_before_native_validation_or_save(self):

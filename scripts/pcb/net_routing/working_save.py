@@ -346,9 +346,12 @@ class WorkingSave:
         Outputs:
             A dictionary with status dry_run_passed or saved_work_in_progress, the
             improvement label, saved and preview open and warning counts, the moved parts
-            and, after saving, the preimage path and ``shown_in_kicad``: whether the KiCad
-            window that has the board open loaded it again, or None without one. Raises ValueError for invalid arguments and RuntimeError
-            when a check, guard or source comparison fails.
+            and, after saving, the preimage path, ``shown_in_kicad``: whether the KiCad
+            window that has the board open loaded it again, or None without one, and
+            ``record_error``: None, or why the run's record could not follow the saved
+            board. Raises ValueError for invalid arguments and RuntimeError when a check,
+            guard or source comparison fails; the message says so when the board was
+            already replaced.
         """
         import pcbnew
 
@@ -589,7 +592,10 @@ class WorkingSave:
                 backup_dir.mkdir(parents=True, exist_ok=True)
                 taken = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
                 backup = backup_dir / f"{taken}-{board_path.name}"
-                backup.write_bytes(expected_source)
+                with backup.open("wb") as stream:
+                    stream.write(expected_source)
+                    stream.flush()
+                    os.fsync(stream.fileno())
                 if backup.read_bytes() != expected_source:
                     raise RuntimeError("The recovery copy did not verify")
                 _check_sources(
@@ -604,21 +610,40 @@ class WorkingSave:
             guard.save(
                 candidate, board_path, WorkingSave._write_board, pcbnew.LoadBoard
             )
+            replaced = (
+                "The board was already replaced, so check it again. "
+                f"The board before is kept as {backup}"
+            )
             if board_path.read_bytes() != candidate:
-                raise RuntimeError("The saved PCB did not match the checked preview")
+                raise RuntimeError(
+                    f"The saved PCB did not match the checked preview. {replaced}"
+                )
             for path, expected in guard.fingerprints:
                 if path != board_path and sha(path) != expected:
-                    raise RuntimeError("A protected input changed during saving")
-            rebound_inputs = dict(inputs)
-            rebound_inputs[board_path.name] = sha(board_path)
-            rebound = SavedPreview.saved_state(
-                state, candidate, rebound_inputs, tools, policy_hash, checked, policy
-            )
-            if state_path.read_bytes() != state_bytes:
-                raise RuntimeError(
-                    "The preview changed after the checked board was saved"
+                    raise RuntimeError(f"{path.name} changed during saving. {replaced}")
+            record_error = None
+            try:
+                rebound_inputs = dict(inputs)
+                rebound_inputs[board_path.name] = sha(board_path)
+                rebound = SavedPreview.saved_state(
+                    state,
+                    candidate,
+                    rebound_inputs,
+                    tools,
+                    policy_hash,
+                    checked,
+                    policy,
                 )
-            _save(state_path, rebound)
+                if state_path.read_bytes() != state_bytes:
+                    raise RuntimeError("the record changed during saving")
+                _save(state_path, rebound)
+            except (OSError, RuntimeError, ValueError) as error:
+                # The board is saved, so this must not read as a failed Apply.
+                record_error = (
+                    "The record of this run could not be updated: "
+                    f"{getattr(error, 'strerror', None) or error}. "
+                    "To route further, start a new preview."
+                )
             shown = None if editor is None else editor.show()
             return {
                 "status": "saved_work_in_progress",
@@ -630,6 +655,7 @@ class WorkingSave:
                 "moved_parts": moved,
                 "preimage": str(backup),
                 "shown_in_kicad": shown,
+                "record_error": record_error,
             }
 
 
@@ -863,6 +889,8 @@ class WorkingSaveCommand:
             )
             if "preimage" in result:
                 print("The board before this save:", result["preimage"], flush=True)
+            if result.get("record_error"):
+                print(result["record_error"], flush=True)
             if result.get("shown_in_kicad") is False:
                 print(
                     "Choose File > Revert in KiCad now: its window still shows the old "

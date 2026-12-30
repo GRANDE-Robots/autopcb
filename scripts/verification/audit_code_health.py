@@ -29,7 +29,7 @@ class RuleFindings:
     """
 
     COPYRIGHT = "Copyright: GRANDE Robots and Aaron John Sabu"
-    SOURCES = ("scripts", "packaging", "apps")
+    SOURCES = ("scripts", "packaging", "apps", "native")
     FOLDERS = (
         "packaging",
         "config",
@@ -40,8 +40,21 @@ class RuleFindings:
         "apps/android",
         "apps/android/app",
         "apps/ios",
+        "native/blood",
+        "native/problems",
+        "native/rust",
     )
-    COMMENTED = {".html", ".kt", ".kts", ".ps1", ".sh", ".swift", ".yml"}
+    COMMENTED = {
+        ".blood",
+        ".html",
+        ".kt",
+        ".kts",
+        ".ps1",
+        ".rs",
+        ".sh",
+        ".swift",
+        ".yml",
+    }
     ROOT_SECTIONS = (
         "Overview",
         "Responsibilities",

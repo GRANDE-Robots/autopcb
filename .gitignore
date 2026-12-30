@@ -37,3 +37,6 @@ desktop.ini
 
 # Claude Code's local folder (session settings and worktrees): never committed.
 .claude/
+
+# Programs built from native/
+/native/*/build/

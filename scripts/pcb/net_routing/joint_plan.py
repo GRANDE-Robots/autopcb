@@ -12,9 +12,11 @@ from __future__ import annotations
 from dataclasses import replace
 from itertools import product
 import math
+import os
 import time
 
 from pcb.net_routing.backend import NativeBackend, Settings
+from pcb.net_routing.compiled_plan import CompiledPlan
 from pcb.net_routing.congestion import GridShape
 from pcb.net_routing.geometry import RouteGeometryError, branch_sites
 from pcb.net_routing.lean_path import lean_path
@@ -550,9 +552,14 @@ class JointPlan:
         with budget.net_slice(2 if alone else 4):
             deadline = budget.slice_deadline
             grid = PlanningGrid(open_nets, backend)
-            result = NegotiatedPlan(grid.shape)(
-                grid.nets, lambda: time.monotonic() >= deadline, leave_out=alone
-            )
+            if program := os.environ.get(CompiledPlan.VARIABLE):
+                result = CompiledPlan(program, grid.shape)(
+                    grid.nets, deadline, leave_out=alone
+                )
+            else:
+                result = NegotiatedPlan(grid.shape)(
+                    grid.nets, lambda: time.monotonic() >= deadline, leave_out=alone
+                )
         self.report = self._report(result, grid)
         if not result.order:
             return

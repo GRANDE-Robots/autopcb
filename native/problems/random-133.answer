@@ -1,0 +1,26 @@
+answer 1
+converged 1
+out_of_time 0
+rounds 85 100 122 123 116 105 112 123 131 82 81 104 110 79 91 124 86 98 98 120 109 93 63 69 71 92 72 85 97 95 93 60 45 65 64 63 79 74 69 67 65 29 37 29 18 25 29 38 27 47 42 54 35 0
+unreachable
+order 4 6
+left_out 0 1 2 3 5
+left_open 6
+net 4
+connection 3 156 168 276 265 253 242 231
+connection 1 231 244 256 268
+connection 4 168 60 49 37 25 13 1
+connection 2 25 26 27 28 17 6 7
+net 6
+connection 7 66 65
+connection 6 165
+connection 4 165 154
+connection 13 154 167
+connection 3 65 64 75
+connection 10 154 142 131
+connection 1 287 275 263 250
+connection 11 125
+connection 2 250 249
+connection 12 249 237 224
+connection 8 125 124 123 134
+connection 5 66 55 44 45 58

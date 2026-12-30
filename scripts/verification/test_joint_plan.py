@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import tempfile
 import unittest
 from dataclasses import replace
@@ -117,6 +118,19 @@ class JointPlanTests(unittest.TestCase):
         self.assertEqual(request.plan.report["status"], "converged")
         self.assertEqual(sorted(request.route()), ["A", "B"])
         self.assertEqual(request.budget.calls, 2)
+
+    @unittest.skipIf(os.name == "nt", "Windows runs no Python file as a program")
+    def test_a_program_that_the_environment_names_makes_the_plan(self):
+        nets = {"A": ((0, 0), (10, 0)), "B": ((0, 4), (10, 4))}
+        plan = PlannedRequest(nets).plan
+        program = Path(__file__).resolve().parents[2] / "native" / "planner.py"
+        with (
+            patch.dict(os.environ, {"AUTOPCB_PLANNER": str(program)}),
+            patch("pcb.net_routing.joint_plan.NegotiatedPlan", side_effect=OSError),
+        ):
+            other = PlannedRequest(nets).plan
+        self.assertEqual(other.report, plan.report)
+        self.assertEqual(other.search.connections, plan.search.connections)
 
     def test_a_plan_packs_tracks_as_tightly_as_the_clearance_allows(self):
         # The gap holds three tracks of 0.2 mm just 0.2 mm apart, two grid steps each.

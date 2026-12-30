@@ -277,13 +277,14 @@ Before building an installer, run the desktop tests from the source tree on a ma
 | File | Relevance | Dependencies | Used by |
 | --- | --- | --- | --- |
 | [`.github/`](.github/workflows/README.md) | GitHub Actions workflows for the rules audit, tests, installers, the release and the phone apps. | GitHub Actions | GitHub pull requests |
-| [`.gitignore`](.gitignore) | Keeps KiCad editor state, Python caches, `results/`, `config/campaigns/` and local snapshots out of Git. | None | Git |
+| [`.gitignore`](.gitignore) | Keeps KiCad editor state, Python caches, `results/`, `config/campaigns/`, local snapshots and the programs built in `native/` out of Git. | None | Git |
 | [`AGENTS.md`](AGENTS.md) | The working rules for code, documentation, checks and Git. | None | Contributors and coding assistants |
 | [`LICENSE`](LICENSE) | The GNU General Public License, version 3. | None | Everyone who uses the repository, `packaging/third_party.py`, the builds of both phone apps |
 | [`apps/`](apps/README.md) | Native Android and iOS shells that pair with `autopcb serve`. | `scripts/autopcb/serve.py` | `.github/workflows/android.yml`, `.github/workflows/ios.yml` |
 | [`config/`](config/README.md) | Routing defaults and the PDF build list. | None | `scripts/autopcb`, `scripts/utils` |
 | [`data/`](data/README.md) | Project inputs: requirements, catalog and engineering evidence. | None | `scripts/autopcb`, `scripts/core` |
 | [`docs/`](docs/README.md) | Product documentation, including the algorithm guide and its PDF. | `scripts/utils` builds the PDF | Readers |
+| [`native/`](native/README.md) | An experiment: the planner for all nets of a board as a compiled program in Rust and in Blood, with the problems and the command that compare them with Python. | `scripts/pcb/net_routing` | `scripts/verification/test_compiled_plan.py`, the router when `AUTOPCB_PLANNER` names a program |
 | [`packaging/`](packaging/README.md) | The desktop bundle and installer build, the Linux and Windows release checks and the release notes. | `scripts/` packages | `.github/workflows/installers.yml`, `.github/workflows/release.yml` |
 | [`pyproject.toml`](pyproject.toml) | Package metadata, the `autopcb` and `autopcb-desktop` commands, optional dependency groups and package data. | setuptools | `pip`, the installer build |
 | [`ruff.toml`](ruff.toml) | Formatter and linter settings: 88 columns, Python 3.9 target. | `ruff` | `ruff format`, `ruff check`, CI |

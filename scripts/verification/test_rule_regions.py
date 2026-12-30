@@ -14,11 +14,13 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pcbnew
 
 from core.toolchain import kicad_cli
 from pcb.net_routing.backend import NativeBackend, Settings
+from pcb.net_routing.rule_regions import RegionIndex
 from pcb.net_routing.rules import RoutingRules
 from pcb.route_native import read_native_obstacles
 from pcb.route_optimizer import GridRouter, Obstacle, Point, Segment, mm
@@ -356,6 +358,14 @@ class RegionRouteTests(unittest.TestCase):
                     drilled,
                 )
                 self.assertEqual(asked, drilled)
+
+    def test_a_board_whose_rules_name_no_region_is_not_searched_for_one(self):
+        index = RegionIndex((), ())
+        pad = Obstacle(Point(0, 0), Point(mm(20), mm(20)), ("F.Cu",), "A", "pad")
+        line = Segment(pad.lower, Point(mm(20), 0), "F.Cu")
+        with patch.object(RegionIndex, "_squares", side_effect=AssertionError):
+            self.assertEqual(index.beside(pad, ("F.Cu", "B.Cu"), mm(1)), frozenset())
+            self.assertEqual(index.cuts(line, mm(1)), set())
 
     def test_an_area_counts_for_copper_as_kicad_counts_it(self):
         """An area holds a via that it shares one layer with, and leaves out 500 nm of its

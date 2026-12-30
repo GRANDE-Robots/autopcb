@@ -8,10 +8,13 @@ Copyright: GRANDE Robots and Aaron John Sabu
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import chain, product
 import math
+from typing import Callable
 
 from pcb.route_optimizer import (
     DIRECTIONS,
+    GridRouter,
     Point,
     Segment,
     _point_near_segment,
@@ -191,3 +194,89 @@ class SegmentsNear:
 
 
 segments_near = SegmentsNear()
+
+
+class CoupledGap:
+    """Measures the gap between the two tracks of a pair where KiCad's check does.
+
+    KiCad compares every two tracks on a layer that are parallel and lie side by side for
+    some length, however far apart they are. It leaves out two with a pad, a via or another
+    track on the straight line between them at an end of that length, unless that copper
+    touches one of the two there. A pour does not count.
+    """
+
+    def __call__(
+        self,
+        tracks: tuple[list[Segment], list[Segment]],
+        width: int,
+        vias: list[Point],
+        size: int,
+        crosses: Callable[[Segment], bool],
+    ) -> float:
+        """The widest gap in nm, or 0 when no two tracks are compared.
+
+        Inputs:
+            tracks: the segments of each net, all of which can stand between two others.
+            width: track width in nm.
+            vias, size: the vias of both nets, which can too, and their diameter in nm.
+            crosses: whether a line crosses copper of another net.
+        """
+        widest = 0
+        for first, second in product(*tracks):
+            if first.layer != second.layer or not (ends := self._ends(first, second)):
+                continue
+            (a, b), _ = ends
+            gap = math.dist((a.x, a.y), (b.x, b.y)) - width
+            if gap <= widest:
+                continue
+            layer = first.layer
+            parts = [
+                *((part, width // 2) for part in chain(*tracks) if part.layer == layer),
+                *((Segment(via, via, layer), size // 2) for via in vias),
+            ]
+            # KiCad looks at one of the two ends; which one is not worth relying on.
+            if not all(
+                self._parted(line, parts, ends) or crosses(line)
+                for line in (Segment(*end, layer) for end in ends)
+            ):
+                widest = gap
+        return widest
+
+    @staticmethod
+    def _ends(first: Segment, second: Segment) -> list[tuple[Point, Point]] | None:
+        """The points across from each other where two parallel tracks begin and stop to
+        lie side by side; None for any others."""
+        heading = GridRouter._direction(first.start, first.end)
+        lanes = [Lane.through(part.start, heading) for part in (first, second)]
+        if (GridRouter._direction(second.start, second.end) - heading) % 4 or (
+            lanes[0] == lanes[1]
+        ):
+            return None
+
+        def along(place: Point) -> int:
+            """How far a place lies ahead of the start of the first track."""
+            return lanes[0].along(first.start, place)
+
+        lows, highs = zip(
+            *(sorted((part.start, part.end), key=along) for part in (first, second))
+        )
+        low, high = max(lows, key=along), min(highs, key=along)
+        if along(low) >= along(high):
+            return None
+        return [tuple(lane.foot(end) for lane in lanes) for end in (low, high)]
+
+    @staticmethod
+    def _parted(line: Segment, parts, ends) -> bool:
+        """Whether one of some parts, each with the distance in nm to the edge of its
+        copper, parts the two tracks that a line joins."""
+        return any(
+            segments_near(line, part, reach - 1)
+            and not any(
+                _point_near_segment(place, part.start, part.end, reach + 1)
+                for place in chain(*ends)
+            )
+            for part, reach in parts
+        )
+
+
+coupled_gap = CoupledGap()

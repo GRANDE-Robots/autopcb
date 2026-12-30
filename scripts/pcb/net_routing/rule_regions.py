@@ -348,6 +348,8 @@ class RegionIndex:
 
     def _nearby(self, layer: str, first: Point, last: Point, margin=0) -> set[Region]:
         """The regions on a layer in the squares around two points."""
+        if not self:
+            return set()
         return {
             region
             for square in self._squares(

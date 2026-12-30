@@ -415,6 +415,31 @@ class RoutingRules:
         )
         return width, max(gap, between), between
 
+    def widest_gap(self, nets: tuple[str, str]) -> int | None:
+        """The largest gap in nm that the rules allow a pair on both outer layers, or None
+        for any, as for nets that KiCad does not pair by name.
+
+        A rule for a courtyard or an area counts everywhere where it allows more.
+        """
+        if self.mates.get(nets[0]) != nets[1]:
+            return None
+        layers = [
+            self.choices(
+                "diff_pair_gap",
+                "maximum",
+                *(self.track(net, layer, possible=self.selectors) for net in nets),
+            )
+            for layer in ("F.Cu", "B.Cu")
+        ]
+        return min(
+            (
+                max(rule.maximum for rule in found)
+                for found in layers
+                if None not in found
+            ),
+            default=None,
+        )
+
     def pair_clearance(
         self, nets: tuple[str, str], kinds: tuple[str, str], between: int
     ) -> int:

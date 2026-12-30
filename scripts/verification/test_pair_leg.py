@@ -7,7 +7,7 @@ import math
 import unittest
 from dataclasses import replace
 
-from pcb.net_routing.pair_geometry import segments_near
+from pcb.net_routing.pair_geometry import coupled_gap, segments_near
 from pcb.net_routing.pair_leg import (
     Couple,
     LegRoom,
@@ -120,6 +120,104 @@ class PairLegTests(unittest.TestCase):
                 self.assertLess(max(self.lengths(copper)), longest)
                 ends = self.chip(swapped)[1].ends
                 self.assertEqual(tuple(track[-1].end for track in copper.tracks), ends)
+
+    def turned(self, distance, width, rules, *walls):
+        """The leg between two rows of pads that do not face each other, and the widest
+        gap in mm that KiCad measures on it.
+
+        Inputs:
+            distance, width: between the pads of a row and of a pad, in mm.
+        """
+        pads, couples = [], []
+        for name, x, y in (("U1", 5, 12), ("U2", 15, 18)):
+            sides = (P, y - distance / 2), (N, y + distance / 2)
+            pads += [self.box(x, at, 1.4, width, net) for net, at in sides]
+            ends = tuple(self.point(x, at) for _, at in sides)
+            couples.append(Couple(name, (FRONT,), ends, mm(width / 2) - LegRoom.RIM))
+        copper = PairLeg(self.room([*pads, *walls], rules=rules))(
+            *([one] for one in couples)
+        )
+        measured = [
+            [
+                part
+                for part in track
+                if not any(
+                    GridRouter._intersects_box(part.start, part.start, pad, 0)
+                    and GridRouter._intersects_box(part.end, part.end, pad, 0)
+                    for pad in pads
+                )
+            ]
+            for track in copper.tracks
+        ]
+        return (
+            coupled_gap(tuple(measured), rules.width, [], 0, lambda line: False) / 1e6
+        )
+
+    def test_a_turn_beside_the_pads_keeps_the_largest_gap(self):
+        free = PairRules((P, N), mm(0.15), mm(0.2), mm(0.2), mm(0.15), self.VIAS)
+        tight = replace(free, widest=mm(0.25))
+        # Copper that leaves the first row no room to go straight on.
+        ahead = self.box(7.3, 12, 0.4, 1.2), self.box(3.9, 12, 0.4, 4)
+        for distance, walls in ((0.5, ahead), (0.65, ()), (0.8, ())):
+            with self.subTest(distance=distance):
+                gap = self.turned(distance, 0.3, free, *walls)
+                self.assertAlmostEqual(gap, distance - 0.15, delta=1e-5)
+                self.assertLess(self.turned(distance, 0.3, tight, *walls), 0.2505)
+
+    def test_pads_too_near_for_the_largest_gap_are_refused_with_the_rule(self):
+        near = PairRules((P, N), mm(0.125), mm(0.21), mm(0.21), mm(0.2), self.VIAS)
+        self.assertAlmostEqual(self.turned(0.4, 0.25, near), 0.275, delta=1e-5)
+        with self.assertRaisesRegex(
+            PairBlocked,
+            "away from the pads of U1; a custom rule allows a gap of 0.25 mm at most, "
+            "and some ways need 0.275 mm",
+        ):
+            self.turned(0.4, 0.25, replace(near, widest=mm(0.25)))
+
+    def test_a_pad_or_via_between_two_tracks_parts_them(self):
+        tracks = tuple(
+            (Segment(self.point(10, y), self.point(14, y), FRONT),) for y in (15, 17)
+        )
+        rules = replace(self.RULES, widest=mm(0.2))
+        along = self.box(12, 16, 5, 0.4)
+        for name, wall, parted in (
+            ("a pad beside all of it", along, True),
+            ("a pad at one end", self.box(10, 16, 1, 0.4), False),
+            ("a pad on the other side", replace(along, layers=(BACK,)), False),
+            # KiCad looks for pads, vias and tracks, not for pours.
+            ("a pour", replace(along, kind="shape"), False),
+            ("the box around an arc", replace(along, kind="copper"), False),
+            (
+                "an opening in the solder mask",
+                replace(
+                    along,
+                    kind="copper",
+                    centerline=(self.point(9.7, 16), self.point(14.3, 16)),
+                    copper_radius=mm(0.2),
+                    boundary_only=True,
+                ),
+                False,
+            ),
+        ):
+            with self.subTest(name):
+                room = self.room([wall], (FRONT, BACK), rules)
+                self.assertEqual(room(PairCopper(tracks)), parted)
+        # Vias of the pair beside both ends, on tracks of the other layer.
+        for off, parted in ((0.2, True), (0.8, False)):
+            with self.subTest("vias of the pair", off=off):
+                vias = tuple((self.point(x, 16),) for x in (10 - off, 14 + off))
+                room = self.room([], (FRONT, BACK), rules)
+                self.assertEqual(room(PairCopper(tracks, vias)), parted)
+        # A via beside the line between two diagonal tracks, which its square meets.
+        tracks = tuple(
+            (Segment(self.point(x, y), self.point(x + 0.05, y + 0.05), FRONT),)
+            for x, y in ((12, 15), (13.4, 13.6))
+        )
+        for x, parted in ((12.85, True), (12.975, False)):
+            with self.subTest("a via beside diagonal tracks", x=x):
+                via = replace(self.box(x, x + 1.6, 0.6, 0.6), kind="via")
+                room = self.room([via], rules=rules)
+                self.assertEqual(room(PairCopper(tracks)), parted)
 
     def test_a_leg_needs_a_gap_that_is_wide_enough_for_both_tracks(self):
         def walls(gap):
@@ -238,6 +336,23 @@ class PairLegTests(unittest.TestCase):
             with self.subTest(size=size):
                 room = self.room([pad])
                 self.assertEqual(room(PairCopper((track, ()))), clear)
+
+    def test_an_opening_drawn_in_the_solder_mask_is_no_earlier_track(self):
+        """It has the net of the pad that it lays bare, at any angle."""
+        ends = self.point(14, 15.9), self.point(15, 16.1)
+        opening = Obstacle(
+            self.point(13.9, 15.8),
+            self.point(15.1, 16.2),
+            (FRONT,),
+            P,
+            centerline=ends,
+            copper_radius=mm(0.05),
+            boundary_only=True,
+        )
+        track = Segment(self.point(14, 16), self.point(16, 16), FRONT)
+        for widest in (None, mm(0.2)):
+            room = self.room([opening], rules=replace(self.RULES, widest=widest))
+            self.assertTrue(room(PairCopper(((track,), ()))))
 
     def test_a_leg_does_not_run_along_the_track_of_an_earlier_one(self):
         def track(*ends):

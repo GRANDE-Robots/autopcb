@@ -225,6 +225,9 @@ class Budget:
         finished_at: monotonic time the search stopped, or None while running.
         slice_deadline: monotonic deadline of the current time slice, or None.
         slice_limit: name recorded when the slice deadline is reached.
+        work: cells of relaxed maps that the searches visited; a search state counts
+            as ``GridRouter.STATE_WORK`` of them.
+        work_limit: work at which the current search ends, or None.
     """
 
     limits: Limits
@@ -240,21 +243,36 @@ class Budget:
     finished_at: float | None = None
     slice_deadline: float | None = None
     slice_limit: str = "net_seconds"
+    work: int = 0
+    work_limit: int | None = None
 
     def hit_limit(self, name: str) -> None:
         """Record each limit event, even when the same limit was hit before."""
         self.limits_hit.add(name)
         self.limit_events += 1
 
-    def check(self) -> None:
-        """Raise BudgetExhausted when the search time or the current time slice is used
-        up."""
+    def check(self, work: int = 0) -> None:
+        """Count work, and raise BudgetExhausted when the search time, the current time
+        slice or the work of the current search is used up."""
+        self.work += work
         if time.monotonic() - self.started >= self.limits.seconds:
             self.hit_limit("seconds")
             raise BudgetExhausted("Search time budget exhausted")
         if self.slice_deadline is not None and time.monotonic() >= self.slice_deadline:
             self.hit_limit(self.slice_limit)
             raise BudgetExhausted("This search's share of the batch time is exhausted")
+        if self.work_limit is not None and self.work >= self.work_limit:
+            self.hit_limit("search_work")
+            raise BudgetExhausted("This search has done its share of work")
+
+    @contextmanager
+    def work_slice(self, work: int):
+        """End a search after some work, which takes the same steps on any computer."""
+        self.work_limit = self.work + work
+        try:
+            yield
+        finally:
+            self.work_limit = None
 
     @contextmanager
     def order_slice(self, *, reserve_alternative: bool):
@@ -366,9 +384,9 @@ class Budget:
         """Summarize the search.
 
         Outputs:
-            A mapping of path calls, expanded states, cache hits, pruned candidates,
-            limits hit, failures with details, elapsed seconds (rounded to ms), and
-            optimality, which is always not_proven.
+            A mapping of path calls, expanded states, search work, cache hits, pruned
+            candidates, limits hit, failures with details, elapsed seconds (rounded to
+            ms), and optimality, which is always not_proven.
         """
         ended = self.finished_at if self.finished_at is not None else time.monotonic()
         elapsed = ended - self.started
@@ -378,6 +396,7 @@ class Budget:
         return {
             "path_calls": self.calls,
             "expanded_states": self.expanded,
+            "search_work": self.work,
             "cache_hits": self.cache_hits,
             "pruned_candidates": self.pruned,
             "limits_hit": sorted(observed_limits),

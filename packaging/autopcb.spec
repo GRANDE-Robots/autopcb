@@ -1,8 +1,9 @@
 """autopcb.spec: describe the AutoPCB program folder that PyInstaller builds.
 
-``build_desktop.py`` runs it with the icon file as its only argument. The folder holds
-the command-line program ``AutoPCB``, on Windows also ``AutoPCBw``, which opens the
-desktop window without a console, and the engine's Python sources without their tests.
+``build_desktop.py`` runs it with the icon file and, on Windows, the file of the
+programs' version resource. The folder holds the command-line program ``AutoPCB``, on
+Windows also ``AutoPCBw``, which opens the desktop window without a console, and the
+engine's Python sources without their tests.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -46,6 +47,7 @@ programs = [
         name=name,
         console=console,
         icon=sys.argv[1],
+        version=sys.argv[2] if sys.platform == "win32" else None,
     )
     for name, console in (("AutoPCB", True), ("AutoPCBw", False))
     if console or sys.platform == "win32"

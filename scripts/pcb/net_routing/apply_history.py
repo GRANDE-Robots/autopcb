@@ -1,4 +1,5 @@
-"""apply_history.py: keep every board that Apply or Undo replaces, and find the way back.
+"""apply_history.py: keep every board that Apply or Undo replaces, find the way back,
+and say why one of them could not be written.
 
 A replacement is written down before it is done: a copy of the board before, and beside
 it a record of what the board was and becomes. A power loss in between leaves a record of
@@ -11,12 +12,51 @@ from __future__ import annotations
 
 import contextlib
 from datetime import datetime, timezone
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import time
 from typing import Iterator
+
+
+class WriteFailure:
+    """Why Apply or Undo could not write a file, told with what to do about it."""
+
+    FULL = (errno.ENOSPC, errno.EDQUOT)
+    PROTECTED = (errno.EACCES, errno.EPERM, errno.EROFS)
+
+    def __call__(
+        self, number: int, what: str, changed: bool = False, place: str = "folder"
+    ) -> str | None:
+        """The message for a full disk or a write protection.
+
+        Inputs:
+            number: ``errno`` of the write that failed.
+            what: What AutoPCB could not do, without a full stop.
+            changed: Whether the saved board was changed all the same.
+            place: What is write-protected, ``folder`` or ``file``.
+        Outputs:
+            The message, or None when the number stands for another reason.
+        """
+        if number in self.FULL:
+            cause, advice = "the disk is full", "Free some space"
+        elif number in self.PROTECTED:
+            cause, advice = f"the {place} is write-protected", "Make it writable"
+        else:
+            return None
+        board, then = "The board was not changed", "try again"
+        if changed:
+            # Trying again would apply or undo a second time.
+            board, then = (
+                "The saved board has changed",
+                "load the board again and check it",
+            )
+        return f"{what}, because {cause}. {board}. {advice}, then {then}."
+
+
+write_failure = WriteFailure()
 
 
 class ApplyHistory:
@@ -100,9 +140,10 @@ class ApplyHistory:
                 copy.unlink(missing_ok=True)
                 raise
         except OSError as error:
+            what = f"AutoPCB cannot keep a copy of the board in {self.folder}"
             raise OSError(
-                f"AutoPCB cannot keep a copy of the board in {self.folder}: "
-                f"{error.strerror}. The board was not changed."
+                write_failure(error.errno, what)
+                or f"{what}: {error.strerror}. The board was not changed."
             ) from error
         return copy
 

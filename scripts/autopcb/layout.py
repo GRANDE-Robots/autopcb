@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+import errno
 import json
 import os
 from pathlib import Path
@@ -18,13 +19,16 @@ import shutil
 import signal
 import subprocess
 import tempfile
+from uuid import uuid4
 
 from autopcb.jobs import inspect, write_json
 from autopcb.native import Native, engine_path
 from autopcb.policy import RoutingPolicy
 from autopcb.worker_modules import worker_modules
+from core.export_helpers import sha
 from core.paths import CACHE_ENV, ProjectStorage
 from core.project import ENTRY_ENV, ProjectPaths
+from pcb.net_routing.apply_history import write_failure
 
 
 @dataclass(frozen=True)
@@ -88,6 +92,79 @@ class RouterLog:
         """Pass on the last records and close the log."""
         self()
         self.stream.close()
+
+
+class SaveFailure:
+    """What to tell when a full disk or a write protection stopped Apply or Undo.
+
+    The job that replaces the board runs in KiCad's Python, which passes on only the
+    words of its error, often those of the system.
+    """
+
+    # What Python says when no temporary folder takes even four bytes: a full disk.
+    NO_TEMPORARY = "No usable temporary directory"
+
+    def __init__(self, board: Path):
+        """Remember the saved board, to tell afterwards whether it was changed."""
+        self.board, self.saved = board, self._content(board)
+
+    @staticmethod
+    def _content(board: Path) -> str | None:
+        """The hash of the saved board, or None without one."""
+        return sha(board) if board.is_file() else None
+
+    @staticmethod
+    def _says(reason: str, numbers: tuple[int, ...], windows: int) -> bool:
+        """Whether a reason names one of these system errors, by number or in words."""
+        marks = [f"[WinError {windows}]"]
+        for number in numbers:
+            marks += [f"[Errno {number}]", os.strerror(number)]
+        return any(mark in reason for mark in marks)
+
+    def _protected(self) -> bool:
+        """Whether the board's folder refuses a new file, which a save makes first.
+
+        Only a try tells: Windows and a locked folder refuse what permissions allow.
+        """
+        probe = self.board.with_name(f".board-write-{uuid4().hex}.tmp")
+        try:
+            probe.touch(exist_ok=False)
+        except OSError as error:
+            return error.errno in write_failure.PROTECTED
+        probe.unlink()
+        return False
+
+    def _locked(self, reason: str) -> bool:
+        """Whether the system refused to put the new board in place of a locked one.
+
+        Windows and macOS refuse that for a read-only or locked file; Linux only for
+        an immutable one.
+        """
+        target = reason.partition(" -> ")[2]
+        return self.board.name in target and not os.access(self.board, os.W_OK)
+
+    def __call__(self, reason: str) -> str | None:
+        """The words for the user.
+
+        Inputs:
+            reason: Why the job stopped.
+        Outputs:
+            The message, or None when the reason is to be passed on as it is.
+        """
+        denied = self._says(reason, write_failure.PROTECTED, 5)
+        number, place = errno.EACCES, "folder"
+        if self._says(reason, write_failure.FULL, 112) or self.NO_TEMPORARY in reason:
+            number, what = errno.ENOSPC, "AutoPCB could not save"
+        elif denied and self._protected():
+            what = f"AutoPCB cannot save in {self.board.parent}"
+        elif denied and self._locked(reason):
+            what, place = f"AutoPCB cannot save {self.board}", "file"
+        else:
+            return None
+        changed = self._content(self.board) != self.saved
+        if changed:
+            what = "AutoPCB could not finish"
+        return write_failure(number, what, changed, place)
 
 
 class Layout:
@@ -457,19 +534,26 @@ class Layout:
             arguments: Further arguments of the operation.
         Outputs:
             The report with its kind and production_approved False. Raises RuntimeError
-            with the reason when the board was not replaced.
+            with the reason when the board was not replaced; a full disk and a
+            write-protected folder are told in plain words with what to do.
         """
-        with tempfile.TemporaryDirectory(prefix=f"autopcb-{operation}-") as folder:
-            output = Path(folder) / "report.json"
-            self.native.worker(
-                operation,
-                self.project.entry,
-                output,
-                *arguments,
-                output=output,
-                storage=self.storage,
-            )
-            result = json.loads(output.read_text(encoding="utf-8"))
+        failure = SaveFailure(self.project.board)
+        try:
+            with tempfile.TemporaryDirectory(prefix=f"autopcb-{operation}-") as folder:
+                output = Path(folder) / "report.json"
+                self.native.worker(
+                    operation,
+                    self.project.entry,
+                    output,
+                    *arguments,
+                    output=output,
+                    storage=self.storage,
+                )
+                result = json.loads(output.read_text(encoding="utf-8"))
+        except (OSError, RuntimeError) as error:
+            if told := failure(str(error)):
+                raise RuntimeError(told) from error
+            raise
         if result.get("status") != done:
             raise RuntimeError(result.get("error", "The board was not replaced"))
         return {

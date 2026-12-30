@@ -41,6 +41,7 @@ from urllib.parse import parse_qs, urlsplit
 from autopcb.board_picture import BoardPicture
 from autopcb.findings import VerificationFindings
 from autopcb.kept_preview import KeptPreview
+from autopcb.layout import SaveFailure
 from autopcb.native import engine_path, own_command
 from autopcb.version import VERSION
 from autopcb.workspace import Workspace
@@ -259,11 +260,15 @@ class JobRunner:
             None. The report of a check counts its findings in ``found``. The status
             comes from the report. It is ``failed`` when the report has none or anything
             goes wrong, and ``cancelled`` when the command was ended before it reported.
+            A full disk that stopped an apply is told in plain words.
         """
         arguments = [*self.ACTIONS[job.action]]
         if job.action == "apply":
             arguments.append(run_id)
+        save = None
         try:
+            if job.action == "apply":
+                save = SaveFailure(ProjectPaths(Path(job.project)).board)
             report = self._report(job, *arguments)
             # The page asks for every report again and again, and shows only the counts.
             report.pop("open_items", None)
@@ -273,6 +278,10 @@ class JobRunner:
             status = report.get("status", "failed")
         except Exception as error:  # else the project would stay busy for good
             report, status = {"error": str(error)}, "failed"
+        # On a full disk the command may not even be able to print its report.
+        if save and (reason := report.get("error")):
+            with contextlib.suppress(OSError):
+                report["error"] = save(reason) or reason
         if job.cancelled and status == "failed":
             report, status = {}, "cancelled"
         job.report, job.status = report, status

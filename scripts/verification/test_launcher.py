@@ -57,17 +57,50 @@ class LauncherTests(unittest.TestCase):
             action=action,
         )
 
-    def test_shards_split_the_test_modules_without_overlap(self):
+    def shards(self, folder: Path, count: int) -> list[list[str]]:
+        """Return the modules of each of ``count`` shards of a folder."""
+        return [
+            run.TestShard(f"{part}/{count}").modules(folder)
+            for part in range(1, count + 1)
+        ]
+
+    def test_every_module_is_in_exactly_one_shard(self):
         folder = SCRIPTS / "verification"
         everything = sorted(
             f"verification.{path.stem}" for path in folder.glob("test_*.py")
         )
-        parts = [run.TestShard(f"{k}/3").modules(folder) for k in (1, 2, 3)]
-        self.assertEqual(sorted(sum(parts, [])), everything)
-        self.assertLessEqual(max(map(len, parts)) - min(map(len, parts)), 1)
+        for count in (1, 2, 3, 4):
+            with self.subTest(count=count):
+                parts = self.shards(folder, count)
+                self.assertEqual(sorted(sum(parts, [])), everything)
+                self.assertEqual(parts, self.shards(folder, count))
         for value in ("0/2", "3/2", "a/b", "2"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 run.TestShard(value)
+
+    def test_a_new_module_runs_in_one_shard_without_an_entry(self):
+        with tempfile.TemporaryDirectory(prefix="autopcb-shard-") as tmp:
+            names = ["test_added_later", "test_autoroute_single", "test_cli"]
+            for name in names:
+                (Path(tmp) / f"{name}.py").touch()
+            modules = sum(self.shards(Path(tmp), 2), [])
+        self.assertEqual(sorted(modules), [f"verification.{name}" for name in names])
+
+    def test_the_two_halves_of_the_suite_take_about_as_long(self):
+        seconds = [
+            sum(
+                run.SLOW_TEST_MODULES_S.get(
+                    name.removeprefix("verification."), run.QUICK_TEST_MODULE_S
+                )
+                for name in part
+            )
+            for part in self.shards(SCRIPTS / "verification", 2)
+        ]
+        self.assertLess(abs(seconds[0] - seconds[1]), sum(seconds) / 10, seconds)
+
+    def test_each_timed_module_is_one_of_the_tests(self):
+        modules = {path.stem for path in (SCRIPTS / "verification").glob("test_*.py")}
+        self.assertEqual(set(run.SLOW_TEST_MODULES_S) - modules, set())
 
     def test_a_shard_runs_only_its_modules_and_only_the_first_runs_the_pdf_tests(self):
         commands = []

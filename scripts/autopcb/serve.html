@@ -693,6 +693,7 @@ class Problems {
   async load(project) {
     const asked = this.asked = {};
     this.lost = false;  // whether the computer could not be reached
+    this.read = Date.now();
     if (!project) return this.tell(local.text("no_project"), "empty");
     if (this.project !== project) this.tell(local.text("loading"), "empty");
     this.project = project;
@@ -1120,7 +1121,9 @@ async function loadJobs() {
       selected.checks = checks;
     }
     problems.title(jobs.some((job) => job.project === project && job.action === "verify" && !job.finished));
-    if ((again || problems.lost) && places.current === "problems") problems.load(project);
+    // Read again while they are shown: KiCad and the computer window change the files too.
+    const old = Date.now() - problems.read > 12000;
+    if ((again || problems.lost || old) && places.current === "problems") problems.load(project);
     const last = jobs.find((job) => job.project === project);
     latest.show(last ? headline(last) : "");
     const busy = new Set(jobs.filter((job) => !job.finished).map((job) => job.project));

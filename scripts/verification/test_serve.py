@@ -1663,6 +1663,21 @@ await settled();
         self.assertTrue(online.startswith("ErrorBoardShort2 places"), online)
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_open_problems_are_read_again_for_changes_made_elsewhere(self):
+        found = json.dumps(self.LISTED)
+        again = "asked.length = 0; problems.read -= 13000; await loadJobs();"
+        soon, later, away = self.screen_output(
+            f"{self.CHOSEN} answers.problems = says({found});"
+            "tabs[2].onclick(); await settled(); asked.length = 0; await loadJobs();"
+            "await settled(); return [...asked];",
+            f"{again} await settled(); return [...asked];",
+            f"tabs[0].onclick(); await settled(); {again} await settled(); return asked;",
+        )
+        self.assertEqual(soon, ["jobs"])
+        self.assertEqual(later, ["jobs", "problems"])
+        self.assertEqual(away, ["jobs"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_no_check_is_offered_while_one_runs(self):
         check = {"id": 1, "action": "verify", "project": "a", "status": "running"}
         failed = {**check, "status": "failed", "finished": 1}

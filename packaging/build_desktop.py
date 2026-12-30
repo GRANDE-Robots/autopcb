@@ -18,12 +18,44 @@ import tempfile
 import time
 
 from app_icon import AppIcon
-from third_party import ThirdPartyLicenses
+from third_party import COPYRIGHT, PUBLISHER, ThirdPartyLicenses
 
 ROOT = Path(__file__).resolve().parents[1]
 ICON = ROOT / "scripts" / "autopcb" / "autopcb.svg"
 # The same name as the Android app and on every desktop system.
 APP_ID = "org.granderobots.autopcb"
+
+
+class WindowsVersionResource:
+    """Writes the version resource that Windows shows for the installed programs."""
+
+    def __call__(self, version: str, path: Path) -> Path:
+        """Write the resource of a version in the text form that PyInstaller reads.
+
+        Inputs:
+            version: Project version; its release numbers become the file version.
+            path: The file to write.
+        Outputs:
+            ``path``. Raises ValueError when a release number is not a whole number.
+        """
+        release = InstallerBuilder.release(version).split(".")
+        numbers = tuple(int(part) for part in release) + (0,) * (4 - len(release))
+        strings = (
+            ("CompanyName", PUBLISHER),
+            ("FileDescription", "AutoPCB"),
+            ("FileVersion", version),
+            ("LegalCopyright", COPYRIGHT),
+            ("ProductName", "AutoPCB"),
+            ("ProductVersion", version),
+        )
+        table = ", ".join(f"StringStruct({n!r}, {v!r})" for n, v in strings)
+        path.write_text(
+            f"VSVersionInfo(ffi=FixedFileInfo(filevers={numbers}, prodvers={numbers}),\n"
+            f"    kids=[StringFileInfo([StringTable('040904B0', [{table}])]),\n"
+            "          VarFileInfo([VarStruct('Translation', [1033, 1200])])])\n",
+            encoding="utf-8",
+        )
+        return path
 
 
 class WindowsInstaller:
@@ -97,9 +129,12 @@ class WindowsInstaller:
         spec = bundle.parent / "AutoPCB.iss"
         spec.write_text(
             f"""[Setup]
-AppId=AutoPCB
+AppId={APP_ID}
 AppName=AutoPCB
 AppVersion={version}
+AppPublisher={PUBLISHER}
+AppCopyright={COPYRIGHT}
+VersionInfoVersion={InstallerBuilder.release(version)}
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 DefaultDirName={{localappdata}}\\Programs\\AutoPCB
@@ -359,6 +394,11 @@ class DesktopBuildCommand:
             icon = ICON
             if suffix := {"win32": ".ico", "darwin": ".icns"}.get(sys.platform):
                 icon = AppIcon()(icon, scratch / f"AutoPCB{suffix}")
+            resources = [icon]
+            if on_windows:
+                resources.append(
+                    WindowsVersionResource()(version, scratch / "version.txt")
+                )
             InstallerBuilder.run(
                 sys.executable,
                 "-m",
@@ -370,7 +410,7 @@ class DesktopBuildCommand:
                 scratch / "work",
                 ROOT / "packaging" / "autopcb.spec",
                 "--",
-                icon,
+                *resources,
             )
             bundle = scratch / "dist" / "AutoPCB"
             executable = bundle / ("AutoPCB.exe" if on_windows else "AutoPCB")

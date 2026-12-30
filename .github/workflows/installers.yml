@@ -61,12 +61,26 @@ jobs:
           if ($link.TargetPath -ne "$folder\AutoPCBw.exe" -or $link.Arguments -ne "desktop") {
             throw "The Start menu entry runs $($link.TargetPath) $($link.Arguments)."
           }
+          $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])"
+          $registration = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\org.granderobots.autopcb_is1"
+          $entry = Get-ItemProperty $registration
+          if ($entry.Publisher -ne "GRANDE Robots" -or $entry.DisplayVersion -ne $version) {
+            throw "Windows lists $($entry.DisplayName) $($entry.DisplayVersion) by $($entry.Publisher)."
+          }
+          foreach ($program in "$folder\AutoPCB.exe", "$folder\AutoPCBw.exe") {
+            $info = (Get-Item $program).VersionInfo
+            if ($info.CompanyName -ne "GRANDE Robots" -or $info.ProductName -ne "AutoPCB" -or
+                $info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or
+                $info.LegalCopyright -notlike "*GRANDE Robots*") {
+              throw "$program has the version resource $($info | Out-String)"
+            }
+          }
           foreach ($check in "start", "qualify") {
             python packaging\check_installed.py --program "$folder\AutoPCB.exe" --evidence "$env:RUNNER_TEMP\evidence" $check
             if ($LASTEXITCODE) { exit 1 }
           }
           Start-Process "$folder\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
-          foreach ($left in "$folder\AutoPCB.exe", $shortcut) {
+          foreach ($left in "$folder\AutoPCB.exe", $shortcut, $registration) {
             if (Test-Path $left) { throw "$left is still present." }
           }
       - uses: actions/upload-artifact@v6

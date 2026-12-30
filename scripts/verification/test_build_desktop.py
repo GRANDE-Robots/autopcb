@@ -190,6 +190,53 @@ class MacAppTests(unittest.TestCase):
             self.assertIn(f"macOS {minimum} or later", text, guide)
 
 
+class WindowsInstallerTests(unittest.TestCase):
+    """The installer and the installed programs say who made them and which version."""
+
+    def script(self) -> str:
+        """Return the Inno Setup script of version 1.2.3."""
+        module = packaging_module("build_desktop")
+        with (
+            tempfile.TemporaryDirectory(prefix="autopcb-iss-") as folder,
+            patch.object(module.InstallerBuilder, "run"),
+        ):
+            bundle = Path(folder) / "dist" / "AutoPCB"
+            bundle.mkdir(parents=True)
+            module.WindowsInstaller.build(
+                bundle, Path(folder), "1.2.3.dev4", Path("ISCC"), Path("icon.ico")
+            )
+            return (bundle.parent / "AutoPCB.iss").read_text(encoding="utf-8-sig")
+
+    def test_windows_knows_the_app_by_the_id_of_the_other_systems(self):
+        lines = self.script().splitlines()
+        self.assertIn("AppId=org.granderobots.autopcb", lines)
+        self.assertIn("AppPublisher=GRANDE Robots", lines)
+        self.assertIn("AppVersion=1.2.3.dev4", lines)
+        self.assertIn("VersionInfoVersion=1.2.3", lines)
+
+    def test_the_manual_check_looks_for_the_uninstall_entry_of_that_id(self):
+        app_id = re.search(r"^AppId=(.+)$", self.script(), re.MULTILINE).group(1)
+        check = (PACKAGING / "check_windows_release.ps1").read_text(encoding="utf-8")
+        self.assertIn(rf"\CurrentVersion\Uninstall\{app_id}_is1'", check)
+
+    def test_the_programs_carry_the_version_company_product_and_copyright(self):
+        module = packaging_module("build_desktop")
+        with tempfile.TemporaryDirectory(prefix="autopcb-version-") as folder:
+            resource = module.WindowsVersionResource()(
+                "1.2.3.dev4", Path(folder) / "version.txt"
+            ).read_text(encoding="utf-8")
+        self.assertIn("filevers=(1, 2, 3, 0)", resource)
+        self.assertIn("prodvers=(1, 2, 3, 0)", resource)
+        for name, value in (
+            ("CompanyName", "GRANDE Robots"),
+            ("ProductName", "AutoPCB"),
+            ("FileVersion", "1.2.3.dev4"),
+            ("ProductVersion", "1.2.3.dev4"),
+            ("LegalCopyright", "Copyright (C) 2026 GRANDE Robots and Aaron John Sabu"),
+        ):
+            self.assertIn(f"StringStruct('{name}', '{value}')", resource)
+
+
 class ThirdPartyLicensesTests(unittest.TestCase):
     """Every bundled file needs an owner, and every owner but AutoPCB a license text."""
 

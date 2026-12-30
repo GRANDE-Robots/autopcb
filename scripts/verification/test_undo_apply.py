@@ -21,6 +21,7 @@ from autopcb.kept_preview import KeptPreview
 from autopcb.layout import Layout
 from autopcb.workspace import Workspace
 from core.paths import ProjectStorage
+from core import pcb_io
 from core.pcb_io import BoardSaveGuard
 from core.project import ProjectPaths
 from pcb import open_editor
@@ -177,6 +178,33 @@ class UndoApplyTests(unittest.TestCase):
             self.assertEqual(self.board.read_bytes(), saved)
             action()  # the folder takes new files again
             self.assertEqual(self.board.read_bytes(), board)
+
+    def test_a_locked_board_file_gets_advice_that_works(self):
+        layout = self.command()
+
+        def locked(staged, target):
+            """Refuse as Windows and macOS do for a board that is locked."""
+            raise PermissionError(
+                errno.EPERM,
+                "Operation not permitted",
+                str(staged),
+                None,
+                str(target),
+            )
+
+        with (
+            patch.object(pcb_io, "replace_file", locked),
+            patch.object(os, "access", return_value=False),
+        ):
+            self.assertEqual(
+                self.told(layout.undo),
+                f"AutoPCB cannot save {self.board}, because the file is "
+                "write-protected. The board was not changed. Make it writable, then "
+                "try again.",
+            )
+        self.assertEqual(self.board.read_bytes(), self.boards[2])
+        layout.undo()  # the file can be replaced again
+        self.assertEqual(self.board.read_bytes(), self.boards[1])
 
     def test_a_disk_that_fills_after_the_save_is_not_called_unchanged(self):
         def full():

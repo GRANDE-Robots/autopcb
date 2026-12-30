@@ -27,20 +27,23 @@ class WriteFailure:
     FULL = (errno.ENOSPC, errno.EDQUOT)
     PROTECTED = (errno.EACCES, errno.EPERM, errno.EROFS)
 
-    def __call__(self, number: int, what: str, changed: bool = False) -> str | None:
-        """The message for a full disk or a write-protected folder.
+    def __call__(
+        self, number: int, what: str, changed: bool = False, place: str = "folder"
+    ) -> str | None:
+        """The message for a full disk or a write protection.
 
         Inputs:
             number: ``errno`` of the write that failed.
             what: What AutoPCB could not do, without a full stop.
             changed: Whether the saved board was changed all the same.
+            place: What is write-protected, ``folder`` or ``file``.
         Outputs:
             The message, or None when the number stands for another reason.
         """
         if number in self.FULL:
             cause, advice = "the disk is full", "Free some space"
         elif number in self.PROTECTED:
-            cause, advice = "the folder is write-protected", "Make it writable"
+            cause, advice = f"the {place} is write-protected", "Make it writable"
         else:
             return None
         board, then = "The board was not changed", "try again"

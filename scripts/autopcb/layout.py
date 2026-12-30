@@ -95,7 +95,7 @@ class RouterLog:
 
 
 class SaveFailure:
-    """What to tell when a full disk or a write-protected folder stopped Apply or Undo.
+    """What to tell when a full disk or a write protection stopped Apply or Undo.
 
     The job that replaces the board runs in KiCad's Python, which passes on only the
     words of its error, often those of the system.
@@ -134,6 +134,15 @@ class SaveFailure:
         probe.unlink()
         return False
 
+    def _locked(self, reason: str) -> bool:
+        """Whether the system refused to put the new board in place of a locked one.
+
+        Windows and macOS refuse that for a read-only or locked file; Linux only for
+        an immutable one.
+        """
+        target = reason.partition(" -> ")[2]
+        return self.board.name in target and not os.access(self.board, os.W_OK)
+
     def __call__(self, reason: str) -> str | None:
         """The words for the user.
 
@@ -142,16 +151,20 @@ class SaveFailure:
         Outputs:
             The message, or None when the reason is to be passed on as it is.
         """
+        denied = self._says(reason, write_failure.PROTECTED, 5)
+        number, place = errno.EACCES, "folder"
         if self._says(reason, write_failure.FULL, 112) or self.NO_TEMPORARY in reason:
             number, what = errno.ENOSPC, "AutoPCB could not save"
-        elif self._says(reason, write_failure.PROTECTED, 5) and self._protected():
-            number, what = errno.EACCES, f"AutoPCB cannot save in {self.board.parent}"
+        elif denied and self._protected():
+            what = f"AutoPCB cannot save in {self.board.parent}"
+        elif denied and self._locked(reason):
+            what, place = f"AutoPCB cannot save {self.board}", "file"
         else:
             return None
         changed = self._content(self.board) != self.saved
         if changed:
             what = "AutoPCB could not finish"
-        return write_failure(number, what, changed)
+        return write_failure(number, what, changed, place)
 
 
 class Layout:

@@ -7,7 +7,13 @@ from __future__ import annotations
 
 from PySide6.QtCore import QObject, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QSizePolicy, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QSizePolicy,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from autopcb.reflow import Reflow
 
@@ -230,9 +236,12 @@ class Places(QObject):
         """Show the page of a place and mark its button.
 
         The keyboard's focus follows from one place button to another, or two of them
-        would look chosen.
+        would look chosen. It also moves to the button when the page that has it goes,
+        which would else leave it on whatever comes next.
         """
-        if any(button.hasFocus() for button in self.buttons):
+        focus = QApplication.focusWidget()
+        leaves = index != self.current and focus and self.page.isAncestorOf(focus)
+        if focus in self.buttons or leaves:
             self.buttons[index].setFocus()
         self.buttons[index].setChecked(True)
         if index != self.current:

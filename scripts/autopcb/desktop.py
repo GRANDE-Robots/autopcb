@@ -373,7 +373,27 @@ class Desktop(QMainWindow):
         self.route_box.removeWidget(self.route_controls)
         below = self.route_box.indexOf(self.split) + 1 if narrow else 0
         self.route_box.insertWidget(below, self.route_controls)
+        self.order_route_keys()
         self.choose_drawing(self.preview_chosen)
+
+    def order_route_keys(self) -> None:
+        """Let the Tab key go over the Route tab as it reads: in a narrow window the
+        drawing comes before the controls.
+        """
+        drawing = (*self.drawing_buttons, self.before, self.after)
+        controls = (
+            self.load_button,
+            self.preview_button,
+            self.resume,
+            self.apply_button,
+            self.move_parts,
+            self.undo_button,
+        )
+        parts = drawing + controls if self.narrow else controls + drawing
+        before = self.open_button
+        for part in parts:
+            self.setTabOrder(before, part)
+            before = part
 
     def stack_findings(self, stacked: bool) -> None:
         """Write each finding in one column, or in a column for each part of it."""
@@ -665,7 +685,7 @@ class Desktop(QMainWindow):
         controls = QVBoxLayout(self.route_controls)
         controls.setContentsMargins(0, 0, 0, 0)
         bar = Reflow()
-        self.button(
+        self.load_button = self.button(
             "Load saved board",
             lambda: self.start_on_project("inspect", self.show_saved),
             bar,

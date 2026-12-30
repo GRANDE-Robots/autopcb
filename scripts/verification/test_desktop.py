@@ -1923,6 +1923,55 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         self.assertLess(seen.index(window.open_button), order[0])
 
+    def test_a_command_key_leaves_the_focus_with_the_place_that_it_shows(self):
+        window = self._window()
+        window.show()
+        window.activateWindow()
+        self.assertTrue(self.qtest.qWaitForWindowActive(window))
+        window.places.show_page(window.DESCRIBE)
+        window.requirements.setFocus()
+        control = self.qt.Qt.KeyboardModifier.ControlModifier
+        self.qtest.keyClick(window.requirements, self.qt.Qt.Key.Key_3, control)
+        self.assertEqual(window.places.current, window.ROUTE)
+        self.assertTrue(window.places.buttons[window.ROUTE].hasFocus())
+
+    def _tabbed(self, window):
+        """What the Tab key reaches from the button that opens a project."""
+        window.open_button.setFocus()
+        seen = [window.open_button]
+        while len(seen) < 30:
+            self.qtest.keyClick(seen[-1], self.qt.Qt.Key.Key_Tab)
+            part = self.app.focusWidget()
+            if part in seen:
+                break
+            seen.append(part)
+        return seen
+
+    def test_the_tab_key_follows_the_route_tab_as_it_reads_in_either_layout(self):
+        window = self._dressed_window()
+        window.show_preview(self.board(10))
+        window.preview_button.setEnabled(True)
+        window.activateWindow()
+        self.assertTrue(self.qtest.qWaitForWindowActive(window))
+        saved, preview = window.drawing_buttons
+        for width in (560, 1280, 560):
+            with self.subTest(width=width):
+                window.resize(width, 700)
+                for _ in range(3):
+                    self.app.processEvents()
+                seen = self._tabbed(window)
+                drawn = [
+                    seen.index(part)
+                    for part in (window.before, window.after)
+                    if part in seen
+                ]
+                controls = seen.index(window.preview_button)
+                if window.narrow:
+                    self.assertLess(seen.index(saved), max(drawn))
+                    self.assertLess(max(drawn), controls)
+                else:
+                    self.assertLess(controls, min(drawn))
+
     def test_the_tab_key_goes_on_from_the_requirements(self):
         window = self._window()
         window.show()

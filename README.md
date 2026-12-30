@@ -79,7 +79,7 @@ With an installer you need only KiCad 10. From the source tree:
 Install KiCad 10. Then take the file for your system from the [releases](https://github.com/GRANDE-Robots/autopcb/releases). If none is listed there yet, install from the source tree as described below.
 
 - Windows: run the `.exe`. It is not signed; if Windows shows "Windows protected your PC", choose More info, then Run anyway. Start AutoPCB from the Start menu.
-- macOS: open the `arm64` disk image on Apple silicon or the `x86_64` one on Intel, and drag AutoPCB to Applications. If macOS blocks the first start because the app is not notarized, allow it under System Settings > Privacy & Security > Open Anyway.
+- macOS 14.4 or later: open the `arm64` disk image on Apple silicon or the `x86_64` one on Intel, and drag AutoPCB to Applications. If macOS blocks the first start because the app is not notarized, allow it under System Settings > Privacy & Security > Open Anyway.
 - Ubuntu 24.04: install the `.deb` with the commands below and start AutoPCB from the application menu. The package takes KiCad 10 from KiCad's archive:
 
 ```bash

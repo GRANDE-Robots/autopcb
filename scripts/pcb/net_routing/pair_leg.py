@@ -276,7 +276,7 @@ class LegRoom:
             [
                 Segment(*item.centerline, item.layers[0])
                 for item in own
-                if item.kind == "copper" and item.centerline
+                if self._is_track(item)
             ]
             for own in self._own
         ]
@@ -347,7 +347,9 @@ class LegRoom:
                 for first, second in combinations(chain(*copper.vias), 2)
             )
             and all(self._via_clear(via) for vias in copper.vias for via in vias)
-            and not any(map(self._breaks_style, tracks, self._own, copper.vias))
+            and not any(
+                map(self._breaks_style, tracks, self._own, self._drawn, copper.vias)
+            )
             and (rules.widest is None or self._together(copper))
         )
 
@@ -382,11 +384,38 @@ class LegRoom:
         """Whether a line crosses a pad, a via or a track of another net."""
         there = self._track._spatial[line.layer]
         return any(
-            item.kind in {"pad", "via", "copper"}
-            and GridRouter._intersects_box(line.start, line.end, item, 0)
+            (item.kind in {"pad", "via"} or self._is_track(item))
+            and self._meets(line, item)
             for cell in self._track._spatial_cells(line.start, line.end)
             for item in there.get(cell, ())
         )
+
+    @staticmethod
+    def _is_track(item: Obstacle) -> bool:
+        """Whether an obstacle has the shape of a straight track, or of a via of an
+        earlier leg.
+
+        That of an arc is only a box around it, and that of an opening in the solder
+        mask is no copper.
+        """
+        return (
+            item.kind == "copper"
+            and item.centerline is not None
+            and not item.boundary_only
+        )
+
+    @staticmethod
+    def _meets(line: Segment, item: Obstacle) -> bool:
+        """Whether a line meets the copper of an obstacle.
+
+        Of a square only the circle in it counts, as the obstacle of a via is the square
+        around it.
+        """
+        size = item.upper.x - item.lower.x
+        if item.lines or item.corner_radius or size != item.upper.y - item.lower.y:
+            return GridRouter._intersects_box(line.start, line.end, item, 0)
+        centre = Point(item.lower.x + size // 2, item.lower.y + size // 2)
+        return _point_near_segment(centre, line.start, line.end, size // 2 - 1)
 
     @classmethod
     def _on_pad(cls, part: Segment, item: Obstacle) -> bool:
@@ -399,7 +428,11 @@ class LegRoom:
         return all(GridRouter._intersects_box(end, end, item, 0) for end in ends)
 
     def _breaks_style(
-        self, track: tuple[Segment, ...], own: list[Obstacle], vias: tuple[Point, ...]
+        self,
+        track: tuple[Segment, ...],
+        own: list[Obstacle],
+        drawn: list[Segment],
+        vias: tuple[Point, ...],
     ) -> bool:
         """Whether a track has a staircase or runs along a track of an earlier leg.
 
@@ -408,18 +441,18 @@ class LegRoom:
 
         Inputs:
             own: the copper of the net that is there already.
+            drawn: the tracks in it.
             vias: the vias of the track.
         """
         bends, reach = [], self.rules.vias.size // 2
         for part in track:
-            there = [item for item in own if part.layer in item.layers]
-            if any(self._along(part, item) for item in there if item.kind != "pad"):
+            if any(self._along(part, other) for other in drawn):
                 return True
             at = part.start
             if any(
                 GridRouter._intersects_box(at, at, item, 0)
-                for item in there
-                if item.kind == "pad"
+                for item in own
+                if item.kind == "pad" and part.layer in item.layers
             ) or any(math.dist((at.x, at.y), (via.x, via.y)) <= reach for via in vias):
                 if GridRouter.staircase_count(bends):
                     return True
@@ -428,12 +461,10 @@ class LegRoom:
         return bool(GridRouter.staircase_count(bends))
 
     @staticmethod
-    def _along(part: Segment, item: Obstacle) -> bool:
+    def _along(part: Segment, earlier: Segment) -> bool:
         """Whether a piece of track and an earlier one overlap on one line."""
-        if item.centerline is None or item.centerline[0] == item.centerline[1]:
-            return False
         line, first, last = _line(part)
-        other, start, end = _line(Segment(*item.centerline, part.layer))
+        other, start, end = _line(earlier)
         return line == other and max(first, start) < min(last, end)
 
     def _via_clear(self, via: Point) -> bool:
@@ -694,8 +725,8 @@ class PairLeg:
             return ""
         return (
             f"; a custom rule allows a gap of {rules.widest / 1e6:g} mm at most, and some "
-            f"ways need {apart / 1e6:.3g} mm beside the pads or vias, which a later rule "
-            "for the courtyards there can allow"
+            f"ways need {round(apart / 1e6, 3):g} mm beside the pads or vias, which a "
+            "later rule for the courtyards there can allow"
         )
 
     @staticmethod

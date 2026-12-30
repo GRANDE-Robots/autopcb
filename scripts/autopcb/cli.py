@@ -1,9 +1,9 @@
 """cli.py: the installed AutoPCB command and its machine-readable job interface.
 
-Every action prints one JSON report on standard output. While ``route`` runs, it also
-prints the router's progress on standard error, one JSON record per line. The process
-exits with 0 for a finished action, 2 for a blocked, stalled, interrupted, failed or
-incomplete one, and 130 for a cancelled one.
+Every action prints one JSON report on standard output. While ``route``, ``verify`` or
+``export`` runs, it also prints its progress on standard error, one JSON record per
+line. The process exits with 0 for a finished action, 2 for a blocked, stalled,
+interrupted, failed or incomplete one, and 130 for a cancelled one.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -469,7 +469,9 @@ class ActionRunner:
         if args.action == "inspect":
             return jobs.inspect(native, project, storage)
         if args.action == "verify":
-            report = jobs.verify(native, project, storage=storage)
+            report = jobs.verify(
+                native, project, storage=storage, watch=ProgressOutput()
+            )
             target = storage.results / "verification.json"
             jobs.publish_report(target, report)
             return {**report, "report": str(target)}
@@ -510,7 +512,14 @@ class ActionRunner:
             return report
         target = args.output or workspace.export_output(project, args.draft)
         return {
-            **jobs.export(native, project, target, draft=args.draft, storage=storage),
+            **jobs.export(
+                native,
+                project,
+                target,
+                draft=args.draft,
+                storage=storage,
+                watch=ProgressOutput(),
+            ),
             "package": str(target.resolve()),
         }
 

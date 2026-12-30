@@ -215,12 +215,35 @@ class NativeReport:
         return findings
 
 
+class JobSteps:
+    """Counts the steps of a long job and says which one starts."""
+
+    def __init__(self, count: int, watch=None):
+        """Inputs:
+        count: How many steps the job has.
+        watch: Called with a progress record for each step, or None.
+        """
+        self.count, self.watch, self.number = count, watch, 0
+
+    def __call__(self, name: str) -> None:
+        """Begin the next step."""
+        self.number += 1
+        if self.watch:
+            message = f"Step {self.number} of {self.count}: {name}"
+            self.watch({"event": "stage", "message": message})
+
+
 class NativeChecks:
     """Runs KiCad's schematic and board checks on a saved project."""
 
     @staticmethod
     def run(
-        native: Native, paths: ProjectPaths, output: Path, *, save_zones: bool = False
+        native: Native,
+        paths: ProjectPaths,
+        output: Path,
+        step: JobSteps,
+        *,
+        save_zones: bool = False,
     ) -> dict:
         """Run ERC and DRC on a saved project and list their findings.
 
@@ -228,6 +251,7 @@ class NativeChecks:
             native: KiCad toolchain.
             paths: Project with a saved schematic and board.
             output: New folder for the two reports.
+            step: Told when each of the two checks begins.
             save_zones: Also save the refilled zones to the board.
         Outputs:
             Whether nothing was found, every finding (an ignored check counts as a blocked
@@ -238,10 +262,12 @@ class NativeChecks:
         if not paths.board.is_file() or not paths.schematic.is_file():
             raise ValueError("Native verification needs a saved schematic and PCB")
         output.mkdir()
+        step("schematic check")
         erc = native.report(("sch", "erc"), paths.schematic, output / "erc.json")
         flags = ["pcb", "drc", "--schematic-parity", "--refill-zones"]
         if save_zones:
             flags.append("--save-board")
+        step("board check")
         drc = native.report(tuple(flags), paths.board, output / "drc.json")
         findings = []
         for sheet in NativeReport.issues(erc, "sheets"):
@@ -723,6 +749,7 @@ class DesignChecks:
         output: Path,
         snapshot: SourceSnapshot,
         storage: ProjectStorage | None,
+        step: JobSteps | None = None,
         *,
         save_zones: bool,
     ):
@@ -735,13 +762,16 @@ class DesignChecks:
             output: New folder for the reports.
             snapshot: Hashes of the saved sources.
             storage: Where project data lives; the project's own storage when None.
+            step: Told when each of the three checks begins, or None.
             save_zones: Also save the refilled zones in the copy.
         Outputs:
             The native checks, the reference screen, the review report bytes (or None),
             the review blocker (or None) and every blocker as text.
         """
-        checks = NativeChecks.run(native, working, output, save_zones=save_zones)
+        step = step or JobSteps(3)
+        checks = NativeChecks.run(native, working, output, step, save_zones=save_zones)
         report_path = output / "reference.json"
+        step("return path check")
         native.worker("reference", working.entry, report_path, output=report_path)
         reference = json.loads(report_path.read_text(encoding="utf-8"))
         proof, review_blocker = ElectricalReview.evidence(
@@ -771,6 +801,7 @@ class Verification:
         paths: ProjectPaths,
         *,
         storage: ProjectStorage | None = None,
+        watch=None,
     ) -> dict:
         """Verify a project independently without changing the saved design.
 
@@ -778,6 +809,7 @@ class Verification:
             native: KiCad toolchain.
             paths: Project to verify.
             storage: Where project data lives; the project's own storage when None.
+            watch: as for ``JobSteps``.
         Outputs:
             A verify report with the source hashes, native findings, reference screen,
             blockers and toolchain. Its status is ``native_passed`` or ``blocked``;
@@ -793,6 +825,7 @@ class Verification:
                 working.root / "autopcb-native-reports",
                 snapshot,
                 storage,
+                JobSteps(3, watch),
                 save_zones=bool(
                     ProjectProfile.read(working.root).get("differential_pairs")
                 ),
@@ -1091,6 +1124,7 @@ class ManufacturingExport:
         *,
         draft: bool,
         storage: ProjectStorage | None = None,
+        watch=None,
     ) -> dict:
         """Export a manufacturing package into a new folder.
 
@@ -1100,6 +1134,7 @@ class ManufacturingExport:
             output: New package folder.
             draft: Label the package a draft and allow it despite blockers.
             storage: Where project data lives; the project's own storage when None.
+            watch: as for ``JobSteps``.
         Outputs:
             The manifest with its status (``draft`` or ``design_checked``), blockers,
             source hashes, board hash, toolchain and the hash of every file. The package
@@ -1112,9 +1147,16 @@ class ManufacturingExport:
             NewDirectory.stage(output) as stage,
             IsolatedCopy.open(paths, snapshot) as working,
         ):
-            evidence = stage / "evidence"
+            evidence, step = stage / "evidence", JobSteps(5, watch)
             _, _, proof, _, blockers = DesignChecks.run(
-                native, paths, working, evidence, snapshot, storage, save_zones=True
+                native,
+                paths,
+                working,
+                evidence,
+                snapshot,
+                storage,
+                step,
+                save_zones=True,
             )
             if proof is not None:
                 (evidence / "electrical.json").write_bytes(proof)
@@ -1122,6 +1164,7 @@ class ManufacturingExport:
                 raise RuntimeError(
                     "Manufacturing export blocked. " + " ".join(blockers)
                 )
+            step("Gerber and drill files")
             geometry = working.root / "autopcb-geometry.json"
             native.worker("inspect", working.board, geometry, output=geometry)
             layers = json.loads(geometry.read_text(encoding="utf-8"))["copper_layers"]
@@ -1163,6 +1206,7 @@ class ManufacturingExport:
                 path.is_file() and path.stat().st_size for path in drills.glob("*.drl")
             ):
                 raise RuntimeError("KiCad did not produce an Excellon drill file.")
+            step("parts lists and drawings")
 
             def file_export(action, source, name, flags=()):
                 """Run one KiCad export into the package and require a nonempty file."""

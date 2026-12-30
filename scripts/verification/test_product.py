@@ -1325,7 +1325,16 @@ class NativeProductTests(unittest.TestCase):
                         [28, 20] if layers == 2 else [30, 25],
                     )
                     self.assertEqual(build["outline"]["moved_footprints"], [])
-                    findings = jobs.verify(self.native, project)
+                    told = []
+                    findings = jobs.verify(self.native, project, watch=told.append)
+                    checks = ["schematic check", "board check", "return path check"]
+                    self.assertEqual(
+                        told,
+                        [
+                            {"event": "stage", "message": f"Step {at} of 3: {check}"}
+                            for at, check in enumerate(checks, 1)
+                        ],
+                    )
                     self.assertEqual(
                         {item["check"] for item in findings["native"]["findings"]},
                         {"unconnected_items"},
@@ -1397,7 +1406,22 @@ class NativeProductTests(unittest.TestCase):
                     ):
                         jobs.export(self.native, project, fabrication, draft=False)
                     self.assertFalse(fabrication.exists())
-                    report = jobs.export(self.native, project, fabrication, draft=True)
+                    told.clear()
+                    report = jobs.export(
+                        self.native,
+                        project,
+                        fabrication,
+                        draft=True,
+                        watch=told.append,
+                    )
+                    self.assertEqual(
+                        [record["message"] for record in told[2:]],
+                        [
+                            "Step 3 of 5: return path check",
+                            "Step 4 of 5: Gerber and drill files",
+                            "Step 5 of 5: parts lists and drawings",
+                        ],
+                    )
                     self.assertEqual(report["status"], "draft")
                     self.assertEqual(report["blockers"], findings["blockers"])
                     self.assertIn("evidence/reference.json", report["artifacts"])

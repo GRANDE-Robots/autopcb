@@ -107,6 +107,50 @@ A program that follows these rules writes the same answer as Python, byte for by
 
 Nothing else depends on an order: states in sets, nets in the claims, the eight steps and the discs may be taken in any.
 
+## Results
+
+Measured on 30 December 2026 on one Linux computer with four processor cores, KiCad 10.0.9, Python 3.13, Rust 1.97 and Blood 0.0.27, one timed program at a time. Both programs were built for any 64-bit x86 processor. No other system was tried. Python here is the planner as this branch has it, without the changes for boards with many open connections that `master` got on the same day.
+
+**Same plans.** On 700 further random problems with 6 settings each, 4,200 runs for each program, Rust and Blood gave the same answer every time. The tests compare both with Python, on 200 random problems and on the kept ones.
+
+**The plan alone.** Every program does the same work here. Median of two runs, in seconds with reading and writing:
+
+| Board | Open connections | Python | Rust | Blood |
+| --- | ---: | ---: | ---: | ---: |
+| complex_hierarchy | 87 | 0.76 | 0.03 | 0.03 |
+| pic_programmer | 70 | 1.3 | 0.04 | 0.05 |
+| interf_u | 164 | 71 | 1.6 | 2.1 |
+| coldfire, `--looks 20000` | 478 | 111 | 2.8 | 3.0 |
+| video, `--looks 20000` | 1,345 | 130 | 2.6 | 3.6 |
+
+So a compiled planner is about 25 to 50 times as fast. Blood takes 7 to 38 % longer than Rust on the three larger boards. On video, Python needs 1,136 MB of memory, Blood 146 MB and Rust 120 MB.
+
+**The plan in the time that the router gives.** Planned connections in two runs. Small boards are planned completely by all three. The number jumps when a plan is cut off just after a new start, so single low values say little.
+
+| Board | Time | Python | Rust | Blood |
+| --- | ---: | ---: | ---: | ---: |
+| coldfire, 478 open | 189 s | 340, 394 | 359, 458 | 452, 457 |
+| video, 1,345 open | 300 s | 767, 839 | 951, 1,306 | 1,286, 1,303 |
+
+**Whole routing runs of one round.** This is what a user would notice.
+
+| Board | Planner | Runs | Left open | Seconds |
+| --- | --- | ---: | ---: | ---: |
+| pic_programmer, 70 open | Python | 2 | 0, 0 | 37, 41 |
+| | Rust | 2 | 0, 0 | 45, 42 |
+| | Blood | 2 | 0, 0 | 37, 38 |
+| coldfire, 478 open | Python | 1 | 200 | 384 |
+| | Rust | 1 | 72 | 474 |
+| | Blood | 2 | 62, 102 | 1,080, 941 |
+
+A small board gains nothing, because its plan is a small part of the run. A large board ends with far fewer open connections, but not sooner: a good plan leaves more tracks to draw and check. KiCad's rule check found no other errors on any of these boards.
+
+**The work.** The planner is 1,896 lines in Rust and 1,773 in Blood. The program is 574 kB in Rust and 810 kB in Blood. A build from nothing took 12 s in Rust and 9 s in Blood, and after a one-line change 12 s and 3 s, measured once while the computer was busy.
+
+**Which one.** For AutoPCB as a product: neither in version 1.0, and Rust if large boards become important. The gain comes from compiling, not from Blood. Rust was as fast or faster, and is built for all four systems that AutoPCB ships for. Blood was pleasant to build with and as good on small boards, but version 0.0.27 is an early one, its guide calls the Windows version experimental, and programs for Intel Macs can only be built on another computer. This branch stays an experiment and does not go into `master`.
+
+Not measured: interf_u as a whole run, the second runs of coldfire with Python and Rust, and Windows, macOS and other processors.
+
 ## File Structure
 
 | File | Relevance | Dependencies | Used by |

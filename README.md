@@ -95,6 +95,8 @@ The installers contain the command line of the [Usage](#usage) section too. On L
 /Applications/AutoPCB.app/Contents/Resources/AutoPCB/AutoPCB --help
 ```
 
+To remove AutoPCB, first switch off Tools > "Show an AutoPCB button in KiCad" if you use it, because the button would stay and do nothing. Then uninstall it as usual; on Ubuntu that is `sudo apt remove autopcb`. Your KiCad projects stay as they are. The per-user folder stays too, with the boards made from requirements, the kept copies of your boards, the previews, and the certificate and token of the phone page: `%LOCALAPPDATA%\AutoPCB`, `~/Library/Application Support/AutoPCB` or `~/.local/share/AutoPCB`. Delete it when you need none of them.
+
 To run from this source tree, install it in a virtual environment, because the wheel also installs top-level packages named `core`, `utils` and `review`:
 
 ```bash
@@ -126,11 +128,11 @@ Omit `--iscc` to search for the compiler on PATH and in the standard Inno Setup 
 
 ### Route your first board
 
-1. Take a project with a schematic and a board of the same name. Place its parts inside the board's outline and save both in KiCad 10.
+1. Take a project with a schematic and a board of the same name, in a folder that you may write to; copy a demo of KiCad first. Place its parts inside the board's outline and save both in KiCad 10.
 2. Open the project in AutoPCB. The Layout tab shows the board and says how many connections are open, or what is missing.
 3. Press **Preview routing**. A small board takes seconds, a dense one many minutes. **Cancel job** keeps the best board so far.
 4. The window then says what was routed and what you can do next. **Apply preview** saves the result to KiCad and names the copy of your board that it keeps.
-5. Look the result over in KiCad, and draw what is still pink.
+5. Look the result over in KiCad, and draw the connections that are still open.
 
 ### Workspace
 
@@ -191,7 +193,7 @@ Checked manufacturing export also requires a source-bound electrical review.
 
 The desktop opens a project on its Layout tab and says how many connections are open, or why the board cannot be routed yet: it has no schematic, or an older KiCad saved it. While Preview routing runs, the desktop counts the open connections and draws the best board found so far. Cancel job keeps that board for review, and Apply or Resume work on it as after a full run. The end of a run tells how many connections are routed, whether another search can go on, and what KiCad's board check found before and after, apart from open connections. In the Layout tab, the saved and preview boards show native pad outlines, drill holes, curved tracks, and front footprint markings. Pink lines mark the connections that are still open on the preview and those that were open on the saved board when the preview started; point at one to read what it would join. A board that was only opened shows none. One between two copper fills has no line; the route summary lists it. Copper fills are hidden in this view. In Verify, activate a reference-gap row to locate an uncovered sample on the saved board. Gaps with the same description share a row that says how many there are; open it for a row of each place. A pin label identifies a plated through-hole pad touched at a trace endpoint. The JSON report records the first and last uncovered sampling stations in millimetres measured along the trace from its start. Each gap still requires electrical review.
 
-`--workspace PATH` selects the location of shared inputs and outputs. If several native projects are available, pass a file with `--project`. The desktop lets you open that file directly. For an imported board, the config and report paths include a project key so same-named boards stay separate. Verification and recovery records go in `results/jobs/<project>/`. Exports default to `results/exports/`. Use `--output` to choose an explicit new destination for an export or project.
+`--workspace PATH` selects the location of shared inputs and outputs. Without it a command in the terminal uses the current folder, also that of an installed AutoPCB, so start it in a folder that you keep for this. The installed desktop and `serve` use the [per-user workspace](#build-the-desktop-installer) instead; to go on in the terminal with a preview that was made there, name that folder with `--workspace`. If several native projects are available, pass a file with `--project`. The desktop lets you open that file directly. For an imported board, the config and report paths include a project key so same-named boards stay separate. Verification and recovery records go in `results/jobs/<project>/`. Exports default to `results/exports/`. Use `--output` to choose an explicit new destination for an export or project.
 
 ### Use AutoPCB from a phone
 

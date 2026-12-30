@@ -1,0 +1,65 @@
+/// cutting.blood: keep the largest part of a tree that is cut at its contested connections.
+///
+/// Copyright: GRANDE Robots and Aaron John Sabu
+namespace planner
+
+/// What is kept of a net.
+pub struct Part {
+    pub tree: Vec<Link>
+    /// Whether each island is outside the part.
+    pub outside: Vec<bool>
+}
+
+/// The largest part of a tree without its contested connections.
+pub fn Part.of(net: Net, tree: Vec<Link>, contested: Places, g: Grid) -> Part {
+    let count = net.islands.len()
+    let parts = [island for island in 0..count]
+    let joined: Vec<bool> = Vec.filled(count, false)
+    for link in tree { joined[link.island] = true }
+    // Islands may share states; a connection starts from the one that joined first.
+    let owner: Map<u32, u64> = []
+    for i in 0..tree.len() {
+        let island = tree[tree.len() - 1 - i].island
+        for state in net.islands[island] { owner.insert(state, island) }
+    }
+    for island in 0..count {
+        if joined[island] { continue }
+        for state in net.islands[island] { owner.insert(state, island) }
+    }
+    let kept: Vec<u64> = []
+    for i in 0..tree.len() {
+        let link = tree[i]
+        let .Some(start) = owner.lookup(link.states[0]) else { continue }
+        if link.touches(contested, g) { continue }
+        let whole = parts[start]
+        let part = parts[link.island]
+        for island in 0..count {
+            if parts[island] == part { parts[island] = whole }
+        }
+        for state in link.states { owner.insert(state, start) }
+        kept.push(i)
+    }
+    let sizes: Vec<u64> = Vec.filled(count, 0)
+    for part in parts { sizes[part] += 1 }
+    let largest = parts[0]
+    for part in parts {
+        if sizes[part] > sizes[largest] { largest = part }
+    }
+    Part {
+        tree: [tree[i].clone() for i in kept if parts[tree[i].island] == largest]
+        outside: [part != largest for part in parts]
+    }
+}
+
+/// Whether a connection has a contested track state or via.
+priv fn Link.touches(link: Link, contested: Places, g: Grid) -> bool {
+    let last: u32 = std.u32.MAX
+    for state in link.states {
+        let cell = state % g.plane.to_u32()
+        if contested.tracks.contains(state) || cell == last && contested.vias.contains(cell) {
+            return true
+        }
+        last = cell
+    }
+    false
+}

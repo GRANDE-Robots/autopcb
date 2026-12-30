@@ -1,0 +1,106 @@
+/// grid.blood: the planning grid with a border around every layer, and the discs on it.
+///
+/// Copyright: GRANDE Robots and Aaron John Sabu
+namespace planner
+
+/// The length of a diagonal step, in cells.
+pub const SQRT2: f64 = 1.4142135623730951
+
+/// A grid whose layers have a border of one cell, which no path may enter, so that every
+/// state inside has eight neighbours. A state is `layer * plane + (row + 1) * stride +
+/// column + 1`. The files number the states without the border, in the same order.
+@derive(Copy)
+pub struct Grid {
+    pub columns: u64
+    pub rows: u64
+    pub layers: u64
+    /// States from a cell to the one below it.
+    pub stride: u64
+    /// States on one layer.
+    pub plane: u64
+    /// States on all layers.
+    pub states: u64
+}
+
+/// The grid of a size in cells.
+pub fn Grid.new(columns: u64, rows: u64, layers: u64) -> Grid {
+    let stride = columns + 2
+    let plane = stride * (rows + 2)
+    Grid { columns, rows, layers, stride, plane, states: plane * layers }
+}
+
+/// The state that the files give another number.
+pub fn Grid.enter(g: Grid, number: u64) -> u64 {
+    let area = g.columns * g.rows
+    let cell = number % area
+    number / area * g.plane + (cell / g.columns + 1) * g.stride + cell % g.columns + 1
+}
+
+/// The number of a state in the files.
+pub fn Grid.leave(g: Grid, state: u64) -> u64 {
+    let cell = state % g.plane
+    let above = state / g.plane * g.rows + cell / g.stride - 1
+    above * g.columns + cell % g.stride - 1
+}
+
+/// The cells of a disc on one row.
+@derive(Copy)
+priv struct Span {
+    /// Rows from the centre.
+    down: i64
+    /// Columns to either side.
+    across: i64
+}
+
+/// The cells no farther from a centre than a reach.
+pub struct Disc {
+    priv spans: Vec<Span>
+}
+
+/// The disc of a reach in cells.
+pub fn Disc.new(reach: f64) -> Disc {
+    let most = std.f64.ceil(reach).to_i64()
+    let spans: Vec<Span> = []
+    for down in -most..=most {
+        let across: i64 = -1
+        for column in 0..=most {
+            let square = (column * column + down * down).to_f64()
+            if std.f64.sqrt(square) <= reach + 1e-9 { across = column }
+        }
+        if across >= 0 { spans.push(Span { down, across }) }
+    }
+    Disc { spans }
+}
+
+/// Visit the cells of the disc around a cell that are on the grid.
+@inline
+pub fn Disc.around(d: Disc, g: Grid, cell: u64, visit: u64 -> ()) {
+    let row = (cell / g.stride).to_i64()
+    let column = (cell % g.stride).to_i64()
+    for span in d.spans {
+        let y = row + span.down
+        if y >= 1 && y <= g.rows.to_i64() {
+            let first = std.num.max(column - span.across, 1)
+            let last = std.num.min(column + span.across, g.columns.to_i64())
+            let begin = y * g.stride.to_i64()
+            for x in first..=last {
+                visit((begin + x).to_u64())
+            }
+        }
+    }
+}
+
+test "a number is that of its state" {
+    let g = Grid.new(5, 4, 3)
+    for number in 0u64..60 {
+        assert g.leave(g.enter(number)) == number
+    }
+    assert g.enter(0) == 8 && g.enter(59) == g.states - 9
+}
+
+test "a disc is clipped at the border" {
+    let g = Grid.new(5, 4, 1)
+    let near: Vec<u64> = []
+    Disc.new(1.5).around(g, g.enter(0)) { cell => near.push(g.leave(cell)) }
+    assert near == [0, 1, 5, 6]
+}

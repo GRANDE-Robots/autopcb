@@ -1,0 +1,64 @@
+/// main.blood: read a problem, plan it and write the answer.
+///
+/// Copyright: GRANDE Robots and Aaron John Sabu
+namespace planner
+
+/// `planner [PROBLEM] [--seconds S] [--looks N]`: plan all nets of a board together.
+@derive(cli.Command)
+pub struct Options {
+    @cli.Command(positional: true, help: "Problem file; standard input without one")
+    problem: Option<str>
+    @cli.Command(help: "Seconds after the start when the time is up")
+    seconds: Option<f64>
+    @cli.Command(help: "How often the time may be looked at before it is up")
+    looks: Option<u64>
+}
+
+/// Seconds between two times of the clock with three decimals.
+priv fn seconds(from: u64, to: u64) -> str {
+    let text = ""
+    std.text.push_f64(mut text, (to - from).to_f64() / 1e9, 3)
+    text
+}
+
+/// Answer the problem that the arguments name.
+priv fn answer(options: Options, started: u64) needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.Overflow }
+{
+    let data = if options.problem is .Some(path) {
+        std.sys.Fs.read(path)?
+    } else {
+        std.sys.Stdio.read_all_bytes(std.u64.MAX)?.into_vec()
+    }
+    let problem = Problem.read(data)?
+    let deadline = Deadline { looks: options.looks ?? std.u64.MAX }
+    if options.seconds is .Some(limit) { deadline.ends_ns = started + (limit * 1e9).to_u64() }
+    let grid = problem.grid
+    let read = std.perf.now_ns()
+    let result = NegotiatedPlan.new(move problem, move deadline).negotiate()
+    let planned = std.perf.now_ns()
+    std.sys.Stdio.write_out(Answer.write(result, grid))?
+    let written = std.perf.now_ns()
+    std.sys.Stdio.eprintln(
+        "seconds ${seconds(started, read)} ${seconds(read, planned)} ${seconds(planned, written)}"
+    )
+}
+
+/// The program: 0 when there is an answer, and another status with a message otherwise.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let started = std.perf.now_ns()
+    try {
+        answer(cli.parse<Options>(std.os.args())?, started)?
+        0
+    } catch {
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("cannot read or write: $path")
+            1
+        }
+        std.Malformed { .. } | std.Overflow => {
+            std.sys.Stdio.eprintln("the problem file is not valid")
+            1
+        }
+        usage => cli.report(usage)
+    }
+}

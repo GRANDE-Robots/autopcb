@@ -1,0 +1,73 @@
+/// approach.blood: estimate the cost of the way from a cell to the nearest waiting island.
+///
+/// Copyright: GRANDE Robots and Aaron John Sabu
+namespace planner
+
+/// What a diagonal step costs beyond a straight one of the same number of columns.
+priv const DIAGONAL: f64 = 0.41421356237309515
+
+/// Islands above which the nearest is close by and needs no estimate.
+priv const FEW: u64 = 12
+
+/// The columns and rows that an island spans on any layer.
+@derive(Copy)
+priv struct Box2 {
+    left: i64
+    right: i64
+    top: i64
+    bottom: i64
+}
+
+/// The cost of the unblocked way from a cell to the nearest box around a waiting island.
+pub struct Approach {
+    priv grid: Grid
+    priv boxes: Vec<Box2>
+    /// Whether the estimate is 0 everywhere.
+    priv blind: bool
+    /// Cost of a cell of travel.
+    priv travel: f64
+}
+
+/// An estimate for no island.
+pub fn Approach.new(grid: Grid) -> Approach {
+    Approach { grid, boxes: [], blind: true, travel: 0.0 }
+}
+
+/// Draw the boxes around the waiting islands of a net.
+pub fn Approach.aim(mut a: Approach, net: Net, waiting: Vec<u64>) {
+    a.blind = waiting.len() > FEW
+    a.boxes.clear()
+    a.travel = net.layer_cost[0]
+    for cost in net.layer_cost { a.travel = std.num.min(a.travel, cost) }
+    if a.blind { return }
+    for index in waiting {
+        if net.islands[index].is_empty() { continue }
+        let b = Box2 { left: std.i64.MAX, right: 0, top: std.i64.MAX, bottom: 0 }
+        for state in net.islands[index] {
+            let cell = state.to_u64() % a.grid.plane
+            let row = (cell / a.grid.stride).to_i64()
+            let column = (cell % a.grid.stride).to_i64()
+            b.left = std.num.min(b.left, column)
+            b.right = std.num.max(b.right, column)
+            b.top = std.num.min(b.top, row)
+            b.bottom = std.num.max(b.bottom, row)
+        }
+        a.boxes.push(b)
+    }
+}
+
+/// The estimate for a cell.
+pub fn Approach.from(a: Approach, cell: u64) -> f64 {
+    if a.blind { return 0.0 }
+    let row = (cell / a.grid.stride).to_i64()
+    let column = (cell % a.grid.stride).to_i64()
+    let nearest = std.f64.INFINITY
+    for b in a.boxes {
+        let across = std.num.max(std.num.max(b.left - column, 0), column - b.right)
+        let down = std.num.max(std.num.max(b.top - row, 0), row - b.bottom)
+        let far = std.num.max(across, down).to_f64()
+        let near = std.num.min(across, down).to_f64()
+        nearest = std.f64.min(nearest, far + DIAGONAL * near)
+    }
+    nearest * a.travel
+}

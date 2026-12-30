@@ -1,0 +1,50 @@
+/// bits.blood: a set of states with one bit for each.
+///
+/// Copyright: GRANDE Robots and Aaron John Sabu
+namespace planner
+
+/// A set of the numbers below a limit.
+pub struct Bits {
+    pub words: Vec<u64>
+}
+
+/// The empty set of numbers below a limit.
+pub fn Bits.new(limit: u64) -> Bits {
+    Bits { words: Vec.filled((limit + 63) / 64, 0) }
+}
+
+/// Whether a number is in the set.
+@inline(always)
+pub fn Bits.has(b: Bits, i: u64) -> bool {
+    (b.words[i >> 6] >> (i & 63)) & 1 == 1
+}
+
+/// Put a number into the set.
+@inline(always)
+pub fn Bits.add(mut b: Bits, i: u64) {
+    b.words[i >> 6] |= 1u64 << (i & 63)
+}
+
+/// Take a number out of the set.
+@inline(always)
+pub fn Bits.drop(mut b: Bits, i: u64) {
+    b.words[i >> 6] &= ~(1u64 << (i & 63))
+}
+
+/// Become a copy of a set with the same limit.
+pub fn Bits.copy_from(mut b: Bits, other: Bits) {
+    let words = b.words.view_of_mut()
+    let _ = words.copy_from(other.words)
+}
+
+test "a set holds what was put in" {
+    let b = Bits.new(130)
+    b.add(0)
+    b.add(64)
+    b.add(129)
+    b.drop(64)
+    assert b.has(0) && !b.has(64) && b.has(129) && !b.has(128)
+    let c = Bits.new(130)
+    c.copy_from(b)
+    assert c.has(129) && !c.has(1)
+}

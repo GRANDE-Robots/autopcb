@@ -1,0 +1,27 @@
+/// deadline.blood: tells whether the time for planning is up.
+///
+/// Copyright: GRANDE Robots and Aaron John Sabu
+namespace planner
+
+/// The limits of a run.
+pub struct Deadline {
+    /// The clock when the time is up, in nanoseconds.
+    pub ends_ns: u64 = std.u64.MAX
+    /// How often the time may still be looked at before it is up.
+    pub looks: u64 = std.u64.MAX
+}
+
+/// Look at the time.
+pub fn Deadline.expired(mut d: Deadline) -> bool {
+    if d.looks == 0 { return true }
+    d.looks -= 1
+    d.ends_ns != std.u64.MAX && std.perf.now_ns() >= d.ends_ns
+}
+
+test "the time is up after the looks" {
+    let d = Deadline { looks: 2 }
+    assert !d.expired()
+    assert !d.expired()
+    assert d.expired()
+    assert d.expired()
+}

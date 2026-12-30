@@ -1,0 +1,245 @@
+/// growth.blood: plan the connections that join the islands of one net.
+///
+/// Copyright: GRANDE Robots and Aaron John Sabu
+namespace planner
+
+/// A state in the queue: the estimated cost of the whole way, the cost so far, the state.
+@derive(Copy, Eq, Ord)
+priv struct Entry {
+    whole: f64
+    value: f64
+    state: u32
+}
+
+/// No state before one: the start of a path.
+priv const NONE: u32 = 0xFFFF_FFFF
+
+/// Joins the islands of a net one by one, each time by the cheapest connection.
+///
+/// One search by the A* method serves the whole tree: the copper of each connection becomes
+/// another place to start from, and the costs found so far stay.
+pub struct TreeGrowth {
+    priv grid: Grid
+    priv leave_out: bool
+    pub deadline: Deadline
+    priv approach: Approach
+    priv queue: std.BinaryHeap<std.Reverse<Entry>>
+    /// Cost of every state, and the state before it.
+    priv cost: Vec<f64>
+    priv before: Vec<u32>
+    /// States that no track of the net may enter, and those with the closed ones.
+    priv shut: Bits
+    priv closed: Bits
+    /// States of the waiting islands.
+    priv goals: Bits
+    /// The change of the state and the length for each of the eight steps.
+    priv steps: Vec<(i64, f64)>
+}
+
+/// A search on the grid of a problem.
+pub fn TreeGrowth.new(p: Problem, move deadline: Deadline) -> TreeGrowth {
+    let g = p.grid
+    let steps: Vec<(i64, f64)> = []
+    for down in -1i64..=1 {
+        for across in -1i64..=1 {
+            let length = if across != 0 && down != 0 { SQRT2 } else { 1.0 }
+            if across != 0 || down != 0 { steps.push((down * g.stride.to_i64() + across, length)) }
+        }
+    }
+    TreeGrowth {
+        grid: g
+        leave_out: p.leave_out
+        deadline
+        approach: Approach.new(g)
+        queue: std.BinaryHeap.new()
+        cost: Vec.filled(g.states, std.f64.INFINITY)
+        before: Vec.filled(g.states, NONE)
+        shut: Bits.new(g.states)
+        closed: Bits.new(g.states)
+        goals: Bits.new(g.states)
+        steps
+    }
+}
+
+/// Plan the tree of a net.
+///
+/// Inputs:
+///     given_up: whether each island is left open. Those without a path join them.
+/// Outputs:
+///     The connections in the order they were made. None when there are none, an island may
+///     not be left open or the time is up.
+pub fn TreeGrowth.tree(
+    mut t: TreeGrowth, net: Net, claims: Claims, prices: Prices, mut given_up: Vec<bool>
+) -> Vec<Link> {
+    let waiting = [i for i in 0..net.islands.len() if !given_up[i]]
+    while !waiting.is_empty() {
+        let root = waiting[0]
+        waiting.drop_front(1)
+        let links = t.join(net, root, mut waiting, claims, prices)
+        if waiting.is_empty() { return links }
+        if !t.leave_out || t.deadline.expired() { return [] }
+        if !links.is_empty() {
+            for island in waiting { given_up[island] = true }
+            return links
+        }
+        given_up[root] = true
+    }
+    []
+}
+
+/// Put states at cost 0 into the queue as starts, but those that are already.
+priv fn TreeGrowth.start(mut t: TreeGrowth, states: Vec<u32>) {
+    for state in states {
+        let s = state.to_u64()
+        if t.cost[s] != 0.0 {
+            t.cost[s] = 0.0
+            t.before[s] = NONE
+            let whole = t.approach.from(s % t.grid.plane)
+            t.queue.push(std.Reverse.new(Entry { whole, value: 0.0, state }))
+        }
+    }
+}
+
+/// Join islands to one of them until no other can be reached or the time is up.
+///
+/// Inputs:
+///     root: the island to start from.
+///     waiting: the others. Those that are joined go.
+priv fn TreeGrowth.join(
+    mut t: TreeGrowth, net: Net, root: u64, mut waiting: Vec<u64>, claims: Claims, prices: Prices
+) -> Vec<Link> {
+    let g = t.grid
+    let links: Vec<Link> = []
+    if waiting.is_empty() { return links }
+    t.queue.clear()
+    let costs = t.cost.view_of_mut()
+    costs.fill(std.f64.INFINITY)
+    net.shut(mut t.shut)
+    t.closed.copy_from(t.shut)
+    t.mark_goals(net, waiting)
+    t.approach.aim(net, waiting)
+    t.start(net.islands[root])
+    let settled: u64 = 0
+    while t.queue.pop() is .Some(least) {
+        let entry = least.value
+        let state = entry.state.to_u64()
+        if t.closed.has(state) || entry.value > t.cost[state] { continue }
+        let layer = state / g.plane
+        let cell = state % g.plane
+        let whole = entry.value + t.approach.from(cell)
+        if entry.whole < whole {
+            // The island that this estimate was made for is joined.
+            t.queue.push(std.Reverse.new(Entry { whole, ..entry }))
+            continue
+        }
+        if t.goals.has(state) {
+            let path = t.path_to(state)
+            // Its neighbours have yet to be looked at from here.
+            t.cost[state] = std.f64.INFINITY
+            let joined = [i for i in waiting if net.islands[i].contains(entry.state)]
+            waiting.retain { i => !joined.contains(i) }
+            t.approach.aim(net, waiting)
+            t.start(path)
+            for island in joined { t.start(net.islands[island]) }
+            for island in joined {
+                links.push(Link { island, states: path.clone() })
+                path = [entry.state]
+            }
+            if waiting.is_empty() { break }
+            t.mark_goals(net, waiting)
+            t.closed.copy_from(t.shut)
+            continue
+        }
+        if settled % 1024 == 0 && t.deadline.expired() { break }
+        settled += 1
+        t.closed.add(state)
+        let travel = net.layer_cost[layer]
+        for step in t.steps {
+            let (change, length) = step
+            let next = (state.to_i64() + change).to_u64()
+            if t.closed.has(next) { continue }
+            let cost = entry.value + length * travel * (1.0 + prices.tracks[next])
+                * (1.0 + prices.present * claims.tracks[next].to_f64())
+            if cost < t.cost[next] { t.reach(next, cost, entry.state) }
+        }
+        if g.layers == 1 || net.via_blocked.has(cell) { continue }
+        let cost = entry.value + net.via_cost * (1.0 + prices.vias[cell])
+            * (1.0 + prices.present * claims.vias[cell].to_f64())
+        for other in 0..g.layers {
+            let next = other * g.plane + cell
+            if !net.blocked.has(next) && cost < t.cost[next] { t.reach(next, cost, entry.state) }
+        }
+    }
+    t.mark_goals(net, [])
+    links
+}
+
+/// Give a state a lower cost and put it into the queue.
+priv fn TreeGrowth.reach(mut t: TreeGrowth, state: u64, value: f64, before: u32) {
+    t.cost[state] = value
+    t.before[state] = before
+    let whole = value + t.approach.from(state % t.grid.plane)
+    t.queue.push(std.Reverse.new(Entry { whole, value, state: state.to_u32() }))
+}
+
+/// Mark the states of the waiting islands, and no others of the net.
+priv fn TreeGrowth.mark_goals(mut t: TreeGrowth, net: Net, waiting: Vec<u64>) {
+    for island in net.islands {
+        for state in island { t.goals.drop(state.to_u64()) }
+    }
+    for index in waiting {
+        for state in net.islands[index] { t.goals.add(state.to_u64()) }
+    }
+}
+
+/// Follow a finished search back from a goal, going straight on where costs tie.
+///
+/// Outputs:
+///     The path to the goal.
+priv fn TreeGrowth.path_to(t: TreeGrowth, goal: u64) -> Vec<u32> {
+    let g = t.grid
+    let path: Vec<u32> = [goal.to_u32()]
+    let state = goal
+    // The last step back: the state before, less the state after it. 0 at the goal and after a via.
+    let heading: i64 = 0
+    while t.before[state] != NONE {
+        let before = t.before[state].to_u64()
+        let step = if before / g.plane == state / g.plane { before.to_i64() - state.to_i64() } else { 0 }
+        if heading != 0 && step != 0 {
+            let straight = (state.to_i64() + heading).to_u64()
+            // Every step into a state costs the same for each cell of travel.
+            if g.holds(straight) && close(
+                (t.cost[state] - t.cost[straight]) / g.length(heading),
+                (t.cost[state] - t.cost[before]) / g.length(step),
+            ) {
+                before = straight
+                step = heading
+            }
+        }
+        state = before
+        heading = step
+        path.push(state.to_u32())
+    }
+    path.reverse()
+    path
+}
+
+/// Whether a state is not on the border.
+pub fn Grid.holds(g: Grid, state: u64) -> bool {
+    let cell = state % g.plane
+    let row = cell / g.stride
+    let column = cell % g.stride
+    row >= 1 && row <= g.rows && column >= 1 && column <= g.columns
+}
+
+/// The length in cells of a step to a neighbour on the same layer.
+pub fn Grid.length(g: Grid, step: i64) -> f64 {
+    let size = if step < 0 { 0 - step } else { step }
+    if size == 1 || size == g.stride.to_i64() { 1.0 } else { SQRT2 }
+}
+
+/// Whether two costs differ by no more than rounding.
+priv fn close(a: f64, b: f64) -> bool {
+    let most = std.f64.max(std.f64.abs(a), std.f64.abs(b))
+    a == b || most < std.f64.INFINITY && std.f64.abs(a - b) <= 1e-9 * most
+}

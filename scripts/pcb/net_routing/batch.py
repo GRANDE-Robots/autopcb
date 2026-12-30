@@ -524,7 +524,7 @@ class CheckedPlan:
             opens: the open connections of another plan that passes, which this one has
                 to beat.
         """
-        if self.rejection:
+        if self.rejection and opens:
             self.share, self.evidence = self.copper.salvage(self.findings, opens)
             self.copper.snapshot.check()
 

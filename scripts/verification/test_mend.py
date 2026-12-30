@@ -190,6 +190,19 @@ class MendTests(PouredBoardCase):
                     alone["validation"]["candidate_unconnected"],
                 )
 
+    def test_a_plan_is_not_repaired_when_the_other_leaves_nothing_open(self):
+        around = ((20, 2), (23, 2), (26, 5))
+        with patch.object(BatchCopper, "salvage") as salvage:
+            result = self.replanned(
+                {
+                    "OTHER": self.LOOP,
+                    "SIGNAL": ((2, 2), (4, 4), (12, 4), (11, 5), (8, 5)),
+                },
+                {"OTHER": around, "SIGNAL": self.DIRECT},
+            )
+        salvage.assert_not_called()
+        self.assertEqual(result["validation"]["candidate_unconnected"], 0)
+
     def test_a_round_whose_second_plan_cannot_be_made_keeps_the_first(self):
         over_a_pad = ((2, 2), (4, 4), (12, 4), (11, 5), (8, 5))
         first = {"OTHER": self.LOOP, "SIGNAL": over_a_pad}

@@ -219,7 +219,7 @@ class LegRoom:
         layers: tuple[str, ...],
         window: tuple[Point, Point],
         step: int,
-        check_budget: Callable[[], None] | None = None,
+        check_budget: Callable[..., None] | None = None,
     ):
         """Prepare the routers of a window.
 

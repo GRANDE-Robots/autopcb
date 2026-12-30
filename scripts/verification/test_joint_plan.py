@@ -5,6 +5,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import itertools
 import json
 import tempfile
 import unittest
@@ -227,26 +228,55 @@ class JointPlanTests(unittest.TestCase):
                 JointPlan(request.nets, request.backend, request.budget, alone=alone)
             self.assertEqual(slices.call_args_list[0].args[1], share)
 
-    def test_a_connection_without_an_end_keeps_time_for_another_try(self):
-        paths, tries = NativeBackend.paths, []
+    def test_a_slower_computer_draws_the_same_tracks(self):
+        nets = {"LONG": [(0, 5), (10, 5)]}
+        nets |= {f"SHORT{y}": [(0, y), (1, y)] for y in range(4)}
+        step = {"step_mm": 0.1}
 
-        def stall(backend, net, prior, tree, start, end):
-            """Never end the first search for net A."""
-            if net.name == "A":
-                tries.append((*map(id, prior), start, end))
-                while len(tries) == 1:
-                    backend.budget.check()
-            return paths(backend, net, prior, tree, start, end)
+        def tracks(seconds):
+            """The tracks when each look at the clock takes some seconds."""
+            request = PlannedRequest(
+                nets, self.wall((8, 10)), alone=True, **dict.fromkeys(nets, step)
+            )
+            request.budget.started = 0
+            clock = itertools.count(0, seconds)
+            with patch("pcb.net_routing.model.time.monotonic", clock.__next__):
+                (board,), _ = search_orders(
+                    request.nets,
+                    request.budget,
+                    lambda net, prior: request.plan.search(
+                        net, prior, request.plan.backend, request.budget
+                    ),
+                    [list(request.plan.order)],
+                    skip_failed=True,
+                )
+            self.assertLess(next(clock), request.budget.limits.seconds / 2)
+            return {plan.net: plan.route.segments for plan in board.plans}
 
-        request = PlannedRequest(
-            {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}, alone=True
-        )
+        fast = tracks(0.0001)
+        self.assertEqual(sorted(fast), sorted(nets))
+        self.assertEqual(tracks(0.02), fast)
+
+    def test_a_search_without_an_end_stops_after_the_same_work_each_time(self):
+        nets = {"A": [(0, 5), (10, 5)], "B": [(0, 3), (10, 3)]}
+        request = PlannedRequest(nets, alone=True)
         request.plan.order = ("A", "B")
-        request.budget.limits = Limits(seconds=6)
+        paths, work = NativeBackend.paths, []
+
+        def stall(backend, net, *others):
+            """Never end a search for net A."""
+            if net.name == "A":
+                work.append(0)
+                while True:
+                    work[-1] += 1000
+                    backend.budget.check(1000)
+            return paths(backend, net, *others)
+
         with patch.object(NativeBackend, "paths", stall):
-            self.assertEqual(sorted(request.route()), ["A", "B"])
-        self.assertEqual(len(set(tries)), len(tries))
-        self.assertGreater(len(tries), 1)
+            self.assertEqual(sorted(request.route()), ["B"])
+        # The net's own turn and the last pass try the only pair of access points.
+        self.assertEqual(work, [PlannedTreeSearch.WORK] * 2)
+        self.assertIn("search_work", request.budget.limits_hit)
 
     def test_nets_on_different_grids_are_not_planned(self):
         request = PlannedRequest(
@@ -617,25 +647,23 @@ class JointPlanBoardTests(unittest.TestCase):
         (trial,) = result["trials"]
         self.assertFalse(trial["joint_plan"]["routed_all_nets"])
 
-    def test_a_connection_without_an_end_leaves_the_others_their_time(self):
-        connect = PlannedTreeSearch._connect
+    def test_a_connection_without_an_end_leaves_the_others_theirs(self):
+        paths, ends = NativeBackend.paths, []
 
-        def stall(search, net, beside, backend, budget, parts, connection, pairs):
-            """Never end the search for the first connection of net SIGNAL."""
-            while connection is search.connections["SIGNAL"][0]:
-                budget.check()
-            return connect(
-                search, net, beside, backend, budget, parts, connection, pairs
-            )
+        def stall(backend, net, prior, tree, start, end):
+            """Never end a search to the first end of net SIGNAL."""
+            if net.name == "SIGNAL":
+                ends.append(end)
+                while end == ends[0]:
+                    backend.budget.check(1000)
+            return paths(backend, net, prior, tree, start, end)
 
         with (
             tempfile.TemporaryDirectory() as folder,
-            patch.object(PlannedTreeSearch, "_connect", stall),
+            patch.object(NativeBackend, "paths", stall),
             patch("pcb.net_routing.workflow.whole_net", side_effect=AssertionError),
         ):
-            result = self.request(
-                folder, (2.5, 5.5), joint=True, seconds=10, third_pad=(9, 7)
-            )
+            result = self.request(folder, (2.5, 5.5), joint=True, third_pad=(9, 7))
         self.assertEqual(result["status"], "validated_sampled_candidate")
         self.assertEqual(sorted(result["order"]), ["A", "B", "SIGNAL"])
         check = result["validation"]

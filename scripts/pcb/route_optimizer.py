@@ -927,6 +927,9 @@ class GridRouter:
 
     # Eight bytes each, 320 MB together.
     AIMED_CELLS: ClassVar = 4 * 10**7
+    # Expanding a search state takes about as long as settling this many cells of a
+    # relaxed map: 30 against 2.6 microseconds at 2.1 GHz.
+    STATE_WORK: ClassVar = 12
 
     def __init__(
         self,
@@ -955,7 +958,7 @@ class GridRouter:
         enforce_endpoint_spacing: bool = False,
         topology_heuristic: bool = False,
         heuristic_weight: float = 1.0,
-        check_budget: Callable[[], None] | None = None,
+        check_budget: Callable[..., None] | None = None,
         profile=None,
         first_feasible: bool = False,
         pad_copper: PadCopper = PadCopper(),
@@ -994,8 +997,9 @@ class GridRouter:
             topology_heuristic: Use a relaxed multilayer cost bound to guide the
                 search, also instead of guessing a detour over two vias first.
             heuristic_weight: Factor of at least 1 applied to the search estimate.
-            check_budget: Called periodically; raising SearchBudgetExceeded ends the
-                search.
+            check_budget: Called periodically, with the work of the search since the
+                last call in cells of a relaxed map; raising SearchBudgetExceeded ends
+                the search.
             profile: Optional rule profile that supplies per-segment widths and
                 clearances.
             first_feasible: Prefer a feasible route found quickly, by direct paths
@@ -1097,7 +1101,7 @@ class GridRouter:
             topology_heuristic,
             heuristic_weight,
         )
-        self.check_budget = check_budget or (lambda: None)
+        self.check_budget = check_budget or (lambda work=0: None)
         self.layer_penalties = dict(penalties)
         self.weights, self.guide, self.max_expansions = weights, guide, max_expansions
         self.max_cells = max_cells
@@ -3353,7 +3357,7 @@ class GridRouter:
                 break
             expanded += 1
             if expanded % 128 == 0:
-                self.check_budget()
+                self.check_budget(128 * self.STATE_WORK)
             if expanded > (
                 self.max_expansions if _expansion_budget is None else _expansion_budget
             ):

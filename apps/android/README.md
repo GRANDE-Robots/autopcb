@@ -6,7 +6,7 @@ A phone cannot run KiCad, so this app is a thin shell that controls `autopcb ser
 
 ## Pairing
 
-1. On the computer run `autopcb serve --host ADDRESS`, where `ADDRESS` is the LAN or Tailscale address the phone can reach. The server prints a link `https://HOST:PORT/#token=TOKEN&pin=SHA256` and draws it as a QR code. Without the server's `phone` extra the link is `http://HOST:PORT/#token=TOKEN`.
+1. On the computer run `autopcb serve --host ADDRESS`, where `ADDRESS` is the LAN or Tailscale address the phone can reach. In a terminal the server prints a link `https://HOST:PORT/#token=TOKEN&pin=SHA256` and draws it as a QR code. Without the server's `phone` extra the link is `http://HOST:PORT/#token=TOKEN`.
 2. In the app tap Scan QR code, or paste the link into the text field and tap Pair.
 3. The app calls `/api/info` with the token. Only an AutoPCB API level 1 server that accepts the token is stored; every other answer shows a message (cannot reach the computer, different certificate, not a supported AutoPCB server, token rejected).
 

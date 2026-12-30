@@ -1,10 +1,12 @@
 """serve.py: serve AutoPCB to a phone or any browser that can reach this computer.
 
 KiCad runs only on desktop systems, so a phone drives the jobs here. Every
-request except the page and the version check needs the access token printed
-at startup, sent in the Authorization header and nowhere else. The token is kept
-between runs until it is replaced with --new-token. The default address is this
-computer only; pass --host to reach it over a LAN or Tailscale.
+request except the page and the version check needs the access token of the
+pairing link, sent in the Authorization header and nowhere else. The link is
+printed at startup to a terminal only; other output gets the name of a private
+file that holds it. The token is kept between runs until it is replaced with
+--new-token. The default address is this computer only; pass --host to reach it
+over a LAN or Tailscale.
 Off this computer the server speaks TLS with a self-signed certificate whose
 fingerprint the pairing link carries, so the apps trust that certificate alone.
 
@@ -581,7 +583,7 @@ class PairingCode:
 
 
 class PrivateFile:
-    """A file that only its owner can read: the TLS key or the access token."""
+    """A file that only its owner can read: the TLS key, access token or pairing link."""
 
     def __init__(self, path: Path):
         """Inputs:
@@ -862,6 +864,13 @@ class Server:
         return host
 
     @property
+    def address(self) -> str:
+        """Where the page is, without the access token."""
+        host, port = self.http.server_address[:2]
+        scheme = "https" if self.pin else "http"
+        return f"{scheme}://{self.reachable(host)}:{port}/"
+
+    @property
     def url(self) -> str:
         """The pairing link: the address with the token, and any pin, in the fragment.
 
@@ -869,11 +878,8 @@ class Server:
         Over TLS the link is https and carries ``pin``, the certificate's SHA-256
         fingerprint, which the apps require the server to present.
         """
-        host, port = self.http.server_address[:2]
-        host = self.reachable(host)
-        if self.pin:
-            return f"https://{host}:{port}/#token={self.app.token}&pin={self.pin}"
-        return f"http://{host}:{port}/#token={self.app.token}"
+        pin = f"&pin={self.pin}" if self.pin else ""
+        return f"{self.address}#token={self.app.token}{pin}"
 
     def run(self) -> None:
         """Serve until interrupted, then close the socket.
@@ -887,3 +893,54 @@ class Server:
             self.http.serve_forever()
         finally:
             self.http.server_close()
+
+
+class LinkNotice:
+    """Tells where the page is, and the link with the access token to a terminal only.
+
+    Output that goes to a file or another program may be read by others, so the link
+    then goes to a private file in the workspace, which goes when the server stops.
+    """
+
+    def __init__(self, server: Server, workspace: Workspace):
+        """Inputs:
+        server: The bound server whose link is told.
+        workspace: Workspace whose results folder holds the file of the link.
+        """
+        port = server.http.server_address[1]
+        self.server, self.written = server, False
+        self.file = PrivateFile(
+            workspace.results / "serve" / f"pairing-link-{port}.txt"
+        )
+
+    def __call__(self, reader: str, terminal: bool) -> str:
+        """What to print about the link.
+
+        Inputs:
+            reader: Who opens the link.
+            terminal: Whether the output is a terminal.
+        Outputs:
+            The link, or where it was written and the address without the token.
+            Raises OSError when the file cannot be written.
+        """
+        if terminal:
+            return f"Open this link on {reader}:\n{self.server.url}"
+        try:
+            self.file.write(f"{self.server.url}\n".encode("ascii"))
+        except OSError as error:
+            raise OSError(
+                f"The pairing link cannot be written to {self.file.path}: {error}. "
+                "Run autopcb serve in a terminal to see the link."
+            ) from error
+        self.written = True
+        return (
+            f"Open this link on {reader}. It holds the access token, so it is not "
+            "printed into output that is not a terminal. It is in this file, which "
+            f"only you can read:\n{self.file.path}\n"
+            f"Address without the token: {self.server.address}"
+        )
+
+    def remove(self) -> None:
+        """Delete the file that this server wrote."""
+        if self.written:
+            self.file.path.unlink(missing_ok=True)

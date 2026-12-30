@@ -37,6 +37,7 @@ from autopcb.serve import (
     Job,
     JobRunner,
     PairingCode,
+    PrivateFile,
     ServeApp,
     ServeCertificate,
     ServeToken,
@@ -661,11 +662,11 @@ class ServeTests(unittest.TestCase):
         Inputs:
             arguments: Extra command-line arguments.
         Outputs:
-            The token in the printed link.
+            The token in the pairing link.
         """
-        status, printed = self.start(*arguments)
+        status, _ = self.start(*arguments)
         self.assertEqual(status, 0)
-        return re.search(r"#token=([^&\s]+)", printed).group(1)
+        return re.search(r"#token=([^&\s]+)", self.links[0][0]).group(1)
 
     def refused(self, *arguments):
         """The error of a ``serve`` command that must not start."""
@@ -674,24 +675,40 @@ class ServeTests(unittest.TestCase):
         self.assertEqual((status, report["status"]), (2, "blocked"))
         return report["error"]
 
-    def start(self, *arguments, before=(), workspace=True, encoding="utf-8"):
+    def start(
+        self, *arguments, before=(), workspace=True, encoding="utf-8", terminal=False
+    ):
         """Run ``serve`` once and return its exit status and what it printed.
 
         The per-user folder is ``user`` in the temporary folder and the socket is
-        closed without serving a request.
+        closed without serving a request. ``links`` then holds what a running server
+        had in its pairing link files, with the files' permissions.
 
         Inputs:
             arguments: Extra command-line arguments.
             before: Arguments that stand before ``serve``.
             workspace: Whether the command names the temporary folder as workspace.
             encoding: Encoding of the output.
+            terminal: Whether the output is a terminal.
         """
         user = Path(self.folder.name) / "user"
         printed = io.TextIOWrapper(io.BytesIO(), encoding=encoding)
+        printed.isatty = lambda: terminal
         chosen = ("--workspace", self.folder.name) if workspace else ()
+        self.links = []
+
+        def serve(server):
+            """Read the link files as a client would, and close the socket."""
+            for path in Path(self.folder.name).rglob("pairing-link-*.txt"):
+                mode = path.stat().st_mode & 0o777
+                self.links.append((path.read_text(encoding="utf-8"), mode))
+            if terminal:
+                self.links.append((server.url, None))
+            server.http.server_close()
+
         with (
             mock.patch.object(UserData, "__call__", return_value=user),
-            mock.patch.object(Server, "run", lambda server: server.http.server_close()),
+            mock.patch.object(Server, "run", serve),
             mock.patch("signal.signal"),
             contextlib.redirect_stdout(printed),
         ):
@@ -734,8 +751,50 @@ class ServeTests(unittest.TestCase):
             mock.patch.object(ServeCertificate, "__call__", return_value=False),
             mock.patch.object(PairingCode, "draw", return_value="\u2588"),
         ):
-            status, _ = self.start("--host", "0.0.0.0", encoding="cp1252")
+            status, _ = self.start(
+                "--host", "0.0.0.0", encoding="cp1252", terminal=True
+            )
         self.assertEqual(status, 0)
+
+    def test_serve_keeps_the_token_out_of_output_that_is_not_a_terminal(self):
+        with (
+            mock.patch.object(ServeCertificate, "__call__", return_value=False),
+            mock.patch.object(PairingCode, "draw", return_value="the code") as draw,
+        ):
+            status, printed = self.start("--host", "0.0.0.0")
+        self.assertEqual(status, 0)
+        ((link, mode),) = self.links
+        self.assertRegex(link, r"^http://[^/]+:\d+/#token=[\w-]{22}\n$")
+        address, token = link.strip().split("/#token=")
+        self.assertNotIn(token, printed)
+        self.assertNotIn("#token", printed)
+        self.assertIn(f"Address without the token: {address}/", printed)
+        path = re.search(r"^(.+pairing-link-\d+\.txt)$", printed, re.M).group(1)
+        self.assertEqual(
+            Path(path).parent, Path(self.folder.name).resolve() / "results" / "serve"
+        )
+        self.assertFalse(Path(path).exists(), "the link goes when the server stops")
+        if os.name == "posix":
+            self.assertEqual(mode, 0o600)
+        draw.assert_not_called()
+
+    def test_serve_prints_the_link_and_its_code_in_a_terminal(self):
+        with (
+            mock.patch.object(ServeCertificate, "__call__", return_value=False),
+            mock.patch.object(PairingCode, "draw", return_value="the code"),
+        ):
+            status, printed = self.start("--host", "0.0.0.0", terminal=True)
+        self.assertEqual(status, 0)
+        self.assertIn(self.links[-1][0], printed)
+        self.assertIn("the code", printed)
+        self.assertEqual(list(Path(self.folder.name).rglob("pairing-link-*")), [])
+
+    def test_serve_stops_when_the_link_can_be_told_nowhere(self):
+        with mock.patch.object(PrivateFile, "write", side_effect=OSError("no room")):
+            with mock.patch.object(ServeToken, "__call__", return_value="k" * 22):
+                error = self.refused()
+        self.assertIn("no room", error)
+        self.assertIn("in a terminal", error)
 
     def test_an_installed_server_opens_the_workspace_of_the_desktop(self):
         with (

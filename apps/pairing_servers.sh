@@ -2,12 +2,11 @@
 # pairing_servers.sh: starts two `autopcb serve` TLS servers for the app pairing tests.
 #
 # Usage: bash apps/pairing_servers.sh FOLDER
-# Server A and server B listen on every address on free ports. Each has its own
-# home folder under FOLDER, so each signs its own certificate. Both serve one
-# workspace that holds the empty project PinnedBoard. The servers keep running
-# after this script ends; stop them with
-# pkill -f "autopcb --workspace FOLDER/workspace serve", because servers started
-# in the background ignore an interrupt. Standard output is five NAME=VALUE lines:
+# Servers A and B listen on every address on free ports, each with its own home and so
+# its own certificate, and both serve a workspace with the empty project PinnedBoard.
+# They stay after this script ends; stop them with
+# pkill -f "autopcb --workspace FOLDER/workspace serve", as they ignore an interrupt.
+# Each writes its pairing link to a private file in the workspace. Standard output:
 # AUTOPCB_PORT_A, AUTOPCB_TOKEN_A, AUTOPCB_PIN_A, AUTOPCB_PORT_B and AUTOPCB_PIN_B.
 # Needs Python with the `cryptography` package; set PYTHON to choose the interpreter.
 #
@@ -33,11 +32,12 @@ done
 
 for name in a b; do
   for _ in $(seq 60); do
-    grep -q '#token=' "$folder/$name.out" 2>/dev/null && break
+    grep -q 'pairing-link-[0-9]*\.txt$' "$folder/$name.out" 2>/dev/null && break
     sleep 0.5
   done
-  link=$(grep -m1 -o 'https://[^ ]*#token=[^ ]*' "$folder/$name.out") || {
-    echo "Server $name printed no https pairing link:" >&2
+  file=$(grep -m1 'pairing-link-[0-9]*\.txt$' "$folder/$name.out") &&
+    link=$(grep -m1 '^https://[^ ]*#token=' "$file") || {
+    echo "Server $name wrote no https pairing link:" >&2
     cat "$folder/$name.out" "$folder/$name.err" >&2
     exit 1
   }

@@ -1236,6 +1236,84 @@ class DesktopWorkflowTests(unittest.TestCase):
                     self.assertIn(error or "", told)
                     self.assertTrue(window.apply_button.isEnabled())
 
+    def _offered_preview(self):
+        """A window that offers to apply a preview of a project's board, the board and
+        the jobs that the window has started, which do not run.
+        """
+        window = self._window()
+        entry = window.location / "amp.kicad_pro"
+        entry.write_text("{}", encoding="utf-8")
+        board = entry.with_suffix(".kicad_pcb")
+        board.write_text("(kicad_pcb)", encoding="utf-8")
+        window.location = entry
+        started = []
+
+        def start(*job):
+            """Note the job that the window starts."""
+            started.append(job)
+            return True
+
+        for part, name, stand_in in (
+            (window, "start", start),
+            (window.before, "show_board", lambda _board: None),
+            (window.after, "show_board", lambda _board: None),
+        ):
+            patcher = patch.object(part, name, stand_in)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        window.route_ready(
+            {
+                "run_id": "a" * 32,
+                "status": "paused",
+                "saved_board_opens": 9,
+                "best_preview_opens": 3,
+            }
+        )
+        _action, compared, _run = started[-1]
+        compared(
+            {
+                "before": {},
+                "after": {},
+                "moved_parts": [],
+                "pairs_side_by_side": [],
+                "pairs_as_tracks": [],
+                "rules_left_to_kicad": [],
+                "measured": {},
+            }
+        )
+        self.assertTrue(window.apply_button.isEnabled())
+        return window, board, started
+
+    def test_a_board_saved_outside_takes_apply_away_from_an_older_preview(self):
+        window, board, started = self._offered_preview()
+        os.utime(board, (0, 0))  # Saving the same content again is no change.
+        self.qtest.qWait(1500)
+        self.assertTrue(window.apply_button.isEnabled())
+
+        board.write_text("(kicad_pcb (moved))", encoding="utf-8")
+        deadline = monotonic() + 10
+        while window.apply_button.isEnabled() and monotonic() < deadline:
+            self.qtest.qWait(50)
+        self.assertFalse(window.apply_button.isEnabled())
+        self.assertFalse(window.resume.isEnabled())
+        self.assertTrue(window.preview_button.property("primary"))
+        told = "amp.kicad_pcb changed after this preview was made"
+        self.assertIn(told, window.status.text())
+        self.assertIn("Press Preview routing", window.status.text())
+        action, loaded = started[-1]
+        self.assertEqual(action, "inspect")
+        loaded(self.inspected(4))
+        self.assertIn(told, window.status.text())
+
+    def test_apply_looks_at_the_board_once_more(self):
+        window, board, started = self._offered_preview()
+        board.unlink()
+        with patch.object(window, "_may_save", return_value=True) as asked:
+            window.apply_preview()
+        asked.assert_not_called()
+        self.assertNotIn("apply", [job[0] for job in started])
+        self.assertIn("amp.kicad_pcb changed", window.status.text())
+
     @staticmethod
     def verified(opens=0, findings=()) -> dict:
         """A verify report of the board that ``inspected`` reports."""

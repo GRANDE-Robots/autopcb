@@ -66,6 +66,7 @@ from autopcb.kicad_button import KiCadButton
 from autopcb.native import Native, own_command
 from autopcb.requirements_file import RequirementsDraft, RequirementsFile
 from autopcb.run_outcome import RunOutcome
+from autopcb.saved_files import SavedFiles
 from autopcb.version import VERSION
 from autopcb.workspace import UserData, Workspace
 from core.kicad_editor import EditorError, OpenBoards, open_boards
@@ -90,6 +91,8 @@ class Desktop(QMainWindow):
         f'href="{About.SOURCE}#evidence-for-a-checked-export">'
         "Evidence for a checked export</a>"
     )
+    # How often the window looks whether the files of the preview on screen changed.
+    WATCH_MS = 1000
     # A pause in typing this long writes the typed requirements to their draft.
     KEEP_MS = 500
     # A message stays this long before a running job shows its progress again.
@@ -184,6 +187,9 @@ class Desktop(QMainWindow):
         self.running_time, self.noticed = QElapsedTimer(), QElapsedTimer()
         self.clock = QTimer(self, interval=1000)
         self.clock.timeout.connect(self.show_activity)
+        self.sources = SavedFiles()
+        self.watch = QTimer(self, interval=self.WATCH_MS)
+        self.watch.timeout.connect(self.check_preview)
         self.cancelled = False
         root = QWidget()
         self.setCentralWidget(root)
@@ -368,6 +374,10 @@ class Desktop(QMainWindow):
             ready: Whether a preview is on screen that can be applied.
         """
         self.apply_button.setEnabled(ready)
+        if ready:
+            self.watch.start()
+        else:
+            self.watch.stop()
         self.stand_out(self.apply_button, ready)
         self.stand_out(self.preview_button, not ready)
 
@@ -1287,11 +1297,50 @@ class Desktop(QMainWindow):
                 and the preview.
             note: How the run ended.
         """
-        self.start(
+        sources = SavedFiles(self.preview_files())
+        if self.start(
             "compare",
             lambda comparison: self.comparison_ready(comparison, preview, note),
             preview[0],
+        ):
+            self.sources = sources
+
+    def preview_files(self) -> list[Path]:
+        """The saved files that a preview is made from, its routing policy included."""
+        paths = ProjectPaths(self.location)
+        policy = self.workspace.storage(paths.entry).config_file("autopcb.json")
+        try:
+            return [*paths.audit_inputs(), policy]
+        except (OSError, ValueError):
+            # The compare job says what is wrong with such a project.
+            return [paths.board, policy]
+
+    def check_preview(self) -> bool:
+        """Take back the offer to apply a preview whose saved files have changed.
+
+        Nothing is looked at while a job runs, which may write them, or a dialog is
+        open.
+
+        Outputs:
+            Whether no change was found.
+        """
+        busy = self.process.state() != QProcess.ProcessState.NotRunning
+        if not self.apply_button.isEnabled() or busy:
+            return True
+        if QApplication.activeModalWidget() or not (changed := self.sources.changed()):
+            return True
+        told = (
+            f"{changed.name} changed after this preview was made, so it cannot be "
+            "applied. Press Preview routing for a new one."
         )
+        self.reviewed, self.offers = None, []
+        self.offer_apply(False)
+        self.resume.setEnabled(False)
+        self.after.show_board({})
+        self.after_title.setText("Preview")
+        self.start("inspect", lambda inspected: self.show_saved(inspected, told))
+        self.notice(told)
+        return False
 
     def comparison_ready(self, result, preview: tuple[str, int, int], note: str):
         """Show the saved and previewed boards and allow applying the preview.
@@ -1408,13 +1457,13 @@ class Desktop(QMainWindow):
 
     def apply_preview(self):
         """After confirmation, save the previewed routing and reload the saved board."""
-        if not self.reviewed:
+        if not self.reviewed or not self.check_preview():
             return
         question = (
             "Save the checked routing to the KiCad board? AutoPCB keeps a copy of the "
             f"board as it is now. {self.cautions}"
         ).strip()
-        if self._may_save("Apply routing preview", question):
+        if self._may_save("Apply routing preview", question) and self.check_preview():
             self.start("apply", self.preview_saved, self.reviewed[0])
 
     def preview_saved(self, result):
@@ -1630,6 +1679,7 @@ class Desktop(QMainWindow):
         if not self.keep_draft() and not self._may_discard():
             event.ignore()
             return
+        self.watch.stop()
         self.viewer.kill()
         self.viewer.waitForFinished(10_000)
         self.temp.cleanup()

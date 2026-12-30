@@ -626,6 +626,7 @@ class WorkingSave:
                     candidate,
                     run_id=run_id,
                     run=state,
+                    run_written_s=source_state.stat().st_mtime,
                 )
                 _check_sources(
                     snapshot, project, assets, inputs, policy_path, policy_hash

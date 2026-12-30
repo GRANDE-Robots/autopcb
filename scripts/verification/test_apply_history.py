@@ -65,6 +65,11 @@ class ApplyHistoryTests(unittest.TestCase):
         self.assertIn("was changed after the last Apply", self.refusal(b"B, edited"))
         self.assertIn(str(copy), self.refusal(b"B, edited"))
 
+    def test_a_board_that_was_changed_between_two_applies_is_not_called_the_first(self):
+        self.keep(b"A", b"B")
+        self.keep(b"B, edited", b"C")
+        self.assertNotIn("before AutoPCB routed it", self.refusal(b"B, edited"))
+
     def test_without_a_record_the_folder_is_named(self):
         self.assertIsNone(self.before(b"A"))
         self.assertIn(str(self.folder), self.refusal(b"A"))

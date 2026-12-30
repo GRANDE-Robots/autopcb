@@ -56,6 +56,7 @@ class ApplyHistory:
         *,
         run_id: str,
         run: dict | None = None,
+        run_written_s: float | None = None,
     ) -> Path:
         """Write down a replacement that is about to be done.
 
@@ -67,6 +68,7 @@ class ApplyHistory:
             before, after: The saved board and the one that takes its place.
             run_id: The routing run whose preview is applied or taken back.
             run: That run's record as it is before an apply.
+            run_written_s: When that record was written, in seconds since 1970.
         Outputs:
             The copy of the board before. Raises OSError, and leaves neither file, when
             one of them cannot be written whole.
@@ -88,6 +90,7 @@ class ApplyHistory:
                 "before_sha256": hashlib.sha256(before).hexdigest(),
                 "after_sha256": hashlib.sha256(after).hexdigest(),
                 "run": run,
+                "run_written_s": run_written_s,
             }
             self._write(copy, before)
             try:
@@ -118,8 +121,8 @@ class ApplyHistory:
         """The Apply that wrote the board with this hash, or None.
 
         Outputs:
-            Its ``copy`` of the board before, ``time``, ``run_id``, both hashes and the
-            ``run``'s record as it was before.
+            Its ``copy`` of the board before, ``time``, ``run_id``, both hashes, and the
+            ``run``'s record as it was before with the time ``run_written_s``.
         """
         for step in self._steps():
             if step["action"] == "apply" and step["after_sha256"] == board_sha256:
@@ -131,8 +134,8 @@ class ApplyHistory:
         steps = list(self._steps())
         if any(step["before_sha256"] == board_sha256 for step in steps):
             return (
-                "There is nothing more to undo. The saved board is as it was before "
-                "AutoPCB routed it."
+                "There is nothing more to undo. No Apply wrote the board as it is "
+                "saved now."
             )
         for step in steps:
             if step["action"] == "apply":

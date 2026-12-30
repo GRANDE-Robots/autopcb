@@ -12,6 +12,7 @@ from core.project import native_path
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 from core.paths import results_path
@@ -28,7 +29,7 @@ class UndoApply:
 
     @staticmethod
     def _restore_run(record: Path, step: dict) -> str | None:
-        """Give a run the record back that it had before the Apply.
+        """Give a run the record back that it had before the Apply, with its time.
 
         Its preview fits the saved board again then, so the Apply can be repeated. A run
         that has found another board since keeps its record, which names that board.
@@ -43,6 +44,7 @@ class UndoApply:
             state = json.loads(record.read_text(encoding="utf-8"))
             if state["checkpoint"]["candidate_sha256"] == step["after_sha256"]:
                 _save(record, step["run"])
+                os.utime(record, (step["run_written_s"],) * 2)
         except (OSError, ValueError, KeyError, TypeError) as error:
             # The board is back, so this must not read as a failed undo.
             return (

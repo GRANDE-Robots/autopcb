@@ -111,11 +111,15 @@ class UndoApplyTests(unittest.TestCase):
             [self.run_id, 1, 0],
         )
 
+        os.utime(self.record, (1_000_000_000, 1_000_000_000))
+        left = kept()
         self.apply(self.project)
         self.assertEqual(self.board.read_bytes(), third)
         self.assertIsNone(kept())
         undo_apply(self.project)
         self.assertEqual(self.board.read_bytes(), second)
+        # The preview is as old as before, also in what the window says about it.
+        self.assertEqual(kept(), left)
         undo_apply(self.project)
         self.assertEqual(self.board.read_bytes(), first)
         self.assert_refused("nothing more to undo")

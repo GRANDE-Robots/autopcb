@@ -97,7 +97,7 @@ This folder holds the records of jobs run on one project. It is `ProjectStorage.
 | `<run_id>.json` | The run record. The ID is 32 lowercase hexadecimal digits. The `route` report names the file in `record`. |
 | `active.lock` | A lock file. A run holds it while it writes. A second run, or a repair tool, that still finds it held when its wait time ends stops with "Another AutoPCB run is active". |
 | `preimages/<UTC time>-<name>.kicad_pcb` | The board as it was before an `apply` or an `undo`, one file for each. |
-| `preimages/<UTC time>-<name>.json` | What `undo` needs to know about the copy of the same name: the `action`, its `time`, the `run_id`, the SHA-256 of the board before and after in `before_sha256` and `after_sha256`, and for an `apply` the `run` record as it was before. It is written before the board is replaced. |
+| `preimages/<UTC time>-<name>.json` | What `undo` needs to know about the copy of the same name: the `action`, its `time`, the `run_id`, the SHA-256 of the board before and after in `before_sha256` and `after_sha256`, and for an `apply` the `run` record as it was before, with the time that it was written, in `run_written_s`. It is written before the board is replaced. |
 | `preimages/net-alias-<32 hex digits>.json` | The recovery copy of a net-alias reconciliation, written by `run.py pcb sync-net-aliases`. |
 
 `route --resume RUN_ID` continues the same record. `route --renew RUN_ID` rechecks the preview and rebuilds its queue in a new record with a new ID and leaves the old one. The record is replaced atomically through a temporary file named `.autoroute-*.tmp` in the same folder ([`runner.py`](../scripts/pcb/net_routing/runner.py)).

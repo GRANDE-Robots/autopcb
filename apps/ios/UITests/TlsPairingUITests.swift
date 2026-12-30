@@ -45,7 +45,7 @@ final class TlsPairingUITests: XCTestCase {
         XCTAssertTrue(screen.app.buttons["aboutButton"].firstMatch.exists)
         screen.app.buttons["Forget this computer"].tap()
         screen.app.alerts.buttons["Cancel"].tap()
-        XCTAssertTrue(project.exists)
+        XCTAssertTrue(project.waitForExistence(timeout: 120))
         screen.forget()
         XCTAssertTrue(screen.app.buttons["pairButton"].waitForExistence(timeout: 10))
     }

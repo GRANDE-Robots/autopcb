@@ -903,19 +903,26 @@ class DesktopWorkflowTests(unittest.TestCase):
 
         folder = tempfile.TemporaryDirectory(prefix="autopcb-window-")
         self.addCleanup(folder.cleanup)
-        window = Desktop(Path(folder.name), None, None)
+        root = Path(folder.name).resolve()
+        window = Desktop(root, None, None)
         self.addCleanup(window.close)
-        for writable in (True, False):
+        # A missing folder takes no new file either, not even from an administrator, and
+        # Windows calls every folder writable.
+        for place, protected in ((root, False), (root / "missing", True)):
             with (
-                self.subTest(writable=writable),
+                self.subTest(protected=protected),
                 patch.object(window.before, "show_board"),
-                patch("autopcb.desktop.os.access", return_value=writable),
+                patch("os.access", return_value=True),
             ):
+                window.location = place / "amp.kicad_pro"
                 window.show_saved(self.inspected(3))
                 told = "write-protected" in window.status.text()
-                self.assertEqual(told, not writable)
+                self.assertEqual(told, protected)
+        self.assertEqual(list(root.iterdir()), [])
 
-    def test_the_open_dialog_starts_at_home_until_the_workspace_has_a_project(self):
+    def test_the_open_dialog_starts_at_home_until_a_hidden_workspace_has_a_project(
+        self,
+    ):
         from autopcb import desktop
 
         folder = tempfile.TemporaryDirectory(prefix="autopcb-window-")
@@ -927,10 +934,13 @@ class DesktopWorkflowTests(unittest.TestCase):
             desktop.QFileDialog, "getOpenFileName", return_value=("", "")
         ) as dialog:
             window.open_project()
-            self.assertEqual(dialog.call_args.args[2], str(Path.home()))
-            (root / "amp.kicad_pro").write_text("{}", encoding="utf-8")
-            window.open_project()
             self.assertEqual(dialog.call_args.args[2], str(root))
+            with patch.object(desktop, "UserData", return_value=lambda: root):
+                window.open_project()
+                self.assertEqual(dialog.call_args.args[2], str(Path.home()))
+                (root / "amp.kicad_pro").write_text("{}", encoding="utf-8")
+                window.open_project()
+                self.assertEqual(dialog.call_args.args[2], str(root))
 
     def test_the_reasons_of_other_nets_come_before_those_of_pairs(self):
         from autopcb.desktop import Desktop
@@ -954,6 +964,8 @@ class DesktopWorkflowTests(unittest.TestCase):
             "differential pair 1: no way and 2 more",
             window.status.text(),
         )
+        note = {"policy_notes": ["include_nets is ignored"]}
+        self.assertEqual(Desktop.why_open(note), "include_nets is ignored.")
 
     def test_an_exported_package_lists_what_is_left_before_production(self):
         from autopcb.desktop import Desktop

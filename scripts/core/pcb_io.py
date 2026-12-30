@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from core.compat import file_sha256
 from core.replace_file import replace_file
@@ -337,7 +338,7 @@ class BoardSaveGuard:
             changed, the editor holds the board, or KiCad produces no file,
             an unreadable file or a failed readback, ValueError for a bad
             destination, FileExistsError for another existing file and
-            PermissionError when the folder of the source is write-protected.
+            OSError when the folder of the source takes no new file.
         """
         destination = destination.resolve()
         if (
@@ -378,18 +379,18 @@ class BoardSaveGuard:
             self.verify_unchanged()
             if destination == self.source:
                 self.verify_editor_unlocked()
+                # On Windows mkstemp of KiCad's Python tries 2**31 names in a folder that is
+                # write-protected, which takes hours.
+                staged = destination.with_name(f".board-write-{uuid4().hex}.tmp")
                 try:
-                    fd, staged_name = tempfile.mkstemp(
-                        prefix=".board-write-", suffix=".tmp", dir=destination.parent
-                    )
-                except PermissionError as error:
-                    raise PermissionError(
-                        f"The folder {destination.parent} is write-protected. Copy the "
-                        "project to a folder of your own and route the copy."
+                    staged.touch(0o600, exist_ok=False)
+                except OSError as error:
+                    raise OSError(
+                        f"AutoPCB cannot save in {destination.parent}: {error.strerror}. "
+                        "Copy the project to a folder of your own and use the copy."
                     ) from error
-                staged = Path(staged_name)
                 try:
-                    with os.fdopen(fd, "wb") as handle:
+                    with staged.open("wb") as handle:
                         handle.write(content)
                         handle.flush()
                         os.fsync(handle.fileno())

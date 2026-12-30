@@ -169,9 +169,9 @@ class BoardSaveGuardTests(unittest.TestCase):
             guard = BoardSaveGuard.capture(source, self.digest(source))
             with (
                 mock.patch.object(
-                    pcb_io.tempfile, "mkstemp", side_effect=PermissionError(13, "no")
+                    Path, "touch", side_effect=PermissionError(13, "Permission denied")
                 ),
-                self.assertRaisesRegex(PermissionError, "write-protected. Copy the"),
+                self.assertRaisesRegex(OSError, "Permission denied. Copy the project"),
             ):
                 guard.save(object(), source, self.save_new)
             self.assertEqual(source.read_bytes(), b"original")

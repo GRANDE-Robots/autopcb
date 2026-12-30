@@ -43,6 +43,8 @@ def start_job():
     window = next(w for w in app.topLevelWidgets() if isinstance(w, Desktop))
     job = window.process
     shown_by = type(sys.excepthook).__name__
+    window.keep_timer.setInterval(60_000)
+    window.requirements.insertPlainText("Two relays")
     job.started.connect(lambda: print(job.processId(), shown_by, flush=True))
     job.start(sys.executable, ["-c", "import time; time.sleep(60)"])
 
@@ -68,6 +70,8 @@ raise SystemExit(main(["--workspace", sys.argv[1], "desktop"]))
                     sleep(0.5)
                     desktop.send_signal(number)
                     self.assertEqual(desktop.wait(timeout=15), 0)
+                    kept = Path(folder) / "data" / "requirements.draft.txt"
+                    self.assertEqual(kept.read_text(encoding="utf-8"), "Two relays\n")
                     with self.assertRaises(ProcessLookupError):
                         os.kill(int(job), 0)
                 finally:
@@ -1392,33 +1396,71 @@ class DesktopWorkflowTests(unittest.TestCase):
                 window.cancel()
                 self._wait_for_job(window)
 
-    def test_closing_asks_about_requirements_that_are_not_saved(self):
+    def test_closing_keeps_what_is_typed_in_a_draft_of_its_own(self):
+        from autopcb.desktop import Desktop
+
+        window = self._window()
+        saved, draft = (
+            window.workspace.requirements,
+            window.workspace.requirements_draft,
+        )
+        saved.parent.mkdir()
+        saved.write_text("Two relays\n", encoding="utf-8")
+        window.requirements.setPlainText("Two relays")
+        window.requirements.insertPlainText("Three relays\n24 V ")
+        with patch.object(self.widgets.QMessageBox, "question") as question:
+            self.assertTrue(window.close())
+        question.assert_not_called()
+        self.assertEqual(saved.read_text(encoding="utf-8"), "Two relays\n")
+        typed = draft.read_text(encoding="utf-8").strip()
+
+        again = Desktop(window.location, None, None)
+        self.addCleanup(again.close)
+        self.assertEqual(again.requirements.toPlainText().strip(), typed)
+        self.assertIn("Three relays", typed)
+        self.assertFalse(again.unsaved.isHidden())
+        again.requirements.undo()
+        self.assertEqual(again.requirements.toPlainText(), "Two relays\n")
+        self.assertTrue(again.unsaved.isHidden())
+        self.assertTrue(again.close())
+        self.assertFalse(draft.exists())
+
+    def test_typed_requirements_are_kept_by_themselves(self):
+        window = self._window()
+        draft = window.workspace.requirements_draft
+        window.requirements.insertPlainText("Two relays")
+        self.assertFalse(window.unsaved.isHidden())
+        deadline = monotonic() + 10
+        while not draft.is_file() and monotonic() < deadline:
+            self.qtest.qWait(20)
+        self.assertEqual(draft.read_text(encoding="utf-8"), "Two relays\n")
+        self.assertFalse(window.workspace.requirements.exists())
+
+        # The example is not typed, so it does not take the place of what was typed.
+        window.fill_in_example()
+        self.assertTrue(window.keep_draft())
+        self.assertEqual(draft.read_text(encoding="utf-8"), "Two relays\n")
+        with patch.object(window, "_may_save", return_value=True):
+            window.save_requirements()
+        self.assertFalse(draft.exists())
+        self.assertTrue(window.unsaved.isHidden())
+
+    def test_closing_asks_when_the_typed_requirements_cannot_be_kept(self):
         answers = self.widgets.QMessageBox.StandardButton
-        saved = "Two relays\n"
-        for text, answer, closed, kept in (
-            ("", None, True, None),
-            ("EXAMPLE", None, True, None),
-            ("Two relays", answers.Cancel, False, None),
-            ("Two relays", answers.Discard, True, None),
-            ("Two relays", answers.Save, True, saved),
-        ):
+        for answer, closed in ((answers.Cancel, False), (answers.Discard, True)):
+            window = self._window()
+            window.requirements.insertPlainText("Two relays")
             with (
-                self.subTest(text=text, answer=answer),
+                self.subTest(closed=closed),
+                patch.object(window.draft, "keep", side_effect=OSError("Full disk")),
                 patch.object(
                     self.widgets.QMessageBox, "question", return_value=answer
                 ) as question,
             ):
-                window = self._window()
-                window.requirements.setPlainText(
-                    window.EXAMPLE if text == "EXAMPLE" else text
-                )
                 self.assertEqual(window.close(), closed)
-                self.assertEqual(question.called, answer is not None)
-                target = window.workspace.requirements
-                self.assertEqual(target.is_file(), kept is not None)
-                if kept:
-                    self.assertEqual(target.read_text(encoding="utf-8"), kept)
-                window.requirements.clear()
+                question.assert_called_once()
+                self.assertIn("Full disk", window.status.text())
+            window.requirements.clear()
 
     def test_the_tab_key_goes_on_from_the_requirements(self):
         window = self._window()

@@ -64,7 +64,7 @@ from autopcb.findings import LastCheck, VerificationFindings
 from autopcb.jobs import ElectricalReview
 from autopcb.kicad_button import KiCadButton
 from autopcb.native import Native, own_command
-from autopcb.requirements_file import RequirementsFile
+from autopcb.requirements_file import RequirementsDraft, RequirementsFile
 from autopcb.run_outcome import RunOutcome
 from autopcb.version import VERSION
 from autopcb.workspace import UserData, Workspace
@@ -90,6 +90,8 @@ class Desktop(QMainWindow):
         f'href="{About.SOURCE}#evidence-for-a-checked-export">'
         "Evidence for a checked export</a>"
     )
+    # A pause in typing this long writes the typed requirements to their draft.
+    KEEP_MS = 500
     # A message stays this long before a running job shows its progress again.
     NOTICE_MS = 5000
     # A KiCad that can answer does so at once, unless a dialog is open there.
@@ -400,12 +402,10 @@ class Desktop(QMainWindow):
             "sensor and a full-speed USB Type-B breakout. For any other circuit, draw "
             "the schematic in KiCad, place the parts, and open the project here."
         )
-        self.requirements_file = RequirementsFile(self.workspace.requirements)
-        try:
-            self.requirements.setPlainText(self.requirements_file.read())
-        except (OSError, UnicodeError) as error:
-            self.say(str(error), failed=True)
         box.addWidget(self.requirements, 1)
+        self.unsaved = QLabel("Not yet saved to data/requirements.txt.")
+        box.addWidget(self.unsaved)
+        self.restore_requirements()
         buttons = QHBoxLayout()
         self.button("Fill in an example", self.fill_in_example, buttons)
         buttons.addStretch()
@@ -413,6 +413,63 @@ class Desktop(QMainWindow):
         self.button("Propose design", self.propose, buttons, primary=True)
         box.addLayout(buttons)
         self.tabs.addTab(page, "New board")
+
+    def restore_requirements(self) -> None:
+        """Show the saved requirements, or what was typed after them and not saved.
+
+        Undo gives the saved text again.
+        """
+        self.requirements_file = RequirementsFile(self.workspace.requirements)
+        self.draft = RequirementsDraft(
+            self.requirements_file, self.workspace.requirements_draft
+        )
+        self.unkept = False
+        self.keep_timer = QTimer(self, singleShot=True, interval=self.KEEP_MS)
+        self.keep_timer.timeout.connect(self.keep_draft)
+        try:
+            saved = self.requirements_file.read()
+            self.requirements.setPlainText(saved)
+            kept = self.draft.read()
+            if kept.strip() not in ("", saved.strip()):
+                self.requirements.selectAll()
+                self.requirements.insertPlainText(kept)
+        except (OSError, UnicodeError) as error:
+            self.say(str(error), failed=True)
+        self.requirements.textChanged.connect(self.requirements_changed)
+        self.show_unsaved()
+
+    def requirements_changed(self) -> None:
+        """Note that the text is to be kept, and whether the saved file has it."""
+        self.unkept = True
+        self.keep_timer.start()
+        self.show_unsaved()
+
+    def show_unsaved(self) -> None:
+        """Say below the requirements when the saved file lacks what they say."""
+        text = self.requirements.toPlainText()
+        lacks = text != self.EXAMPLE and self.requirements_file.unsaved(text)
+        self.unsaved.setVisible(lacks)
+
+    def keep_draft(self) -> bool:
+        """Keep what was typed in the draft, so that closing loses nothing.
+
+        The example is not typed, so it leaves the draft as it is until it is saved.
+
+        Outputs:
+            Whether nothing would be lost now.
+        """
+        self.keep_timer.stop()
+        text = self.requirements.toPlainText()
+        example = text == self.EXAMPLE and self.requirements_file.unsaved(text)
+        if not self.unkept or example:
+            return True
+        try:
+            self.draft.keep(text)
+        except OSError as error:
+            self.notice(f"Could not keep your text: {error}", failed=True)
+            return False
+        self.unkept = False
+        return True
 
     def _design(self):
         """Build the Proposal tab: its text and the draft and create buttons."""
@@ -1004,11 +1061,13 @@ class Desktop(QMainWindow):
         except OSError as error:
             self.notice(str(error), failed=True)
             return False
+        self.requirements_changed()
+        self.keep_draft()
         self.notice("Saved to data/requirements.txt.")
         return True
 
     def _may_discard(self) -> bool:
-        """Offer to save requirements that closing would lose; False to stay open."""
+        """Offer to save requirements that could not be kept; False to stay open."""
         text = self.requirements.toPlainText()
         if text == self.EXAMPLE or not self.requirements_file.unsaved(text):
             return True
@@ -1557,7 +1616,9 @@ class Desktop(QMainWindow):
         )
 
     def closeEvent(self, event):
-        """Stay open while a job runs or text would be lost, else remove the temporary files."""
+        """Stay open while a job runs or text would be lost, else keep the typed text
+        and remove the temporary files.
+        """
         if self.process.state() != QProcess.ProcessState.NotRunning:
             self.notice(
                 "Wait for the active job or cancel it before closing."
@@ -1566,7 +1627,7 @@ class Desktop(QMainWindow):
             )
             event.ignore()
             return
-        if not self._may_discard():
+        if not self.keep_draft() and not self._may_discard():
             event.ignore()
             return
         self.viewer.kill()
@@ -1599,8 +1660,11 @@ class SignalQuit:
         self.notifier.activated.connect(self)
 
     def __call__(self, *_event) -> None:
-        """Cancel the running job, wait up to 10 s for it to end, and leave Qt's loop."""
+        """Keep the typed text, cancel the running job, wait up to 10 s for it to end,
+        and leave Qt's loop.
+        """
         self.received.recv(1)
+        self.window.keep_draft()
         if self.window.process.state() != QProcess.ProcessState.NotRunning:
             self.window.cancel()
             self.window.process.waitForFinished(10_000)

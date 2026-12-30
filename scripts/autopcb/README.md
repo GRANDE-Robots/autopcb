@@ -31,7 +31,7 @@ The product: the installed `autopcb` command, the Qt desktop app, and a small se
 | [`policy.py`](policy.py) | Compile the routing defaults and native board limits into a project policy. | None | `jobs`, `layout`, `verification` |
 | [`private_copy.py`](private_copy.py) | A private copy of a native project with its reviewed routing inputs. | `core/export_helpers`, `core/paths`, `core/project`, `jobs` | `benchmark`, `placement_study`, `verification/test_private_copy.py` |
 | [`qualification.py`](qualification.py) | Exercise the reference projects on the installed native toolchain. | `core/export_helpers`, `core/paths`, `core/project`, `design`, `jobs`, `layout`, `native`, `workspace` | `cli`, `verification` |
-| [`requirements_file.py`](requirements_file.py) | The text file that keeps the requirements of a workspace. | `core/replace_file` | `desktop`, `verification/test_requirements_file.py` |
+| [`requirements_file.py`](requirements_file.py) | The text files that keep the requirements of a workspace, the saved one and the desktop's draft. | `core/replace_file` | `desktop`, `verification/test_requirements_file.py` |
 | [`research.py`](research.py) | Fetch source documents only through an explicit local job. | `jobs` | `cli`, `verification` |
 | [`serve.html`](serve.html) | The page that `serve.py` serves to a phone or browser, with its texts in English, Spanish, Hindi and Simplified Chinese. | None | `serve` |
 | [`run_outcome.py`](run_outcome.py) | Say what a routing run reached and what its user can do next. | None | `desktop`, `verification/test_run_outcome.py` |

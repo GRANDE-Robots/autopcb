@@ -218,9 +218,9 @@ class Desktop(QMainWindow):
         icon = QLabel()
         icon.setPixmap(self.windowIcon().pixmap(QSize(34, 34), self.devicePixelRatio()))
         named.addWidget(icon)
-        self.name = QLabel("AutoPCB")
-        self.name.setObjectName("title")
-        named.addWidget(self.name)
+        self.title_label = QLabel("AutoPCB")
+        self.title_label.setObjectName("title")
+        named.addWidget(self.title_label)
         logo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         header.addWidget(logo)
         # Also in a row that it has to itself, the name stays at the left.
@@ -355,7 +355,7 @@ class Desktop(QMainWindow):
         across, down = (8, 8) if narrow else (24, 14)
         self.structure.setContentsMargins(across, down, across, down)
         # The window's title says the name too, and the project needs the room.
-        self.name.setVisible(not narrow)
+        self.title_label.setVisible(not narrow)
         direction = QBoxLayout.Direction
         self.body.setDirection(
             direction.BottomToTop if narrow else direction.LeftToRight

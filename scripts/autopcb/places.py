@@ -227,7 +227,13 @@ class Places(QObject):
         self.bar.lay(narrow)
 
     def show_page(self, index: int) -> None:
-        """Show the page of a place and mark its button."""
+        """Show the page of a place and mark its button.
+
+        The keyboard's focus follows from one place button to another, or two of them
+        would look chosen.
+        """
+        if any(button.hasFocus() for button in self.buttons):
+            self.buttons[index].setFocus()
         self.buttons[index].setChecked(True)
         if index != self.current:
             self.page.hide()

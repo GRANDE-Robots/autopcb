@@ -1799,6 +1799,11 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.assertFalse(button.icon().isNull())
             self.assertIn(f"Ctrl+{index + 1}", button.toolTip())
         first, second = places.buttons[:2]
+        window.activateWindow()
+        self.assertTrue(self.qtest.qWaitForWindowActive(window))
+        places.buttons[window.ROUTE].setFocus()
+        places.show_page(window.VERIFY)
+        self.assertTrue(places.buttons[window.VERIFY].hasFocus())
         first.click()
         first.setFocus()
         self.qtest.keyClick(first, self.qt.Qt.Key.Key_Down)

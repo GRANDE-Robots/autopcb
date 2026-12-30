@@ -227,7 +227,7 @@ Software checks, KiCad verification and hardware evidence are reported separatel
 
 | Evidence | What it covers | Where it comes from |
 | --- | --- | --- |
-| Software checks | The unit and integration suite, the code-rules audit, `ruff format` and `ruff check`. | `python scripts/run.py --project . test` and `check code`. CI runs the audit for every pull request, and the suite on Linux, macOS and Windows for each one that changes code. The desktop app's tests run on Linux there, and on Windows and macOS in the Installers workflow. |
+| Software checks | The unit and integration suite, the code-rules audit, `ruff format` and `ruff check`. | `python scripts/run.py --project . test` and `check code`. CI runs the audit for every pull request, and the suite on Linux, macOS and Windows for each one that changes code. The desktop app's tests run on Linux and Windows there, and on Windows and macOS in the Installers workflow. |
 | KiCad verification | ERC, DRC, schematic agreement and reference-copper sampling on a saved board. | `autopcb verify`, and `autopcb qualify` on the reference designs. Each run records its own results under `results/`, which Git ignores. |
 | Hardware evidence | Behavior of a built board. | Pending. The bench bring-up procedure for the USB reference design is in the [USB breakout review](docs/usb-breakout-review.md); the [temperature sensor review](docs/temperature-sensor-review.md) covers the other design. |
 

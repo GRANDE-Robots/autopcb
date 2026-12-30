@@ -542,10 +542,10 @@ class DesktopWorkflowTests(unittest.TestCase):
             home = Path(folder).resolve()
             noted, program = home / "noted.json", home / "a program.py"
             program.write_text(
-                "import json, pathlib, sys\n"
-                "import autopcb.workspace\n"
+                "import json, os, pathlib, sys\n"
                 f"note = pathlib.Path({str(noted)!r})\n"
-                "note.with_suffix('.new').write_text(json.dumps(sys.argv[1:]))\n"
+                "told = [os.environ['PYTHONPATH'], *sys.argv[1:]]\n"
+                "note.with_suffix('.new').write_text(json.dumps(told))\n"
                 "note.with_suffix('.new').rename(note)\n",
                 encoding="utf-8",
             )
@@ -580,9 +580,11 @@ class DesktopWorkflowTests(unittest.TestCase):
                 deadline = monotonic() + 30
                 while not noted.exists() and monotonic() < deadline:
                     sleep(0.1)
+                sources = str(Path(kicad_button.__file__).resolve().parents[1])
+                options = ["--workspace", str(home), *tools]
                 self.assertEqual(
                     json.loads(noted.read_text()),
-                    ["--workspace", str(home), *tools, "desktop", "--from-kicad"],
+                    [sources, *options, "desktop", "--from-kicad"],
                 )
 
                 other = button.folder / "of someone else.txt"

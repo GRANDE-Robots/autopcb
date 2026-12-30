@@ -43,6 +43,25 @@ class TypedCopper:
 typed_copper = TypedCopper()
 
 
+class SavedBoard:
+    """Loads a saved board."""
+
+    def __call__(self, path: Path) -> Any:
+        """The board as KiCad reads it; raises ValueError when KiCad cannot."""
+        import pcbnew
+
+        board = pcbnew.LoadBoard(str(path))
+        if board is None:
+            raise ValueError(
+                f"KiCad cannot read {path.name}. The file is damaged, or a newer KiCad "
+                "saved it."
+            )
+        return board
+
+
+saved_board = SavedBoard()
+
+
 class CopperWidth:
     """Reads the width of a track, arc or via."""
 

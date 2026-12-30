@@ -1,7 +1,7 @@
 // PairScreenUITests.swift
 // Responsibility: UI tests of the pair screen without a server: its controls, the
-// unreachable message for a link that cannot connect, and the phone language
-// choosing the texts.
+// license it opens, the unreachable message for a link that cannot connect, and the
+// phone language choosing the texts.
 //
 // Copyright: GRANDE Robots and Aaron John Sabu
 
@@ -34,6 +34,16 @@ final class PairScreenUITests: XCTestCase {
         screen.launchUnpaired()
         screen.pair(with: "http://127.0.0.1:1/#token=x")
         XCTAssertTrue(screen.message().contains("Cannot reach the computer"))
+    }
+
+    func testTheAboutButtonOpensTheLicense() {
+        screen.launchUnpaired()
+        screen.app.buttons["aboutButton"].firstMatch.tap()
+        let text = screen.app.textViews["aboutText"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10))
+        let shown = text.value as? String ?? ""
+        XCTAssertTrue(shown.contains("GRANDE Robots and Aaron John Sabu"), shown)
+        XCTAssertTrue(shown.contains("GNU GENERAL PUBLIC LICENSE"), shown)
     }
 
     func testThePhoneLanguageChoosesTheTexts() {

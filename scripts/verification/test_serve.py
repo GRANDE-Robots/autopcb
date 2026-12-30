@@ -42,7 +42,7 @@ from autopcb.serve import (
     Server,
     TokenLockout,
 )
-from autopcb.version import installed_version
+from autopcb.version import VERSION
 from autopcb.workspace import UserData, Workspace
 
 
@@ -219,7 +219,7 @@ class ServeTests(unittest.TestCase):
         status, payload = self.call("GET", "/api/info", headers={})
         info = json.loads(payload)
         self.assertEqual((status, info["product"], info["api"]), (200, "AutoPCB", 1))
-        self.assertEqual(info["version"], installed_version())
+        self.assertEqual(info["version"], VERSION)
         self.assertFalse(info["authorized"])
         self.assertTrue(json.loads(self.call("GET", "/api/info")[1])["authorized"])
         wrong = {"Authorization": "Bearer wrong"}
@@ -232,10 +232,30 @@ class ServeTests(unittest.TestCase):
         self.addCleanup(server.http.server_close)
         self.assertRegex(server.url, r"^http://127\.0\.0\.1:\d+/#token=secret$")
 
+    def test_a_server_on_every_address_links_to_one_that_a_phone_can_open(self):
+        if Server.reachable("0.0.0.0") == "0.0.0.0":
+            self.skipTest("needs a network")
+        server = Server(self.app, "0.0.0.0", 0)
+        threading.Thread(target=server.run, daemon=True).start()
+        self.addCleanup(server.http.shutdown)
+        host, port = urllib.parse.urlsplit(server.url).netloc.split(":")
+        self.assertNotEqual(host, "0.0.0.0")
+        with socket.create_connection((host, int(port)), timeout=5):
+            pass
+
     @unittest.skipUnless(importlib.util.find_spec("segno"), "needs autopcb[phone]")
     def test_pairing_code_draws_the_link(self):
-        drawn = PairingCode.draw("http://127.0.0.1:8765/#token=secret")
+        drawn = PairingCode.draw("http://127.0.0.1:8765/#token=secret", colored=False)
         self.assertGreater(len(drawn.splitlines()), 10)
+
+    @unittest.skipUnless(importlib.util.find_spec("segno"), "needs autopcb[phone]")
+    def test_pairing_code_is_white_on_black_in_a_terminal_of_any_color(self):
+        link = "http://127.0.0.1:8765/#token=secret"
+        plain = PairingCode.draw(link, colored=False).splitlines()
+        self.assertEqual(
+            PairingCode.draw(link, colored=True).splitlines(),
+            [f"\033[38;5;231;48;5;16m{line}\033[0m" for line in plain],
+        )
 
     def test_jobs_are_limited_to_known_actions_workspace_projects_and_one_per_project(
         self,
@@ -311,6 +331,12 @@ class ServeTests(unittest.TestCase):
         job = self.run_command(f"print({json.dumps(report)!r})")
         self.assertEqual(job.status, "paused")
         self.assertEqual(job.report, {"status": "paused", "best_preview_opens": 2})
+
+    def test_a_job_s_report_leaves_out_the_list_of_findings(self):
+        counted = {"passed": False, "open_connections": 2}
+        report = {"status": "blocked", "native": {**counted, "findings": [{}, {}]}}
+        job = self.run_command(f"print({json.dumps(report)!r})")
+        self.assertEqual(job.report, {"status": "blocked", "native": counted})
 
     def test_a_running_preview_tells_how_far_it_is(self):
         seen = []
@@ -602,7 +628,54 @@ setTimeout(async () => {
         asked = {
             status: self.page_output(tail, status) for status in ("401", "429", "500")
         }
-        self.assertEqual(asked, {"401": "2", "429": "2", "500": "7"})
+        self.assertEqual(asked, {"401": "2", "429": "2", "500": "12"})
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_tells_when_the_computer_is_silent_and_recovers(self):
+        tail = """
+const shown = {};
+document.getElementById = (id) => shown[id] ||= Object.assign(box(), {
+  textContent: "",
+  replaceChildren(...nodes) { this.textContent = ""; this.append(...nodes); },
+  append(...nodes) { this.textContent += nodes.map((node) => node.textContent).join(); },
+});
+const lost = async () => { throw new TypeError("Failed to fetch"); };
+const asleep = (path, { signal }) => new Promise((done, fail) => {
+  signal.addEventListener("abort", () => fail(new Error("aborted")));
+});
+const well = async (path) => ({
+  ok: true, status: 200, json: async () => ({ jobs: [], projects: [{ name: "Board", path: "b" }] }),
+});
+globalThis.setTimeout = (callback) => queueMicrotask(callback);
+setImmediate(async () => {
+  for (const answer of [lost, well, asleep, well]) {
+    globalThis.fetch = answer;
+    for (const timer of timers) await timer();
+    console.log(shown.projects.textContent + "|" + shown.jobs.textContent);
+  }
+});
+"""
+        page = PAGE.read_text("utf-8")
+        silent = json.loads(re.search(r'"unreachable": (".*?")', page).group(1))
+        self.assertEqual(
+            self.page_output(tail).splitlines()[-4:],
+            [
+                f"{silent}|{silent}",
+                "Board|No jobs yet.",
+                f"Board|{silent}",
+                "Board|No jobs yet.",
+            ],
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_itself_tells_why_an_action_was_refused(self):
+        tail = """
+const line = box();
+const dialog = { querySelector: () => line, showModal() { this.open = true; } };
+document.getElementById = (id) => id === "message" ? dialog : box();
+start("route", {}, "a").then(() => console.log(dialog.open, line.textContent));
+"""
+        self.assertEqual(self.page_output(tail, "409").splitlines()[-1], "true refused")
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_offers_to_apply_only_a_preview_that_improves_the_board(self):
@@ -831,6 +904,22 @@ place();
         presented = ssl.get_server_certificate(server.http.server_address[:2])
         der = ssl.PEM_cert_to_DER_cert(presented)
         self.assertEqual(hashlib.sha256(der).hexdigest(), certificate.pin())
+
+    def test_a_browser_that_refuses_the_certificate_again_and_again_is_logged_once(
+        self,
+    ):
+        server = Server(self.app, "127.0.0.1", 0)
+        self.addCleanup(server.http.server_close)
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as log:
+            for phone in ("192.168.1.7", "192.168.1.7", "192.168.1.8"):
+                try:
+                    raise ssl.SSLError(1, "certificate unknown")
+                except ssl.SSLError:
+                    server.http.handle_error(None, (phone, 50000))
+        self.assertEqual(
+            [line.split(":")[0] for line in log.getvalue().splitlines()],
+            [f"Dropped a connection from 192.168.1.{phone}" for phone in (7, 8)],
+        )
 
 
 if __name__ == "__main__":

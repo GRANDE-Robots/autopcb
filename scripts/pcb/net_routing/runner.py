@@ -256,10 +256,11 @@ class RunState:
             path: State file.
             state: JSON-serializable run state; non-finite numbers raise ValueError.
         Outputs:
-            None. The new content is flushed to disk before it replaces the file, and
-            the
-            temporary file is removed if anything fails.
+            None. The first save makes the folder. The new content is flushed to disk
+            before it replaces the file, and the temporary file is removed if anything
+            fails.
         """
+        path.parent.mkdir(parents=True, exist_ok=True)
         encoded = json.dumps(state, separators=(",", ":"), allow_nan=False).encode(
             "utf-8"
         )

@@ -228,6 +228,22 @@ class ServeLanguageTests(ServedBoardCase):
                 self.assertIn(f'<html lang="{language}">', page)
                 self.assertIn(f"{self.texts[language]['route']} · Board<", page)
 
+    def test_text_of_twice_the_size_stays_on_a_narrow_phone(self):
+        widest = """<style>body { width: 360px; }</style><script>setTimeout(() => {
+          document.getElementById("selected").hidden = false;
+          const nodes = [...document.querySelectorAll("main *")];
+          const sizes = nodes.map((node) => parseFloat(getComputedStyle(node).fontSize));
+          nodes.forEach((node, at) => node.style.fontSize = 2 * sizes[at] + "px");
+          document.title = Math.max(...nodes.map((node) => node.getBoundingClientRect().right));
+        }, 4000)</script>"""
+        larger = Path(self.folder.name) / "larger.html"
+        larger.write_text(PAGE.read_text("utf-8") + widest, encoding="utf-8")
+        with mock.patch("autopcb.serve.PAGE", larger):
+            for language in self.texts:
+                with self.subTest(language=language):
+                    title = re.search("<title>(.*)</title>", self.page(language))
+                    self.assertLessEqual(float(title.group(1)), 360)
+
     def test_a_wrong_token_is_explained_in_the_preferred_language(self):
         for accept, language in (("es", "es"), ("hi", "hi"), ("zh-CN", "zh-Hans")):
             with self.subTest(accept=accept):

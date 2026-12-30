@@ -493,7 +493,8 @@ class ElectricalReview:
             storage: Where project data lives; the project's own storage when None.
         Outputs:
             The report bytes and None when the report is a current, approved review of
-            these exact sources, policy and findings. Otherwise None and the reason.
+            these exact sources, policy and findings. Otherwise None and the reason,
+            which names the sources that changed since the report was drafted.
         """
         profile = ProjectProfile.read(paths.root)
         review = profile.pop("electrical_review", None)
@@ -540,9 +541,15 @@ class ElectricalReview:
                 for key, value in snapshot.hashes.items()
                 if key not in excluded
             }
+            reviewed = report.get("sources")
+            if reviewed != source_hashes:
+                changed = sorted(dict(reviewed.items() ^ source_hashes.items()))
+                return None, (
+                    "The electrical report was made for other versions of: "
+                    f"{', '.join(changed)}."
+                )
             if (
                 report.get("schema_version") != 1
-                or report.get("sources") != source_hashes
                 or report.get("policy_sha256") != design.digest(profile)
                 or not isinstance(report.get("reviewer"), str)
                 or not report["reviewer"].strip()
@@ -1161,7 +1168,13 @@ class ManufacturingExport:
                 ("pcb", "export", "pdf"),
                 working.board,
                 "assembly.pdf",
-                ("--layers", "F.Fab,B.Fab,F.Silkscreen,B.Silkscreen,Edge.Cuts"),
+                (
+                    "--layers",
+                    "F.Fab,B.Fab,F.Silkscreen,B.Silkscreen,Edge.Cuts",
+                    "--black-and-white",
+                    "--scale",
+                    "0",
+                ),
             )
             snapshot.verify_unchanged()
             manifest = {

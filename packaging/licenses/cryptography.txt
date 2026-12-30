@@ -1,10 +1,17 @@
-Licenses of the Rust libraries in cryptography 51.0 that do not offer the Apache License,
-whose text cryptography brings itself.
+Licenses of the Rust libraries in cryptography that do not offer the Apache License, whose
+text cryptography brings itself.
 
-Copied on 2026-12-26 from the packages of these versions at https://crates.io.
+In cryptography 48.0, which only the installer for Intel Macs contains:
+asn1 and asn1_derive 0.24.1, pem 3.0.6, openssl-sys 0.9.115
+
+In cryptography 51.0, which the other installers contain:
+asn1 and asn1_derive 0.25.1, pem 4.0.0, openssl-sys 0.9.118
+
+Copied on 2026-12-26 from the packages of these libraries at https://crates.io. Both
+versions of a library have the same text.
 
 ------------------------------------------------------------------------------
-asn1 0.25.1
+asn1 and asn1_derive
 ------------------------------------------------------------------------------
 
 Copyright (c) Alex Gaynor and individual contributors.
@@ -36,7 +43,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
-pem 4.0.0
+pem
 ------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -62,7 +69,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
-openssl-sys 0.9.118
+openssl-sys
 ------------------------------------------------------------------------------
 
 Copyright (c) 2014 Alex Crichton

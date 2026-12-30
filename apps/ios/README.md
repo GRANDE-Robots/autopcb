@@ -11,6 +11,8 @@ A thin SwiftUI shell that controls `autopcb serve` running on your computer. A p
 3. In the app, tap Scan QR code and point the camera at the code, or paste the link into the field and tap Pair.
 4. The app calls `/api/info` with the token. Only a server that is AutoPCB, speaks API level 1 and accepts the token is stored.
 
+The button with an "i" at the top of both screens shows the copyright, the license and where the source code is.
+
 Messages: unreachable (any network error or a 5 second timeout), different certificate, not an AutoPCB server or unsupported API level, token rejected, or ready.
 
 ## Build and test
@@ -29,7 +31,7 @@ The TLS tests need two servers on the same Mac: start them with `bash ../pairing
 
 The Xcode project is generated from `project.yml` and is not committed. The same steps run in `.github/workflows/ios.yml`, which picks the first available iPhone simulator.
 
-Unit tests cover the link parser, the certificate pin and the `/api/info` classifier. `PairScreenUITests` checks the Scan, link and Pair controls and that `http://127.0.0.1:1/#token=x` shows the unreachable message, and that the phone's language list chooses the texts. `TlsPairingUITests` pairs over HTTPS with a real `autopcb serve` and waits for a project name that appears only after the page has used the token, then checks that a wrong pin, another server's certificate and a wrong token are refused with their own messages. Each test first forgets a stored pairing.
+Unit tests cover the link parser, the certificate pin and the `/api/info` classifier. `PairScreenUITests` checks the Scan, link and Pair controls, that the license opens, that `http://127.0.0.1:1/#token=x` shows the unreachable message, and that the phone's language list chooses the texts. `TlsPairingUITests` pairs over HTTPS with a real `autopcb serve` and waits for a project name that appears only after the page has used the token, then checks that a wrong pin, another server's certificate and a wrong token are refused with their own messages. Each test first forgets a stored pairing.
 
 ## Security notes
 
@@ -42,16 +44,16 @@ Unit tests cover the link parser, the certificate pin and the `/api/info` classi
 
 ## Limits
 
-The app is verified only by the CI simulator run; there is no hardware evidence. Two behaviors are not exercised: the main-screen message for a stored token that stops working, and a certificate refused only by the web view after the first check passed. The simulator has no camera, so QR scanning is untested until a real device is used. Installing on a real iPhone needs an Apple Developer account to sign the app.
+The app is verified only by the CI simulator run; there is no hardware evidence. The [phone test](../../docs/phone-test.md) covers the page in Safari on a real iPhone. Two behaviors are not exercised: the main-screen message for a stored token that stops working, and a certificate refused only by the web view after the first check passed. The simulator has no camera, so QR scanning is untested until a real device is used. Installing on a real iPhone needs an Apple Developer account to sign the app.
 
 ## File Structure
 
 | File | Relevance | Dependencies | Used by |
 | --- | --- | --- | --- |
 | [`Core/`](Core/) | Pure Swift logic with no UI or I/O: the pairing link parser, origin check, certificate pin and `/api/info` classifier. | Foundation, CryptoKit, Security | `Sources`, `Tests` |
-| [`Resources/`](Resources/) | `Info.plist`, the asset catalog with the 1024 px app icon, and the `.lproj` string tables generated from `../texts.json`. | `scripts/make_icon.py` for the icon, `scripts/utils/app_texts.py` for the tables | `project.yml` |
-| [`Sources/`](Sources/) | The app: entry point, screens, Keychain store, server probe, web view and QR scanner. | `Core`, SwiftUI, WebKit, AVFoundation, Security | `project.yml` |
+| [`Resources/`](Resources/) | `Info.plist`, the asset catalog with the 1024 px app icon, the `.lproj` string tables generated from `../texts.json`, and `about.txt`, the copyright and the source code of AutoPCB. Its address names the version, so it changes with `pyproject.toml`. | `scripts/make_icon.py` for the icon, `scripts/utils/app_texts.py` for the tables | `project.yml`, `scripts/verification/test_cli.py` |
+| [`Sources/`](Sources/) | The app: entry point, screens, license, Keychain store, server probe, web view and QR scanner. | `Core`, SwiftUI, WebKit, AVFoundation, Security | `project.yml` |
 | [`Tests/`](Tests/) | XCTest unit tests for `Core`. | `Core`, XCTest | `project.yml` |
 | [`UITests/`](UITests/) | XCUITest checks of the pair screen and of pairing over HTTPS. | The `AutoPCB` app, XCTest, `../pairing_servers.sh` | `project.yml` |
 | [`scripts/`](scripts/) | `make_icon.py`, which redraws the app icon with Pillow: `python3 scripts/make_icon.py Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png`. | Pillow | Maintainers |
-| [`project.yml`](project.yml) | XcodeGen definition of the app, unit-test and UI-test targets; `Core` is compiled into the app and the unit tests. | XcodeGen | `.github/workflows/ios.yml` |
+| [`project.yml`](project.yml) | XcodeGen definition of the app, unit-test and UI-test targets; `Core` is compiled into the app and the unit tests, and the root `LICENSE` is copied into the app. | XcodeGen, `../../LICENSE` | `.github/workflows/ios.yml` |

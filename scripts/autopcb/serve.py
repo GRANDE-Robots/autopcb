@@ -21,6 +21,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import ssl
 import subprocess
 import sys
@@ -36,7 +37,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from autopcb.board_picture import BoardPicture
 from autopcb.native import engine_path, own_command
-from autopcb.version import installed_version
+from autopcb.version import VERSION
 from autopcb.workspace import Workspace
 
 PAGE = Path(__file__).with_name("serve.html")
@@ -178,8 +179,9 @@ class JobRunner:
                 if printed.strip()
                 else {"error": "".join(notes)[-2000:]}
             )
-            # The page asks for every report again and again, and shows only the count.
+            # The page asks for every report again and again, and shows only the counts.
             job.report.pop("open_items", None)
+            job.report.get("native", {}).pop("findings", None)
             job.status = job.report.get("status", "failed")
         except (OSError, ValueError) as error:
             job.report, job.status = {"error": str(error)}, "failed"
@@ -372,7 +374,7 @@ class ServeApp:
                 200,
                 {
                     "product": "AutoPCB",
-                    "version": installed_version(),
+                    "version": VERSION,
                     "api": 1,
                     "authorized": authorized,
                 },
@@ -433,12 +435,18 @@ class ServeApp:
 class PairingCode:
     """Draw the pairing link as a QR code a phone camera or the AutoPCB app can read."""
 
-    @staticmethod
-    def draw(link: str) -> str | None:
+    # White on black, from the part of the 256 colors that no terminal theme changes.
+    COLORS, RESET = "\033[38;5;231;48;5;16m", "\033[0m"
+
+    @classmethod
+    def draw(cls, link: str, colored: bool) -> str | None:
         """Render the link as terminal text.
 
         Inputs:
             link: Pairing link from ``Server.url``.
+            colored: Whether to set the colors with escape codes. Without them a
+                terminal with dark text on a light background shows a negative, which
+                the scanner of the Android app does not read.
         Outputs:
             Lines of block characters, or None when the optional ``segno`` package
             (``pip install "autopcb[phone]"``) is not installed.
@@ -449,7 +457,10 @@ class PairingCode:
             return None
         buffer = io.StringIO()
         segno.make(link, error="m").terminal(out=buffer, compact=True)
-        return buffer.getvalue()
+        if not colored:
+            return buffer.getvalue()
+        lines = buffer.getvalue().splitlines()
+        return "".join(f"{cls.COLORS}{line}{cls.RESET}\n" for line in lines)
 
 
 class PrivateFile:
@@ -605,9 +616,18 @@ class ServeCertificate:
 class TlsHttpServer(ThreadingHTTPServer):
     """A threading HTTP server that needs no name server and logs dropped handshakes.
 
-    Browsers drop the handshake while they show the self-signed certificate warning,
-    and a client that speaks plain HTTP fails it; neither needs a traceback.
+    A browser drops one handshake for every request that follows its warning of the
+    self-signed certificate, and a client that speaks plain HTTP fails it. Neither
+    needs a traceback, nor a line each time, which would push the QR code off the
+    terminal.
     """
+
+    def __init__(self, *arguments):
+        """Inputs:
+        arguments: Address and request handler, as for ``ThreadingHTTPServer``.
+        """
+        self.dropped = set()  # every line that was logged
+        super().__init__(*arguments)
 
     def server_bind(self) -> None:
         """Bind the address without the name lookup of ``HTTPServer``.
@@ -619,14 +639,16 @@ class TlsHttpServer(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, client_address) -> None:
-        """Log a failed TLS handshake or dropped connection; report anything else."""
+        """Log a failed TLS handshake or dropped connection; report anything else.
+
+        The same failure from the same address is logged once.
+        """
         failure = sys.exc_info()[1]
         if isinstance(failure, (ssl.SSLError, ConnectionError)):
-            print(
-                f"Dropped a connection from {client_address[0]}: {failure}",
-                file=sys.stderr,
-                flush=True,
-            )
+            line = f"Dropped a connection from {client_address[0]}: {failure}"
+            if line not in self.dropped:
+                self.dropped.add(line)
+                print(line, file=sys.stderr, flush=True)
         else:
             super().handle_error(request, client_address)
 
@@ -698,6 +720,26 @@ class Server:
             )
             self.pin = certificate.pin()
 
+    @staticmethod
+    def reachable(host: str) -> str:
+        """The address to open for a server that listens on an address.
+
+        Inputs:
+            host: Numeric address that the server listens on.
+        Outputs:
+            The same address, or for ``0.0.0.0``, which no phone can open, the one that
+            this computer uses on its network. Without a network it stays ``0.0.0.0``.
+        """
+        if ipaddress.ip_address(host).is_unspecified:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                try:
+                    # Sends nothing; it only makes the system choose its own address.
+                    probe.connect(("198.51.100.1", 9))
+                    return probe.getsockname()[0]
+                except OSError:
+                    pass
+        return host
+
     @property
     def url(self) -> str:
         """The pairing link: the address with the token, and any pin, in the fragment.
@@ -707,6 +749,7 @@ class Server:
         fingerprint, which the apps require the server to present.
         """
         host, port = self.http.server_address[:2]
+        host = self.reachable(host)
         if self.pin:
             return f"https://{host}:{port}/#token={self.app.token}&pin={self.pin}"
         return f"http://{host}:{port}/#token={self.app.token}"

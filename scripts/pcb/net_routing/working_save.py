@@ -37,6 +37,7 @@ from pcb.net_routing.isolation import run_native
 from pcb.net_routing.native import Snapshot, sha
 from pcb.net_routing.prepare import prepare_project, verify_parity_copper_unchanged
 from pcb.net_routing.protection import (
+    BoardMeaning,
     ProtectedState,
     protected_footprint_changes,
     unqualified_working_nets,
@@ -84,12 +85,12 @@ class WorkingQualification:
             raise RuntimeError("The placement preview changes board groups")
         if not changes:
             return
-        remaining = dict(protected.fixed_footprints)
+        remaining, meaning = dict(protected.fixed_footprints), BoardMeaning(board)
         for footprint in board.children("footprint"):
             uid = protected.form_id(footprint)
             if uid not in remaining:
                 raise RuntimeError("The placement preview adds a footprint")
-            if remaining.pop(uid) == protected.digest(_canonical(footprint)):
+            if remaining.pop(uid) == protected.digest(meaning(footprint)):
                 continue
             verify_native_pose_change(
                 source,

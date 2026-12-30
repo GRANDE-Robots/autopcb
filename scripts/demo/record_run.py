@@ -20,7 +20,7 @@ from autopcb import jobs
 from autopcb.findings import VerificationFindings
 from autopcb.layout import Layout
 from autopcb.native import Native
-from autopcb.version import installed_version
+from autopcb.version import VERSION
 from autopcb.workspace import Workspace
 from demo.bare_project import BareProject
 
@@ -110,7 +110,7 @@ class RunRecorder:
         record = {
             "schema_version": 1,
             "board": self.project.entry.stem,
-            "autopcb": installed_version(),
+            "autopcb": VERSION,
             "kicad": self.native.version,
             "rounds": result["attempted_rounds"],
             "seconds": self.seconds,

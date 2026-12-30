@@ -14,7 +14,7 @@
 body { margin: 0; font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
 header { position: sticky; top: 0; padding: 12px 16px calc(12px + env(safe-area-inset-top) * 0); background: var(--card); border-bottom: 1px solid var(--line); font-weight: 600; }
 main { max-width: 720px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
-section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; overflow-wrap: anywhere; }
 h2 { margin: 0 0 10px; font-size: 15px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 #name { text-transform: none; letter-spacing: 0; color: var(--ink); }
 .project { display: block; width: 100%; text-align: left; padding: 12px; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 10px; background: none; color: inherit; font: inherit; }
@@ -24,20 +24,25 @@ img.board { cursor: zoom-in; }
 #viewer { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: #101418; touch-action: pinch-zoom; }
 #viewer img { width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; cursor: grab; user-select: none; }
 #viewer button { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 12px; padding: 0 18px; }
-.actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+#message { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); }
+#message p { margin: 0 0 14px; overflow-wrap: anywhere; }
+#message button { width: 100%; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.actions .act { flex: 1 30%; }
 button.act { min-height: 44px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; }
 button.act:disabled { opacity: .5; }
 .job { padding: 10px 0; border-top: 1px solid var(--line); }
 .job:first-child { border-top: 0; }
 .job .board, .job .act { margin-top: 8px; }
 .job .act { width: 100%; }
-.row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-.pill { font-size: 13px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; }
+.row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; align-items: baseline; }
+.pill { font-size: 13px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
 .pill.ok { color: var(--ok); border-color: var(--ok); } .pill.bad { color: var(--bad); border-color: var(--bad); }
-.detail { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.detail { color: var(--muted); font-size: 14px; }
 .empty, .error { color: var(--muted); }
 .error { color: var(--bad); }
 header h1 { margin: 0; font-size: 17px; }
+footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-area-inset-bottom)); overflow-wrap: anywhere; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 </style>
 </head>
@@ -57,7 +62,9 @@ header h1 { margin: 0; font-size: 17px; }
   </section>
   <section aria-labelledby="jobs-title"><h2 id="jobs-title" data-text="jobs"></h2><div id="jobs" class="empty" role="status" aria-live="polite" data-text="no_jobs"></div></section>
 </main>
+<footer class="detail" data-text="notice"></footer>
 <dialog id="viewer"><img alt="" draggable="false"><button class="act" data-text="close"></button></dialog>
+<dialog id="message"><p></p><form method="dialog"><button class="act" data-text="close"></button></form></dialog>
 <!-- Every text the page shows. es, hi and zh-Hans are machine translations that no native speaker has reviewed. -->
 <script id="texts" type="application/json">
 {
@@ -73,7 +80,7 @@ header h1 { margin: 0; font-size: 17px; }
   "jobs": "Jobs",
   "no_jobs": "No jobs yet.",
   "native_pass": "{open} open, checks pass",
-  "native_blocked": "{open} open, checks blocked",
+  "native_blocked": "{open} open, checks do not pass",
   "preview_open": "preview {open} open",
   "all_routed": "all open connections are routed",
   "some_open": "{open} of {saved} open connections remain; you can apply this preview and draw the rest in KiCad",
@@ -106,6 +113,8 @@ header h1 { margin: 0; font-size: 17px; }
   "status_cancelled": "Cancelled",
   "status_saved_work_in_progress": "Saved, work in progress",
   "status_draft": "Draft",
+  "unreachable": "Cannot reach the computer. Check that autopcb serve is running and that this phone is on the same network or Tailscale.",
+  "notice": "Copyright (C) 2026 GRANDE Robots and Aaron John Sabu. AutoPCB is free software under the GNU General Public License, version 3 or later, and comes without any warranty: www.gnu.org/licenses/gpl-3.0.html",
   "error_wrong_token": "Missing or wrong access token. Open the newest link that autopcb serve prints.",
   "error_unknown_project": "That project is not in this workspace",
   "error_job_running": "A job is already running for this project",
@@ -114,7 +123,7 @@ header h1 { margin: 0; font-size: 17px; }
  "es": {
   "projects": "Proyectos",
   "loading": "Cargando…",
-  "no_projects": "No hay proyectos de KiCad en este espacio de trabajo. Para mostrar una placa, ejecuta esto en el ordenador: autopcb --project board.kicad_pro serve --host ADDRESS",
+  "no_projects": "No hay proyectos de KiCad en este espacio de trabajo. Para mostrar una placa, ejecute esto en la computadora: autopcb --project board.kicad_pro serve --host ADDRESS",
   "run_group": "Ejecutar en este proyecto",
   "verify": "Verificar",
   "route": "Enrutar",
@@ -123,28 +132,28 @@ header h1 { margin: 0; font-size: 17px; }
   "jobs": "Tareas",
   "no_jobs": "Aún no hay tareas.",
   "native_pass": "Conexiones sin enrutar: {open}; comprobaciones superadas",
-  "native_blocked": "Conexiones sin enrutar: {open}; comprobaciones bloqueadas",
+  "native_blocked": "Conexiones sin enrutar: {open}; comprobaciones no superadas",
   "preview_open": "Vista previa: {open} sin enrutar",
-  "all_routed": "todas las conexiones pendientes están enrutadas",
-  "some_open": "quedan sin enrutar {open} de {saved} conexiones; puedes aplicar esta vista previa y dibujar el resto en KiCad",
+  "all_routed": "ya no quedan conexiones sin enrutar",
+  "some_open": "Conexiones sin enrutar: {open} (antes {saved}); puede aplicar esta vista previa y enrutar el resto en KiCad",
   "none_closed": "no se enrutó ninguna conexión; la placa guardada no cambió",
-  "step_plan": "Planificando las redes juntas, pasada {turn}: red {done} de {total}",
+  "step_plan": "Planificando las redes en conjunto, pasada {turn}: red {done} de {total}",
   "step_draw": "Trazando pistas: red {done} de {total}",
   "step_search": "Haciendo {total} búsquedas a la vez",
   "step_again": "Reintentando las conexiones sin enrutar: red {done} de {total}",
   "step_check": "Comprobando las pistas nuevas con KiCad",
-  "step_pair": "Trazando {nets} lado a lado",
-  "step_pads": "Uniendo los pads abiertos de {nets}",
+  "step_pair": "Enrutando {nets} lado a lado",
+  "step_pads": "Uniendo los pads sin conectar de {nets}",
   "more_reasons": "más motivos: {count}",
   "pairs_side_by_side": "pares trazados lado a lado ({count}): {nets}",
   "pairs_as_tracks": "pares trazados como pistas normales ({count}): {nets}",
   "rules_left_to_kicad": "reglas personalizadas que solo aplica la comprobación de KiCad ({count}): {names}",
   "board_alt": "Vista previa de la placa de {name}",
-  "enlarge": "Toca la placa para ampliarla.",
+  "enlarge": "Toque la placa para ampliarla.",
   "close": "Cerrar",
   "see_preview": "Ver la vista previa",
   "apply_preview": "Aplicar esta vista previa",
-  "revert_in_kicad": "Elige ahora Archivo > Revertir en KiCad: su ventana aún muestra la placa anterior, y guardar allí la restauraría.",
+  "revert_in_kicad": "Elija ahora Archivo > Revertir en KiCad: la ventana de KiCad aún muestra la placa anterior y, si guarda allí, sobrescribirá la nueva.",
   "status_running": "En curso",
   "status_failed": "Falló",
   "status_native_passed": "Comprobaciones superadas",
@@ -154,9 +163,11 @@ header h1 { margin: 0; font-size: 17px; }
   "status_stalled": "Búsqueda terminada",
   "status_interrupted": "Interrumpido",
   "status_cancelled": "Cancelado",
-  "status_saved_work_in_progress": "Guardado, trabajo en curso",
+  "status_saved_work_in_progress": "Guardado; diseño sin terminar",
   "status_draft": "Borrador",
-  "error_wrong_token": "Falta el token de acceso o es incorrecto. Abra el enlace más reciente que imprime autopcb serve.",
+  "unreachable": "No se puede conectar con la computadora. Compruebe que autopcb serve esté en ejecución y que este teléfono esté en la misma red o en Tailscale.",
+  "notice": "Copyright (C) 2026 GRANDE Robots y Aaron John Sabu. AutoPCB es software libre bajo la Licencia Pública General de GNU, versión 3 o posterior, y se ofrece sin ninguna garantía: www.gnu.org/licenses/gpl-3.0.html",
+  "error_wrong_token": "Falta el token de acceso o es incorrecto. Abra el enlace más reciente que muestra autopcb serve.",
   "error_unknown_project": "Ese proyecto no está en este espacio de trabajo",
   "error_job_running": "Ya hay una tarea en curso para este proyecto",
   "error_locked_out": "Demasiados tokens incorrectos; espere un minuto"
@@ -171,30 +182,30 @@ header h1 { margin: 0; font-size: 17px; }
   "export": "निर्यात करें",
   "apply": "लागू करें",
   "jobs": "जॉब",
-  "no_jobs": "अभी कोई जॉब नहीं है।",
+  "no_jobs": "अभी तक कोई जॉब नहीं है।",
   "native_pass": "अनरूटेड कनेक्शन: {open}; जाँचें सफल",
-  "native_blocked": "अनरूटेड कनेक्शन: {open}; जाँचें अवरुद्ध",
+  "native_blocked": "अनरूटेड कनेक्शन: {open}; जाँचें विफल",
   "preview_open": "पूर्वावलोकन: {open} अनरूटेड",
-  "all_routed": "सभी खुले कनेक्शन रूट हो गए हैं",
-  "some_open": "{saved} में से {open} कनेक्शन अनरूटेड हैं; आप यह पूर्वावलोकन लागू करके बाकी KiCad में बना सकते हैं",
+  "all_routed": "सभी अनरूटेड कनेक्शन रूट हो गए हैं",
+  "some_open": "अनरूटेड कनेक्शन: {open} (पहले {saved}); आप यह पूर्वावलोकन लागू करके बाकी ट्रैक KiCad में बना सकते हैं",
   "none_closed": "कोई कनेक्शन रूट नहीं हुआ; सहेजा गया बोर्ड नहीं बदला",
-  "step_plan": "सभी नेट की एक साथ योजना, चरण {turn}: नेट {done} / {total}",
+  "step_plan": "नेट की योजना एक साथ बनाई जा रही है, दौर {turn}: नेट {done} / {total}",
   "step_draw": "ट्रैक बनाए जा रहे हैं: नेट {done} / {total}",
   "step_search": "{total} खोजें एक साथ चल रही हैं",
   "step_again": "अनरूटेड कनेक्शन फिर से आज़माए जा रहे हैं: नेट {done} / {total}",
   "step_check": "नए ट्रैक की KiCad से जाँच हो रही है",
-  "step_pair": "{nets} को साथ-साथ रूट किया जा रहा है",
-  "step_pads": "{nets} के खुले पैड जोड़े जा रहे हैं",
-  "more_reasons": "और कारण: {count}",
-  "pairs_side_by_side": "साथ-साथ बनी जोड़ियाँ ({count}): {nets}",
-  "pairs_as_tracks": "साधारण ट्रैक के रूप में बनी जोड़ियाँ ({count}): {nets}",
-  "rules_left_to_kicad": "केवल KiCad की जाँच से लागू कस्टम नियम ({count}): {names}",
+  "step_pair": "{nets} को अगल-बगल रूट किया जा रहा है",
+  "step_pads": "{nets} के असंबद्ध पैड जोड़े जा रहे हैं",
+  "more_reasons": "अन्य कारण: {count}",
+  "pairs_side_by_side": "अगल-बगल बनाए गए डिफ़रेंशियल पेयर ({count}): {nets}",
+  "pairs_as_tracks": "साधारण ट्रैक के रूप में बनाए गए नेट पेयर ({count}): {nets}",
+  "rules_left_to_kicad": "कस्टम नियम जिन्हें केवल KiCad जाँचता है ({count}): {names}",
   "board_alt": "{name} के बोर्ड का पूर्वावलोकन",
   "enlarge": "बोर्ड को बड़ा करने के लिए उस पर टैप करें।",
   "close": "बंद करें",
   "see_preview": "पूर्वावलोकन देखें",
   "apply_preview": "यह पूर्वावलोकन लागू करें",
-  "revert_in_kicad": "अब KiCad में File > Revert चुनें: उसकी विंडो में अभी पुराना बोर्ड है, और वहाँ सेव करने से वही वापस आ जाएगा।",
+  "revert_in_kicad": "KiCad में अभी फ़ाइल > वापस लाएँ (File > Revert) चुनें: उसकी विंडो में अब भी पुराना बोर्ड दिख रहा है, और वहाँ सहेजने पर नए बोर्ड की जगह फिर से पुराना बोर्ड सहेजा जाएगा।",
   "status_running": "चल रहा है",
   "status_failed": "विफल",
   "status_native_passed": "जाँचें सफल",
@@ -202,19 +213,21 @@ header h1 { margin: 0; font-size: 17px; }
   "status_paused": "खोज समाप्त",
   "status_preview_zero_opens": "पूर्वावलोकन: 0 अनरूटेड",
   "status_stalled": "खोज समाप्त",
-  "status_interrupted": "बाधित",
+  "status_interrupted": "बीच में रुक गया",
   "status_cancelled": "रद्द किया गया",
-  "status_saved_work_in_progress": "सहेजा गया, काम जारी",
+  "status_saved_work_in_progress": "सहेजा गया, बोर्ड पर काम बाकी",
   "status_draft": "ड्राफ़्ट",
+  "unreachable": "कंप्यूटर तक पहुँचा नहीं जा सका। जाँचें कि autopcb serve चल रहा है और यह फ़ोन उसी नेटवर्क या Tailscale पर है।",
+  "notice": "कॉपीराइट (C) 2026 GRANDE Robots और Aaron John Sabu। AutoPCB एक मुक्त सॉफ़्टवेयर है, जो GNU जनरल पब्लिक लाइसेंस (संस्करण 3 या उसके बाद) के अंतर्गत है और बिना किसी वारंटी के मिलता है: www.gnu.org/licenses/gpl-3.0.html",
   "error_wrong_token": "एक्सेस टोकन नहीं है या गलत है। autopcb serve का दिया हुआ सबसे नया लिंक खोलें।",
   "error_unknown_project": "वह प्रोजेक्ट इस कार्यक्षेत्र में नहीं है",
   "error_job_running": "इस प्रोजेक्ट के लिए एक जॉब पहले से चल रहा है",
-  "error_locked_out": "बहुत अधिक गलत टोकन; एक मिनट प्रतीक्षा करें"
+  "error_locked_out": "बहुत बार गलत टोकन दिया गया; एक मिनट प्रतीक्षा करें"
  },
  "zh-Hans": {
   "projects": "工程",
   "loading": "加载中…",
-  "no_projects": "此工作区中没有 KiCad 工程。要显示电路板，请在计算机上运行：autopcb --project board.kicad_pro serve --host ADDRESS",
+  "no_projects": "此工作区中没有 KiCad 工程。要显示电路板，请在电脑上运行：autopcb --project board.kicad_pro serve --host ADDRESS",
   "run_group": "在此工程上运行",
   "verify": "验证",
   "route": "布线",
@@ -224,42 +237,44 @@ header h1 { margin: 0; font-size: 17px; }
   "no_jobs": "暂无作业。",
   "native_pass": "未布线连接：{open}；检查通过",
   "native_blocked": "未布线连接：{open}；检查未通过",
-  "preview_open": "预览：{open} 未布线",
-  "all_routed": "所有未布线的连接都已布线",
-  "some_open": "{saved} 个连接中还有 {open} 个未布线；您可以应用此预览，其余的在 KiCad 中绘制",
+  "preview_open": "预览：{open} 个未布线连接",
+  "all_routed": "原先未布线的连接已全部布线",
+  "some_open": "原有 {saved} 个未布线连接，还剩 {open} 个；您可以应用此预览，然后在 KiCad 中绘制其余走线",
   "none_closed": "没有完成任何连接；已保存的电路板未更改",
-  "step_plan": "正在统一规划网络，第 {turn} 轮：第 {done} 个，共 {total} 个",
+  "step_plan": "正在整体规划各网络，第 {turn} 轮：第 {done} 个网络，共 {total} 个",
   "step_draw": "正在绘制走线：第 {done} 个网络，共 {total} 个",
   "step_search": "正在同时进行 {total} 个搜索",
-  "step_again": "正在重试未布线的连接：第 {done} 个，共 {total} 个",
+  "step_again": "正在重试未布线连接：第 {done} 个网络，共 {total} 个",
   "step_check": "正在用 KiCad 检查新走线",
-  "step_pair": "正在并排布线 {nets}",
-  "step_pads": "正在连接 {nets} 未连接的焊盘",
-  "more_reasons": "其他原因：{count}",
+  "step_pair": "正在并排布线：{nets}",
+  "step_pads": "正在连接 {nets} 中尚未连接的焊盘",
+  "more_reasons": "另有 {count} 个原因",
   "pairs_side_by_side": "并排布线的差分对（{count}）：{nets}",
-  "pairs_as_tracks": "按普通走线布线的差分对（{count}）：{nets}",
-  "rules_left_to_kicad": "仅由 KiCad 检查执行的自定义规则（{count}）：{names}",
+  "pairs_as_tracks": "按普通走线布线的网络对（{count}）：{nets}",
+  "rules_left_to_kicad": "仅由 KiCad 检查的自定义规则（{count}）：{names}",
   "board_alt": "{name} 的电路板预览",
   "enlarge": "点按电路板可放大。",
   "close": "关闭",
   "see_preview": "查看预览",
   "apply_preview": "应用此预览",
-  "revert_in_kicad": "请立即在 KiCad 中选择“文件 > 还原”（File > Revert）：其窗口仍显示旧电路板，在那里保存会恢复旧版本。",
+  "revert_in_kicad": "请立即在 KiCad 中选择“文件 > 放弃变更”（File > Revert）以载入新电路板：KiCad 窗口仍显示旧电路板，如果在那里保存，旧电路板会覆盖新电路板。",
   "status_running": "运行中",
   "status_failed": "失败",
   "status_native_passed": "检查通过",
   "status_blocked": "受阻",
   "status_paused": "搜索结束",
-  "status_preview_zero_opens": "预览：0 未布线",
+  "status_preview_zero_opens": "预览：0 个未布线连接",
   "status_stalled": "搜索结束",
   "status_interrupted": "已中断",
   "status_cancelled": "已取消",
-  "status_saved_work_in_progress": "已保存，仍在进行",
+  "status_saved_work_in_progress": "已保存，设计尚未定稿",
   "status_draft": "草稿",
+  "unreachable": "无法连接到电脑。请确认 autopcb serve 正在运行，并且这部手机与电脑在同一网络或 Tailscale 上。",
+  "notice": "版权所有 (C) 2026 GRANDE Robots 和 Aaron John Sabu。AutoPCB 是自由软件，按照 GNU 通用公共许可证第 3 版或更高版本发布，不提供任何担保：www.gnu.org/licenses/gpl-3.0.html",
   "error_wrong_token": "访问令牌缺失或错误。请打开 autopcb serve 输出的最新链接。",
   "error_unknown_project": "该工程不在此工作区中",
   "error_job_running": "此工程已有作业在运行",
-  "error_locked_out": "错误令牌过多；请等待一分钟"
+  "error_locked_out": "令牌错误次数过多；请等待一分钟"
  }
 }
 </script>
@@ -410,23 +425,44 @@ const headers = { Authorization: "Bearer " + token, "Content-Type": "application
 let selected = null;
 const names = {};  // of the projects, by path
 let preview = {};  // the run whose board is shown among the jobs, and its picture once it is drawn
+let listed = false;  // whether the server has named its projects
+let refreshing = false;
 let poll = null;
 
-async function api(path, options = {}) {
-  const response = await fetch(path, { ...options, headers });
-  const body = await response.json();
+/** The body of the server's answer. What went wrong is told in the page's language. */
+async function ask(path, kind, options) {
+  let response, body;
+  try {
+    response = await fetch(path, { ...options, headers });
+    body = await response[response.ok ? kind : "json"]();
+  } catch (error) { throw new Error(local.text("unreachable")); }
   if (response.status === 401 || response.status === 429) clearInterval(poll);
   if (!response.ok) throw new Error(local.explain(body.error || response.statusText));
   return body;
 }
 
+/** Ask for something that the server answers at once; a computer that sleeps never does. */
+async function api(path, options = {}) {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), 10000);
+  try { return await ask(path, "json", { ...options, signal: limit.signal }); }
+  finally { clearTimeout(timer); }
+}
+
+/** Tell what went wrong. The phone apps show no alert() of a page. */
+function tell(error) {
+  const dialog = document.getElementById("message");
+  dialog.querySelector("p").textContent = error.message;
+  if (!dialog.open) dialog.showModal();
+}
+
 /** Load a board into an img element: the project's saved one, or that of a routing run. */
 async function draw(picture, board) {
   const asked = picture.asked = {};
-  const response = await fetch("/api/board.svg?" + new URLSearchParams({ ...board, t: Date.now() }), { headers });
-  const answer = await (response.ok ? response.blob() : response.json());
+  const query = new URLSearchParams({ ...board, t: Date.now() });
+  const answer = await ask("/api/board.svg?" + query, "blob").catch((error) => error);
   if (picture.asked !== asked) return;  // another board was chosen meanwhile
-  if (!response.ok) throw new Error(local.explain(answer.error || response.statusText));
+  if (answer instanceof Error) throw answer;
   URL.revokeObjectURL(picture.src);
   picture.src = URL.createObjectURL(answer);
 }
@@ -444,7 +480,7 @@ async function review(project, name, runId) {
     opened.picture = picture;
   } catch (error) {
     if (preview === opened) preview = {};
-    alert(error.message);
+    tell(error);
   }
   loadJobs();
 }
@@ -503,6 +539,7 @@ async function loadProjects() {
   const box = document.getElementById("projects");
   try {
     const { projects } = await api("/api/projects");
+    listed = true;
     box.replaceChildren();
     if (!projects.length) box.append(text("div", local.text("no_projects"), "empty"));
     for (const project of projects) {
@@ -530,7 +567,7 @@ function choose(project, button) {
 async function start(action, extra = {}, project = selected && selected.path) {
   if (!project) return;
   try { await api("/api/jobs", { method: "POST", body: JSON.stringify({ action, project, ...extra }) }); }
-  catch (error) { alert(error.message); }
+  catch (error) { tell(error); }
   loadJobs();
 }
 
@@ -541,10 +578,11 @@ async function loadJobs() {
     const saves = jobs.filter((job) => job.project === (selected || {}).path && job.status === "saved_work_in_progress").length;
     if (selected && selected.saves !== saves) {  // chosen now, or changed by an apply
       selected.saves = saves;
-      draw(document.getElementById("board"), { project: selected.path }).catch((error) => alert(error.message));
+      draw(document.getElementById("board"), { project: selected.path }).catch(tell);
     }
-    if (!jobs.length) return;
+    if (!jobs.length && box.textContent === local.text("no_jobs")) return;
     box.replaceChildren();
+    if (!jobs.length) box.append(text("div", local.text("no_jobs"), "empty"));
     const saved = new Set();
     for (const job of jobs) {  // newest first
       if (job.status === "saved_work_in_progress") saved.add(job.project);
@@ -575,8 +613,16 @@ document.querySelectorAll(".actions .act").forEach((button) => {
   button.textContent = local.text(button.dataset.action);
   button.onclick = () => start(button.dataset.action);
 });
-loadProjects().then(loadJobs);
-poll = setInterval(loadJobs, 3000);
+/** Show the jobs, and the projects until the server has named them. */
+async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
+  if (!listed) await loadProjects();
+  await loadJobs();
+  refreshing = false;
+}
+refresh();
+poll = setInterval(refresh, 3000);
 </script>
 </body>
 </html>

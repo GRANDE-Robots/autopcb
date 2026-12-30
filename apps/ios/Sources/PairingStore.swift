@@ -9,7 +9,7 @@ import Security
 
 /// Reads, writes and deletes the single stored pairing.
 struct PairingStore {
-    private let service = "com.grande.autopcb"
+    private let service = "org.granderobots.autopcb"
     private let account = "pairing"
 
     private var identity: [String: Any] {

@@ -17,9 +17,10 @@ from pathlib import Path
 from unittest import mock
 
 from autopcb import cli
+from autopcb.about import About
 from autopcb.native import Native
 from autopcb.qualification import ReferenceDesign
-from autopcb.version import installed_version
+from autopcb.version import VERSION
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -95,23 +96,28 @@ class CommandLineTests(unittest.TestCase):
                     (report["status"], report.get("resume_run_id")), (status, named)
                 )
 
-    def test_version_is_printed(self):
+    def test_the_version_is_printed_with_the_copyright_and_the_license(self):
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             with self.assertRaises(SystemExit) as stopped:
                 cli.parser().parse_args(["--version"])
         self.assertEqual(stopped.exception.code, 0)
-        self.assertEqual(printed.getvalue(), f"AutoPCB {installed_version()}\n")
+        lines = printed.getvalue().splitlines()
+        self.assertEqual(lines[0], f"AutoPCB {VERSION}")
+        self.assertEqual(
+            [line.partition(" ")[0] for line in lines[1:]],
+            ["Copyright", "License", "This", "There"],
+        )
 
-    def test_the_package_and_both_phone_apps_have_one_version(self):
-        def recorded(path, pattern):
-            """The version that a pattern finds in a repository file."""
-            text = (ROOT / path).read_text(encoding="utf-8")
-            return re.search(pattern, text, re.MULTILINE).group(1)
-
-        package = recorded("pyproject.toml", r'^version = "(.+)"')
-        gradle = recorded("apps/android/app/build.gradle.kts", r'versionName = "(.+)"')
+    def test_the_program_the_package_and_the_apps_have_one_version(self):
+        project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        package = re.search(r'^version = "(.+)"', project, re.MULTILINE).group(1)
         plist = plistlib.loads((ROOT / "apps/ios/Resources/Info.plist").read_bytes())
-        self.assertEqual((gradle, plist["CFBundleShortVersionString"]), (package,) * 2)
+        self.assertEqual(
+            (VERSION, plist["CFBundleShortVersionString"]), (package, package)
+        )
+        for text in ("android/app/licenses.txt", "ios/Resources/about.txt"):
+            lines = (ROOT / "apps" / text).read_text(encoding="utf-8").splitlines()
+            self.assertIn(About.SOURCE, lines, text)
 
     def test_a_proposal_that_is_not_an_object_is_reported(self):
         proposal = self.folder / "proposal.json"

@@ -25,12 +25,17 @@ from pathlib import Path
 import re
 import tempfile
 
+from core.console import RefusalMessage
 from core.kicad_campaign import CampaignPlanner
 from core.kicad_sexpr import Form, parse, quote
 from core.paths import asset_root, required_policy
 from core.replace_file import replace_file
 from core.toolchain import kicad_cli
-from core.pcb_io import BoardSaveGuard, quiet_duplicate_image_handlers
+from core.pcb_io import (
+    BoardSaveGuard,
+    quiet_duplicate_image_handlers,
+    saved_board,
+)
 from pcb.route_validation import _canonical, _drc
 from core.compat import file_sha256, strict_zip
 
@@ -162,7 +167,7 @@ class TopLabels:
         self.policy = policy
         self.original = (native_path(project, ".kicad_pcb")).read_bytes()
         self.source = self.original.decode("utf-8-sig")
-        self.board = pcbnew.LoadBoard(str(native_path(project, ".kicad_pcb")))
+        self.board = saved_board(native_path(project, ".kicad_pcb"))
         self.pitch = round(policy["line_pitch_mm"] * 1e6)
         self.gap = round(policy["gap_mm"] * 1e6)
         if not 1250000 <= self.pitch <= 2400000 or not 250000 <= self.gap <= 1200000:
@@ -1063,7 +1068,7 @@ class SilkscreenPlanner:
         if policy.get("schema") != 1:
             raise ValueError("Unsupported silkscreen policy")
         original = (native_path(project, ".kicad_pcb")).read_bytes()
-        board = pcbnew.LoadBoard(str(native_path(project, ".kicad_pcb")))
+        board = saved_board(native_path(project, ".kicad_pcb"))
         silks = {pcbnew.F_SilkS, pcbnew.B_SilkS}
         graphics = [
             *board.GetDrawings(),
@@ -1368,7 +1373,7 @@ class SilkscreenCommand:
         return 0
 
 
-main = SilkscreenCommand()
+main = RefusalMessage("Silkscreen cleanup", SilkscreenCommand())
 
 if __name__ == "__main__":
     raise SystemExit(main())

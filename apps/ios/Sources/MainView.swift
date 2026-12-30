@@ -1,6 +1,6 @@
 // MainView.swift
-// Responsibility: the main screen: the web view, the connection overlays and
-// the Forget this computer button.
+// Responsibility: the main screen: the web view, the connection overlays,
+// the button that opens the license and the Forget this computer button.
 //
 // Copyright: GRANDE Robots and Aaron John Sabu
 
@@ -24,6 +24,9 @@ struct MainView: View {
             .navigationTitle("AutoPCB")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    AboutLink()
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("forget", role: .destructive) { model.forget() }
                 }

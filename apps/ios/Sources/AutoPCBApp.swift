@@ -18,7 +18,7 @@ struct AutoPCBApp: App {
                 if let link = model.pairing {
                     MainView(link: link)
                 } else {
-                    PairView()
+                    NavigationStack { PairView() }
                 }
             }
             .environmentObject(model)

@@ -7,6 +7,18 @@ name: Installers
 on:
   workflow_dispatch:
   workflow_call:
+    # No repository secret has these names, so only a workflow that passes them signs.
+    secrets:
+      certificate:
+        description: The Developer ID Application certificate and its key, a .p12 file in base64.
+      certificate_password:
+        description: Its password.
+      notary_key:
+        description: The App Store Connect team key that notarizes, the text of its .p8 file.
+      notary_key_id:
+        description: The ID of that key.
+      notary_issuer:
+        description: The issuer ID shown above the team keys.
 
 permissions:
   contents: read
@@ -128,9 +140,43 @@ jobs:
         # The newest cryptography for Intel is older than for Apple silicon. Without this,
         # pip would compile a newer one against an OpenSSL of the runner.
         run: python -m pip install --only-binary cryptography ".[desktop-build]"
-      - name: Build disk image
+      - name: Import the signing certificate
+        env:
+          CERTIFICATE: ${{ secrets.certificate }}
+          CERTIFICATE_PASSWORD: ${{ secrets.certificate_password }}
         run: |
-          python packaging/build_desktop.py --output "$RUNNER_TEMP/installer"
+          [ -n "$CERTIFICATE" ] || exit 0
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(uuidgen)
+          base64 --decode <<< "$CERTIFICATE" > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$CERTIFICATE_PASSWORD" -f pkcs12 -k "$keychain" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain"
+          identity=$(security find-identity -p codesigning "$keychain" | grep -om1 '[0-9A-F]\{40\}')
+          echo "AUTOPCB_CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+      - name: Build disk image
+        run: python packaging/build_desktop.py --output "$RUNNER_TEMP/installer"
+      - name: Notarize the disk image
+        env:
+          NOTARY_KEY: ${{ secrets.notary_key }}
+          NOTARY_KEY_ID: ${{ secrets.notary_key_id }}
+          NOTARY_ISSUER: ${{ secrets.notary_issuer }}
+        run: |
+          [ -n "$NOTARY_KEY" ] || exit 0
+          cd "$RUNNER_TEMP"
+          echo "$NOTARY_KEY" > notary.p8
+          access=(--key notary.p8 --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER")
+          xcrun notarytool submit installer/*.dmg "${access[@]}" --wait --output-format json | tee notary.json
+          # Lists each file that Apple refuses. Stapling fails when it refused one.
+          xcrun notarytool log "$(jq -r .id notary.json)" "${access[@]}"
+          rm notary.p8
+          xcrun stapler staple installer/*.dmg
+      - name: Checksum
+        run: |
           cd "$RUNNER_TEMP/installer"
           for image in *.dmg; do shasum -a 256 "$image" | tee "$image.sha256"; done
       - name: Install KiCad 10
@@ -147,6 +193,7 @@ jobs:
           cp -R "$RUNNER_TEMP/image/AutoPCB.app" /Applications/
           hdiutil detach "$RUNNER_TEMP/image"
           codesign --verify --deep --strict /Applications/AutoPCB.app
+          [ ! -e "$RUNNER_TEMP/notary.json" ] || spctl --assess --verbose /Applications/AutoPCB.app
           mkdir "$RUNNER_TEMP/evidence"
           open /Applications/AutoPCB.app
           sleep 15

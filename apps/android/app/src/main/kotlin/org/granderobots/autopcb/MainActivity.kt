@@ -1,0 +1,142 @@
+/*
+ * MainActivity.kt: the main screen: the paired page in a locked WebView plus connection overlays.
+ *
+ * Copyright: GRANDE Robots and Aaron John Sabu
+ */
+
+package org.granderobots.autopcb
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.os.Bundle
+import android.view.Menu
+import android.view.MenuItem
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.widget.Button
+import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
+
+/** Shows the paired AutoPCB page, or an overlay when the server cannot be used. */
+class MainActivity : MenuActivity() {
+
+    private val message = StatusMessage()
+    private val infoClient = InfoClient()
+    private lateinit var store: PairingStore
+    private lateinit var background: BackgroundTask
+    private lateinit var link: PairingLink
+    private lateinit var webView: WebView
+    private lateinit var overlay: View
+    private lateinit var overlayText: TextView
+    private lateinit var retryButton: Button
+    private var reloadNeeded = true
+
+    /** Opens the pair screen when nothing is stored, otherwise prepares the paired page. */
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        store = PairingStore(this)
+        val stored = store.load()
+        if (stored == null) {
+            startActivity(Intent(this, PairActivity::class.java))
+            finish()
+            return
+        }
+        link = stored
+        setContentView(R.layout.activity_main)
+        background = BackgroundTask(this)
+        webView = findViewById(R.id.web_view)
+        overlay = findViewById(R.id.overlay)
+        overlayText = findViewById(R.id.overlay_text)
+        retryButton = findViewById(R.id.retry_button)
+        retryButton.setOnClickListener { check() }
+        findViewById<Button>(R.id.pair_again_button).setOnClickListener { pairAgain() }
+
+        WebView.setWebContentsDebuggingEnabled(false)
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+        }
+        webView.webViewClient = OriginLockedClient(link.origin, link.pin, ::recreate) {
+            showOverlay(message(it), it == ServerStatus.UNREACHABLE)
+        }
+        onBackPressedDispatcher.addCallback(this, back)
+    }
+
+    /** Back closes the enlarged board of the page, and leaves the app when there is none. */
+    private val back = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() = webView.evaluateJavascript(CLOSE_BOARD) { closed ->
+            if (closed != "true") {
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
+            }
+        }
+    }
+
+    /**
+     * Checks the server each time the app comes to the front. The page, and with it
+     * the token, loads only after the check has seen the pinned certificate.
+     */
+    override fun onResume() {
+        super.onResume()
+        if (::link.isInitialized) check()
+    }
+
+    /** Releases the worker thread and the WebView, which must leave its layout before it is destroyed. */
+    override fun onDestroy() {
+        if (::link.isInitialized) {
+            background.shutdown()
+            (webView.parent as ViewGroup).removeView(webView)
+            webView.destroy()
+        }
+        super.onDestroy()
+    }
+
+    /** Adds the Forget this computer item before the one of every menu. */
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menuInflater.inflate(R.menu.main, menu)
+        return super.onCreateOptionsMenu(menu)
+    }
+
+    /** Clears the pairing and returns to the pair screen. */
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (item.itemId != R.id.forget) return super.onOptionsItemSelected(item)
+        store.clear()
+        pairAgain()
+        return true
+    }
+
+    private fun check() {
+        background.run({ infoClient(link) }) { status ->
+            if (status == ServerStatus.READY) {
+                overlay.visibility = View.GONE
+                if (reloadNeeded) webView.loadUrl(link.loginUrl)
+                reloadNeeded = false
+            } else {
+                showOverlay(message(status), status == ServerStatus.UNREACHABLE)
+            }
+        }
+    }
+
+    private fun showOverlay(text: Int, canRetry: Boolean) {
+        reloadNeeded = true
+        overlayText.setText(text)
+        retryButton.visibility = if (canRetry) View.VISIBLE else View.GONE
+        overlay.visibility = View.VISIBLE
+    }
+
+    private fun pairAgain() {
+        startActivity(Intent(this, PairActivity::class.java))
+        finish()
+    }
+
+    private companion object {
+        /** Closes the page's open dialog and tells whether there was one. */
+        const val CLOSE_BOARD =
+            "(() => { const open = document.querySelector('dialog[open]'); open?.close(); return Boolean(open); })()"
+    }
+}

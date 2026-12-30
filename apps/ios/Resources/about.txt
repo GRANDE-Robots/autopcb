@@ -1,0 +1,7 @@
+AutoPCB. Copyright (C) 2026 GRANDE Robots and Aaron John Sabu.
+
+AutoPCB is free software: you may change and share it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 or, at your option, any later version. It comes without any warranty. The license follows this text.
+
+The source code of this version is at
+https://github.com/GRANDE-Robots/autopcb/tree/v1.0.0
+

@@ -27,7 +27,8 @@ class SourceLookup:
         Outputs:
             The document bytes and the final URL after redirects. Raises ValueError
             when the URL or its redirect is not HTTPS, carries credentials, or the
-            document is empty or over 25 MiB.
+            document is empty or over 25 MiB, and OSError naming the source when the
+            download fails.
         """
         endpoint = urlsplit(source)
         if (
@@ -46,16 +47,19 @@ class SourceLookup:
         )
         # The request contains a public source URL only. No board data or
         # requirements are attached to the request.
-        with urlopen(request, timeout=20) as response:
-            if urlsplit(response.url).scheme != "https":
-                raise ValueError("The maker's source redirected to a non-HTTPS URL")
-            limit = 25 * 1024**2
-            content = response.read(limit + 1)
-            if not content or len(content) > limit:
-                raise ValueError(
-                    f"Source is empty or exceeds the download limit: {source}"
-                )
-            return content, response.url
+        try:
+            with urlopen(request, timeout=20) as response:
+                if urlsplit(response.url).scheme != "https":
+                    raise ValueError("The maker's source redirected to a non-HTTPS URL")
+                limit = 25 * 1024**2
+                content = response.read(limit + 1)
+                if not content or len(content) > limit:
+                    raise ValueError(
+                        f"Source is empty or exceeds the download limit: {source}"
+                    )
+                return content, response.url
+        except OSError as error:
+            raise OSError(f"Could not download {source}: {error}") from error
 
     @classmethod
     def run(cls, proposal: dict, output: Path) -> dict:

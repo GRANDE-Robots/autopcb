@@ -5,6 +5,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 import fnmatch
 import importlib
+import platform
 import re
 import shutil
 import struct
@@ -95,6 +96,66 @@ class DiskImageTests(unittest.TestCase):
             self.attempts(4)
 
 
+class MacSigningTests(unittest.TestCase):
+    """Each program and library of the app is signed, and the app after them."""
+
+    def commands(self, signer: str) -> list[list[str]]:
+        """Return the packaging commands of a small app, with paths below its Resources."""
+        module = packaging_module("build_desktop")
+        with (
+            tempfile.TemporaryDirectory(prefix="autopcb-mac-") as folder,
+            patch.object(module.InstallerBuilder, "run") as run,
+            patch.dict(module.os.environ, {"AUTOPCB_CODESIGN_IDENTITY": signer}),
+        ):
+            bundle = Path(folder) / "dist" / "AutoPCB"
+            for name, start in (
+                ("AutoPCB", b"\xcf\xfa\xed\xfe"),
+                ("_internal/Qt.framework/Versions/A/Qt", b"\xcf\xfa\xed\xfe"),
+                ("_internal/Qt.framework/Versions/A/Resources/Info.plist", b"<?xml"),
+                ("_internal/lib/one.so", b"\xcf\xfa\xed\xfe"),
+                ("engine/run.py", b"import sys"),
+            ):
+                path = bundle / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(start)
+            icon = Path(folder) / "icon.icns"
+            icon.write_bytes(b"icns")
+            module.InstallerBuilder.macos(bundle, Path(folder), "1.2.3", icon)
+            app = Path(folder) / "dist" / "image" / "AutoPCB.app"
+            inside = app / "Contents" / "Resources" / "AutoPCB"
+            return [
+                [
+                    part.relative_to(inside).as_posix()
+                    if isinstance(part, Path) and part.is_relative_to(inside)
+                    else getattr(part, "suffix", part)
+                    for part in call.args
+                ]
+                for call in run.call_args_list
+            ]
+
+    # In the builder's order: Windows sorts paths without regard to capitals.
+    CODE = [
+        path.as_posix()
+        for path in sorted(
+            Path(name)
+            for name in ("AutoPCB", "_internal/Qt.framework", "_internal/lib/one.so")
+        )
+    ] + [".app"]
+
+    def test_an_identity_signs_all_code_and_the_image_for_notarization(self):
+        sign, verify, image, seal = self.commands("Developer ID")
+        identity = ["codesign", "--force", "--sign", "Developer ID", "--timestamp"]
+        self.assertEqual(sign, [*identity, "--options", "runtime", *self.CODE])
+        self.assertEqual(verify, ["codesign", "--verify", "--strict", *self.CODE])
+        self.assertEqual((image[0], image[-1]), ("hdiutil", ".dmg"))
+        self.assertEqual(seal, [*identity, ".dmg"])
+
+    def test_without_an_identity_the_code_gets_an_ad_hoc_signature(self):
+        sign, _, image = self.commands("")
+        self.assertEqual(sign, ["codesign", "--force", "--sign", "-", *self.CODE])
+        self.assertEqual(image[0], "hdiutil")
+
+
 class ThirdPartyLicensesTests(unittest.TestCase):
     """Every bundled file needs an owner, and every owner but AutoPCB a license text."""
 
@@ -131,7 +192,7 @@ class ThirdPartyLicensesTests(unittest.TestCase):
             repr(("base.pyz", modules)), encoding="utf-8"
         )
         with patch.object(sys, "path", [str(self.site), *sys.path]):
-            return self.collect(self.work, self.bundle)
+            return self.collect(self.work, self.bundle, "1.2.3")
 
     def test_a_bundled_distribution_brings_its_license(self):
         target = self.write(self.site / "demo.py")
@@ -144,6 +205,31 @@ class ThirdPartyLicensesTests(unittest.TestCase):
             "GNU GENERAL PUBLIC LICENSE",
             (target / "GPL-3.0.txt").read_text(encoding="utf-8"),
         )
+
+    def test_the_index_names_the_source_code_of_each_version(self):
+        lines = (self.write(self.site / "demo.py") / "README.txt").read_text().split()
+        for address in (
+            "https://github.com/GRANDE-Robots/autopcb/tree/v1.2.3",
+            f"https://www.python.org/ftp/python/{platform.python_version()}/",
+            "https://pypi.org/project/demo/1.0/#files",
+        ):
+            self.assertIn(address, lines)
+
+    def test_a_copied_text_does_not_keep_a_mode_that_lets_everyone_write(self):
+        self.text.chmod(0o666)
+        target = self.write(self.site / "demo.py")
+        own, copied = (
+            (target / name).stat().st_mode for name in ("README.txt", "demo/LICENSE")
+        )
+        self.assertEqual(oct(copied), oct(own))
+
+    def test_the_release_notes_name_the_source_code_of_the_qt_that_is_bundled(self):
+        project = (PACKAGING.parent / "pyproject.toml").read_text(encoding="utf-8")
+        pinned = re.search(r"PySide6-Essentials==([\d.]+)\"", project).group(1)
+        notes = (PACKAGING / "release-notes.md").read_text(encoding="utf-8")
+        self.assertEqual(set(re.findall(r"PySide6[ -](\d[\d.]*\d)", notes)), {pinned})
+        for address in self.collect.addresses("PySide6_Essentials", pinned):
+            self.assertIn(f"<{address.strip()}>", notes)
 
     def test_a_windows_bundle_brings_the_terms_of_the_microsoft_runtime(self):
         with patch.object(sys, "platform", "win32"):

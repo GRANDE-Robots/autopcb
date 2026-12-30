@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 from dataclasses import dataclass
 
-from core.kicad_sexpr import Form, parse
+from core.kicad_sexpr import Atom, Form, parse
 from core.pcb_io import assigned_net_classes
 from pcb.move_scope import MoveScope
 from pcb.route_validation import _canonical
@@ -147,6 +147,53 @@ class UnqualifiedWorkingNets:
 unqualified_working_nets = UnqualifiedWorkingNets()
 
 
+class BoardMeaning:
+    """Reduces the items of one board to what they say, whatever file format says it.
+
+    KiCad 10 names the net of a pad where older formats also give the code that the net
+    has in the board's list, it writes or leaves out settings at their default, and it
+    sorts the items of a part.
+    """
+
+    DEFAULTS = {
+        form.name: _canonical(form)
+        for form in map(
+            parse,
+            (
+                "(duplicate_pad_numbers_are_jumpers no)",
+                "(tenting (front none) (back none))",
+            ),
+        )
+    }
+
+    def __init__(self, board: Form):
+        """Read the net list of the board; a file of KiCad 10 has none."""
+        self.nets = {}
+        for _, code, name in (net.items for net in board.children("net")):
+            code, name = _canonical(code), _canonical(name)
+            self.nets[(code,)] = self.nets[(code, name)] = (name,)
+
+    def __call__(self, item: Atom | Form) -> object:
+        """The comparable value of an atom or form of the board.
+
+        A code beside another name than the board's list gives it stays, because KiCad
+        then connects the pad to nothing.
+        """
+        if isinstance(item, Atom):
+            return _canonical(item)
+        if item.name == "net":
+            title, *net = _canonical(item)
+            return title, *self.nets.get(tuple(net), net)
+        said = (
+            self(child)
+            for child in item.items
+            if not isinstance(child, Form)
+            or child.name not in self.DEFAULTS
+            or _canonical(child) != self.DEFAULTS[child.name]
+        )
+        return tuple(sorted(said, key=repr) if item.name == "footprint" else said)
+
+
 class ProtectedFootprintChanges:
     """Finds footprint changes on nets that lack a qualified working-save model."""
 
@@ -173,17 +220,17 @@ class ProtectedFootprintChanges:
                     protected[part.m_Uuid.AsString()] = str(part.GetReference())
 
         def footprints(data: bytes) -> dict:
-            """Return each footprint's canonical form by UUID; raise ValueError for a
-            non-PCB file or a repeated UUID."""
+            """Return what each footprint says by UUID; raise ValueError for a non-PCB
+            file or a repeated UUID."""
             root = parse(data.decode("utf-8-sig"))
             if root.name != "kicad_pcb":
                 raise ValueError("Expected a native KiCad PCB")
-            result = {}
+            result, meaning = {}, BoardMeaning(root)
             for item in root.children("footprint"):
                 uid = ProtectedState.form_id(item)
                 if uid in result:
                     raise ValueError("Duplicate footprint UUID prevents comparison")
-                result[uid] = _canonical(item)
+                result[uid] = meaning(item)
             return result
 
         old, new = footprints(before), footprints(after)
@@ -246,6 +293,7 @@ class ProtectedState:
         if len(stackups) > 1:
             raise ValueError("PCB contains several stackup sections")
 
+        meaning = BoardMeaning(board)
         fixed: dict[str, str] = {}
         silk: dict[str, str] = {}
         outline: dict[str, str] = {}
@@ -258,7 +306,7 @@ class ProtectedState:
                 if len(item.children("at")) != 1:
                     raise ValueError(f"Footprint {uid} must have one position")
                 if movable is None or movable.refusal(text, item):
-                    ProtectedState.insert_unique(fixed, uid, _canonical(item))
+                    ProtectedState.insert_unique(fixed, uid, meaning(item))
             elif ProtectedState.form_layer(item) == "F.SilkS":
                 ProtectedState.insert_unique(
                     silk, ProtectedState.form_id(item), _canonical(item)
@@ -297,6 +345,24 @@ class ProtectedState:
             ("stackup", self.stackup, other.stackup),
         )
         return tuple(name for name, old, new in pairs if old != new)
+
+    def check_native_save(self, board_bytes: bytes, schematic_bytes: bytes) -> None:
+        """Require that KiCad's own save of the captured board kept what is protected.
+
+        Inputs:
+            board_bytes: The captured board as KiCad saved it again.
+            schematic_bytes: Native schematic bytes.
+        Outputs:
+            None. Raises RuntimeError when a later change could not be told from what
+            KiCad rewrites.
+        """
+        changes = self.differences(board_bytes, schematic_bytes)
+        if changes:
+            raise RuntimeError(
+                f"KiCad rewrites the {', '.join(changes)} of this board when it saves it, "
+                "as it does with a board of an older KiCad. Open the board in KiCad's PCB "
+                "editor, save it once, and run this again."
+            )
 
     @staticmethod
     def digest(value: object) -> str:

@@ -289,19 +289,13 @@ class ProjectPreparation:
                 schematic_parity=True,
             )
             refilled = snapshot.board_path.read_bytes()
-            differences = protected.differences(refilled, schematic_bytes)
-            if differences:
-                if self.format_version(refilled) != self.format_version(
-                    snapshot.original
-                ):
-                    raise RuntimeError(
-                        "An older KiCad saved this board, and routing cannot tell the new "
-                        "file format from a change. Open the board in KiCad's PCB editor, "
-                        "save it once, and route again."
-                    )
+            if self.format_version(refilled) != self.format_version(snapshot.original):
                 raise RuntimeError(
-                    f"Native refill changed protected items: {', '.join(differences)}"
+                    "An older KiCad saved this board, and routing cannot tell the new "
+                    "file format from a change. Open the board in KiCad's PCB editor, "
+                    "save it once, and route again."
                 )
+            protected.check_native_save(refilled, schematic_bytes)
             board = pcbnew.LoadBoard(str(snapshot.board_path))
             if board is None:
                 raise RuntimeError("KiCad could not reopen the refilled snapshot")

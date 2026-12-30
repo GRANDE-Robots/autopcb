@@ -148,7 +148,7 @@ Observed contents:
 | `drills/<board>-PTH.drl`, `drills/<board>-NPTH.drl` | The Excellon drill files of the plated and the unplated holes. A board with blind or buried vias has one more for each pair of layers, for example `<board>-front-in1.drl`. |
 | `bom.csv` | The bill of materials with the fields Reference, Value, Footprint, Manufacturer, MPN and DNP. |
 | `placements.csv` | Part positions in mm, without parts marked DNP. |
-| `schematic.pdf`, `assembly.pdf` | The schematic and an assembly drawing. |
+| `schematic.pdf`, `assembly.pdf` | The schematic, and an assembly drawing in black and white that fills the page. |
 | `evidence/erc.json`, `evidence/drc.json`, `evidence/reference.json` | The native check reports and the reference screen. |
 | `evidence/rules.json` | Present when the project has custom rules. Its `blocker` says why KiCad cannot read them, or is `null`. |
 | `evidence/electrical.json` | Present only when the project's electrical review report is accepted. |

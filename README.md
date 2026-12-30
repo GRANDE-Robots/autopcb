@@ -227,7 +227,7 @@ Software checks, KiCad verification and hardware evidence are reported separatel
 
 | Evidence | What it covers | Where it comes from |
 | --- | --- | --- |
-| Software checks | The unit and integration suite, the code-rules audit, `ruff format` and `ruff check`. | `python scripts/run.py --project . test` and `check code`. CI runs the audit for every pull request, and the suite on Linux, macOS and Windows for each one that changes code. The desktop app's tests run on Linux there, and on Windows and macOS in the Installers workflow. |
+| Software checks | The unit and integration suite, the code-rules audit, `ruff format` and `ruff check`. | `python scripts/run.py --project . test` and `check code`. CI runs the audit for every pull request, and the suite on Linux, macOS and Windows for each one that changes code. The desktop app's tests run on Linux and Windows there, and on Windows and macOS in the Installers workflow. |
 | KiCad verification | ERC, DRC, schematic agreement and reference-copper sampling on a saved board. | `autopcb verify`, and `autopcb qualify` on the reference designs. Each run records its own results under `results/`, which Git ignores. |
 | Hardware evidence | Behavior of a built board. | Pending. The bench bring-up procedure for the USB reference design is in the [USB breakout review](docs/usb-breakout-review.md); the [temperature sensor review](docs/temperature-sensor-review.md) covers the other design. |
 
@@ -281,6 +281,7 @@ Before building an installer, run the desktop tests from the source tree on a ma
 | [`.github/`](.github/workflows/README.md) | GitHub Actions workflows for the rules audit, tests, installers, the release and the phone apps. | GitHub Actions | GitHub pull requests |
 | [`.gitignore`](.gitignore) | Keeps KiCad editor state, Python caches, `results/`, `config/campaigns/` and local snapshots out of Git. | None | Git |
 | [`AGENTS.md`](AGENTS.md) | The working rules for code, documentation, checks and Git. | None | Contributors and coding assistants |
+| [`CLAUDE.md`](CLAUDE.md) | The rules for apps: how screens look and behave, and how their code is written, tested and shipped. | `AGENTS.md` | Contributors and coding assistants |
 | [`LICENSE`](LICENSE) | The GNU General Public License, version 3. | None | Everyone who uses the repository, `packaging/third_party.py`, the builds of both phone apps |
 | [`apps/`](apps/README.md) | Native Android and iOS shells that pair with `autopcb serve`. | `scripts/autopcb/serve.py` | `.github/workflows/android.yml`, `.github/workflows/ios.yml` |
 | [`config/`](config/README.md) | Routing defaults and the PDF build list. | None | `scripts/autopcb`, `scripts/utils` |

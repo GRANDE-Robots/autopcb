@@ -85,7 +85,7 @@ jobs:
       - name: Test
         run: |
           $python = "C:\Program Files\KiCad\10.0\bin\python.exe"
-          & $python -m pip install psutil markdown-it-py ruff segno cryptography
+          & $python -m pip install psutil markdown-it-py ruff segno cryptography PySide6-Essentials
           [string[]]$selection = if ($env:MODULES) { -split $env:MODULES } else { "--shard", "${{ matrix.shard }}" }
           & $python scripts\run.py --project . --kicad-python $python test -v @selection
           $code = $LASTEXITCODE

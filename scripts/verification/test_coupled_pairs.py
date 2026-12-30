@@ -156,6 +156,31 @@ class CoupledPairsTests(PairBoardCase):
                     [mm(value) for value in dimensions],
                 )
 
+    def test_the_largest_gap_counts_the_rules_that_may_allow_more(self):
+        tight = "(constraint diff_pair_gap (max 0.2mm))"
+        near = "(constraint diff_pair_gap (max 1mm))"
+        for rules, widest in (
+            ("", None),
+            (f'(rule "a" {tight})', 0.2),
+            (f'(rule "a" (layer F.Cu) {tight})', 0.2),
+            (
+                f'(rule "a" {tight}) (rule "b" (condition "A.NetName == \'X\'") {near})',
+                0.2,
+            ),
+            (
+                f'(rule "a" {tight}) (rule "b" '
+                f"(condition \"A.intersectsCourtyard('*')\") {near})",
+                1,
+            ),
+        ):
+            with self.subTest(rules):
+                source = self.project()
+                source.with_suffix(".kicad_dru").write_text(f"(version 1){rules}")
+                found = self.rules(pcbnew.LoadBoard(str(source)))
+                self.assertEqual(found.widest_gap(("D+", "D-")), widest and mm(widest))
+                # KiCad's check knows only the pairs that it finds by their names.
+                self.assertIsNone(found.widest_gap(("CANH", "CANL")))
+
     def test_a_custom_clearance_between_the_nets_widens_the_gap(self):
         (pair,) = self.found(
             rules='(rule "all" (constraint clearance (min 0.21mm)))',

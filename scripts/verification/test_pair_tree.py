@@ -287,7 +287,13 @@ class PairTreeTests(unittest.TestCase):
     RULES = PairRules(PAIR, mm(0.2), mm(0.15), mm(0.15), mm(0.2), VIAS)
 
     def joined(
-        self, *places, walls=(), two_parts=(), single=(), check_budget=lambda: None
+        self,
+        *places,
+        walls=(),
+        two_parts=(),
+        single=(),
+        check_budget=lambda: None,
+        rules=RULES,
     ):
         """The names of the parts that each leg joins, the legs and what they miss.
 
@@ -310,9 +316,7 @@ class PairTreeTests(unittest.TestCase):
             f"R{number}": [(P, Point(mm(x), mm(y)))]
             for number, (x, y) in enumerate(single)
         }
-        legs, far = pair_tree(
-            self.RULES, parts, pads, obstacles, ("F.Cu",), check_budget
-        )
+        legs, far = pair_tree(rules, parts, pads, obstacles, ("F.Cu",), check_budget)
         return [(leg.first, leg.last) for leg in legs], legs, far
 
     @staticmethod
@@ -372,6 +376,15 @@ class PairTreeTests(unittest.TestCase):
             for a in first.copper.tracks[own]:
                 for b in second.copper.tracks[other]:
                     self.assertGreaterEqual(self.gap(a, b), mm(0.35))
+
+    def test_two_legs_in_opposite_directions_keep_the_largest_gap(self):
+        """Their tapers are parallel and lie side by side 0.507 mm apart."""
+        for widest, legs in ((1, 2), (0.2, 1)):
+            with self.subTest(widest=widest):
+                rules = replace(self.RULES, widest=mm(widest))
+                names, _, far = self.joined((0, 0), (5, 0), (-6, 0), rules=rules)
+                self.assertEqual(names, [("U0", "U1"), ("U0", "U2")][:legs])
+        self.assertRegex(far["U2"], "a gap of 0.2 mm at most, .* need 0.507 mm")
 
     def test_a_later_leg_keeps_clear_of_the_vias_of_an_earlier_one(self):
         places = Point(mm(3), 0), Point(mm(4), 0)
@@ -670,6 +683,19 @@ class PairRunTests(unittest.TestCase):
         self.measured(source, state)
         path = self.preview(source, state)
         self.assertLessEqual({"J5.3", "J5.5"}, self.reached(path, P, "U2"))
+
+    def test_a_pair_keeps_the_largest_gap_of_a_rule_also_at_its_pads(self):
+        source = usb_board(self.folder, chip_below=True)
+        source.with_suffix(".kicad_dru").write_text(
+            """(version 1)
+            (rule "tight" (condition "A.inDiffPair('*')")
+              (constraint diff_pair_gap (max 0.2mm)))"""
+        )
+        state = self.routed(source, stop_after=1)
+        (pair,) = state["coupled_pairs"]
+        self.assertIsNone(pair["reason"])
+        self.assertEqual(sorted(leg["vias"] for leg in pair["legs"]), [0, 1])
+        self.measured(source, state)
 
     def test_a_pad_without_a_way_leaves_the_tracks_of_the_pair_in_place(self):
         source = usb_board(self.folder, blind_pad=True)

@@ -12,7 +12,13 @@ from itertools import chain, combinations, groupby, product
 import math
 
 from pcb.net_routing.geometry import _line
-from pcb.net_routing.pair_geometry import Lane, Launch, coupled_tracks, segments_near
+from pcb.net_routing.pair_geometry import (
+    Lane,
+    Launch,
+    coupled_gap,
+    coupled_tracks,
+    segments_near,
+)
 from pcb.route_optimizer import (
     DIRECTIONS,
     GridRouter,
@@ -71,6 +77,7 @@ class PairRules:
         between: least gap between copper of the two nets.
         clearance: least gap to copper of other nets.
         vias: how the pair changes layers.
+        widest: largest gap that KiCad allows between the tracks, or None for any.
     """
 
     nets: tuple[str, str]
@@ -79,6 +86,7 @@ class PairRules:
     between: int
     clearance: int
     vias: PairVias
+    widest: int | None = None
 
     @property
     def pitch(self) -> int:
@@ -211,6 +219,10 @@ class LegRoom:
     """Checks the copper of a leg exactly, before KiCad does."""
 
     CELLS = 10**7
+    # KiCad allows a gap this much wider than the largest one of its rules, in nm.
+    EPSILON = 500
+    # KiCad does not count the outermost micrometres of a pad as its copper.
+    RIM = mm(0.01)
 
     def __init__(
         self,
@@ -260,6 +272,20 @@ class LegRoom:
         self._own = [
             [item for item in obstacles if item.net == net] for net in rules.nets
         ]
+        drawn = [
+            [
+                Segment(*item.centerline, item.layers[0])
+                for item in own
+                if item.kind == "copper" and item.centerline
+            ]
+            for own in self._own
+        ]
+        self._drawn = [
+            [part for part in own if part.start != part.end] for own in drawn
+        ]
+        self._vias = [part.start for part in chain(*drawn) if part.start == part.end]
+        # The least gap in nm for which alone some tracks were refused.
+        self.apart = math.inf
 
     def _router(self, width, obstacles, window, step, check_budget, **options):
         """A router of all layers that treats every obstacle as copper of another net."""
@@ -322,7 +348,55 @@ class LegRoom:
             )
             and all(self._via_clear(via) for vias in copper.vias for via in vias)
             and not any(map(self._breaks_style, tracks, self._own, copper.vias))
+            and (rules.widest is None or self._together(copper))
         )
+
+    def _together(self, copper: PairCopper) -> bool:
+        """Whether the tracks of a leg and those of earlier legs keep the largest gap wherever
+        KiCad measures it.
+
+        It does not measure a track with both ends on one pad, since the pad is copper
+        between that track and any other.
+        """
+        measured = tuple(
+            [
+                part
+                for part in (*track, *drawn)
+                if not any(self._on_pad(part, item) for item in own)
+            ]
+            for track, drawn, own in zip(copper.tracks, self._drawn, self._own)
+        )
+        gap = coupled_gap(
+            measured,
+            self.rules.width,
+            [*chain(*copper.vias), *self._vias],
+            self.rules.vias.size,
+            self._crosses,
+        )
+        if gap <= self.rules.widest + self.EPSILON:
+            return True
+        self.apart = min(self.apart, gap)
+        return False
+
+    def _crosses(self, line: Segment) -> bool:
+        """Whether a line crosses a pad, a via or a track of another net."""
+        there = self._track._spatial[line.layer]
+        return any(
+            item.kind in {"pad", "via", "copper"}
+            and GridRouter._intersects_box(line.start, line.end, item, 0)
+            for cell in self._track._spatial_cells(line.start, line.end)
+            for item in there.get(cell, ())
+        )
+
+    @classmethod
+    def _on_pad(cls, part: Segment, item: Obstacle) -> bool:
+        """Whether an item is a pad that holds both ends of a track, ``RIM`` from its
+        edge or more."""
+        if item.kind != "pad" or part.layer not in item.layers:
+            return False
+        lane = Lane.through(part.start, GridRouter._direction(part.start, part.end))
+        ends = lane.ahead(part.start, -cls.RIM), lane.ahead(part.end, cls.RIM)
+        return all(GridRouter._intersects_box(end, end, item, 0) for end in ends)
 
     def _breaks_style(
         self, track: tuple[Segment, ...], own: list[Obstacle], vias: tuple[Point, ...]
@@ -440,7 +514,12 @@ class PairLeg:
 
     def _exits(self, couple: Couple) -> Iterator[Exit]:
         """The ways out of a couple of pads that are clear."""
-        room, body, half = self.room, self.room.body, self.room.rules.half
+        room, body, rules = self.room, self.room.body, self.room.rules
+        half, detours = rules.half, (0,)
+        if rules.widest is not None:
+            # A turn that keeps the largest gap can be too near the pads for the search,
+            # which then starts this many steps further on.
+            detours = 0, math.ceil(rules.pitch / body.step)
         for layer, heading in product(
             [layer for layer in room.layers if layer in couple.layers], couple.headings
         ):
@@ -448,9 +527,9 @@ class PairLeg:
             sides = launch.side, -launch.side
             axis = Lane.through(couple.middle, heading)
             yield from self._folded(launch, couple.middle)
-            for turn in (0, 1, 7):
+            for launch, turn in product(self._starts(launch, axis), (0, 1, 7)):
                 ahead = (heading + turn) % 8
-                for reach in self._reaches(couple.ends):
+                for detour, reach in product(detours, self._reaches(couple.ends)):
                     start = self._on_grid(axis.ahead(couple.middle, reach))
                     lane = Lane.through(start, ahead)
                     own = [lane.beside(side * half) for side in sides]
@@ -462,12 +541,12 @@ class PairLeg:
                         ]
                         dx, dy = DIRECTIONS[ahead]
                         stride = (dx * dx + dy * dy) * body.step
-                        steps = (max(0, *meets) // stride + 1) * body.step
+                        steps = (max(0, *meets) // stride + 1 + detour) * body.step
                         start = Point(start.x + dx * steps, start.y + dy * steps)
                     elif any(leads):
                         break
                     tracks = coupled_tracks.start(launch, lane, half, start)
-                    beyond = lane.ahead(start, room.rules.pitch)
+                    beyond = lane.ahead(start, rules.pitch)
                     if (
                         tracks
                         and room(PairCopper(tracks))
@@ -475,6 +554,28 @@ class PairLeg:
                     ):
                         yield Exit(launch, start, ahead)
                         break
+
+    def _starts(self, launch: Launch, axis: Lane) -> Iterator[Launch]:
+        """The launch from the middle of the pads and, when that is further apart than the
+        rules allow, the one from places on the pads that are just as far apart.
+
+        Two tracks that turn away from the pads are parallel before the turn. ``axis`` is
+        the line between them.
+        """
+        yield launch
+        rules, side = self.room.rules, launch.side
+        if rules.widest is None:
+            return
+        half = (rules.widest + rules.width) // 2
+        ends = tuple(
+            axis.beside(way * half).foot(end)
+            for way, end in zip((side, -side), launch.ends)
+        )
+        if launch.between(axis.beside(half)) and all(
+            math.dist((at.x, at.y), (end.x, end.y)) <= launch.room
+            for at, end in zip(ends, launch.ends)
+        ):
+            yield replace(launch, ends=ends, room=0)
 
     def _folded(self, launch: Launch, middle: Point) -> Iterator[Exit]:
         """The exits through the nearest vias and back below the pads.
@@ -528,16 +629,16 @@ class PairLeg:
         """The cheapest leg along a centre line that the router finds, or
         PairBlocked."""
         rules, body = self.room.rules, self.room.body
-        ends = [
-            [way for couple in couples for way in self._exits(couple)]
-            for couples in (firsts, lasts)
-        ]
-        for ways, couples in zip(ends, (firsts, lasts)):
-            if not ways:
+        ends = []
+        for couples in (firsts, lasts):
+            self.room.apart = math.inf
+            ends.append([way for couple in couples for way in self._exits(couple)])
+            if not ends[-1]:
                 part = couples[0].part
                 raise PairBlocked(
                     f"no way was found to lead two tracks of {rules.width / 1e6:g} mm "
-                    f"with a gap of {rules.gap / 1e6:g} mm away from the pads of {part}",
+                    f"with a gap of {rules.gap / 1e6:g} mm away from the pads of {part}"
+                    + self._too_wide,
                     part,
                 )
         goals = {
@@ -576,10 +677,25 @@ class PairLeg:
                 return best[1]
             options = unknown
         raise PairBlocked(
-            "no way was found within the search limits"
-            if options
-            else "no way was found for both tracks side by side on "
-            + " and ".join(self.room.layers)
+            (
+                "no way was found within the search limits"
+                if options
+                else "no way was found for both tracks side by side on "
+                + " and ".join(self.room.layers)
+            )
+            + self._too_wide
+        )
+
+    @property
+    def _too_wide(self) -> str:
+        """What the reason adds when some tracks were refused only for their gap."""
+        rules, apart = self.room.rules, self.room.apart
+        if apart == math.inf:
+            return ""
+        return (
+            f"; a custom rule allows a gap of {rules.widest / 1e6:g} mm at most, and some "
+            f"ways need {apart / 1e6:.3g} mm beside the pads or vias, which a later rule "
+            "for the courtyards there can allow"
         )
 
     @staticmethod

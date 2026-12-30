@@ -191,13 +191,7 @@ class ProjectIntakeTests(unittest.TestCase):
                     (root / name).write_text("(kicad)")
                 paths = ProjectPaths(root)
                 checks, *_, found = jobs.DesignChecks.run(
-                    native,
-                    paths,
-                    paths,
-                    root / "reports",
-                    mock.Mock(),
-                    None,
-                    save_zones=False,
+                    native, paths, paths, root / "reports", mock.Mock(), None
                 )
                 self.assertEqual(len(found), blockers)
                 self.assertIn("ignore some KiCad checks (1)", found[-1])
@@ -205,6 +199,33 @@ class ProjectIntakeTests(unittest.TestCase):
                     checks["findings"][-1]["description"],
                     "Ignored in the project settings: Courtyards overlap",
                 )
+
+    def test_open_connections_that_kicad_does_not_list_are_counted(self):
+        for listed, asked, opens in ((498, 0, 498), (499, 1, 968)):
+            native = mock.Mock()
+            native.worker.side_effect = lambda *_, output: output.write_text(
+                '{"open_connections": 968}', encoding="utf-8"
+            )
+            native.report.side_effect = (
+                {"sheets": []},
+                {
+                    "violations": [],
+                    "unconnected_items": [{"type": "unconnected_items"}] * listed,
+                    "schematic_parity": [],
+                },
+            )
+            with (
+                self.subTest(listed=listed),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                for name in ("board.kicad_pcb", "board.kicad_sch"):
+                    (root / name).write_text("(kicad)")
+                checks = jobs.NativeChecks.run(
+                    native, ProjectPaths(root), root / "reports"
+                )
+                self.assertEqual(checks["open_connections"], opens)
+                self.assertEqual(native.worker.call_count, asked)
 
     def test_routing_a_board_without_a_schematic_says_so(self):
         with tempfile.TemporaryDirectory() as directory:

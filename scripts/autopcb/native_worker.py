@@ -302,6 +302,9 @@ class BoardGenerator:
         item.SetFPID(identifier)
         item.SetReference(reference)
         item.SetValue(component["value"])
+        # At a stock footprint's 1 mm the values of neighbors run into each other.
+        item.Value().SetTextSize(pcb.VECTOR2I(pcb.FromMM(0.7), pcb.FromMM(0.7)))
+        item.Value().SetTextThickness(pcb.FromMM(0.1))
         for key, value in (
             ("Manufacturer", component["manufacturer"]),
             ("MPN", component["mpn"]),

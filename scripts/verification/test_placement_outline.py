@@ -5,9 +5,13 @@ Compact placement respects catalog limits, fixed poses and the complete native e
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+import tempfile
 import unittest
+from itertools import combinations
+from pathlib import Path
 
-from autopcb import design
+from autopcb import design, jobs
+from autopcb.native import Native
 from autopcb.placement import Envelope, OutlineFitter
 
 
@@ -72,6 +76,36 @@ class OutlineTests(unittest.TestCase):
         self.assertEqual(
             design.propose(description + " within 24 x 18 mm")["status"], "blocked"
         )
+
+    def test_the_texts_of_a_built_board_stay_apart_and_on_the_board(self):
+        import pcbnew
+
+        try:
+            native = Native.discover()
+            native.footprints()
+        except (ValueError, RuntimeError, OSError) as error:
+            self.skipTest(f"Matched native toolchain unavailable: {error}")
+        proposal = design.propose("Two-layer I2C temperature sensor at 3.3 V")
+        with tempfile.TemporaryDirectory() as folder:
+            built = jobs.build(
+                native, proposal, proposal["proposal_id"], Path(folder) / "Sensor"
+            )
+            board = pcbnew.LoadBoard(
+                str(Path(built["project"]).with_suffix(".kicad_pcb"))
+            )
+        edges = board.GetBoardEdgesBoundingBox()
+        texts = [
+            field
+            for part in board.GetFootprints()
+            for field in (part.Reference(), part.Value())
+        ]
+        for text in texts:
+            self.assertTrue(edges.Contains(text.GetBoundingBox()), text.GetText())
+        for one, other in combinations(texts, 2):
+            touching = one.GetEffectiveShape().Collide(
+                other.GetEffectiveShape(), pcbnew.FromMM(0.1)
+            )
+            self.assertFalse(touching, f"{one.GetText()} on {other.GetText()}")
 
 
 if __name__ == "__main__":

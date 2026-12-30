@@ -102,7 +102,7 @@ The phone's settings show its model and system version under "About". Use `--ver
 Open an [issue](https://github.com/GRANDE-Robots/autopcb/issues) with the table and, for each step that failed:
 
 1. A screenshot of the phone.
-2. The lines in the terminal below the QR code. Copy neither the link nor the code. Lines that start with "Dropped a connection" are normal when a browser is used.
+2. The lines in the terminal below the QR code. Copy neither the link nor the code. Lines with "Dropped a connection" are normal when a browser is used.
 3. If a job says "Failed": the text below the job.
 4. Only if the Android app closes by itself: its crash log. This needs a cable and Google's [platform tools](https://developer.android.com/tools/releases/platform-tools). In the phone's settings tap "Build number" seven times, turn on "USB debugging" in the developer options, connect the phone and allow the computer. In a terminal, go to the folder of the tools, run `./adb logcat -b crash -d > crash.txt`, and attach the part of `crash.txt` that names `autopcb`. Turn "USB debugging" off again.
 

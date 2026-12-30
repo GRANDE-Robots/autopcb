@@ -57,6 +57,8 @@ class HeldRunner(JobRunner):
 class ServeTests(unittest.TestCase):
     """Tests of the phone page: the token, the workspace projects and the job limits."""
 
+    TIME = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d"  # the local time before a line of the log
+
     def setUp(self):
         """Create a temporary workspace with one project.
 
@@ -162,6 +164,7 @@ class ServeTests(unittest.TestCase):
             log.getvalue().count("wrong access token from a\n"),
             TokenLockout.ATTEMPTS + 1,
         )
+        self.assertRegex(log.getvalue(), rf"^{self.TIME} autopcb serve: wrong access")
 
     def test_info_always_answers_and_its_wrong_tokens_count(self):
         wrong = {"Authorization": "Bearer wrong"}
@@ -332,11 +335,113 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(job.status, "paused")
         self.assertEqual(job.report, {"status": "paused", "best_preview_opens": 2})
 
-    def test_a_job_s_report_leaves_out_the_list_of_findings(self):
+    def test_a_job_s_report_counts_the_findings_and_leaves_out_their_list(self):
         counted = {"passed": False, "open_connections": 2}
-        report = {"status": "blocked", "native": {**counted, "findings": [{}, {}]}}
+        warning = {"check": "DRC", "severity": "warning", "positions_mm": []}
+        findings = [{**warning, "description": text} for text in ("Small", "Near")]
+        report = {"status": "blocked", "native": {**counted, "findings": findings}}
         job = self.run_command(f"print({json.dumps(report)!r})")
-        self.assertEqual(job.report, {"status": "blocked", "native": counted})
+        self.assertEqual(
+            job.report,
+            {
+                "status": "blocked",
+                "native": counted,
+                "found": "0 other errors · 2 warnings",
+            },
+        )
+
+    def test_a_job_ends_as_failed_whatever_went_wrong(self):
+        job = Job("apply", self.entry)
+        with mock.patch.object(self.runner, "command", side_effect=TypeError("odd")):
+            JobRunner._run(self.runner, job, 5)
+        self.assertEqual((job.status, job.report), ("failed", {"error": "odd"}))
+        self.assertIsNotNone(job.finished)
+
+    def test_a_job_tells_for_how_long_it_runs_or_ran(self):
+        job = Job("route", self.entry, started=100.0)
+        with mock.patch("time.time", return_value=142.7):
+            self.assertEqual(job.as_dict()["seconds"], 42)
+        job.finished = 105.5
+        self.assertEqual(job.as_dict()["seconds"], 5)
+
+    def cancelled(self, action: str, code: str, ready: str = "") -> tuple[dict, dict]:
+        """Cancel a job that runs some Python code.
+
+        Inputs:
+            action: Action of the job.
+            code: What its command runs.
+            ready: Name of the file that the command writes when it may be cancelled;
+                empty to cancel it before its process is there.
+        Outputs:
+            The job as the server answers the wish, and as it is once it has ended.
+        """
+        runner = JobRunner(self.runner.workspace)
+        self.app.runner = runner
+        command = [sys.executable, "-I", "-c", code]
+        held = threading.Event()
+
+        def made(*_):
+            """The command, once the test lets the job start its process."""
+            held.wait(10)
+            return command
+
+        with mock.patch.object(runner, "command", made):
+            job = runner.start(action, self.entry)
+            if ready:
+                held.set()
+                for _ in range(1000):
+                    if Path(ready).exists():
+                        break
+                    time.sleep(0.02)
+            status, answer = self.call("POST", "/api/cancel", {"job": job.id})
+            held.set()
+            for _ in range(1000):
+                if job.finished:
+                    break
+                time.sleep(0.02)
+        self.assertEqual(status, 200)
+        return json.loads(answer), job.as_dict()
+
+    def test_a_running_search_or_check_can_be_cancelled(self):
+        ready = Path(self.folder.name) / "ready"
+        scratch = Path(self.folder.name) / "scratch"
+        code = (
+            "import pathlib, tempfile, time\n"
+            f"pathlib.Path({str(scratch)!r}).write_text(tempfile.mkdtemp())\n"
+            f"pathlib.Path({str(ready)!r}).touch()\n"
+            "time.sleep(60)"
+        )
+        for action in ("route", "verify"):
+            for moment in ("", str(ready)):
+                with self.subTest(action=action, moment=moment):
+                    ready.unlink(missing_ok=True)
+                    asked, ended = self.cancelled(action, code, moment)
+                    self.assertEqual(
+                        (asked["status"], asked["can_cancel"]), ("running", False)
+                    )
+                    self.assertEqual(
+                        (ended["status"], ended["report"]), ("cancelled", {})
+                    )
+                    self.assertLess(ended["seconds"], 30)
+        # A process that Windows ends by force cannot delete its own files.
+        self.assertFalse(Path(scratch.read_text(encoding="utf-8")).exists())
+
+    def test_a_job_that_changes_or_writes_files_is_not_cancelled(self):
+        asked, ended = self.cancelled("export", """print('{"status": "draft"}')""")
+        self.assertEqual((asked["can_cancel"], ended["status"]), (False, "draft"))
+        self.assertEqual(self.call("POST", "/api/cancel", {"job": "none"})[0], 404)
+
+    def test_a_job_that_ended_before_the_wish_keeps_its_result(self):
+        ready = Path(self.folder.name) / "ready"
+        code = (
+            "import pathlib, signal, time\n"
+            "signal.signal(signal.SIGTERM, lambda *_: None)\n"
+            """print('{"status": "paused"}', flush=True)\n"""
+            f"pathlib.Path({str(ready)!r}).touch()\n"
+            "time.sleep(1)"
+        )
+        ended = self.cancelled("route", code, str(ready))[1]
+        self.assertEqual(ended["status"], "paused")
 
     def test_a_running_preview_tells_how_far_it_is(self):
         seen = []
@@ -397,6 +502,18 @@ class ServeTests(unittest.TestCase):
                 b"POST /api/jobs HTTP/1.1\r\nContent-Length: 9999999\r\n\r\n"
             )
             self.assertIn(b" 401 ", client.recv(100))
+
+    def test_a_client_that_says_nothing_is_dropped_after_a_minute(self):
+        server = Server(self.app, "127.0.0.1", 0)
+        handler = server.http.RequestHandlerClass
+        self.assertEqual(handler.timeout, 60)
+        threading.Thread(target=server.run, daemon=True).start()
+        self.addCleanup(server.http.shutdown)
+        with (
+            mock.patch.object(handler, "timeout", 0.1),
+            socket.create_connection(server.http.server_address[:2], 10) as client,
+        ):
+            self.assertEqual(client.recv(1), b"")
 
     def test_server_starts_without_looking_up_a_host_name(self):
         with mock.patch("socket.getfqdn") as lookup:
@@ -920,7 +1037,9 @@ place();
                 if log.getvalue():
                     break
                 time.sleep(0.02)
-        self.assertRegex(log.getvalue(), r"^Dropped a connection from 127\.0\.0\.1: ")
+        self.assertRegex(
+            log.getvalue(), rf"^{self.TIME} Dropped a connection from 127\.0\.0\.1: "
+        )
         self.assertNotIn("Traceback", log.getvalue())
         presented = ssl.get_server_certificate(server.http.server_address[:2])
         der = ssl.PEM_cert_to_DER_cert(presented)
@@ -931,7 +1050,10 @@ place();
     ):
         server = Server(self.app, "127.0.0.1", 0)
         self.addCleanup(server.http.server_close)
-        with mock.patch("sys.stderr", new_callable=io.StringIO) as log:
+        with (
+            mock.patch("sys.stderr", new_callable=io.StringIO) as log,
+            mock.patch("time.strftime", side_effect=("first", "second")),
+        ):
             for phone in ("192.168.1.7", "192.168.1.7", "192.168.1.8"):
                 try:
                     raise ssl.SSLError(1, "certificate unknown")
@@ -939,7 +1061,10 @@ place();
                     server.http.handle_error(None, (phone, 50000))
         self.assertEqual(
             [line.split(":")[0] for line in log.getvalue().splitlines()],
-            [f"Dropped a connection from 192.168.1.{phone}" for phone in (7, 8)],
+            [
+                f"{at} Dropped a connection from 192.168.1.{phone}"
+                for at, phone in (("first", 7), ("second", 8))
+            ],
         )
 
 

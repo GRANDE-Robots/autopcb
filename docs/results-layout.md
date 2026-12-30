@@ -210,6 +210,7 @@ While a command runs you may see these. They are removed or replaced when it fin
 | `autopcb-route-*` | The system temporary folder | `route`, `placement-study` and `qualify`, for the search and its private copies of the project |
 | Other `autopcb-*` folders, such as `autopcb-net-plan-*` | The system temporary folder | Every command, for its private copies of the project and its results |
 | `autopcb-desktop-*` | The system temporary folder | The desktop, for its jobs, until it closes |
+| `autopcb-serve-*` | The system temporary folder | `serve`, one folder for each job, until the job ends |
 
 One folder outlives the run. `autopcb-cut-relief/` in the system temporary folder holds the router's cut relief, one JSON file per placement, so later recovery processes skip the search. It keeps the 512 most recently used files, and deleting it is always safe.
 

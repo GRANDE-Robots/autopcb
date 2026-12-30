@@ -1,4 +1,4 @@
-"""findings.py: turn a verification report into the rows that the desktop lists.
+"""findings.py: turn a verification report into the rows that the desktop lists, and count them.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -116,24 +116,31 @@ class VerificationFindings:
             key=lambda row: self.RANKS.get(row.severity, len(self.RANKS)),
         )
 
-    def summary(self) -> str:
-        """What the checks found, in one sentence."""
+    def counts(self) -> list[str]:
+        """How many findings of each kind there are besides open connections."""
         count = Counter()
         for row in self.groups.values():
             if row.check != self.CHECKS["unconnected_items"]:
                 count[row.severity] += len(row.places)
-        opens = self.report["native"]["open_connections"]
-        passed = self.report["native"]["passed"]
-        error = "other error" if opens else "error"
-        parts = [
+        native = self.report["native"]
+        error = "other error" if native["open_connections"] else "error"
+        return [
             f"{number} {one if number == 1 else many}"
             for number, one, many in (
-                (opens, "open connection", "open connections"),
                 (count["error"], error, f"{error}s"),
                 (count["warning"], "warning", "warnings"),
                 (count["blocked"], "check switched off", "checks switched off"),
                 (count["review"], "point to review", "points to review"),
             )
-            if number > 0 or (not passed and one in ("open connection", error))
+            if number > 0 or (not native["passed"] and one == error)
         ]
-        return " · ".join((["KiCad's checks pass"] if passed else []) + parts)
+
+    def summary(self) -> str:
+        """What the checks found, in one sentence."""
+        opens = self.report["native"]["open_connections"]
+        first = (
+            "KiCad's checks pass"
+            if self.report["native"]["passed"]
+            else f"{opens} open connection" + ("" if opens == 1 else "s")
+        )
+        return " · ".join([first, *self.counts()])

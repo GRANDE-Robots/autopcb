@@ -136,8 +136,8 @@ class ServeErrorTextTests(ServedBoardCase):
             "error_wrong_token": self.error("GET", "/api/projects", "wrong"),
         }
         for _ in range(TokenLockout.ATTEMPTS):
-            self.error("GET", "/api/projects", "wrong")
-        sent["error_locked_out"] = self.error("GET", "/api/projects", "wrong")
+            again = self.error("GET", "/api/projects", "wrong")
+        self.assertEqual(again, sent["error_wrong_token"])
         english = self.texts["en"]
         self.assertEqual(
             sent, {key: english[key] for key in english if key.startswith("error_")}

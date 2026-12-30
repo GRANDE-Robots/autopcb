@@ -23,6 +23,7 @@ from core.toolchain import kicad_cli
 from pcb import open_editor
 from pcb.net_routing import working_save
 from pcb.net_routing.runner import run_project
+from pcb.net_routing.undo_apply import undo_apply
 from pcb.net_routing.working_save import WorkingSave, save_working
 from pcb.open_editor import OpenEditor, UnsavedEdits, board_content
 from verification.test_autoroute_single import SingleNetSearchTests
@@ -315,13 +316,13 @@ class LiveKiCad:
 
 
 class LiveApplyTests(unittest.TestCase):
-    """Applies a real preview while KiCad's real editor has the board open."""
+    """Applies and undoes a real preview while KiCad's real editor has the board open."""
 
     @unittest.skipIf(
         sys.platform.startswith("linux") and not os.environ.get("DISPLAY"),
         "KiCad's editor needs a display",
     )
-    def test_the_open_window_shows_an_applied_preview(self):
+    def test_the_open_window_shows_an_applied_and_an_undone_preview(self):
         with tempfile.TemporaryDirectory() as temporary:
             project = Path(temporary).resolve() / "project"
             project.mkdir()
@@ -346,3 +347,7 @@ class LiveApplyTests(unittest.TestCase):
                     window.text().count("(segment"),
                     source.read_text(encoding="utf-8").count("(segment"),
                 )
+                self.assertTrue(undo_apply(project)["shown_in_kicad"])
+                self.assertEqual(source.read_bytes(), before)
+                (window,) = open_boards(source)
+                self.assertNotIn("(segment", window.text())

@@ -194,13 +194,7 @@ class ProjectIntakeTests(unittest.TestCase):
                     (root / name).write_text("(kicad)")
                 paths = ProjectPaths(root)
                 checks, *_, found = jobs.DesignChecks.run(
-                    native,
-                    paths,
-                    paths,
-                    root / "reports",
-                    mock.Mock(),
-                    None,
-                    save_zones=False,
+                    native, paths, paths, root / "reports", mock.Mock(), None
                 )
                 self.assertEqual(len(found), blockers)
                 self.assertIn("ignore some KiCad checks (1)", found[-1])
@@ -208,6 +202,33 @@ class ProjectIntakeTests(unittest.TestCase):
                     checks["findings"][-1]["description"],
                     "Ignored in the project settings: Courtyards overlap",
                 )
+
+    def test_open_connections_that_kicad_does_not_list_are_counted(self):
+        for listed, asked, opens in ((498, 0, 498), (499, 1, 968)):
+            native = mock.Mock()
+            native.worker.side_effect = lambda *_, output: output.write_text(
+                '{"open_connections": 968}', encoding="utf-8"
+            )
+            native.report.side_effect = (
+                {"sheets": []},
+                {
+                    "violations": [],
+                    "unconnected_items": [{"type": "unconnected_items"}] * listed,
+                    "schematic_parity": [],
+                },
+            )
+            with (
+                self.subTest(listed=listed),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                for name in ("board.kicad_pcb", "board.kicad_sch"):
+                    (root / name).write_text("(kicad)")
+                checks = jobs.NativeChecks.run(
+                    native, ProjectPaths(root), root / "reports", jobs.JobSteps(2)
+                )
+                self.assertEqual(checks["open_connections"], opens)
+                self.assertEqual(native.worker.call_count, asked)
 
     def test_routing_a_board_without_a_schematic_says_so(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -590,8 +611,13 @@ class MachineBudgetTests(unittest.TestCase):
         """A layout whose router is a module in ``folder``, run by this Python."""
         storage = mock.Mock()
         storage.environment.return_value = {}
+        native = mock.Mock(python=sys.executable, cli="kicad-cli")
+        native.module_cache.return_value = {
+            "PYTHONDONTWRITEBYTECODE": "",
+            "PYTHONPYCACHEPREFIX": str(Path(folder) / "Modules"),
+        }
         return Layout(
-            mock.Mock(python=sys.executable, cli="kicad-cli"),
+            native,
             mock.Mock(root=folder, entry=Path(folder) / "p.kicad_pro"),
             storage,
         )
@@ -782,6 +808,24 @@ class MachineBudgetTests(unittest.TestCase):
             with mock.patch("autopcb.layout.engine_path", return_value=Path(folder)):
                 cache = self.layout(folder)._invoke("router", [])["cache"]
             self.assertEqual(Path(cache).parent, Path(tempfile.gettempdir()))
+
+    def test_the_router_keeps_its_compiled_modules(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "part.py").write_text("", encoding="utf-8")
+            (Path(folder) / "router.py").write_text(
+                "import part; print({})", encoding="utf-8"
+            )
+            with (
+                mock.patch("autopcb.layout.engine_path", return_value=Path(folder)),
+                mock.patch.dict(os.environ, {"PYTHONDONTWRITEBYTECODE": "1"}),
+            ):
+                self.layout(folder)._invoke("router", [])
+                (kept,) = Path(folder).rglob("part.*.pyc")
+                self.assertTrue(kept.is_relative_to(Path(folder, "Modules")))
+                kept.write_bytes(kept.read_bytes()[:-9])
+                with self.assertRaises(RuntimeError):
+                    self.layout(folder)._invoke("router", [])
+                self.layout(folder)._invoke("router", [])
 
     def test_a_router_that_ends_without_a_result_tells_why(self):
         stage = "print(json.dumps({'event': 'stage'}), file=sys.stderr, flush=True)\n"
@@ -1366,7 +1410,16 @@ class NativeProductTests(unittest.TestCase):
                         [28, 20] if layers == 2 else [30, 25],
                     )
                     self.assertEqual(build["outline"]["moved_footprints"], [])
-                    findings = jobs.verify(self.native, project)
+                    told = []
+                    findings = jobs.verify(self.native, project, watch=told.append)
+                    checks = ["schematic check", "board check", "return path check"]
+                    self.assertEqual(
+                        told,
+                        [
+                            {"event": "stage", "message": f"Step {at} of 3: {check}"}
+                            for at, check in enumerate(checks, 1)
+                        ],
+                    )
                     self.assertEqual(
                         {item["check"] for item in findings["native"]["findings"]},
                         {"unconnected_items"},
@@ -1438,7 +1491,22 @@ class NativeProductTests(unittest.TestCase):
                     ):
                         jobs.export(self.native, project, fabrication, draft=False)
                     self.assertFalse(fabrication.exists())
-                    report = jobs.export(self.native, project, fabrication, draft=True)
+                    told.clear()
+                    report = jobs.export(
+                        self.native,
+                        project,
+                        fabrication,
+                        draft=True,
+                        watch=told.append,
+                    )
+                    self.assertEqual(
+                        [record["message"] for record in told[2:]],
+                        [
+                            "Step 3 of 5: return path check",
+                            "Step 4 of 5: Gerber and drill files",
+                            "Step 5 of 5: parts lists and drawings",
+                        ],
+                    )
                     self.assertEqual(report["status"], "draft")
                     self.assertEqual(report["blockers"], findings["blockers"])
                     self.assertIn("evidence/reference.json", report["artifacts"])

@@ -3356,7 +3356,7 @@ class GridRouter:
                 final = state
                 break
             expanded += 1
-            if expanded % 128 == 0:
+            if expanded % 128 == 1:
                 self.check_budget(128 * self.STATE_WORK)
             if expanded > (
                 self.max_expansions if _expansion_budget is None else _expansion_budget

@@ -1,9 +1,9 @@
 """cli.py: the installed AutoPCB command and its machine-readable job interface.
 
-Every action prints one JSON report on standard output. While ``route`` runs, it also
-prints the router's progress on standard error, one JSON record per line. The process
-exits with 0 for a finished action, 2 for a blocked, stalled, interrupted, failed or
-incomplete one, and 130 for a cancelled one.
+Every action prints one JSON report on standard output. While ``route``, ``verify`` or
+``export`` runs, it also prints its progress on standard error, one JSON record per
+line. The process exits with 0 for a finished action, 2 for a blocked, stalled,
+interrupted, failed or incomplete one, and 130 for a cancelled one.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -221,6 +221,19 @@ class CommandParser:
             commands.add_parser(name, help=description).add_argument(
                 "run_id", help="run ID from the route report"
             )
+        commands.add_parser(
+            "undo",
+            help="put back the board from before the last apply",
+            description="Put back the board from before the last apply. Repeat it to go "
+            "back further. A board that was changed after the apply stays as it is. The "
+            "board that is replaced is kept as a copy, and the preview can be applied "
+            "again.",
+        ).add_argument(
+            "copy",
+            nargs="?",
+            help="undo only the apply that kept this copy, its preimage in the report of "
+            "apply or inspect",
+        )
         compare_bench = commands.add_parser(
             "benchmark", help="measure two routing arms on identical copies"
         )
@@ -467,9 +480,11 @@ class ActionRunner:
         project = workspace.project(args.project)
         storage = workspace.storage(project.entry)
         if args.action == "inspect":
-            return jobs.inspect(native, project)
+            return jobs.inspect(native, project, storage)
         if args.action == "verify":
-            report = jobs.verify(native, project, storage=storage)
+            report = jobs.verify(
+                native, project, storage=storage, watch=ProgressOutput()
+            )
             target = storage.results / "verification.json"
             jobs.publish_report(target, report)
             return {**report, "report": str(target)}
@@ -491,6 +506,8 @@ class ActionRunner:
             return Layout(native, project, storage).compare(args.run_id)
         if args.action == "apply":
             return Layout(native, project, storage).apply(args.run_id)
+        if args.action == "undo":
+            return Layout(native, project, storage).undo(args.copy)
         if args.action == "benchmark":
             from autopcb.benchmark import Benchmark
 
@@ -510,7 +527,14 @@ class ActionRunner:
             return report
         target = args.output or workspace.export_output(project, args.draft)
         return {
-            **jobs.export(native, project, target, draft=args.draft, storage=storage),
+            **jobs.export(
+                native,
+                project,
+                target,
+                draft=args.draft,
+                storage=storage,
+                watch=ProgressOutput(),
+            ),
             "package": str(target.resolve()),
         }
 

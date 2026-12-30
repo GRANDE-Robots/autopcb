@@ -17,6 +17,7 @@ import re
 import sys
 from typing import ClassVar
 
+from autopcb.worker_modules import worker_modules
 from core.native_command import NativeCommandError, run_checked
 from core.paths import ProjectStorage
 from core.toolchain import kicad_cli, native_python_candidates
@@ -190,6 +191,10 @@ class Native:
             timeout=timeout,
         )
 
+    def module_cache(self) -> dict[str, str]:
+        """The variables with which KiCad's Python compiles the engine only once."""
+        return worker_modules(engine_path(), self.version)
+
     def worker(
         self,
         operation: str,
@@ -215,10 +220,12 @@ class Native:
             "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); "
             "runpy.run_module('autopcb.native_worker',run_name='__main__')"
         )
+        modules = self.module_cache()
         env = {
             **os.environ,
             "KICAD_CLI": str(self.cli),
             "KICAD_PYTHON": str(self.python),
+            **modules,
         }
         if storage is not None:
             env.update(storage.environment(Path(args[0])))
@@ -226,7 +233,6 @@ class Native:
             return run_checked(
                 [
                     str(self.python),
-                    "-B",
                     "-c",
                     command,
                     str(root),
@@ -239,6 +245,7 @@ class Native:
                 env=env,
             )
         except NativeCommandError as failure:
+            worker_modules.forget(modules)
             try:
                 reason = json.loads(output.read_text(encoding="utf-8"))["error"]
             except (AttributeError, KeyError, OSError, TypeError, ValueError):

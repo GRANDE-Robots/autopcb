@@ -155,7 +155,7 @@ class SingleNetSearchTests(unittest.TestCase):
 
             def replace(*_):
                 """Lose the power where the board would be replaced."""
-                (copy,) = (record.parent / "preimages").iterdir()
+                (copy,) = (record.parent / "preimages").glob("*.kicad_pcb")
                 with copy.open("rb") as stream:
                     kept = os.fstat(stream.fileno())
                     self.assertEqual(stream.read(), source.read_bytes())
@@ -227,7 +227,7 @@ class SingleNetSearchTests(unittest.TestCase):
             schematic = source.with_suffix(".kicad_sch")
             files = {path: path.read_bytes() for path in (source, schematic)}
             for changed, reason in (
-                (source, "did not match the checked preview"),
+                (source, "did not match the board that was written"),
                 (schematic, "v4.1.kicad_sch changed during saving"),
             ):
 

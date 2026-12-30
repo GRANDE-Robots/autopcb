@@ -43,7 +43,6 @@ from pcb.reconcile_named_nets import (
     explicitly_named,
 )
 from pcb.route_validation import (
-    _dangling_track_identities,
     _drc,
     _segment_identities,
     stable_connection_items,
@@ -223,9 +222,7 @@ class AliasReconciliation:
             before = summarize_drc(
                 before_report,
                 segment_identities=_segment_identities(before_bytes),
-                dangling_identities=_dangling_track_identities(
-                    before_board, before_report
-                ),
+                board=before_board,
             )
             if before["exclusions"] or before["ignored_checks"]:
                 raise RuntimeError("The source has excluded or ignored checks")
@@ -258,9 +255,7 @@ class AliasReconciliation:
             after = summarize_drc(
                 after_report,
                 segment_identities=_segment_identities(candidate),
-                dangling_identities=_dangling_track_identities(
-                    candidate_board, after_report
-                ),
+                board=candidate_board,
             )
             if after["exclusions"] or after["parity_findings"] != before[
                 "parity_findings"

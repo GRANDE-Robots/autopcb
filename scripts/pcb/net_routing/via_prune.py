@@ -47,7 +47,6 @@ from pcb.net_routing.runner import (
 )
 from pcb.net_routing.style import audit_style, normalize_segment_identities
 from pcb.route_validation import (
-    _dangling_track_identities,
     _drc,
     _new_dangling_indices,
     _segment_identities,
@@ -1016,7 +1015,7 @@ class DanglingPruneRun:
                 baseline = summarize_drc(
                     before,
                     segment_identities=_segment_identities(retained),
-                    dangling_identities=_dangling_track_identities(board, before),
+                    board=board,
                 )
                 pads = {
                     pad.m_Uuid.AsString(): str(pad.GetNetname())
@@ -1109,9 +1108,7 @@ class DanglingPruneRun:
                     summary = summarize_drc(
                         after,
                         segment_identities=_segment_identities(after_bytes),
-                        dangling_identities=_dangling_track_identities(
-                            after_board, after
-                        ),
+                        board=after_board,
                     )
                     progress(
                         f"Cleanup check {attempt + 1}: {summary['open_connections']} opens, "
@@ -1405,7 +1402,7 @@ class StaircaseRepairRun:
                 baseline = summarize_drc(
                     before,
                     segment_identities=_segment_identities(retained),
-                    dangling_identities=_dangling_track_identities(board, before),
+                    board=board,
                 )
                 pads = {
                     pad.m_Uuid.AsString(): str(pad.GetNetname())
@@ -1509,7 +1506,7 @@ class StaircaseRepairRun:
                     summary = summarize_drc(
                         report,
                         segment_identities=_segment_identities(candidate),
-                        dangling_identities=_dangling_track_identities(revised, report),
+                        board=revised,
                     )
                     try:
                         verify_resume_reports(
@@ -1623,7 +1620,7 @@ class IsolatedFragmentRun:
                 baseline = summarize_drc(
                     report,
                     segment_identities=_segment_identities(retained),
-                    dangling_identities=_dangling_track_identities(board, report),
+                    board=board,
                 )
                 pads = {
                     pad.m_Uuid.AsString(): str(pad.GetNetname())

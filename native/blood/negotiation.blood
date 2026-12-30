@@ -1,0 +1,230 @@
+/// negotiation.blood: plan every net together by negotiated congestion.
+///
+/// Copyright: GRANDE Robots and Aaron John Sabu
+namespace planner
+
+/// The outcome of planning the nets together. A net is its place in the problem.
+pub struct Negotiation {
+    /// Whether the nets that are not left out agree, and whether the time ended the rounds.
+    pub converged: bool = false
+    pub out_of_time: bool = false
+    /// Contested places after each round.
+    pub rounds: Vec<u64> = []
+    /// The net without a path that ended the planning.
+    pub unreachable: Option<u64> = .None
+    /// The planned nets in the order for the router.
+    pub order: Vec<u64> = []
+    /// Nets without a tree, and planned nets that miss an island.
+    pub left_out: Vec<u64> = []
+    pub left_open: Vec<u64> = []
+    /// The planned nets in the order of the answer, and the connections of every net.
+    pub planned: Vec<u64> = []
+    pub trees: Vec<Vec<Link>> = []
+    /// Contested places when the rounds ended without agreement.
+    pub contested: Vec<Contest> = []
+}
+
+/// Plans every net together: each round plans the nets again that are too close to another at
+/// the current prices and raises the price of the places they contest.
+pub struct NegotiatedPlan {
+    priv problem: Problem
+    priv growth: TreeGrowth
+    priv places: Congestion
+    /// Connections of each net, none without a tree, and its copper.
+    priv trees: Vec<Vec<Link>>
+    priv copper: Vec<Places>
+    /// The nets with a tree in the order they got it.
+    priv planned: Vec<u64>
+    /// Cost of the first tree of each net, before any price was charged.
+    priv alone: Vec<Option<f64>>
+    /// Islands that each net leaves open.
+    priv given_up: Vec<Vec<bool>>
+}
+
+/// A planner for a problem.
+pub fn NegotiatedPlan.new(move problem: Problem, move deadline: Deadline) -> NegotiatedPlan {
+    let pockets = Pockets.new(problem.grid)
+    NegotiatedPlan {
+        growth: TreeGrowth.new(problem, move deadline)
+        places: Congestion.new(problem)
+        trees: [[] for _ in problem.nets]
+        copper: [Places.new() for _ in problem.nets]
+        planned: []
+        alone: [.None for _ in problem.nets]
+        given_up: [pockets.walled_in(net) for net in problem.nets]
+        problem
+    }
+}
+
+/// Negotiate until no two nets are too close.
+pub fn NegotiatedPlan.negotiate(move p: NegotiatedPlan) -> Negotiation {
+    let count = p.problem.nets.len()
+    let leave_out = p.problem.leave_out
+    if !leave_out {
+        for net in 0..count {
+            if p.given_up[net].contains(true) { return Negotiation { unreachable: .Some(net) } }
+        }
+    }
+    let rounds: Vec<u64> = []
+    let waiting = [net for net in 0..count]
+    let late = false
+    while !waiting.is_empty() && !late {
+        for net in waiting {
+            let found = p.plan(net)
+            late = !found && p.growth.deadline.expired()
+            if !found && !late {
+                p.drop_tree(net)
+                if !leave_out { return Negotiation { rounds, unreachable: .Some(net) } }
+            }
+            if !p.trees[net].is_empty() { p.places.claim(net, p.copper[net]) }
+            if late { break }
+        }
+        let contested = p.contested()
+        rounds.push(p.places.rise(contested))
+        if !leave_out && (late || !contested.is_empty() && p.places.settled()) {
+            return Negotiation { rounds, contested, out_of_time: late }
+        }
+        while !contested.is_empty() && (late || p.places.settled()) {
+            p.cut(contested)
+            contested = p.contested()
+            if !late { p.places.restart() }
+        }
+        waiting = [contest.net for contest in contested]
+        waiting.sort()
+    }
+    Negotiation {
+        converged: true
+        out_of_time: late
+        rounds
+        order: p.order()
+        left_out: [net for net in 0..count if p.trees[net].is_empty()]
+        left_open: [
+            net for net in 0..count if !p.trees[net].is_empty() && p.given_up[net].contains(true)
+        ]
+        planned: p.planned.clone()
+        trees: p.trees.clone()
+    }
+}
+
+/// Search a new tree for a net without its claims. Without one it keeps the old.
+///
+/// Outputs:
+///     Whether there is a new tree.
+priv fn NegotiatedPlan.plan(mut p: NegotiatedPlan, net: u64) -> bool {
+    p.places.release(net)
+    let tree = p.growth.tree(p.problem.nets[net], p.places, mut p.given_up[net])
+    if tree.is_empty() { return false }
+    p.keep(net, move tree)
+    if p.alone[net] is .None { p.alone[net] = .Some(p.length(net)) }
+    true
+}
+
+/// Give a net a tree. It joins the end of the planned nets if it has none.
+priv fn NegotiatedPlan.keep(mut p: NegotiatedPlan, net: u64, move tree: Vec<Link>) {
+    if p.trees[net].is_empty() { p.planned.push(net) }
+    p.copper[net] = p.places.copper(tree)
+    p.trees[net] = move tree
+}
+
+/// Cut the net that is contested most for its connections, and keep the largest part of it.
+/// The islands outside the part are given up.
+priv fn NegotiatedPlan.cut(mut p: NegotiatedPlan, contested: Vec<Contest>) {
+    let worst: u64 = 0
+    let most: f64 = -1.0
+    for i in 0..contested.len() {
+        let net = contested[i].net
+        let share = p.places.pressure[net].to_f64() / p.trees[net].len().to_f64()
+        if share > most || share == most && net < contested[worst].net {
+            worst = i
+            most = share
+        }
+    }
+    let net = contested[worst].net
+    p.places.release(net)
+    let tree = std.mem.take(mut p.trees[net])
+    p.planned.retain { other => other != net }
+    let part = Part.of(p.problem.nets[net], tree, contested[worst].places, p.problem.grid)
+    for island in 0..part.outside.len() {
+        if part.outside[island] { p.given_up[net][island] = true }
+    }
+    if !part.tree.is_empty() {
+        p.keep(net, part.tree.clone())
+        p.places.claim(net, p.copper[net])
+    }
+}
+
+/// Take the tree of a net away, if it has one.
+priv fn NegotiatedPlan.drop_tree(mut p: NegotiatedPlan, net: u64) {
+    p.trees[net] = []
+    p.planned.retain { other => other != net }
+}
+
+/// The nets with planned copper that is too close to another's, in the order of their trees.
+priv fn NegotiatedPlan.contested(p: NegotiatedPlan) -> Vec<Contest> {
+    let contested: Vec<Contest> = []
+    for net in p.planned {
+        let places = p.places.contested(p.copper[net])
+        if !places.tracks.is_empty() || !places.vias.is_empty() {
+            contested.push(Contest { net, places })
+        }
+    }
+    contested
+}
+
+/// The cost of a net's tree without any price, in cells of travel.
+priv fn NegotiatedPlan.length(p: NegotiatedPlan, net: u64) -> f64 {
+    let g = p.problem.grid
+    let total: f64 = 0.0
+    for link in p.trees[net] {
+        for i in 1..link.states.len() {
+            let first = g.leave(link.states[i - 1].to_u64())
+            let second = g.leave(link.states[i].to_u64())
+            let area = g.columns * g.rows
+            if first % area == second % area {
+                total += p.problem.nets[net].via_cost
+                continue
+            }
+            let apart = std.num.max(first, second) - std.num.min(first, second)
+            let length = if apart == 1 || apart == g.columns { 1.0 } else { SQRT2 }
+            total += p.problem.nets[net].layer_cost[first / area] * length
+        }
+    }
+    total
+}
+
+/// What decides the place of a net in the order for the router.
+@derive(Copy)
+priv struct Diversion {
+    net: u64
+    /// Islands that it leaves open.
+    open: u64
+    /// Cost of its tree divided by that of its first one, and the first.
+    growth: f64
+    alone: f64
+}
+
+/// Order the planned nets by the islands they leave open, and then by how far the plan pushed
+/// them from their cheapest tree. The longest comes first among equals.
+priv fn NegotiatedPlan.order(p: NegotiatedPlan) -> Vec<u64> {
+    let nets: Vec<Diversion> = []
+    for net in 0..p.trees.len() {
+        if p.trees[net].is_empty() { continue }
+        let alone = p.alone[net] ?? 0.0
+        let growth = if alone == 0.0 { 1.0 } else { rounded(p.length(net) / alone) }
+        nets.push(Diversion { net, open: p.given_up[net].count { gone => gone }, growth, alone })
+    }
+    nets.sort_by { a, b =>
+        a.open.cmp(b.open)
+            .then(a.growth.cmp(b.growth))
+            .then(b.alone.cmp(a.alone))
+            .then(p.problem.nets[a.net].name.cmp(p.problem.nets[b.net].name))
+    }
+    [diversion.net for diversion in nets]
+}
+
+/// The decimal number with 9 decimals that is nearest to a number, as Python rounds it.
+priv fn rounded(x: f64) -> f64 {
+    let text = ""
+    std.text.push_f64_ties_even(mut text, x, 9)
+    std.num.parse_f64(text) ?? x
+}

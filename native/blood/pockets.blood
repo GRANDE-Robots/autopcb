@@ -1,0 +1,81 @@
+/// pockets.blood: find the islands of a net that have no way to most of the others.
+///
+/// Copyright: GRANDE Robots and Aaron John Sabu
+namespace planner
+
+/// Most places of a pocket beyond the states of the island in it.
+priv const POCKET: u64 = 1024
+
+/// Looks for closed pockets on a grid.
+pub struct Pockets {
+    priv grid: Grid
+    priv shut: Bits
+    priv reached: Marks
+}
+
+/// A finder of pockets for one grid.
+pub fn Pockets.new(grid: Grid) -> Pockets {
+    Pockets { grid, shut: Bits.new(grid.states), reached: Marks.new(grid.states) }
+}
+
+/// Find islands with no way to most of the others.
+///
+/// A search from outside would visit the whole grid before it gave up.
+///
+/// Outputs:
+///     For each island whether it is not in the largest group. A group is that of a pocket or
+///     that of the islands in none.
+pub fn Pockets.walled_in(mut p: Pockets, net: Net) -> Vec<bool> {
+    net.shut(mut p.shut)
+    let count = net.islands.len()
+    let grouped: Vec<bool> = Vec.filled(count, false)
+    let groups: Vec<Vec<u64>> = []
+    for index in 0..count {
+        if grouped[index] || !p.closes(net, net.islands[index]) { continue }
+        let inside = [
+            i for i in 0..count
+            if i == index || net.islands[i].any({ state => p.reached.has(state.to_u64()) })
+        ]
+        for i in inside { grouped[i] = true }
+        groups.push(move inside)
+    }
+    let largest = [i for i in 0..count if !grouped[i]]
+    for group in groups {
+        if group.len() > largest.len() { largest = group.clone() }
+    }
+    let walled: Vec<bool> = Vec.filled(count, true)
+    for i in largest { walled[i] = false }
+    walled
+}
+
+/// Mark the places that a net can reach from an island, unless they are too many.
+///
+/// Outputs:
+///     Whether these are all.
+priv fn Pockets.closes(mut p: Pockets, net: Net, island: Vec<u32>) -> bool {
+    let g = p.grid
+    p.reached.clear()
+    let front = island.clone()
+    for state in island { let _ = p.reached.add(state.to_u64()) }
+    let count = island.len()
+    while front.try_pop() is .Some(state) {
+        if count > island.len() + POCKET { return false }
+        let near: Vec<u64> = []
+        for row in [state.to_u64() - g.stride, state.to_u64(), state.to_u64() + g.stride] {
+            near.push(row - 1)
+            near.push(row)
+            near.push(row + 1)
+        }
+        let cell = state.to_u64() % g.plane
+        if g.layers > 1 && !net.via_blocked.has(cell) {
+            for layer in 0..g.layers { near.push(layer * g.plane + cell) }
+        }
+        for next in near {
+            if !p.shut.has(next) && p.reached.add(next) {
+                count += 1
+                front.push(next.to_u32())
+            }
+        }
+    }
+    true
+}

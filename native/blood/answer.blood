@@ -1,0 +1,49 @@
+/// answer.blood: write the outcome of planning as an answer file.
+///
+/// Copyright: GRANDE Robots and Aaron John Sabu
+namespace planner
+
+/// The text of an answer.
+pub struct Answer {
+    priv text: std.bytes.Bytes
+}
+
+/// Add a line of a word and the numbers that belong to it.
+priv fn Answer.line(mut a: Answer, word: str, numbers: Vec<u64>) {
+    a.text.push_str(word)
+    for number in numbers {
+        a.text.push_byte(' ')
+        a.text.push_u64(number)
+    }
+    a.text.push_byte('\n')
+}
+
+/// Write an answer. States get the numbers that they have in the files.
+pub fn Answer.write(n: Negotiation, g: Grid) -> std.bytes.Bytes {
+    let a = Answer { text: std.bytes.Bytes.new() }
+    a.line("answer", [1])
+    a.line("converged", [if n.converged { 1 } else { 0 }])
+    a.line("out_of_time", [if n.out_of_time { 1 } else { 0 }])
+    a.line("rounds", n.rounds)
+    a.line("unreachable", if n.unreachable is .Some(net) { [net] } else { [] })
+    a.line("order", n.order)
+    a.line("left_out", n.left_out)
+    a.line("left_open", n.left_open)
+    for net in n.planned {
+        a.line("net", [net])
+        for link in n.trees[net] {
+            let numbers: Vec<u64> = [link.island]
+            for state in link.states { numbers.push(g.leave(state.to_u64())) }
+            a.line("connection", numbers)
+        }
+    }
+    for contest in n.contested {
+        let numbers = [g.leave(state.to_u64()) for state in contest.places.tracks]
+        for cell in contest.places.vias { numbers.push(g.leave(cell.to_u64())) }
+        numbers.sort()
+        numbers.dedup()
+        numbers.insert(0, contest.net) ?? ()
+        a.line("contested", numbers)
+    }
+    a.text
+}

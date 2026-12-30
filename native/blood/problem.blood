@@ -1,0 +1,155 @@
+/// problem.blood: the nets to plan, and how to read them from a problem file.
+///
+/// Copyright: GRANDE Robots and Aaron John Sabu
+namespace planner
+
+/// One net on the planning grid.
+pub struct Net {
+    pub name: str
+    /// Cost of one via, in cells of travel.
+    pub via_cost: f64
+    /// Cost of a cell of travel on each layer.
+    pub layer_cost: Vec<f64>
+    /// States of each group of pads or copper that is already joined.
+    pub islands: Vec<Vec<u32>>
+    /// States where the centre of a track may not go, the border among them.
+    pub blocked: Bits
+    /// Cells of a layer where no via may be placed.
+    pub via_blocked: Bits
+}
+
+/// The states where no track may go although a net's own are open to it.
+///
+/// Outputs:
+///     `shut` holds them.
+pub fn Net.shut(net: Net, mut shut: Bits) {
+    shut.copy_from(net.blocked)
+    for island in net.islands {
+        for state in island { shut.drop(state.to_u64()) }
+    }
+}
+
+/// What a planner gets.
+pub struct Problem {
+    pub grid: Grid
+    /// Distances in cells that two tracks, a via and a track, and two vias must exceed.
+    pub track_reach: f64
+    pub via_track_reach: f64
+    pub via_reach: f64
+    /// Whether connections that do not fit may be left out.
+    pub leave_out: bool
+    pub nets: Vec<Net>
+}
+
+/// A line of a problem file: a word and the values that belong to it.
+priv struct Line {
+    text: Vec<u8>
+}
+
+/// The next line.
+priv fn Line.next(mut lines: std.io.FdLineReader) -> Line needs { std.sys.Fs }
+    fails { std.sys.IoError, std.io.TooLong, std.Malformed }
+{
+    let .Some(text) = lines.next_line_bytes()? else { fail std.Malformed { at: lines.line() } }
+    Line { text }
+}
+
+/// What follows the first word.
+priv fn Line.value(l: Line) -> [u8] {
+    let space = l.text.view_of().find_byte(0, l.text.len(), ' ')
+    l.text.view_of()[std.num.min(space + 1, l.text.len())..]
+}
+
+/// The whole number.
+priv fn Line.whole(l: Line) -> u64 fails { std.Malformed, std.Overflow } {
+    let at: u64 = 0
+    l.value().parse_u64(10, mut at)?
+}
+
+/// The whole numbers.
+priv fn Line.wholes(l: Line) -> Vec<u64> fails { std.Malformed, std.Overflow } {
+    let text = l.value()
+    let numbers: Vec<u64> = []
+    let at: u64 = 0
+    while at < text.len {
+        numbers.push(text.parse_u64(10, mut at)?)
+        at += 1
+    }
+    numbers
+}
+
+/// The decimal numbers.
+priv fn Line.decimals(l: Line) -> Vec<f64> fails { std.Malformed } {
+    let text = l.value()
+    let numbers: Vec<f64> = []
+    let at: u64 = 0
+    while at < text.len {
+        let end = text.find_byte(at, text.len, ' ')
+        numbers.push(std.num.parse_f64_bytes(text[at..end])?)
+        at = end + 1
+    }
+    numbers
+}
+
+/// Marks that are read together.
+priv const MARKS: u64 = 32
+
+/// The states with the mark `#`, and the border around each layer.
+priv fn Line.marks(l: Line, g: Grid, layers: u64) -> Bits fails { std.Malformed } {
+    let text = l.value()
+    if text.len != layers * g.rows * g.columns { fail std.Malformed { at: text.len } }
+    let marked = Bits.new(g.plane * layers)
+    for cell in 0..g.stride {
+        for layer in 0..layers {
+            marked.add(layer * g.plane + cell)
+            marked.add((layer + 1) * g.plane - 1 - cell)
+        }
+    }
+    let mark = std.simd.u8x32.splat('#')
+    for layer in 0..layers {
+        for row in 0..g.rows {
+            let line = text[(layer * g.rows + row) * g.columns..][..g.columns]
+            let first = layer * g.plane + (row + 1) * g.stride
+            marked.add(first)
+            marked.add(first + g.columns + 1)
+            for part in 0..(g.columns + MARKS - 1) / MARKS {
+                let marks = std.simd.u8x32.load_tail(line, part * MARKS, '.') == mark
+                marked.put(first + 1 + part * MARKS, marks.bitmask())
+            }
+        }
+    }
+    marked
+}
+
+/// Read the lines of a problem file.
+pub fn Problem.read(mut lines: std.io.FdLineReader) -> Problem needs { std.sys.Fs }
+    fails { std.sys.IoError, std.io.TooLong, std.Malformed, std.Overflow }
+{
+    let _ = Line.next(mut lines)?
+    let size = Line.next(mut lines)?.wholes()?
+    let grid = Grid.new(size[0], size[1], size[2])
+    let reach = Line.next(mut lines)?.decimals()?
+    let leave_out = Line.next(mut lines)?.whole()? == 1
+    let nets: Vec<Net> = []
+    for _ in 0..Line.next(mut lines)?.whole()? {
+        let name = Line.next(mut lines)?.value().to_str()?
+        let via_cost = Line.next(mut lines)?.decimals()?[0]
+        let layer_cost = Line.next(mut lines)?.decimals()?
+        let islands: Vec<Vec<u32>> = []
+        for _ in 0..Line.next(mut lines)?.whole()? {
+            let states = Line.next(mut lines)?.wholes()?
+            islands.push([grid.enter(number).to_u32() for number in states])
+        }
+        let blocked = Line.next(mut lines)?.marks(grid, grid.layers)?
+        let via_blocked = Line.next(mut lines)?.marks(grid, 1)?
+        nets.push(Net { name, via_cost, layer_cost, islands, blocked, via_blocked })
+    }
+    Problem {
+        grid
+        track_reach: reach[0]
+        via_track_reach: reach[1]
+        via_reach: reach[2]
+        leave_out
+        nets
+    }
+}

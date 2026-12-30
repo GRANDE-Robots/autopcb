@@ -1,0 +1,10 @@
+/// package.blood: the planner as a Blood package that needs the standard library alone.
+///
+/// Copyright: GRANDE Robots and Aaron John Sabu
+Package {
+    name: "planner"
+    version: "0.1.0"
+    entry: "planner.main"
+    toolchain: "0.0.27"
+    caps: [.Env, .Fs, .Stdio]
+}

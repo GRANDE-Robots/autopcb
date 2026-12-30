@@ -1,0 +1,111 @@
+/// approach.blood: estimate the cost of the way from a cell to the nearest waiting island.
+///
+/// Copyright: GRANDE Robots and Aaron John Sabu
+namespace planner
+
+/// What a diagonal step costs beyond a straight one of the same number of columns.
+priv const DIAGONAL: f64 = 0.41421356237309515
+
+/// Islands above which the nearest is close by and needs no estimate.
+priv const FEW: u64 = 12
+
+/// Boxes that are looked at together.
+priv const BOXES: u64 = 4
+
+/// The cost of the unblocked way from a cell to the nearest box around a waiting island.
+pub struct Approach {
+    priv grid: Grid
+    /// First and last column and row of each box. The number of boxes is filled up to a
+    /// multiple of `BOXES` with some that are infinitely far away.
+    priv left: Vec<f64>
+    priv right: Vec<f64>
+    priv top: Vec<f64>
+    priv bottom: Vec<f64>
+    /// Whether the estimate is 0 everywhere.
+    priv blind: bool
+    /// Cost of a cell of travel.
+    priv travel: f64
+}
+
+/// An estimate that is 0 everywhere.
+pub fn Approach.new(grid: Grid) -> Approach {
+    Approach { grid, left: [], right: [], top: [], bottom: [], blind: true, travel: 0.0 }
+}
+
+/// Draw the boxes around the waiting islands of a net.
+pub fn Approach.aim(mut a: Approach, net: Net, waiting: Vec<u64>) {
+    a.left.clear()
+    a.right.clear()
+    a.top.clear()
+    a.bottom.clear()
+    a.blind = waiting.len() > FEW
+    if a.blind { return }
+    a.travel = net.layer_cost[0]
+    for cost in net.layer_cost { a.travel = std.f64.min(a.travel, cost) }
+    for index in waiting { a.surround(net.islands[index]) }
+    while a.left.is_empty() || a.left.len() % BOXES != 0 { a.surround([]) }
+}
+
+/// Draw the box around some states.
+priv fn Approach.surround(mut a: Approach, states: Vec<u32>) {
+    let left = std.f64.INFINITY
+    let right = std.f64.NEG_INFINITY
+    let top = std.f64.INFINITY
+    let bottom = std.f64.NEG_INFINITY
+    for state in states {
+        let cell = state.to_u64() % a.grid.plane
+        let row = (cell / a.grid.stride).to_f64()
+        let column = (cell % a.grid.stride).to_f64()
+        left = std.f64.min(left, column)
+        right = std.f64.max(right, column)
+        top = std.f64.min(top, row)
+        bottom = std.f64.max(bottom, row)
+    }
+    a.left.push(left)
+    a.right.push(right)
+    a.top.push(top)
+    a.bottom.push(bottom)
+}
+
+/// The estimate for the cell at a row and a column.
+@inline
+@overflow(wrap)
+pub fn Approach.from(a: Approach, row: f64, column: f64) -> f64 {
+    if a.blind { return 0.0 }
+    let zero = std.simd.f64x4.splat(0.0)
+    let x = std.simd.f64x4.splat(column)
+    let y = std.simd.f64x4.splat(row)
+    let nearest = std.simd.f64x4.splat(std.f64.INFINITY)
+    let at: u64 = 0
+    while at < a.left.len() {
+        let left = std.simd.f64x4.load_slice(a.left, at)
+        let right = std.simd.f64x4.load_slice(a.right, at)
+        let top = std.simd.f64x4.load_slice(a.top, at)
+        let bottom = std.simd.f64x4.load_slice(a.bottom, at)
+        let across = (left - x).max(zero).max(x - right)
+        let down = (top - y).max(zero).max(y - bottom)
+        let way = across.max(down) + std.simd.f64x4.splat(DIAGONAL) * across.min(down)
+        nearest = nearest.min(way)
+        at += BOXES
+    }
+    nearest.reduce_min() * a.travel
+}
+
+test "the estimate is the way to the nearest box" {
+    let g = Grid.new(9, 9, 1)
+    let net = Net {
+        name: ""
+        via_cost: 1.0
+        layer_cost: [2.0]
+        islands: [[g.enter(0).to_u32()], [], [g.enter(77).to_u32(), g.enter(79).to_u32()]]
+        blocked: Bits.new(g.states)
+        via_blocked: Bits.new(g.plane)
+    }
+    let a = Approach.new(g)
+    assert a.from(5.0, 5.0) == 0.0
+    a.aim(net, [0, 1, 2])
+    assert a.from(1.0, 1.0) == 0.0 && a.from(9.0, 7.0) == 0.0
+    assert a.from(2.0, 4.0) == (3.0 + DIAGONAL) * 2.0
+    a.aim(net, [1])
+    assert a.from(1.0, 1.0) == std.f64.INFINITY
+}

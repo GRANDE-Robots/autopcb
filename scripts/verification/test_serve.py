@@ -718,6 +718,27 @@ start("route", {}, "a").then(() => console.log(dialog.open, line.textContent));
             self.assertTrue(any(text.startswith(told) for text in texts), texts)
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_preview_cannot_be_applied_while_a_job_of_its_project_runs(self):
+        report = {"run_id": "r", "saved_board_opens": 4, "best_preview_opens": 0}
+        route = {"action": "route", "status": "preview_zero_opens", "finished": 1}
+        for running, disabled in (("a", True), ("b", False)):
+            jobs = [
+                {"action": "apply", "status": "running", "project": running},
+                {**route, "project": "a", "report": report},
+            ]
+            tail = f"""
+globalThis.fetch = async () => ({{ ok: true, status: 200, json: async () => ({{ jobs: {json.dumps(jobs)} }}) }});
+preview = {{ runId: "r", picture: box() }};
+const made = [];
+document.createElement = () => {{ made.push(box()); return made.at(-1); }};
+loadJobs().then(() => console.log(made.find((node) => node.textContent === "Apply this preview").disabled));
+"""
+            with self.subTest(running=running):
+                self.assertEqual(
+                    self.page_output(tail).splitlines()[-1], str(disabled).lower()
+                )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_drops_the_picture_of_a_board_that_is_no_longer_chosen(self):
         tail = """
 const answers = {};

@@ -96,7 +96,7 @@ The unit tests and the audit tools. Run the whole suite with `python scripts/run
 | [`test_pcb_power_terminals.py`](test_pcb_power_terminals.py) | Check the power terminal audit. | `audit_pcb_power_terminals` | `run.py test` |
 | [`test_pdf_builder.py`](test_pdf_builder.py) | Check configured PDF builds without modifying project documents. | `run`, `utils`, `utils/build_pdf` | `run.py test`, `test_launcher` |
 | [`test_placement_coupling.py`](test_placement_coupling.py) | Moves and rerouting are proposed and checked together. | `pcb/net_routing/batch`, `pcb/net_routing/model`, `pcb/net_routing/recovery`, `pcb/net_routing/relocation`, `pcb/net_routing/reroute`, `pcb/route_optimizer`, `test_net_routing`, `test_route_optimizer`, `pcbnew`, `pcb/board_cuts` | `run.py test` |
-| [`test_placement_outline.py`](test_placement_outline.py) | Tests of compact placement and the outline fit. | `autopcb`, `autopcb/design`, `autopcb/placement` | `run.py test` |
+| [`test_placement_outline.py`](test_placement_outline.py) | Tests of compact placement and the outline fit, and that the texts of a built board stay apart. | `autopcb`, `autopcb/design`, `autopcb/jobs`, `autopcb/native`, `autopcb/placement`, `pcbnew` | `run.py test` |
 | [`test_placement_study.py`](test_placement_study.py) | Check placement study verdicts and equal-budget arms without KiCad. | `autopcb`, `autopcb/placement_study` | `run.py test` |
 | [`test_policy_reader.py`](test_policy_reader.py) | Tests of the routing policy file reader. | `pcb/policy_reader` | `run.py test` |
 | [`test_pose_sampler.py`](test_pose_sampler.py) | Tests of the pose sampler. | `pcb/net_routing/pose_sampler`, `pcb/route_optimizer`, `test_net_routing`, `test_route_optimizer`, `pcbnew` | `run.py test` |

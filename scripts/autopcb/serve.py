@@ -979,9 +979,9 @@ class LinkNotice:
             ) from error
         self.written = True
         return (
-            f"Open this link on {reader}. It holds the access token, so it is not "
-            "printed into output that is not a terminal. It is in this file, which "
-            f"only you can read:\n{self.file.path}\n"
+            f"Open this link on {reader}. The link holds the access token, so it is "
+            "not printed into output that is not a terminal. It is in this file, "
+            f"which only you can read:\n{self.file.path}\n"
             f"Address without the token: {self.server.address}"
         )
 

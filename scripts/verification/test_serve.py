@@ -263,6 +263,11 @@ class ServeTests(unittest.TestCase):
             status, _, _ = self.app.handle("GET", "/api/projects", odd, b"", "a")
         self.assertEqual((status, log.getvalue().count("\n")), (401, 1))
 
+    def test_the_jobs_place_says_loading_until_the_server_has_named_them(self):
+        page = self.call("GET", "/", headers={})[1].decode()
+        # Else it says that there are no jobs while that is not known.
+        self.assertRegex(page, '<div id="jobs"[^>]* data-text="loading">')
+
     def test_page_announces_changes_and_shows_keyboard_focus(self):
         page = self.call("GET", "/", headers={})[1].decode()
         self.assertIn('id="jobs" class="empty" role="status" aria-live="polite"', page)

@@ -13,6 +13,7 @@ from datetime import datetime
 from html import escape
 import json
 from pathlib import Path
+import re
 import signal
 import socket
 import subprocess
@@ -95,6 +96,9 @@ class Desktop(QMainWindow):
     # Below this width the places go to the bottom and one drawing shows at a time.
     # The window gets as narrow as ``NARROWEST_PX``.
     NARROW_PX, NARROWEST_PX = 600, 320
+    # Large text raises ``NARROW_PX``: each drawing is at least as wide as the longest
+    # word of its title, beside the places, margins and a scroll bar.
+    TITLE_WORD, BESIDE_PX = "connections", 208
     # The places in the order of their buttons.
     DESCRIBE, PROPOSAL, ROUTE, VERIFY, EXPORT = range(5)
     ICON = Path(__file__).with_name("autopcb.svg")
@@ -338,7 +342,9 @@ class Desktop(QMainWindow):
         """Lay the window out for its new size."""
         super().resizeEvent(event)
         width = event.size().width()
-        self.arrange(width < self.NARROW_PX)
+        word = self.before_title.fontMetrics().horizontalAdvance(self.TITLE_WORD)
+        beside = self.places.bar.widest() + 2 * word + self.BESIDE_PX
+        self.arrange(width < max(self.NARROW_PX, beside))
         # The findings in three columns need a window about a hundred letters wide.
         self.stack_findings(width < 100 * self.fontMetrics().averageCharWidth())
         self.status.fit()
@@ -1213,8 +1219,10 @@ class Desktop(QMainWindow):
 
     @staticmethod
     def breakable(name: str) -> str:
-        """A file name that a label can break also after an underscore or a dot."""
-        return name.replace("_", "_\u200b").replace(".", ".\u200b")
+        """A file name that a label can break also after an underscore, a dot or eight
+        other characters, so that a long one is not cut off.
+        """
+        return re.sub(r"[_.]|[^_.\s]{8}(?=[^_.\s])", "\\g<0>\u200b", name)
 
     @staticmethod
     def open_connections(before: int, after: int) -> str:

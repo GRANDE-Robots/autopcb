@@ -1634,13 +1634,16 @@ class DesktopWorkflowTests(unittest.TestCase):
                 words = part.fontMetrics().horizontalAdvance(part.text())
                 self.assertLess(words, part.width(), told)
 
+    def boxes(self) -> bool:
+        """Whether Qt has no font and draws every letter as a box as wide as it is
+        high, which is more than half as wide again as a letter of the window's font.
+        """
+        metrics = self.widgets.QApplication.fontMetrics()
+        return metrics.horizontalAdvance("i") == metrics.horizontalAdvance("m")
+
     def test_the_window_holds_at_320_pixels_also_with_twice_the_text_size(self):
         finding = {"check": "violations", "severity": "warning", "positions_mm": []}
-        # Without any font Qt draws every letter as a box as wide as it is high, which
-        # is more than half as wide again as a letter of the window's font.
-        metrics = self.widgets.QApplication.fontMetrics()
-        boxes = metrics.horizontalAdvance("i") == metrics.horizontalAdvance("m")
-        for text in (1,) if boxes else (1, 2):
+        for text in (1,) if self.boxes() else (1, 2):
             window = self._dressed_window(text)
             window.location = (
                 window.location / "temperature_sensor_board_rev_two.kicad_pro"
@@ -1667,6 +1670,23 @@ class DesktopWorkflowTests(unittest.TestCase):
                         self.app.processEvents()
                     self.assertNothingCutOff(window)
             window.requirements.clear()
+
+    def test_large_text_moves_the_places_down_before_anything_is_cut_off(self):
+        window = self._dressed_window(1 if self.boxes() else 2)
+        # A name without a place to break it, which the header has to hold whole.
+        window.location /= "TemperatureSensorControllerBoardRevisionB.kicad_pro"
+        with patch.object(window.before, "show_board"):
+            window.show_saved(self.inspected(9))
+        window.show_preview(self.board(10))
+        window.show_counts(9, 0)
+        for width in (320, 600, 640, 700, 750, 800):
+            window.resize(width, 700)
+            for index in range(len(window.places.buttons)):
+                with self.subTest(width=width, place=window.places.word(index)):
+                    window.places.show_page(index)
+                    for _ in range(3):
+                        self.app.processEvents()
+                    self.assertNothingCutOff(window)
 
     def test_a_narrow_window_has_its_places_at_the_bottom_and_one_drawing(self):
         window = self._dressed_window()

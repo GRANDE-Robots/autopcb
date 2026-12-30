@@ -95,6 +95,16 @@ class Reflow(QLayout):
         """Whether an item takes what its row leaves over."""
         return bool(item.expandingDirections() & Qt.Orientation.Horizontal)
 
+    def wanted(self, item: QLayoutItem) -> int:
+        """The width in pixels that an item needs in a row: its preferred one, or for
+        one that expands its smallest, but never less than its longest word.
+        """
+        if not self.expands(item):
+            return item.sizeHint().width()
+        widget = item.widget()
+        word = widget.minimumSizeHint().width() if widget else 0
+        return max(item.minimumSize().width(), word)
+
     def rows(self, width: int) -> list[list[list]]:
         """The rows at a width in pixels.
 
@@ -104,8 +114,7 @@ class Reflow(QLayout):
         """
         rows, row, used = [], [], 0
         for index, item in self.shown():
-            wanted = item.minimumSize() if self.expands(item) else item.sizeHint()
-            wide = min(wanted.width(), width)
+            wide = min(self.wanted(item), width)
             if row and (self.column or used + self.spacing() + wide > width):
                 rows.append(row)
                 row, used = [], 0

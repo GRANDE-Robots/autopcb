@@ -33,6 +33,7 @@ from core.project import (
     share_libraries,
 )
 from core.replace_file import replace_file
+from pcb.net_routing.apply_history import ApplyHistory
 
 
 class JsonRecordWriter:
@@ -481,9 +482,10 @@ class GeometryInspection:
         Outputs:
             An inspect report with the source hashes, the geometry in mm, whether the
             project has a ``schematic``, which routing needs, and the toolchain. With
-            ``storage`` it names the ``kept_preview`` of an earlier run, if any. Raises
-            ValueError when no board is saved and RuntimeError when KiCad cannot read it
-            or the saved sources change during the job.
+            ``storage`` it names the ``kept_preview`` of an earlier run and in ``undo``
+            the time and the copy of the apply that wrote the board, each None without
+            one. Raises ValueError when no board is saved and RuntimeError when KiCad
+            cannot read it or the saved sources change during the job.
         """
         if not paths.board.is_file():
             raise ValueError(f"The project has no saved board: {paths.board.name}")
@@ -504,7 +506,15 @@ class GeometryInspection:
                 reason = self.unreadable(native, working.board)
                 raise RuntimeError(reason or str(error)) from error
             geometry = json.loads(output.read_text(encoding="utf-8"))
-        kept = {"kept_preview": geometry.pop("kept_preview")} if kept else {}
+        offers = {}
+        if storage:
+            history = ApplyHistory(storage.results / "autoroute" / "preimages")
+            step = history.last(snapshot.hashes[paths.board.name])
+            offers = {
+                "kept_preview": geometry.pop("kept_preview"),
+                "undo": step
+                and {"preimage": str(step["copy"]), "applied_at": step["time"]},
+            }
         return {
             "schema_version": 1,
             "kind": "inspect",
@@ -514,7 +524,7 @@ class GeometryInspection:
             "geometry": geometry,
             "schematic": paths.schematic.is_file(),
             "toolchain": native.status(),
-            **kept,
+            **offers,
         }
 
 

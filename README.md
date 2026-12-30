@@ -49,7 +49,7 @@ The [algorithm guide](docs/algorithm.pdf) explains the search and its limits, an
 ## Responsibilities
 
 - Turn requirements and an offline component catalog into a reviewable proposal and a native KiCad project (`propose`, `create`).
-- Preview routing and placement on a private copy of an existing KiCad project, and save only a validated improvement (`route`, `compare`, `apply`, `placement-study`).
+- Preview routing and placement on a private copy of an existing KiCad project, and save only a validated improvement (`route`, `compare`, `apply`, `undo`, `placement-study`).
 - Check the saved board independently with KiCad: ERC, DRC, schematic agreement and sampled reference copper (`verify`).
 - Export checked fabrication packages, and draft packages that list their blockers (`export`).
 - Qualify an installation on the reference designs and benchmark routing arms under equal budgets (`qualify`, `benchmark`).
@@ -133,7 +133,7 @@ Omit `--iscc` to search for the compiler on PATH and in the standard Inno Setup 
 1. Take a project with a schematic and a board of the same name, in a folder that you may write to; copy a demo of KiCad first. Place its parts inside the board's outline and save both in KiCad 10.
 2. Open the project in AutoPCB. The Layout tab shows the board and says how many connections are open, or what is missing.
 3. Press **Preview routing**. A small board takes seconds, a dense one many minutes. **Cancel job** keeps the best board so far.
-4. The window then says what was routed and what you can do next. **Apply preview** saves the result to KiCad and names the copy of your board that it keeps.
+4. The window then says what was routed and what you can do next. **Apply preview** saves the result to KiCad and names the copy of your board that it keeps. **Undo apply** puts that board back.
 5. Look the result over in KiCad, and draw the connections that are still open.
 
 ### Workspace
@@ -166,6 +166,7 @@ For a new reference design, omit board dimensions to minimize rectangular board 
 autopcb discover
 autopcb --project "path/to/board.kicad_pro" route --rounds 10
 autopcb --project "path/to/board.kicad_pro" apply RUN_ID
+autopcb --project "path/to/board.kicad_pro" undo
 autopcb --project "path/to/board.kicad_pro" placement-study --rounds 20 --seconds 20
 autopcb --project "path/to/board.kicad_pro" verify
 autopcb --project "path/to/board.kicad_pro" export --draft
@@ -183,7 +184,9 @@ The first `route` of a project without a routing policy writes one to `config/pr
 
 On a machine with 2 cores, add `--budget low` to `route`: the search runs one worker process instead of two and gives each batch twice the `--seconds`. The automatic memory budget is half of the available memory and at least 2 GiB; routing does not start with less than 2.25 GiB available. On a machine with 4 GB of memory, `--budget low --memory-gib 2` starts it as long as physical memory and swap together have that much left. A machine with only 4 GB of memory has not been tested.
 
-A preview with zero measured opens and no queued work has the status `preview_zero_opens`. Pending work can be resumed while the project files are unchanged, also after Ctrl-C or an error: the report then names the run in `resume_run_id`. An exhausted search with opens reports `stalled` and exits with code 2. Apply saves a validated improvement, also on a board whose parts differ from the schematic, and Verify independently checks the saved board. Before it saves, Apply copies the board to `results/jobs/<project>/autoroute/preimages/`. Its report names the copy in `preimage`, and the desktop names it too. To undo an Apply, close KiCad and copy that file over the board.
+A preview with zero measured opens and no queued work has the status `preview_zero_opens`. Pending work can be resumed while the project files are unchanged, also after Ctrl-C or an error: the report then names the run in `resume_run_id`. An exhausted search with opens reports `stalled` and exits with code 2. Apply saves a validated improvement, also on a board whose parts differ from the schematic, and Verify independently checks the saved board. Before it saves, Apply copies the board to `results/jobs/<project>/autoroute/preimages/`. Its report names the copy in `preimage`, and the desktop names it too.
+
+To go back, press **Undo apply** in the desktop or run `autopcb undo`. The board from before the last Apply comes back, parts that were moved included, and the board that it replaces is kept as a copy too. Undo again to go back one Apply further. The preview is offered again as long as AutoPCB, the policy and the other project files are the same, so Apply takes an Undo back. Undo works only while the saved board is exactly the one that Apply wrote: after a change in KiCad it leaves the board alone and names the copy. With the board open in KiCad, the same rules hold as for Apply. The phone page has no undo; use the computer. For a copy that Undo does not know, [close KiCad and copy it over the board](docs/results-layout.md#checkpoints).
 
 The board can stay open in KiCad's PCB editor when Preferences > Plugins > Enable KiCad API is on there. Apply then saves the file only while the editor holds the same board as the file, without changes that are not saved, and lets the editor load the new board. KiCad's undo list starts anew, as after File > Revert. Without the API, close the board before Apply. Close KiCad's dialogs before Apply, and do not edit there until Apply has finished. Unsaved changes in Board Setup are not seen; save them first. KiCad stores a newly chosen drawing sheet, layer presets and viewports only when its editor closes, so close and open the board once before Apply to keep them. On Windows only the KiCad that was started first has the API; open the board in a single one. Routing does not start while KiCad shows changes that the file lacks, because no preview of that file could be applied. When KiCad has the board open but does not answer, the desktop asks first, because it cannot see such changes.
 

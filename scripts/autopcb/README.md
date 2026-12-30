@@ -1,6 +1,6 @@
 # autopcb
 
-The product: the installed `autopcb` command, the Qt desktop app, and a small server that lets a phone or browser drive the same jobs. Requirements become a reviewable proposal and a native KiCad project; layout preview, apply, verification and export then run as source-bound jobs on private copies of the project.
+The product: the installed `autopcb` command, the Qt desktop app, and a small server that lets a phone or browser drive the same jobs. Requirements become a reviewable proposal and a native KiCad project; layout preview, apply, undo, verification and export then run as source-bound jobs on private copies of the project.
 
 ## File Structure
 
@@ -19,10 +19,10 @@ The product: the installed `autopcb` command, the Qt desktop app, and a small se
 | [`design.py`](design.py) | Turn requirements and a local engineering catalog into a reviewable proposal. | `core/compat`, `core/kicad_sexpr` | `cli`, `jobs`, `qualification`, `verification` |
 | [`desktop.py`](desktop.py) | Local desktop surface for the jobs that the AutoPCB command runs. | `about`, `board_claim`, `board_picture`, `board_view`, `core/kicad_editor`, `core/paths`, `core/project`, `findings`, `jobs`, `kicad_button`, `native`, `requirements_file`, `run_outcome`, `version`, `workspace`, `PySide6` | `cli`, `demo`, `verification/test_desktop.py` |
 | [`findings.py`](findings.py) | Turn a verification report into the rows that the desktop lists, and tell how old the last check is. | None | `desktop`, `demo`, `verification/test_findings.py` |
-| [`jobs.py`](jobs.py) | Source-bound jobs shared by the desktop app and the terminal. | `core/compat`, `core/export_helpers`, `core/kicad_sexpr`, `core/paths`, `core/project`, `core/replace_file`, `design`, `native`, `policy`, and others | other modules here, `demo`, `verification` |
+| [`jobs.py`](jobs.py) | Source-bound jobs shared by the desktop app and the terminal. | `core/compat`, `core/export_helpers`, `core/kicad_sexpr`, `core/paths`, `core/project`, `core/replace_file`, `design`, `native`, `pcb/net_routing/apply_history`, `policy`, and others | other modules here, `demo`, `verification` |
 | [`kept_preview.py`](kept_preview.py) | Find the routing preview that an earlier run left for a board and that still fits the saved files. | `core/export_helpers`, `core/paths`, `core/project`, `pcb/net_routing/runner` | `native_worker`, `serve`, `verification/test_kept_preview.py` |
 | [`kicad_button.py`](kicad_button.py) | Add an AutoPCB button to KiCad's PCB editor and take it out again. | `native`, `PySide6` | `desktop`, `verification/test_desktop.py` |
-| [`layout.py`](layout.py) | Preview, compare and apply routing for one native project. | `core/paths`, `core/project`, `jobs`, `native`, `pcb/net_routing/autoroute_cli`, `policy`, `run` | `benchmark`, `cli`, `native_worker`, `placement_study`, `qualification`, `demo`, `verification` |
+| [`layout.py`](layout.py) | Preview, compare and apply routing for one native project, and undo an apply. | `core/paths`, `core/project`, `jobs`, `native`, `pcb/net_routing/autoroute_cli`, `policy`, `run` | `benchmark`, `cli`, `native_worker`, `placement_study`, `qualification`, `demo`, `verification` |
 | [`native.py`](native.py) | Capability-checked, process-isolated adapter to KiCad. | `core/native_command`, `core/paths`, `core/toolchain` | other modules here, `demo`, `core`, `verification` |
 | [`native_worker.py`](native_worker.py) | Run one native KiCad operation on files a product job selected. | `core/compat`, `core/kicad_sexpr`, `core/paths`, `core/pcb_io`, `core/project`, `layout`, `pair_seed`, `pcb/board_cuts`, `pcb/move_scope`, `pcb/policy_reader`, and others | Command line, `verification` |
 | [`pair_seed.py`](pair_seed.py) | Seed a short, unbranched differential pair while creating a catalog design. | `core/compat`, `core/project`, `native`, `pcb`, `pcb/net_routing/pair_geometry`, `pcb/net_routing/protection`, `pcb/net_routing/reference`, `pcb/net_routing/style`, `pcb/route_native`, `pcb/route_optimizer`, and others | `native_worker`, `verification/test_pair_seed` |

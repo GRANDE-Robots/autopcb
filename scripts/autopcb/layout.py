@@ -1,4 +1,4 @@
-"""layout.py: preview, compare and apply routing for one native project.
+"""layout.py: preview, compare, apply and undo routing for one native project.
 
 Previews run the existing autoroute command in KiCad's Python. A stored preview
 is compared with the saved board, and saved only through the guarded publisher.
@@ -445,6 +445,37 @@ class Layout:
             **geometry,
         }
 
+    def _replace_board(self, operation: str, done: str, *arguments: str) -> dict:
+        """Run a native operation that replaces the saved board and read its report.
+
+        Inputs:
+            operation: ``apply`` or ``undo``.
+            done: Status of the report when the board was replaced.
+            arguments: Further arguments of the operation.
+        Outputs:
+            The report with its kind and production_approved False. Raises RuntimeError
+            with the reason when the board was not replaced.
+        """
+        with tempfile.TemporaryDirectory(prefix=f"autopcb-{operation}-") as folder:
+            output = Path(folder) / "report.json"
+            self.native.worker(
+                operation,
+                self.project.entry,
+                output,
+                *arguments,
+                output=output,
+                storage=self.storage,
+            )
+            result = json.loads(output.read_text(encoding="utf-8"))
+        if result.get("status") != done:
+            raise RuntimeError(result.get("error", "The board was not replaced"))
+        return {
+            **result,
+            "schema_version": 1,
+            "kind": f"layout_{operation}",
+            "production_approved": False,
+        }
+
     def apply(self, run_id: str) -> dict:
         """Save a stored preview through the guarded publisher.
 
@@ -455,26 +486,23 @@ class Layout:
             message when the preview was not saved as work in progress.
         """
         self._stored(run_id)
-        with tempfile.TemporaryDirectory(prefix="autopcb-apply-result-") as folder:
-            output = Path(folder) / "applied.json"
-            self.native.worker(
-                "apply",
-                self.project.entry,
-                output,
-                run_id,
-                output=output,
-                storage=self.storage,
+        return self._replace_board("apply", "saved_work_in_progress", run_id)
+
+    def undo(self, copy: str | None = None) -> dict:
+        """Put the board from before the last apply back; repeated, the one before it.
+
+        Inputs:
+            copy: The copy that the apply to undo has kept, to undo no other one; None for
+                the last apply.
+        Outputs:
+            A ``layout_undo`` report with the ``run_id`` and the time ``applied_at`` of
+            the apply, the copy that was ``restored`` and that of the replaced board in
+            ``preimage``. Raises ValueError without a saved board, and RuntimeError when
+            the board is not the one that the apply wrote.
+        """
+        if not self.project.board.is_file():
+            raise ValueError(
+                f"The project has no saved board: {self.project.board.name}"
             )
-            result = json.loads(output.read_text(encoding="utf-8"))
-        if result.get("status") != "saved_work_in_progress":
-            raise RuntimeError(
-                result.get(
-                    "error", "The preview was not accepted by the guarded publisher"
-                )
-            )
-        return {
-            **result,
-            "schema_version": 1,
-            "kind": "layout_apply",
-            "production_approved": False,
-        }
+        chosen = [Path(copy).name] if copy else []
+        return self._replace_board("undo", "undone", *chosen)

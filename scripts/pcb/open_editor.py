@@ -94,6 +94,15 @@ class OpenEditor:
     """The KiCad window that has the board to be saved open."""
 
     WAIT_S, PAUSE_S = 30, 1
+    # What the user can do about changes that only KiCad has, before Apply and Undo.
+    BEFORE_APPLY = (
+        "Save the board there once and start a new preview, or drop your own changes "
+        "with File > Revert and try again."
+    )
+    BEFORE_UNDO = (
+        "Undo would lose them. If you do not need them, choose File > Revert there and "
+        "try again. If you do, save the board there; the Apply then stays."
+    )
 
     def __init__(self, board: OpenBoard, wait_s: float = WAIT_S) -> None:
         """Watch one open board; ``verify_saved`` must be the first check.
@@ -103,6 +112,7 @@ class OpenEditor:
             wait_s: How long to wait while KiCad is busy.
         """
         self._board, self._text, self._wait_s = board, "", wait_s
+        self._advice = self.BEFORE_APPLY
 
     @classmethod
     def holding(cls, path: Path) -> OpenEditor | None:
@@ -115,7 +125,7 @@ class OpenEditor:
         found = open_boards(path)
         if len(found) > 1:
             raise RuntimeError(
-                "The board is open in two KiCad windows. Close one and apply again."
+                "The board is open in two KiCad windows. Close one and try again."
             )
         return cls(found[0]) if found else None
 
@@ -154,7 +164,7 @@ class OpenEditor:
                 if time.monotonic() >= end:
                     raise RuntimeError(
                         "KiCad is in the middle of an operation. Finish it there, or "
-                        "press Esc, and apply again."
+                        "press Esc, and try again."
                     ) from error
                 time.sleep(self.PAUSE_S)
             except (EditorError, OSError) as error:
@@ -162,14 +172,16 @@ class OpenEditor:
                     f"KiCad closed the board or does not answer ({error}). Try again."
                 ) from error
 
-    def verify_saved(self, path: Path) -> None:
+    def verify_saved(self, path: Path, advice: str = BEFORE_APPLY) -> None:
         """Refuse a board with edits in KiCad that its file does not have.
 
         Inputs:
             path: A copy of the saved board file.
+            advice: What the user can do about such edits, now and at later checks.
         Outputs:
             Raises UnsavedEdits with the first part that differs.
         """
+        self._advice = advice
         self._text = self._when_idle(self._board.text)
         difference = board_content.first_difference(
             board_content(self._text), run_native(BoardContent.of_file, path)
@@ -178,8 +190,7 @@ class OpenEditor:
             raise UnsavedEdits(
                 f"The board in KiCad has changes that are not saved ({difference}). "
                 "KiCad makes some itself when it opens a board of an older version. "
-                "Save the board there once and start a new preview, or drop your own "
-                "changes with File > Revert and try again."
+                f"{advice}"
             )
 
     def verify_unchanged(self) -> None:
@@ -190,8 +201,7 @@ class OpenEditor:
         self.holding(self._board.path)
         if self._when_idle(self._board.text) != self._text:
             raise RuntimeError(
-                "The board was changed in KiCad while the preview was checked. Save it "
-                "there and start a new preview."
+                f"The board was changed in KiCad during the check. {self._advice}"
             )
 
     def _reload(self) -> None:

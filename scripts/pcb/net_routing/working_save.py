@@ -27,6 +27,7 @@ from pcb.board_copper import read_copper
 from pcb.policy_reader import read_config
 from pcb.move_scope import MoveScope, moved_parts
 from pcb.open_editor import OpenEditor
+from pcb.net_routing.apply_history import ApplyHistory
 from pcb.net_routing.candidate_retention import PreviewQualification
 from pcb.net_routing.controller import (
     decode_checkpoint,
@@ -307,19 +308,22 @@ class WorkingSave:
         return True
 
     @staticmethod
-    def _open_editor(board: Path, copy: Path) -> OpenEditor | None:
+    def _open_editor(
+        board: Path, copy: Path, advice: str = OpenEditor.BEFORE_APPLY
+    ) -> OpenEditor | None:
         """The KiCad window that has the board open, once it is safe to save the file.
 
         Inputs:
             board: The saved board file.
             copy: A copy of it.
+            advice: What the user can do about changes that are not saved there.
         Outputs:
             None when the board is not open. Raises RuntimeError when it is open in a
             KiCad that does not report it or that has changes which are not saved.
         """
         editor = OpenEditor.holding(board)
         if editor is not None:
-            editor.verify_saved(copy)
+            editor.verify_saved(copy, advice)
             return editor
         try:
             BoardSaveGuard(board, ()).verify_editor_unlocked()
@@ -328,10 +332,37 @@ class WorkingSave:
             raise RuntimeError(
                 "KiCad has this board open and does not answer AutoPCB. Answer any "
                 "question KiCad shows and close the PCB editor, or turn on Preferences > "
-                "Plugins > Enable KiCad API there, and apply again. If KiCad is not "
+                "Plugins > Enable KiCad API there, and try again. If KiCad is not "
                 f"running, delete ~{board.name}.lck.{only}"
             ) from error
         return None
+
+    @staticmethod
+    def replace_board(guard: BoardSaveGuard, content: bytes, kept: Path) -> None:
+        """Put a board in place of the saved one, whole or not at all.
+
+        Inputs:
+            guard: The saved board and the files that must not change meanwhile.
+            content: The board to save.
+            kept: The copy of the saved board, for the message of a late error.
+        Outputs:
+            None. Raises OSError or RuntimeError; the message says so when the board was
+            already replaced.
+        """
+        import pcbnew
+
+        guard.save(content, guard.source, WorkingSave._write_board, pcbnew.LoadBoard)
+        replaced = (
+            "The board was already replaced, so check it again. "
+            f"The board before is kept as {kept}"
+        )
+        if guard.source.read_bytes() != content:
+            raise RuntimeError(
+                f"The saved PCB did not match the board that was written. {replaced}"
+            )
+        for path, expected in guard.fingerprints:
+            if path != guard.source and sha(path) != expected:
+                raise RuntimeError(f"{path.name} changed during saving. {replaced}")
 
     def __call__(
         self, project: Path, run_id: str, *, apply: bool = False, progress=print
@@ -588,16 +619,14 @@ class WorkingSave:
                         "preview_warnings": after["warnings"],
                         "moved_parts": moved,
                     }
-                backup_dir = results_path(project, "autoroute") / "preimages"
-                backup_dir.mkdir(parents=True, exist_ok=True)
-                taken = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-                backup = backup_dir / f"{taken}-{board_path.name}"
-                with backup.open("wb") as stream:
-                    stream.write(expected_source)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                if backup.read_bytes() != expected_source:
-                    raise RuntimeError("The recovery copy did not verify")
+                backup = ApplyHistory(state_path.parent / "preimages").keep(
+                    "apply",
+                    board_path.name,
+                    expected_source,
+                    candidate,
+                    run_id=run_id,
+                    run=state,
+                )
                 _check_sources(
                     snapshot, project, assets, inputs, policy_path, policy_hash
                 )
@@ -607,20 +636,7 @@ class WorkingSave:
                     raise RuntimeError("The preview changed before saving")
             if Snapshot.tools() != tools:
                 raise RuntimeError("Routing tools changed before saving")
-            guard.save(
-                candidate, board_path, WorkingSave._write_board, pcbnew.LoadBoard
-            )
-            replaced = (
-                "The board was already replaced, so check it again. "
-                f"The board before is kept as {backup}"
-            )
-            if board_path.read_bytes() != candidate:
-                raise RuntimeError(
-                    f"The saved PCB did not match the checked preview. {replaced}"
-                )
-            for path, expected in guard.fingerprints:
-                if path != board_path and sha(path) != expected:
-                    raise RuntimeError(f"{path.name} changed during saving. {replaced}")
+            WorkingSave.replace_board(guard, candidate, backup)
             record_error = None
             try:
                 rebound_inputs = dict(inputs)

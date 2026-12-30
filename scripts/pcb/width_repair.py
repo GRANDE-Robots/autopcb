@@ -823,7 +823,7 @@ class WidthReroute:
         )
         return self.lower.x < self.upper.x and self.lower.y < self.upper.y
 
-    def check_budget(self) -> None:
+    def check_budget(self, work: int = 0) -> None:
         """Raise SearchBudgetExceeded once the search budget or the layer's share is spent."""
         from pcb.route_optimizer import SearchBudgetExceeded
 

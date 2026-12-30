@@ -378,7 +378,7 @@ class ObstructionDiagnosis:
         started = time.monotonic()
         deadline = started + recovery.obstruction_seconds
 
-        def check():
+        def check(work=0):
             """Raise SearchBudgetExceeded once the diagnosis time limit has passed."""
             if time.monotonic() >= deadline:
                 raise SearchBudgetExceeded("Obstruction diagnosis time limit")
@@ -516,7 +516,7 @@ class ObstructionDiagnosis:
             # remain obstacles. This is a removal hypothesis, not a routed result.
             local_deadline = time.monotonic() + min(3.0, recovery.obstruction_seconds)
 
-            def local_check():
+            def local_check(work=0):
                 """Raise SearchBudgetExceeded once the local diagnosis time limit has
                 passed."""
                 if time.monotonic() >= local_deadline:

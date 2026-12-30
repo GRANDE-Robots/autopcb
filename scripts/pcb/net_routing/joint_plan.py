@@ -267,6 +267,8 @@ class PlannedTreeSearch:
 
     STARTS = 3
     ENDS = 2
+    # Of one path search, in cells of a relaxed map: about a second at 2.1 GHz.
+    WORK = 300_000
 
     def __init__(
         self,
@@ -310,10 +312,9 @@ class PlannedTreeSearch:
         The planned copper of the nets still to come is kept clear, so that each of them
         finds its own path free when its turn comes. Unless the search is partial, a
         connection that fails that way is tried once more without it. In a partial
-        search every connection has its own share of the time, so that one that finds no
-        path leaves the others theirs. It first spends it on the nearest pair of access
-        sites. One more share and the time that is left go to the other pairs of those
-        that failed.
+        search every connection is first tried between the nearest pair of access sites.
+        Then the other pairs of those that failed have their turn. Each path search ends
+        after ``WORK``, so that the same plan gives the same tracks on a slower computer.
 
         Outputs:
             One plan, or none. Only a partial search returns a plan with parts that stay
@@ -328,8 +329,8 @@ class PlannedTreeSearch:
         beside = (*prior, *reserved)
         parts = NetParts.apart(net)
         if self.partial:
-            for pairs, spare in ((slice(1), 1), (slice(1, None), 0)):
-                parts = self._grown(net, beside, backend, budget, parts, pairs, spare)
+            for pairs in (slice(1), slice(1, None)):
+                parts = self._grown(net, beside, backend, budget, parts, pairs)
         else:
             surroundings = (beside, prior) if reserved else (prior,)
             for connection in self.connections[net.name]:
@@ -389,7 +390,6 @@ class PlannedTreeSearch:
         budget: Budget,
         parts: NetParts,
         pairs: slice = slice(None),
-        spare: int = 0,
     ) -> NetParts:
         """Join parts of a net by those of its planned connections that find a route.
 
@@ -397,7 +397,6 @@ class PlannedTreeSearch:
             beside: copper of other nets that is kept clear.
             parts: the parts so far.
             pairs: which pairs of access sites to try, counted from the nearest.
-            spare: shares of the time to leave.
         Outputs:
             The parts once every connection was tried or the time is up.
         """
@@ -407,27 +406,15 @@ class PlannedTreeSearch:
             if self._waits(net, parts, connection)
         ]
         try:
-            for index, connection in enumerate(waiting):
+            for connection in waiting:
                 # One before it may have met the copper of its island.
-                if not self._waits(net, parts, connection):
-                    continue
-                try:
-                    with budget.tree_slice(len(waiting) - index + spare):
-                        parts = (
-                            self._connect(
-                                net,
-                                (beside,),
-                                backend,
-                                budget,
-                                parts,
-                                connection,
-                                pairs,
-                            )
-                            or parts
+                if self._waits(net, parts, connection):
+                    parts = (
+                        self._connect(
+                            net, (beside,), backend, budget, parts, connection, pairs
                         )
-                except BudgetExhausted:
-                    # Only this connection's share is used up unless the whole time is.
-                    budget.check()
+                        or parts
+                    )
         except BudgetExhausted:
             pass
         return parts
@@ -489,13 +476,13 @@ class PlannedTreeSearch:
             net.islands[connection.island].sites, connection.states[-1], self.ENDS
         )
         trials = tuple(product(surroundings, starts, ends))[pairs]
-        for index, (others, start, end) in enumerate(trials):
+        for others, start, end in trials:
             routes = ()
             try:
-                with budget.endpoint_slice(len(trials) - index):
+                with budget.work_slice(self.WORK):
                     routes = backend.paths(net, others, parts.route, start, end)
             except BudgetExhausted:
-                # Only this trial's share is used up unless the whole time is.
+                # Only the work of this search is done unless the time is up.
                 budget.check()
             for route in routes:
                 # A track cut short may meet the net at an angle that its rules refuse.

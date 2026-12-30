@@ -127,6 +127,7 @@ _LIMIT_LABELS = {
     "net_seconds": "Net time slice reached",
     "tree_seconds": "Connection time slice reached",
     "endpoint_seconds": "Endpoint-search time slice reached",
+    "search_work": "Work limit of a path search reached",
     "path_calls": "Path-search count limit reached",
     "net_path_calls": "Net path-search count limit reached",
     "tree_path_calls": "Starting-island search slice reached",

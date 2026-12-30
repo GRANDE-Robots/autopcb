@@ -319,7 +319,7 @@ class RelaxedCosts:
         while queue:
             expanded += 1
             if expanded % 128 == 0:
-                router.check_budget()
+                router.check_budget(128)
             cost, state = heapq.heappop(queue)
             if cost != distance[state]:
                 continue

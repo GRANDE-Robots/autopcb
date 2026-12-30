@@ -186,7 +186,7 @@ class PairTree:
         single: dict[str, list[tuple[str, Point]]],
         obstacles: list[Obstacle],
         layers: tuple[str, ...],
-        check_budget: Callable[[], None],
+        check_budget: Callable[..., None],
     ) -> tuple[list[PairLegCopper], dict[str, str]]:
         """Find the legs.
 

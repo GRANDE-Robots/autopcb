@@ -134,8 +134,9 @@ class OrderSearch:
             nets, budget, requested: As for NetOrders.
             solve: Returns the candidate plans of a net beside the nets planned so far.
             preferred_first: Nets that generated orders start with.
-            skip_failed: Go on without a net that has no candidate or that used up its
-                share of the time, and return the boards without those nets.
+            skip_failed: Go on without a net that has no candidate, and return the
+                boards without those nets. No net has a share of the time then: its
+                searches end by their work.
         Outputs:
             The best boards, with every net unless skip_failed is set, and a record of
             each order tried.
@@ -179,15 +180,9 @@ class OrderSearch:
                             if cached:
                                 candidates = independent[name]
                             else:
-                                try:
-                                    with budget.net_slice(len(order) - position):
-                                        candidates = solve(by_name[name], board.plans)
-                                except BudgetExhausted:
-                                    if not skip_failed:
-                                        raise
-                                    # The check above ends the order once all the
-                                    # time is used up, not only this net's share.
-                                    candidates = ()
+                                shares = 1 if skip_failed else len(order) - position
+                                with budget.net_slice(shares):
+                                    candidates = solve(by_name[name], board.plans)
                                 if (
                                     not board.plans
                                     and budget.limit_events == prior_limits

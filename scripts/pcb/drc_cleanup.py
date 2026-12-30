@@ -529,7 +529,7 @@ class KeepoutRepair:
             upper = Point(max(a.x, b.x) + margin, max(a.y, b.y) + margin)
             deadline = time.monotonic() + 6.0
 
-            def budget():
+            def budget(work=0):
                 """Raise SearchBudgetExceeded once the 6 s search window has passed."""
                 if time.monotonic() >= deadline:
                     raise SearchBudgetExceeded(

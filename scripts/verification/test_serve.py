@@ -247,6 +247,35 @@ class ServeTests(unittest.TestCase):
         self.assertEqual(refused, 0)
         self.assertLessEqual(log.getvalue().count("\n"), 5 * TokenLockout.ATTEMPTS)
 
+    def test_a_full_disk_stops_an_apply_from_the_phone_in_plain_words(self):
+        board = Path(self.entry).with_suffix(".kicad_pcb")
+        full = "raise OSError(28, 'No space left on device')"
+        untouched = (
+            "AutoPCB could not save, because the disk is full. The board was not "
+            "changed. Free some space, then try again."
+        )
+        # The command cannot print its report either, so only a traceback arrives.
+        for code, told in (
+            (full, untouched),
+            (
+                f"open({str(board)!r}, 'w').write('new'); {full}",
+                "AutoPCB could not finish, because the disk is full. The saved board "
+                "has changed. Free some space, then load the board again and check it.",
+            ),
+        ):
+            with self.subTest(told=told):
+                job = Job("apply", self.entry)
+                command = [sys.executable, "-I", "-c", code]
+                with mock.patch.object(self.runner, "command", return_value=command):
+                    JobRunner._run(self.runner, job, "a" * 32)
+                self.assertEqual((job.status, job.report), ("failed", {"error": told}))
+        # Python raises this before the command starts, when one disk holds everything.
+        none = FileNotFoundError(2, "No usable temporary directory found in ['/tmp']")
+        job = Job("apply", self.entry)
+        with mock.patch.object(tempfile, "mkdtemp", side_effect=none):
+            JobRunner._run(self.runner, job, "a" * 32)
+        self.assertEqual(job.report, {"error": untouched})
+
     def test_token_with_other_characters_is_wrong_not_an_error(self):
         odd = {"Authorization": "Bearer \xe9\u20ac"}
         with mock.patch("sys.stderr", new_callable=io.StringIO) as log:

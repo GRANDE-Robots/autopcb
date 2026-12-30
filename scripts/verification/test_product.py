@@ -621,6 +621,19 @@ class MachineBudgetTests(unittest.TestCase):
                     action(run_id)
             self.assertFalse(storage.config.exists())
 
+    def test_the_report_of_apply_says_that_the_record_of_the_run_is_old(self):
+        saved = {"status": "saved_work_in_progress", "record_error": "No space."}
+
+        def worker(*_, output, **__):
+            """Write the result of a save whose run record could not follow."""
+            output.write_text(json.dumps(saved), encoding="utf-8")
+
+        native = mock.Mock(worker=worker)
+        with mock.patch.object(Layout, "_stored"):
+            report = Layout(native, mock.Mock(), mock.Mock()).apply("a" * 32)
+        self.assertEqual(report["status"], "saved_work_in_progress")
+        self.assertEqual(report["record_error"], "No space.")
+
     def test_the_first_preview_of_a_project_writes_its_routing_policy(self):
         with tempfile.TemporaryDirectory() as folder:
             storage = mock.Mock(results=Path(folder))

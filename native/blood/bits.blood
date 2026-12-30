@@ -1,9 +1,9 @@
-/// bits.blood: a set of states with one bit for each.
+/// bits.blood: sets of states that are quick to look into or to empty.
 ///
 /// Copyright: GRANDE Robots and Aaron John Sabu
 namespace planner
 
-/// A set of the numbers below a limit.
+/// A set of the numbers below a limit with one bit for each.
 pub struct Bits {
     pub words: Vec<u64>
 }
@@ -19,10 +19,32 @@ pub fn Bits.has(b: Bits, i: u64) -> bool {
     (b.words[i >> 6] >> (i & 63)) & 1 == 1
 }
 
+/// Which of the numbers `i - 1`, `i` and `i + 1` are in the set, as bits 0 to 2.
+@inline(always)
+pub fn Bits.around(b: Bits, i: u64) -> u64 {
+    let word = (i - 1) >> 6
+    let shift = (i - 1) & 63
+    let bits = b.words[word] >> shift
+    if shift > 61 { bits |= b.words[word + 1] << (64 - shift) }
+    bits & 7
+}
+
 /// Put a number into the set.
 @inline(always)
 pub fn Bits.add(mut b: Bits, i: u64) {
     b.words[i >> 6] |= 1u64 << (i & 63)
+}
+
+/// Put numbers from `i` on into the set, one for each bit of a mask that is 1.
+@inline(always)
+pub fn Bits.put(mut b: Bits, i: u64, mask: u32) {
+    let shift = i & 63
+    b.words[i >> 6] |= mask.to_u64() << shift
+    if shift > 32 {
+        let rest = mask.to_u64() >> (64 - shift)
+        // There may be no further word.
+        if rest != 0 { b.words[(i >> 6) + 1] |= rest }
+    }
 }
 
 /// Take a number out of the set.
@@ -37,14 +59,55 @@ pub fn Bits.copy_from(mut b: Bits, other: Bits) {
     let _ = words.copy_from(other.words)
 }
 
+/// A set of states that is emptied at once.
+pub struct Marks {
+    priv turn_of: Vec<u32>
+    priv turn: u32
+}
+
+/// The empty set of states below a limit.
+pub fn Marks.new(limit: u64) -> Marks { Marks { turn_of: Vec.filled(limit, 0), turn: 1 } }
+
+/// Empty the set.
+pub fn Marks.clear(mut m: Marks) { m.turn += 1 }
+
+/// Put a state into the set.
+///
+/// Outputs:
+///     Whether it was not in it.
+@inline
+pub fn Marks.add(mut m: Marks, state: u64) -> bool {
+    let fresh = m.turn_of[state] != m.turn
+    m.turn_of[state] = m.turn
+    fresh
+}
+
+/// Whether a state is in the set.
+@inline
+pub fn Marks.has(m: Marks, state: u64) -> bool { m.turn_of[state] == m.turn }
+
 test "a set holds what was put in" {
-    let b = Bits.new(130)
+    let b = Bits.new(180)
     b.add(0)
+    b.add(63)
     b.add(64)
     b.add(129)
     b.drop(64)
     assert b.has(0) && !b.has(64) && b.has(129) && !b.has(128)
-    let c = Bits.new(130)
+    assert b.around(62) == 4 && b.around(63) == 2 && b.around(64) == 1 && b.around(128) == 4
+    b.put(60, 0b10_0001)
+    b.put(170, 0b1)
+    assert b.has(60) && b.has(65) && !b.has(61) && b.has(170)
+    let c = Bits.new(180)
     c.copy_from(b)
     assert c.has(129) && !c.has(1)
+}
+
+test "marks are gone after clearing" {
+    let m = Marks.new(9)
+    assert m.add(3)
+    assert !m.add(3)
+    m.clear()
+    assert !m.has(3)
+    assert m.add(3)
 }

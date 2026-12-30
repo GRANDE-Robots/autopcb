@@ -8,15 +8,16 @@ The planner in Blood. [The guide above](../README.md) says what the program does
 | --- | --- | --- | --- |
 | [`answer.blood`](answer.blood) | Write the outcome of planning as an answer file. | `negotiation.blood`, `grid.blood` | `main.blood` |
 | [`approach.blood`](approach.blood) | Estimate the cost of the way from a cell to the nearest waiting island. | `problem.blood`, `grid.blood` | `growth.blood` |
-| [`bits.blood`](bits.blood) | A set of states with one bit for each. | None | `problem.blood`, `growth.blood`, `pockets.blood` |
+| [`bits.blood`](bits.blood) | Sets of states that are quick to look into or to empty. | None | `problem.blood`, `congestion.blood`, `growth.blood`, `pockets.blood` |
 | [`build.sh`](build.sh) | Build `build/planner`. | Blood 0.0.27 | Command line |
-| [`congestion.blood`](congestion.blood) | Which places the nets claim, and what they cost while contested. | `problem.blood`, `grid.blood` | `growth.blood`, `negotiation.blood`, `cutting.blood` |
+| [`congestion.blood`](congestion.blood) | Which places the nets claim, and what they cost while contested. | `problem.blood`, `grid.blood`, `bits.blood` | `growth.blood`, `negotiation.blood`, `cutting.blood` |
 | [`cutting.blood`](cutting.blood) | Keep the largest part of a tree that is cut at its contested connections. | `congestion.blood`, `problem.blood` | `negotiation.blood` |
 | [`deadline.blood`](deadline.blood) | Tell whether the time for planning is up. | None | `growth.blood`, `negotiation.blood`, `main.blood` |
 | [`grid.blood`](grid.blood) | The planning grid with a border around every layer, and the discs on it. | None | All other files but `bits.blood` and `deadline.blood` |
-| [`growth.blood`](growth.blood) | Plan the connections that join the islands of one net. | `approach.blood`, `bits.blood`, `congestion.blood`, `deadline.blood` | `negotiation.blood` |
+| [`growth.blood`](growth.blood) | Plan the connections that join the islands of one net. | `approach.blood`, `queue.blood`, `bits.blood`, `congestion.blood`, `deadline.blood` | `negotiation.blood` |
 | [`main.blood`](main.blood) | Read a problem, plan it and write the answer. | `problem.blood`, `negotiation.blood`, `answer.blood` | `build.sh` |
 | [`negotiation.blood`](negotiation.blood) | Plan every net together by negotiated congestion. | `growth.blood`, `congestion.blood`, `cutting.blood`, `pockets.blood` | `main.blood` |
 | [`package.blood`](package.blood) | The package: its name, entry and what it may use of the host. | None | `build.sh` |
 | [`pockets.blood`](pockets.blood) | Find the islands of a net that have no way to most of the others. | `bits.blood`, `congestion.blood`, `problem.blood` | `negotiation.blood` |
 | [`problem.blood`](problem.blood) | The nets to plan, and how to read them from a problem file. | `bits.blood`, `grid.blood` | All files that plan |
+| [`queue.blood`](queue.blood) | The states that a search has yet to look at, cheapest first. | None | `growth.blood` |

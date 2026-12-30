@@ -14,6 +14,12 @@ pub struct Options {
     looks: Option<u64>
 }
 
+/// A line holds the marks of all layers.
+priv const READING: std.io.Options = std.io.Options {
+    max_line_bytes: 0xFFFF_FFFF
+    buffer_bytes: 0x10_0000
+}
+
 /// Seconds between two times of the clock with three decimals.
 priv fn seconds(from: u64, to: u64) -> str {
     let text = ""
@@ -23,14 +29,12 @@ priv fn seconds(from: u64, to: u64) -> str {
 
 /// Answer the problem that the arguments name.
 priv fn answer(options: Options, started: u64) needs { std.sys.Fs, std.sys.Stdio }
-    fails { std.sys.IoError, std.Malformed, std.Overflow }
+    fails { std.sys.IoError, std.io.TooLong, std.Malformed, std.Overflow }
 {
-    let data = if options.problem is .Some(path) {
-        std.sys.Fs.read(path)?
-    } else {
-        std.sys.Stdio.read_all_bytes(std.u64.MAX)?.into_vec()
-    }
-    let problem = Problem.read(data)?
+    let path = options.problem ?? "/dev/stdin"
+    let lines = std.io.FdLineReader.new(std.sys.Fs.open(path, .Read)?, path, READING)
+    defer std.io.FdLineReader.close_quiet(move lines)
+    let problem = Problem.read(mut lines)?
     let deadline = Deadline { looks: options.looks ?? std.u64.MAX }
     if options.seconds is .Some(limit) { deadline.ends_ns = started + (limit * 1e9).to_u64() }
     let grid = problem.grid
@@ -55,7 +59,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             std.sys.Stdio.eprintln("cannot read or write: $path")
             1
         }
-        std.Malformed { .. } | std.Overflow => {
+        std.Malformed { .. } | std.Overflow | std.io.TooLong { .. } => {
             std.sys.Stdio.eprintln("the problem file is not valid")
             1
         }

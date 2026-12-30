@@ -18,55 +18,67 @@ pub struct Places {
 /// No places.
 pub fn Places.new() -> Places { Places { tracks: [], vias: [] } }
 
-/// A set of states that is emptied at once.
-pub struct Marks {
-    priv turn_of: Vec<u32>
-    priv turn: u32
+/// The contested places of a net.
+pub struct Contest {
+    pub net: u64
+    pub places: Places
 }
 
-/// The empty set of states below a limit.
-pub fn Marks.new(limit: u64) -> Marks { Marks { turn_of: Vec.filled(limit, 0), turn: 1 } }
+/// What makes a place dearer.
+@derive(Copy)
+pub struct Toll {
+    /// How many nets claim the place now.
+    pub claimed: u32
+    /// How many other nets contested it in all earlier rounds together.
+    pub contested: u32
+}
 
-/// Empty the set.
-pub fn Marks.clear(mut m: Marks) { m.turn += 1 }
-
-/// Put a state into the set.
+/// The cost of a place.
 ///
-/// Outputs:
-///     Whether it was not in it.
-@inline
-pub fn Marks.add(mut m: Marks, state: u64) -> bool {
-    let fresh = m.turn_of[state] != m.turn
-    m.turn_of[state] = m.turn
-    fresh
+/// Inputs:
+///     base: its cost without a toll.
+///     price: the price now of each net that claims it.
+@inline(always)
+pub fn Toll.charge(t: Toll, base: f64, price: f64) -> f64 {
+    base * (1.0 + 0.5 * t.contested.to_f64()) * (1.0 + price * t.claimed.to_f64())
 }
 
-/// Whether a state is in the set.
-@inline
-pub fn Marks.has(m: Marks, state: u64) -> bool { m.turn_of[state] == m.turn }
+/// Rounds without a new low in contested places after which nets do not all fit.
+priv const PATIENCE: u64 = 8
 
-/// How many nets keep other nets out of each place with their planned copper.
-pub struct Claims {
+/// The places on a grid while nets contest them. The planned copper of a net keeps other nets
+/// out of its surroundings.
+pub struct Congestion {
     priv grid: Grid
-    /// Nets that claim each state for tracks, and each cell for vias.
-    pub tracks: Vec<u32>
-    pub vias: Vec<u32>
+    /// What each state costs a track, and each cell a via.
+    pub tracks: Vec<Toll>
+    pub vias: Vec<Toll>
+    /// Price now of a place that another net claims.
+    pub price: f64
+    /// Contested places of each net in this row of rounds.
+    pub pressure: Vec<u64>
+    priv lowest: u64
+    priv stale: u64
     priv track_disc: Disc
     priv mixed_disc: Disc
     priv via_disc: Disc
-    /// The claims of each net.
+    /// The places that each net claims.
     priv halos: Vec<Places>
     priv track_marks: Marks
     priv via_marks: Marks
 }
 
-/// No claims.
-pub fn Claims.new(p: Problem) -> Claims {
+/// Places that no net has claimed yet.
+pub fn Congestion.new(p: Problem) -> Congestion {
     let grid = p.grid
-    Claims {
+    Congestion {
         grid
-        tracks: Vec.filled(grid.states, 0)
-        vias: Vec.filled(grid.plane, 0)
+        tracks: Vec.filled(grid.states, Toll { claimed: 0, contested: 0 })
+        vias: Vec.filled(grid.plane, Toll { claimed: 0, contested: 0 })
+        price: 0.0
+        pressure: Vec.filled(p.nets.len(), 0)
+        lowest: std.u64.MAX
+        stale: 0
         track_disc: Disc.new(p.track_reach)
         mixed_disc: Disc.new(p.via_track_reach)
         via_disc: Disc.new(p.via_reach)
@@ -77,12 +89,12 @@ pub fn Claims.new(p: Problem) -> Claims {
 }
 
 /// The track states of connections, and the cells where they change the layer.
-pub fn Claims.copper(mut c: Claims, tree: Vec<Link>) -> Places {
+pub fn Congestion.copper(mut c: Congestion, tree: Vec<Link>) -> Places {
     let copper = Places.new()
     c.track_marks.clear()
     c.via_marks.clear()
     for link in tree {
-        let last: u32 = std.u32.MAX
+        let last = std.u32.MAX
         for state in link.states {
             if c.track_marks.add(state.to_u64()) { copper.tracks.push(state) }
             let cell = state % c.grid.plane.to_u32()
@@ -94,77 +106,49 @@ pub fn Claims.copper(mut c: Claims, tree: Vec<Link>) -> Places {
 }
 
 /// Drop the claims of a net, if it has any.
-pub fn Claims.release(mut c: Claims, net: u64) {
+pub fn Congestion.release(mut c: Congestion, net: u64) {
     let halo = std.mem.replace(mut c.halos[net], Places.new())
-    for state in halo.tracks { c.tracks[state.to_u64()] -= 1 }
-    for cell in halo.vias { c.vias[cell.to_u64()] -= 1 }
+    for state in halo.tracks { c.tracks[state.to_u64()].claimed -= 1 }
+    for cell in halo.vias { c.vias[cell.to_u64()].claimed -= 1 }
 }
 
 /// Claim the surroundings of a net's planned copper. A via claims every layer.
-pub fn Claims.claim(mut c: Claims, net: u64, copper: Places) {
+pub fn Congestion.claim(mut c: Congestion, net: u64, copper: Places) {
     let g = c.grid
     let halo = Places.new()
-    let marks = Marks.new(g.states)
-    let via_marks = Marks.new(g.plane)
+    c.track_marks.clear()
+    c.via_marks.clear()
     for state in copper.tracks {
         let cell = state.to_u64() % g.plane
         let base = state.to_u64() - cell
         c.track_disc.around(g, cell) { near =>
-            if marks.add(base + near) { halo.tracks.push((base + near).to_u32()) }
+            if c.track_marks.add(base + near) { halo.tracks.push((base + near).to_u32()) }
         }
         c.mixed_disc.around(g, cell) { near =>
-            if via_marks.add(near) { halo.vias.push(near.to_u32()) }
+            if c.via_marks.add(near) { halo.vias.push(near.to_u32()) }
         }
     }
     for cell in copper.vias {
         c.via_disc.around(g, cell.to_u64()) { near =>
-            if via_marks.add(near) { halo.vias.push(near.to_u32()) }
+            if c.via_marks.add(near) { halo.vias.push(near.to_u32()) }
         }
         c.mixed_disc.around(g, cell.to_u64()) { near =>
             for layer in 0..g.layers {
                 let state = layer * g.plane + near
-                if marks.add(state) { halo.tracks.push(state.to_u32()) }
+                if c.track_marks.add(state) { halo.tracks.push(state.to_u32()) }
             }
         }
     }
-    for state in halo.tracks { c.tracks[state.to_u64()] += 1 }
-    for cell in halo.vias { c.vias[cell.to_u64()] += 1 }
+    for state in halo.tracks { c.tracks[state.to_u64()].claimed += 1 }
+    for cell in halo.vias { c.vias[cell.to_u64()].claimed += 1 }
     c.halos[net] = move halo
 }
 
 /// The places of a net's planned copper that other nets claim too. Its own claim is one.
-pub fn Claims.contested(c: Claims, copper: Places) -> Places {
+pub fn Congestion.contested(c: Congestion, copper: Places) -> Places {
     Places {
-        tracks: [state for state in copper.tracks if c.tracks[state.to_u64()] > 1]
-        vias: [cell for cell in copper.vias if c.vias[cell.to_u64()] > 1]
-    }
-}
-
-/// What the places on the grid cost while nets contest them.
-pub struct Prices {
-    /// Price now of a place that another net claims.
-    pub present: f64
-    /// What each place got dearer by in earlier rounds.
-    pub tracks: Vec<f64>
-    pub vias: Vec<f64>
-    /// Contested places of each net in all rounds.
-    pub pressure: Vec<u64>
-    priv lowest: u64
-    priv stale: u64
-}
-
-/// Rounds without a new low in contested places after which nets do not all fit.
-priv const PATIENCE: u64 = 8
-
-/// Prices of places that nets have never contested.
-pub fn Prices.new(p: Problem, present: f64) -> Prices {
-    Prices {
-        present
-        tracks: Vec.filled(p.grid.states, 0.0)
-        vias: Vec.filled(p.grid.plane, 0.0)
-        pressure: [0u64 for _ in p.nets]
-        lowest: std.u64.MAX
-        stale: 0
+        tracks: [state for state in copper.tracks if c.tracks[state.to_u64()].claimed > 1]
+        vias: [cell for cell in copper.vias if c.vias[cell.to_u64()].claimed > 1]
     }
 }
 
@@ -172,32 +156,33 @@ pub fn Prices.new(p: Problem, present: f64) -> Prices {
 ///
 /// Outputs:
 ///     How many places are contested.
-pub fn Prices.rise(mut p: Prices, contested: Vec<Contest>, claims: Claims) -> u64 {
+pub fn Congestion.rise(mut c: Congestion, contests: Vec<Contest>) -> u64 {
     let total: u64 = 0
-    for contest in contested {
-        for state in contest.places.tracks {
-            let others = claims.tracks[state.to_u64()] - 1
-            p.tracks[state.to_u64()] += 0.5 * others.to_f64()
-        }
-        for cell in contest.places.vias {
-            let others = claims.vias[cell.to_u64()] - 1
-            p.vias[cell.to_u64()] += 0.5 * others.to_f64()
-        }
+    for contest in contests {
+        for state in contest.places.tracks { c.tracks[state.to_u64()].contest() }
+        for cell in contest.places.vias { c.vias[cell.to_u64()].contest() }
         let count = contest.places.tracks.len() + contest.places.vias.len()
-        p.pressure[contest.net] += count
+        c.pressure[contest.net] += count
         total += count
     }
-    p.stale = if total < p.lowest { 0 } else { p.stale + 1 }
-    p.lowest = std.num.min(total, p.lowest)
-    p.present = if p.present == 0.0 { 1.0 } else { p.present * 1.6 }
+    c.stale = if total < c.lowest { 0 } else { c.stale + 1 }
+    c.lowest = std.num.min(total, c.lowest)
+    c.price = if c.price == 0.0 { 1.0 } else { c.price * 1.6 }
     total
 }
 
-/// Whether more rounds have stopped helping.
-pub fn Prices.settled(p: Prices) -> bool { p.stale >= PATIENCE }
+/// Count the other nets that claim a place of a net.
+priv fn Toll.contest(mut t: Toll) { t.contested += t.claimed - 1 }
 
-/// The contested places of a net.
-pub struct Contest {
-    pub net: u64
-    pub places: Places
+/// Whether more rounds have stopped helping.
+pub fn Congestion.settled(c: Congestion) -> bool { c.stale >= PATIENCE }
+
+/// Begin a new row of rounds, for which no place was ever contested.
+pub fn Congestion.restart(mut c: Congestion) {
+    for toll in mut c.tracks { toll.contested = 0 }
+    for toll in mut c.vias { toll.contested = 0 }
+    for pressure in mut c.pressure { pressure = 0 }
+    c.price = 1.0
+    c.lowest = std.u64.MAX
+    c.stale = 0
 }

@@ -43,6 +43,23 @@ pub fn Grid.leave(g: Grid, state: u64) -> u64 {
     above * g.columns + cell % g.stride - 1
 }
 
+/// Whether a state is not on the border.
+pub fn Grid.holds(g: Grid, state: u64) -> bool {
+    let cell = state % g.plane
+    let row = cell / g.stride
+    let column = cell % g.stride
+    row >= 1 && row <= g.rows && column >= 1 && column <= g.columns
+}
+
+/// The length in cells of a step to a neighbour on the same layer.
+///
+/// Inputs:
+///     change: the change of the state.
+pub fn Grid.length(g: Grid, change: i64) -> f64 {
+    let size = if change < 0 { 0 - change } else { change }
+    if size == 1 || size == g.stride.to_i64() { 1.0 } else { SQRT2 }
+}
+
 /// The cells of a disc on one row.
 @derive(Copy)
 priv struct Span {

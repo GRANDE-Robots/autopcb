@@ -29,8 +29,7 @@ pub struct Negotiation {
 pub struct NegotiatedPlan {
     priv problem: Problem
     priv growth: TreeGrowth
-    priv claims: Claims
-    priv prices: Prices
+    priv places: Congestion
     /// Connections of each net, none without a tree, and its copper.
     priv trees: Vec<Vec<Link>>
     priv copper: Vec<Places>
@@ -47,8 +46,7 @@ pub fn NegotiatedPlan.new(move problem: Problem, move deadline: Deadline) -> Neg
     let pockets = Pockets.new(problem.grid)
     NegotiatedPlan {
         growth: TreeGrowth.new(problem, move deadline)
-        claims: Claims.new(problem)
-        prices: Prices.new(problem, 0.0)
+        places: Congestion.new(problem)
         trees: [[] for _ in problem.nets]
         copper: [Places.new() for _ in problem.nets]
         planned: []
@@ -78,18 +76,18 @@ pub fn NegotiatedPlan.negotiate(move p: NegotiatedPlan) -> Negotiation {
                 p.drop_tree(net)
                 if !leave_out { return Negotiation { rounds, unreachable: .Some(net) } }
             }
-            if !p.trees[net].is_empty() { p.claims.claim(net, p.copper[net]) }
+            if !p.trees[net].is_empty() { p.places.claim(net, p.copper[net]) }
             if late { break }
         }
         let contested = p.contested()
-        rounds.push(p.prices.rise(contested, p.claims))
-        if !leave_out && (late || !contested.is_empty() && p.prices.settled()) {
+        rounds.push(p.places.rise(contested))
+        if !leave_out && (late || !contested.is_empty() && p.places.settled()) {
             return Negotiation { rounds, contested, out_of_time: late }
         }
-        while !contested.is_empty() && (late || p.prices.settled()) {
+        while !contested.is_empty() && (late || p.places.settled()) {
             p.cut(contested)
             contested = p.contested()
-            if !late { p.prices = Prices.new(p.problem, 1.0) }
+            if !late { p.places.restart() }
         }
         waiting = [contest.net for contest in contested]
         waiting.sort()
@@ -113,8 +111,8 @@ pub fn NegotiatedPlan.negotiate(move p: NegotiatedPlan) -> Negotiation {
 /// Outputs:
 ///     Whether there is a new tree.
 priv fn NegotiatedPlan.plan(mut p: NegotiatedPlan, net: u64) -> bool {
-    p.claims.release(net)
-    let tree = p.growth.tree(p.problem.nets[net], p.claims, p.prices, mut p.given_up[net])
+    p.places.release(net)
+    let tree = p.growth.tree(p.problem.nets[net], p.places, mut p.given_up[net])
     if tree.is_empty() { return false }
     p.keep(net, move tree)
     if p.alone[net] is .None { p.alone[net] = .Some(p.length(net)) }
@@ -124,7 +122,7 @@ priv fn NegotiatedPlan.plan(mut p: NegotiatedPlan, net: u64) -> bool {
 /// Give a net a tree. It joins the end of the planned nets if it has none.
 priv fn NegotiatedPlan.keep(mut p: NegotiatedPlan, net: u64, move tree: Vec<Link>) {
     if p.trees[net].is_empty() { p.planned.push(net) }
-    p.copper[net] = p.claims.copper(tree)
+    p.copper[net] = p.places.copper(tree)
     p.trees[net] = move tree
 }
 
@@ -135,14 +133,14 @@ priv fn NegotiatedPlan.cut(mut p: NegotiatedPlan, contested: Vec<Contest>) {
     let most: f64 = -1.0
     for i in 0..contested.len() {
         let net = contested[i].net
-        let share = p.prices.pressure[net].to_f64() / p.trees[net].len().to_f64()
+        let share = p.places.pressure[net].to_f64() / p.trees[net].len().to_f64()
         if share > most || share == most && net < contested[worst].net {
             worst = i
             most = share
         }
     }
     let net = contested[worst].net
-    p.claims.release(net)
+    p.places.release(net)
     let tree = std.mem.take(mut p.trees[net])
     p.planned.retain { other => other != net }
     let part = Part.of(p.problem.nets[net], tree, contested[worst].places, p.problem.grid)
@@ -151,7 +149,7 @@ priv fn NegotiatedPlan.cut(mut p: NegotiatedPlan, contested: Vec<Contest>) {
     }
     if !part.tree.is_empty() {
         p.keep(net, part.tree.clone())
-        p.claims.claim(net, p.copper[net])
+        p.places.claim(net, p.copper[net])
     }
 }
 
@@ -165,7 +163,7 @@ priv fn NegotiatedPlan.drop_tree(mut p: NegotiatedPlan, net: u64) {
 priv fn NegotiatedPlan.contested(p: NegotiatedPlan) -> Vec<Contest> {
     let contested: Vec<Contest> = []
     for net in p.planned {
-        let places = p.claims.contested(p.copper[net])
+        let places = p.places.contested(p.copper[net])
         if !places.tracks.is_empty() || !places.vias.is_empty() {
             contested.push(Contest { net, places })
         }

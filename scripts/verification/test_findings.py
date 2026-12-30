@@ -3,9 +3,32 @@
 Copyright: GRANDE Robots and Aaron John Sabu
 """
 
+from datetime import datetime
 import unittest
 
-from autopcb.findings import VerificationFindings
+from autopcb.findings import Finding, LastCheck, VerificationFindings
+
+
+class LastCheckTests(unittest.TestCase):
+    """Tests of the age of a verdict."""
+
+    def test_a_verdict_tells_its_age_and_whether_it_is_of_the_board_on_screen(self):
+        check = LastCheck("Not checked yet")
+        self.assertEqual(check(), "Not checked yet")
+        self.assertEqual(check(running=True), "Checking…")
+        native = {"findings": [], "open_connections": 0, "passed": True}
+        report = {"native": native, "inputs": {"amp.kicad_pcb": "1"}}
+        check.found(report, datetime(2026, 12, 30, 11, 5))
+        told = "KiCad's checks pass · checked 2026-12-30 11:05"
+        self.assertEqual((check(), check.newer), (told, False))
+        self.assertEqual(
+            check(running=True), "Checking… The list is that of 2026-12-30 11:05."
+        )
+        check.loaded = {"amp.kicad_pcb": "2"}
+        self.assertTrue(check.newer)
+        self.assertEqual(check(), f"{told} · The files have changed since this check")
+        check.loaded = {"amp.kicad_pcb": "1"}
+        self.assertEqual((check(), check.newer), (told, False))
 
 
 class VerificationFindingsTests(unittest.TestCase):
@@ -49,6 +72,25 @@ class VerificationFindingsTests(unittest.TestCase):
         )
         self.assertEqual(
             found.summary(), "1 open connection · 1 other error · 2 warnings"
+        )
+
+    def test_a_row_says_how_serious_it_is(self):
+        self.assertEqual(
+            [
+                Finding(check, "", severity).label
+                for check, severity in (
+                    ("Board", "error"),
+                    ("Schematic", "warning"),
+                    ("Board", "blocked"),
+                    ("Return path", "review"),
+                )
+            ],
+            [
+                "Error · Board",
+                "Warning · Schematic",
+                "Switched off · Board",
+                "Review · Return path",
+            ],
         )
 
     def test_only_open_connections_make_the_errors_other_ones(self):

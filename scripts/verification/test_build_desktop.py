@@ -6,6 +6,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 import fnmatch
 import importlib
 import platform
+import plistlib
 import re
 import shutil
 import struct
@@ -154,6 +155,39 @@ class MacSigningTests(unittest.TestCase):
         sign, _, image = self.commands("")
         self.assertEqual(sign, ["codesign", "--force", "--sign", "-", *self.CODE])
         self.assertEqual(image[0], "hdiutil")
+
+
+class MacAppTests(unittest.TestCase):
+    """The app names its version and the oldest macOS that it runs on."""
+
+    def info(self, version: str) -> dict:
+        """Return the ``Info.plist`` of an app of the given version."""
+        module = packaging_module("build_desktop")
+        with (
+            tempfile.TemporaryDirectory(prefix="autopcb-plist-") as folder,
+            patch.object(module.InstallerBuilder, "run"),
+        ):
+            bundle = Path(folder) / "dist" / "AutoPCB"
+            bundle.mkdir(parents=True)
+            icon = Path(folder) / "icon.icns"
+            icon.write_bytes(b"icns")
+            module.InstallerBuilder.macos(bundle, Path(folder), version, icon)
+            app = Path(folder) / "dist" / "image" / "AutoPCB.app"
+            return plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
+
+    def test_an_older_mac_learns_the_minimum_before_the_app_starts(self):
+        self.assertEqual(self.info("1.2.3")["LSMinimumSystemVersion"], "14.4")
+
+    def test_both_bundle_versions_are_the_release_number(self):
+        info = self.info("1.2.3.dev4")
+        self.assertEqual(info.get("CFBundleShortVersionString"), "1.2.3")
+        self.assertEqual(info.get("CFBundleVersion"), "1.2.3")
+
+    def test_the_guides_name_the_minimum_that_the_app_declares(self):
+        minimum = self.info("1.2.3")["LSMinimumSystemVersion"]
+        for guide in ("packaging/release-notes.md", "README.md"):
+            text = (PACKAGING.parent / guide).read_text(encoding="utf-8")
+            self.assertIn(f"macOS {minimum} or later", text, guide)
 
 
 class ThirdPartyLicensesTests(unittest.TestCase):

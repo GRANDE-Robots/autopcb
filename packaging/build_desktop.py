@@ -22,6 +22,8 @@ from third_party import ThirdPartyLicenses
 
 ROOT = Path(__file__).resolve().parents[1]
 ICON = ROOT / "scripts" / "autopcb" / "autopcb.svg"
+# The same name as the Android app and on every desktop system.
+APP_ID = "org.granderobots.autopcb"
 
 
 class WindowsInstaller:
@@ -122,6 +124,14 @@ Name: "{{userprograms}}\\AutoPCB"; Filename: "{{app}}\\AutoPCBw.exe"; Parameters
 class InstallerBuilder:
     """Runs the packaging tools and builds the macOS disk image and the Debian package."""
 
+    # The bundled Qt libraries are built for this macOS and later.
+    MACOS_MINIMUM = "14.4"
+
+    @staticmethod
+    def release(version: str) -> str:
+        """Return the release numbers of a project version, without its ``.dev`` part."""
+        return version.partition(".dev")[0]
+
     @staticmethod
     def run(*arguments: str | Path) -> None:
         """Run one packaging command in the project root; raises CalledProcessError on failure."""
@@ -166,15 +176,18 @@ class InstallerBuilder:
         )
         start.chmod(0o755)
         shutil.copy2(icon, contents / "Resources" / "AutoPCB.icns")
+        release = InstallerBuilder.release(version)
         with (contents / "Info.plist").open("wb") as handle:
             plistlib.dump(
                 {
                     "CFBundleName": "AutoPCB",
-                    "CFBundleIdentifier": "org.granderobots.autopcb",
+                    "CFBundleIdentifier": APP_ID,
                     "CFBundleExecutable": "launch",
                     "CFBundleIconFile": "AutoPCB",
                     "CFBundlePackageType": "APPL",
-                    "CFBundleShortVersionString": version.partition(".dev")[0],
+                    "CFBundleShortVersionString": release,
+                    "CFBundleVersion": release,
+                    "LSMinimumSystemVersion": InstallerBuilder.MACOS_MINIMUM,
                     "NSHighResolutionCapable": True,
                 },
                 handle,

@@ -46,6 +46,7 @@ from autopcb.serve import (
 )
 from autopcb.version import VERSION
 from autopcb.workspace import UserData, Workspace
+from pcb.net_routing.apply_history import ApplyHistory
 
 
 class HeldRunner(JobRunner):
@@ -345,6 +346,50 @@ class ServeTests(unittest.TestCase):
             ["--project", self.entry, "verify"],
         )
 
+    def test_undo_runs_autopcb_undo_for_the_copy_the_page_names(self):
+        for request, argument in (
+            (
+                {"copy": "20261230T100000Z-Board.kicad_pcb"},
+                ["--", "20261230T100000Z-Board.kicad_pcb"],
+            ),
+            ({"copy": "--help"}, ["--", "--help"]),
+            ({}, []),
+        ):
+            with self.subTest(request=request):
+                request = {**request, "action": "undo", "project": self.entry}
+                status, _ = self.call("POST", "/api/jobs", request)
+                self.assertEqual(status, 202)
+                job, given = self.runner.last
+                printed = """print('{"status": "undone"}')"""
+                command = [sys.executable, "-I", "-c", printed]
+                with mock.patch.object(
+                    self.runner, "command", return_value=command
+                ) as asked:
+                    JobRunner._run(self.runner, job, given)
+                asked.assert_called_once_with(self.entry, "undo", *argument)
+                self.assertEqual(job.status, "undone")
+                self.assertFalse(job.can_cancel)
+
+    def test_the_jobs_tell_which_apply_the_saved_board_can_undo(self):
+        entry = Path(self.entry)
+        board = entry.with_suffix(".kicad_pcb")
+
+        def offers():
+            """The copies that the server offers to put back."""
+            return json.loads(self.call("GET", "/api/jobs")[1])["undo"]
+
+        self.assertEqual(offers(), {})
+        results = self.app.workspace.storage(entry).results
+        history = ApplyHistory(results / "autoroute" / "preimages")
+        board.write_bytes(b"routed")
+        copy = history.keep("apply", board.name, b"bare", b"routed", run_id="a" * 32)
+        self.assertEqual(offers(), {self.entry: copy.name})
+        board.write_bytes(b"routed, then drawn on in KiCad")
+        self.assertEqual(offers(), {})
+        board.write_bytes(b"routed")
+        board.unlink()
+        self.assertEqual(offers(), {})
+
     def test_a_board_picture_shows_the_saved_board_or_a_preview(self):
         saved = {"bounds": [[0, 0], [10, 10]], "tracks": [], "footprints": []}
         missing = {"start": [1, 1], "end": [2, 2], "label": "GND"}
@@ -575,7 +620,7 @@ class ServeTests(unittest.TestCase):
         with urllib.request.urlopen(
             urllib.request.Request(base + "/api/jobs", headers=self.auth)
         ) as response:
-            self.assertEqual(json.loads(response.read()), {"jobs": []})
+            self.assertEqual(json.loads(response.read()), {"jobs": [], "undo": {}})
         with self.assertRaises(urllib.error.HTTPError) as refused:
             urllib.request.urlopen(base + "/api/jobs?token=wrong")
         self.assertEqual(refused.exception.code, 401)
@@ -856,10 +901,15 @@ class Part {
   close() { this.open = false; }
   all() { return [this, ...this.parts.flatMap((part) => part.all ? part.all() : [])]; }
 }
-const parts = {}, actions = ["verify", "route", "export"].map(() => new Part("button"));
+const parts = {}, actions = ["verify", "route", "export", "undo"].map(() => new Part("button"));
 const part = (id) => parts[id] ||= new Part(id);
 const tabs = stage.tabs;
 parts.latest = stage.latest;  // the page gave these their handlers when it loaded
+actions.forEach((button, n) => {
+  const action = ["verify", "route", "export", "undo"][n];
+  button.onclick = () => start(action, action === "undo" ? { copy: offers[selected.path] } : {});
+});
+parts.undo = actions.at(-1);
 document.getElementById = part;
 document.createElement = (tag) => new Part(tag);
 document.querySelector = part;
@@ -1001,8 +1051,8 @@ setImmediate(async () => {
             "return asked;",
         )
         before, waiting, after, asked = self.screen_output(*steps)
-        self.assertEqual((before[3:], waiting), ([False], [True] * 4))
-        self.assertEqual(after, [False] * 4)
+        self.assertEqual((before[4:], waiting), ([False], [True] * 5))
+        self.assertEqual(after, [False] * 5)
         self.assertEqual(
             asked, ["jobs", 'jobs+ {"action":"verify","project":"a"}', "jobs"]
         )
@@ -1267,6 +1317,87 @@ start("route", {}, "a").then(() => console.log(dialog.open, line.textContent));
             texts = [text or "" for _, text in self.job_list(listed)]
             self.assertTrue(any(text.startswith(told) for text in texts), texts)
 
+    UNDO = (
+        "return [part('undo').hidden, part('undo').disabled,"
+        " part('jobs').all().filter((node) => node.textContent === 'Undo apply'"
+        " && node.tag === 'button').map((node) => node.disabled)];"
+    )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_undo_apply_stands_by_the_board_and_its_apply_while_it_can_be_done(self):
+        applied = {"id": 1, "action": "apply", "project": "a", "finished": 1}
+        applied["status"] = "saved_work_in_progress"
+        applied["report"] = {"preimage": "/p/1-A.kicad_pcb"}
+        running = {"id": 2, "action": "verify", "project": "a", "status": "running"}
+        answer = "answers.jobs = says({{ jobs: {}, undo: {} }}); await loadJobs(); "
+        offered = {"a": "1-A.kicad_pcb"}
+        shown = self.screen_output(
+            *(
+                self.CHOSEN * (n == 0)
+                + answer.format(json.dumps(jobs), json.dumps(undo))
+                + self.UNDO
+                for n, (jobs, undo) in enumerate(
+                    (
+                        ([applied], offered),
+                        ([running, applied], offered),
+                        ([applied], {"a": "0-A.kicad_pcb"}),
+                        ([applied], {}),
+                    )
+                )
+            )
+        )
+        self.assertEqual(
+            shown,
+            [
+                [False, False, [False]],
+                [False, True, [True]],
+                [False, False, []],  # an older copy, so not of this job
+                [True, False, []],
+            ],
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_undo_apply_sends_the_copy_and_shows_the_jobs(self):
+        applied = {"id": 1, "action": "apply", "project": "a", "finished": 1}
+        applied["status"] = "saved_work_in_progress"
+        applied["report"] = {"preimage": "/p/1-A.kicad_pcb"}
+        jobs = json.dumps({"jobs": [applied], "undo": {"a": "1-A.kicad_pcb"}})
+        sent = 'jobs+ {"action":"undo","project":"a","copy":"1-A.kicad_pcb"}'
+        for tap in (
+            "actions.at(-1).onclick();",
+            "part('jobs').all().find((node) => node.textContent === 'Undo apply').onclick();",
+        ):
+            with self.subTest(tap=tap):
+                asked, place = self.screen_output(
+                    f"{self.CHOSEN} answers.jobs = says({jobs}); await loadJobs();"
+                    "answers['jobs+'] = says({ id: 2 }, 202); asked.length = 0;"
+                    f"{tap} await settled(); return asked;",
+                    "return places.current;",
+                )
+                self.assertEqual((asked[0], place), (sent, "jobs"))
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_an_undone_apply_says_so_and_offers_the_preview_again(self):
+        report = {"run_id": "r", "saved_board_opens": 4, "best_preview_opens": 0}
+        route = {"action": "route", "status": "preview_zero_opens", "finished": 1}
+        apply = {"action": "apply", "status": "saved_work_in_progress", "finished": 2}
+        apply["report"] = {"preimage": "/p/1-A.kicad_pcb"}
+        undone = {"action": "undo", "status": "undone", "finished": 3}
+        undone["report"] = {
+            "restored": "/p/1-A.kicad_pcb",
+            "preimage": "/p/2-A.kicad_pcb",
+        }
+        jobs = [
+            {**job, "project": "a", "report": job.get("report", report)}
+            for job in (undone, apply, route)
+        ]
+        self.assertEqual(self.apply_buttons(jobs), 1)
+        self.assertIn(
+            "the board from before the Apply is saved again · "
+            "the replaced board is kept as 2-A.kicad_pcb",
+            [text for _, text in self.job_list(jobs)],
+        )
+
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_a_preview_cannot_be_applied_while_a_job_of_its_project_runs(self):
         report = {"run_id": "r", "saved_board_opens": 4, "best_preview_opens": 0}
@@ -1504,7 +1635,7 @@ place();
         context.verify_mode = ssl.CERT_NONE
         request = urllib.request.Request(base + "/api/jobs", headers=self.auth)
         with urllib.request.urlopen(request, context=context) as response:
-            self.assertEqual(json.loads(response.read()), {"jobs": []})
+            self.assertEqual(json.loads(response.read()), {"jobs": [], "undo": {}})
         with mock.patch("sys.stderr", new_callable=io.StringIO) as log:
             with socket.create_connection(server.http.server_address[:2]) as plain:
                 plain.sendall(b"GET / HTTP/1.1\r\n\r\n")

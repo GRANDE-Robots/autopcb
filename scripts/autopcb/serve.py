@@ -48,6 +48,7 @@ from autopcb.version import VERSION
 from autopcb.workspace import Workspace
 from core.paths import CACHE_ENV
 from core.project import ProjectPaths
+from pcb.net_routing.apply_history import ApplyHistory
 
 PAGE = Path(__file__).with_name("serve.html")
 
@@ -110,6 +111,7 @@ class JobRunner:
         "verify": (),
         "route": (),
         "apply": (),
+        "undo": (),
         "export": ("--draft",),
     }
 
@@ -254,7 +256,7 @@ class JobRunner:
             return json.loads(printed)
         return {"error": "".join(notes)[-2000:]}
 
-    def _run(self, job: Job, run_id: str | None) -> None:
+    def _run(self, job: Job, argument: str | None) -> None:
         """Run a job to its end and store its report and status.
 
         Outputs:
@@ -263,8 +265,9 @@ class JobRunner:
             goes wrong, and ``cancelled`` when the command was ended before it reported.
         """
         arguments = [*self.ACTIONS[job.action]]
-        if job.action == "apply":
-            arguments.append(run_id)
+        if argument:
+            # After "--" a value that starts with a dash is not read as an option.
+            arguments += ["--", argument]
         try:
             report = self._report(job, *arguments)
             # The page asks for every report again and again, and shows only the counts.
@@ -280,20 +283,21 @@ class JobRunner:
         job.report, job.status = report, status
         job.finished = time.time()
 
-    def start(self, action: str, project: str, run_id: str | None = None) -> Job:
+    def start(self, action: str, project: str, argument: str | None = None) -> Job:
         """Start a job on its own thread, which a server that stops waits for.
 
         Inputs:
             action: One of ACTIONS.
             project: Project entry path.
-            run_id: Routing preview to apply; required by ``apply``.
+            argument: The routing preview that ``apply`` saves, which it needs, or the
+                copy that ``undo`` may put back, and no other; None for other actions.
         Outputs:
             The running job. Raises ValueError for an unknown action or an apply without a
             run ID, and RuntimeError when the project already has a running job.
         """
         if action not in self.ACTIONS:
             raise ValueError(f"Unknown action: {action}")
-        if action == "apply" and not run_id:
+        if action == "apply" and not argument:
             raise ValueError("Apply needs the run ID of a routing preview")
         with self.lock:
             if any(
@@ -304,7 +308,7 @@ class JobRunner:
             job = Job(action, project)
             self.jobs[job.id] = job
         # A daemon, which a request's thread is, would leave the job's temporary folder.
-        threading.Thread(target=self._run, args=(job, run_id), daemon=False).start()
+        threading.Thread(target=self._run, args=(job, argument), daemon=False).start()
         return job
 
     def recall(self, entries: Iterable[Path]) -> None:
@@ -440,6 +444,27 @@ class ServeApp:
             raise LookupError("That project is not in this workspace")
         return entry
 
+    def undoable(self) -> dict[str, str]:
+        """The copy that ``autopcb undo`` would put back, by project.
+
+        Outputs:
+            For each project whose saved board an apply wrote, the name of the copy
+            that it kept of the board before, found as ``inspect`` finds it. The others
+            are left out, also a board that was changed since.
+        """
+        offers = {}
+        for entry in self.entries():
+            results = self.workspace.storage(entry).results
+            history = ApplyHistory(results / "autoroute" / "preimages")
+            if not history.folder.is_dir():
+                continue
+            # Where the board or its records cannot be read, undo would refuse too.
+            with contextlib.suppress(OSError, ValueError):
+                board = ProjectPaths(entry).board.read_bytes()
+                if step := history.last(hashlib.sha256(board).hexdigest()):
+                    offers[str(entry)] = step["copy"].name
+        return offers
+
     def board_svg(self, entry: Path, run_id: str | None) -> bytes:
         """Draw the saved board of a project, or the board of a routing preview.
 
@@ -509,14 +534,8 @@ class ServeApp:
             if method == "GET" and parts.path == "/api/projects":
                 return self.json(200, {"projects": self.projects()})
             if method == "GET" and parts.path == "/api/jobs":
-                return self.json(
-                    200,
-                    {
-                        "jobs": [
-                            job.as_dict() for job in reversed(self.runner.jobs.values())
-                        ]
-                    },
-                )
+                jobs = [job.as_dict() for job in reversed(self.runner.jobs.values())]
+                return self.json(200, {"jobs": jobs, "undo": self.undoable()})
             if method == "GET" and parts.path == "/api/board.svg":
                 return (
                     200,
@@ -528,11 +547,14 @@ class ServeApp:
                 )
             if method == "POST" and parts.path == "/api/jobs":
                 request = json.loads(body or b"{}")
-                job = self.runner.start(
-                    request.get("action", ""),
-                    str(self.project(request.get("project", ""))),
-                    request.get("run_id"),
-                )
+                action = request.get("action", "")
+                argument = None
+                if action == "apply":
+                    argument = request.get("run_id")
+                elif action == "undo":
+                    argument = request.get("copy")
+                project = str(self.project(request.get("project", "")))
+                job = self.runner.start(action, project, argument)
                 return self.json(202, job.as_dict())
             if method == "POST" and parts.path == "/api/cancel":
                 job = self.runner.cancel(json.loads(body or b"{}").get("job", ""))

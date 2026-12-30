@@ -44,6 +44,7 @@ img.board { cursor: zoom-in; }
 #message button { width: 100%; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .actions .act { flex: 1 30%; }
+.actions [data-action="undo"] { flex-basis: 100%; margin-top: 8px; }  /* apart from the common ones */
 button.act { min-height: 48px; border: 1px solid var(--muted); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-weight: 600; overflow-wrap: normal; }
 button.main { border-color: var(--accent); background: var(--accent); color: #fff; }
 button.act:disabled { opacity: .5; }
@@ -81,6 +82,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   #latest { grid-area: latest; align-self: start; }
   .actions { grid-area: actions; flex-direction: column; flex-wrap: nowrap; justify-content: flex-start; margin-top: 0; }
   .actions .act { flex: none; }
+  .actions [data-action="undo"] { flex-basis: auto; }
 }
 </style>
 </head>
@@ -103,6 +105,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
         <button class="act" data-action="verify"></button>
         <button class="act main" data-action="route"></button>
         <button class="act" data-action="export"></button>
+        <button class="act" data-action="undo" id="undo" hidden></button>
       </div>
     </section>
   </div>
@@ -136,6 +139,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "route": "Preview routing",
   "export": "Export draft",
   "apply": "Apply",
+  "undo": "Undo apply",
   "jobs": "Jobs",
   "no_jobs": "No jobs yet. Tap a project on Board to begin.",
   "native_pass": "{open} open, checks pass",
@@ -162,6 +166,8 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "see_preview": "See the preview",
   "apply_preview": "Apply this preview",
   "kept_as": "the board before is kept as {name}",
+  "undone": "the board from before the Apply is saved again",
+  "replaced_as": "the replaced board is kept as {name}",
   "revert_in_kicad": "Choose File > Revert in KiCad now: its window still shows the old board, and saving there would put it back.",
   "status_running": "Running",
   "status_failed": "Failed",
@@ -174,6 +180,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "status_cancelled": "Cancelled",
   "status_saved_work_in_progress": "Saved, work in progress",
   "status_draft": "Draft",
+  "status_undone": "Undone",
   "unreachable": "Cannot reach the computer. Check that autopcb serve is running and that this phone is on the same network or Tailscale.",
   "notice": "Copyright (C) 2026 GRANDE Robots and Aaron John Sabu. AutoPCB is free software under the GNU General Public License, version 3 or later, and comes without any warranty: www.gnu.org/licenses/gpl-3.0.html",
   "error_wrong_token": "Missing or wrong access token. Open the newest link that autopcb serve prints.",
@@ -192,6 +199,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "route": "Vista previa del enrutado",
   "export": "Exportar borrador",
   "apply": "Aplicar",
+  "undo": "Deshacer la aplicación",
   "jobs": "Tareas",
   "no_jobs": "Aún no hay tareas. Toque un proyecto en Placa para empezar.",
   "native_pass": "Conexiones sin enrutar: {open}; comprobaciones superadas",
@@ -218,6 +226,8 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "see_preview": "Ver la vista previa",
   "apply_preview": "Aplicar esta vista previa",
   "kept_as": "la placa anterior se conserva como {name}",
+  "undone": "se guardó de nuevo la placa anterior a la aplicación",
+  "replaced_as": "la placa reemplazada se conserva como {name}",
   "revert_in_kicad": "Elija ahora Archivo > Revertir en KiCad: la ventana de KiCad aún muestra la placa anterior y, si guarda allí, sobrescribirá la nueva.",
   "status_running": "En curso",
   "status_failed": "Falló",
@@ -230,6 +240,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "status_cancelled": "Cancelado",
   "status_saved_work_in_progress": "Guardado; diseño sin terminar",
   "status_draft": "Borrador",
+  "status_undone": "Deshecho",
   "unreachable": "No se puede conectar con la computadora. Compruebe que autopcb serve esté en ejecución y que este teléfono esté en la misma red o en Tailscale.",
   "notice": "Copyright (C) 2026 GRANDE Robots y Aaron John Sabu. AutoPCB es software libre bajo la Licencia Pública General de GNU, versión 3 o posterior, y se ofrece sin ninguna garantía: www.gnu.org/licenses/gpl-3.0.html",
   "error_wrong_token": "Falta el token de acceso o es incorrecto. Abra el enlace más reciente que muestra autopcb serve.",
@@ -248,6 +259,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "route": "रूटिंग का पूर्वावलोकन",
   "export": "ड्राफ़्ट निर्यात करें",
   "apply": "लागू करें",
+  "undo": "लागू करना वापस लें",
   "jobs": "जॉब",
   "no_jobs": "अभी तक कोई जॉब नहीं है। शुरू करने के लिए बोर्ड में किसी प्रोजेक्ट पर टैप करें।",
   "native_pass": "अनरूटेड कनेक्शन: {open}; जाँचें सफल",
@@ -274,6 +286,8 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "see_preview": "पूर्वावलोकन देखें",
   "apply_preview": "यह पूर्वावलोकन लागू करें",
   "kept_as": "पहले वाला बोर्ड {name} नाम से रखा गया है",
+  "undone": "लागू करने से पहले वाला बोर्ड फिर से सहेज दिया गया है",
+  "replaced_as": "बदला गया बोर्ड {name} नाम से रखा गया है",
   "revert_in_kicad": "KiCad में अभी फ़ाइल > वापस लाएँ (File > Revert) चुनें: उसकी विंडो में अब भी पुराना बोर्ड दिख रहा है, और वहाँ सहेजने पर नए बोर्ड की जगह फिर से पुराना बोर्ड सहेजा जाएगा।",
   "status_running": "चल रहा है",
   "status_failed": "विफल",
@@ -286,6 +300,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "status_cancelled": "रद्द किया गया",
   "status_saved_work_in_progress": "सहेजा गया, बोर्ड पर काम बाकी",
   "status_draft": "ड्राफ़्ट",
+  "status_undone": "वापस लिया गया",
   "unreachable": "कंप्यूटर तक पहुँचा नहीं जा सका। जाँचें कि autopcb serve चल रहा है और यह फ़ोन उसी नेटवर्क या Tailscale पर है।",
   "notice": "कॉपीराइट (C) 2026 GRANDE Robots और Aaron John Sabu। AutoPCB एक मुक्त सॉफ़्टवेयर है, जो GNU जनरल पब्लिक लाइसेंस (संस्करण 3 या उसके बाद) के अंतर्गत है और बिना किसी वारंटी के मिलता है: www.gnu.org/licenses/gpl-3.0.html",
   "error_wrong_token": "एक्सेस टोकन नहीं है या गलत है। autopcb serve का दिया हुआ सबसे नया लिंक खोलें।",
@@ -304,6 +319,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "route": "预览布线",
   "export": "导出草稿",
   "apply": "应用",
+  "undo": "撤销应用",
   "jobs": "作业",
   "no_jobs": "暂无作业。在“电路板”中点按一个工程即可开始。",
   "native_pass": "未布线连接：{open}；检查通过",
@@ -330,6 +346,8 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "see_preview": "查看预览",
   "apply_preview": "应用此预览",
   "kept_as": "之前的电路板已保留为 {name}",
+  "undone": "应用之前的电路板已重新保存",
+  "replaced_as": "被替换的电路板已保留为 {name}",
   "revert_in_kicad": "请立即在 KiCad 中选择“文件 > 放弃变更”（File > Revert）以载入新电路板：KiCad 窗口仍显示旧电路板，如果在那里保存，旧电路板会覆盖新电路板。",
   "status_running": "运行中",
   "status_failed": "失败",
@@ -342,6 +360,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "status_cancelled": "已取消",
   "status_saved_work_in_progress": "已保存，设计尚未定稿",
   "status_draft": "草稿",
+  "status_undone": "已撤销",
   "unreachable": "无法连接到电脑。请确认 autopcb serve 正在运行，并且这部手机与电脑在同一网络或 Tailscale 上。",
   "notice": "版权所有 (C) 2026 GRANDE Robots 和 Aaron John Sabu。AutoPCB 是自由软件，按照 GNU 通用公共许可证第 3 版或更高版本发布，不提供任何担保：www.gnu.org/licenses/gpl-3.0.html",
   "error_wrong_token": "访问令牌缺失或错误。请打开 autopcb serve 输出的最新链接。",
@@ -547,6 +566,7 @@ let listed = false;  // whether the server has named its projects
 let refreshing = false;
 let poll = null;
 let known = [];  // the jobs that the server named last, newest first
+let offers = {};  // by project, the copy that undo would put back
 let built = "";  // what the job list was built from
 let clocks = {};  // the elements with the running times, by job
 let waiting = false;  // whether the server still has to answer a tap
@@ -639,6 +659,11 @@ function firstOf(names) {
   return names.slice(0, 3).join(", ") + (names.length > 3 ? ", …" : "");
 }
 
+/** The name of a file, of its path on any system. */
+function fileName(path = "") {
+  return (path || "").split(/[\\/]/).pop();
+}
+
 /** The number of some pairs of nets and the names of the first three. */
 function named(pairs) {
   return { count: pairs.length, nets: firstOf(pairs.map((pair) => pair.join(" / "))) };
@@ -657,6 +682,7 @@ function summary(job, applied) {
   const r = job.report || {};
   if (r.error) return r.error;
   const parts = [];
+  if (job.status === "undone") parts.push(local.text("undone"));
   if (r.native) parts.push(local.text(r.native.passed ? "native_pass" : "native_blocked", { open: r.native.open_connections }));
   if (r.found) parts.push(r.found);
   if (r.best_preview_opens !== undefined) parts.push(reached(r.best_preview_opens, r.saved_board_opens, applied));
@@ -676,7 +702,8 @@ function summary(job, applied) {
   if (rules.length) parts.push(local.text("rules_left_to_kicad", { count: rules.length, names: firstOf(rules) }));
   if (r.record_error) parts.push(r.record_error);
   if (r.shown_in_kicad === false) parts.push(local.text("revert_in_kicad"));
-  if (r.preimage) parts.push(local.text("kept_as", { name: r.preimage.split(/[\\/]/).pop() }));
+  const name = fileName(r.preimage);
+  if (r.preimage) parts.push(job.status === "undone" ? local.text("replaced_as", { name }) : local.text("kept_as", { name }));
   if (r.package) parts.push(r.package);
   return parts.join(" · ");
 }
@@ -765,7 +792,7 @@ function entry(job, applied, busy) {
   row.className = "row";
   const name = names[job.project] || "";
   row.append(text("strong", `${local.textOr(job.action, job.action)} · ${name}`));
-  const ok = ["native_passed", "preview_zero_opens", "created", "saved_work_in_progress", "measured"].includes(job.status);
+  const ok = ["native_passed", "preview_zero_opens", "created", "saved_work_in_progress", "undone", "measured"].includes(job.status);
   const plain = ["running", "paused", "stalled", "cancelled", "draft"].includes(job.status);
   row.append(text("span", local.textOr("status_" + job.status, job.status), "pill " + (plain ? "" : ok ? "ok" : "bad")));
   const detail = text("div", "", "detail"), time = text("span", timeOf(job)), told = summary(job, applied);
@@ -794,28 +821,41 @@ function entry(job, applied, busy) {
     next.onclick = () => picture ? start("apply", { run_id: runId }, job.project) : review(job.project, name, runId);
     item.append(...[picture, next].filter(Boolean));
   }
+  if (job.action === "apply" && offers[job.project] && fileName(report.preimage) === offers[job.project]) {
+    const undo = text("button", local.text("undo"), "act");
+    undo.disabled = waiting || busy;
+    undo.onclick = () => start("undo", { copy: offers[job.project] }, job.project);
+    item.append(undo);
+  }
   return item;
 }
 
 async function loadJobs() {
   const box = document.getElementById("jobs");
   try {
-    const { jobs } = await api("/api/jobs");
+    const { jobs, undo = {} } = await api("/api/jobs");
     known = jobs;
+    offers = undo;
     if (unanswered && newest(unanswered.project) !== unanswered.before) {  // it was started after all
       unanswered = null;
       document.getElementById("message").close();
     }
-    const saves = jobs.filter((job) => job.project === (selected || {}).path && job.status === "saved_work_in_progress").length;
+    const project = (selected || {}).path;
+    // Changes when a job or somebody else saved the board: its Apply can be undone, or not.
+    const saves = [offers[project], ...jobs.filter((job) => job.project === project && ["saved_work_in_progress", "undone"].includes(job.status)).map((job) => job.id)].join();
     if (selected && selected.saves !== saves) {
       const anew = selected.saves !== undefined;  // changed by an apply, or lost on its way
       selected.saves = saves;
       if (anew) showBoard();
     }
-    const last = jobs.find((job) => job.project === (selected || {}).path);
+    const last = jobs.find((job) => job.project === project);
     latest.show(last ? headline(last) : "");
+    const busy = new Set(jobs.filter((job) => !job.finished).map((job) => job.project));
+    const undoing = document.getElementById("undo");
+    undoing.hidden = !offers[project];
+    undoing.disabled = waiting || busy.has(project);
     // Only what has changed is built anew, else a screen reader reads it again and the focus is lost.
-    const now = JSON.stringify([jobs, preview, names], (key, value) => key === "seconds" ? undefined : value);
+    const now = JSON.stringify([jobs, preview, names, offers], (key, value) => key === "seconds" ? undefined : value);
     if (now === built) {
       for (const job of jobs) if (!job.finished) clocks[job.id].textContent = timeOf(job);
       return;
@@ -824,10 +864,10 @@ async function loadJobs() {
     clocks = {};
     box.replaceChildren();
     if (!jobs.length) box.append(text("div", local.text("no_jobs"), "empty"));
-    const saved = new Set();
-    const busy = new Set(jobs.filter((job) => !job.finished).map((job) => job.project));
+    const saved = new Set();  // projects whose board a job saved, and no later one undid
+    const restored = new Set(jobs.filter((job) => job.status === "undone").map((job) => fileName(job.report.restored)));
     for (const job of jobs) {  // newest first
-      if (job.status === "saved_work_in_progress") saved.add(job.project);
+      if (job.status === "saved_work_in_progress" && !restored.has(fileName((job.report || {}).preimage))) saved.add(job.project);
       box.append(entry(job, saved.has(job.project), busy.has(job.project)));
     }
   } catch (error) {
@@ -837,8 +877,9 @@ async function loadJobs() {
 }
 
 document.querySelectorAll(".actions .act").forEach((button) => {
-  button.textContent = local.text(button.dataset.action);
-  button.onclick = () => start(button.dataset.action);
+  const action = button.dataset.action;
+  button.textContent = local.text(action);
+  button.onclick = () => start(action, action === "undo" ? { copy: offers[selected.path] } : {});
 });
 /** Show the jobs, and the projects until the server has named them. */
 async function refresh() {

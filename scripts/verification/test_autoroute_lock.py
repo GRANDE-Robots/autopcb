@@ -68,6 +68,15 @@ class LockWaitTests(unittest.TestCase):
             with _exclusive(lock):
                 self.assertTrue(lock.is_file())
 
+    def test_a_folder_that_cannot_be_written_is_named_without_a_code(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            results = Path(temporary) / "results"
+            results.touch()
+            with self.assertRaises(OSError) as raised, _exclusive(results / "a.lock"):
+                self.fail("There is no folder for the lock.")
+            self.assertIn(f"AutoPCB cannot write in {results}: ", str(raised.exception))
+            self.assertNotIn("Errno", str(raised.exception))
+
     def test_independent_processes_take_turns_on_the_real_lock(self):
         code = (
             "import sys; from pathlib import Path; "

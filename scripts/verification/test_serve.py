@@ -31,6 +31,7 @@ from unittest import mock
 
 from autopcb import cli
 from autopcb.board_picture import BoardColors
+from autopcb.kept_preview import KeptPreview
 from autopcb.serve import (
     PAGE,
     Job,
@@ -103,6 +104,55 @@ class ServeTests(unittest.TestCase):
             json.dumps(body).encode() if body is not None else b"",
         )
         return status, payload
+
+    def test_a_started_server_lists_the_preview_of_an_earlier_run(self):
+        kept = {
+            "run_id": "a" * 32,
+            "status": "paused",
+            "saved_board_opens": 9,
+            "best_preview_opens": 3,
+            "keep_placement": True,
+            "ended_at": "2026-12-30T10:00:00+00:00",
+        }
+        entry = Path(self.entry)
+        folder = self.app.workspace.storage(entry).results / "autoroute"
+        folder.mkdir(parents=True)
+        read = mock.patch.object(
+            self.runner, "read", return_value={"kept_preview": kept}
+        )
+        with read as inspect:
+            self.runner.recall([entry])
+            inspect.assert_not_called()
+            board = hashlib.sha256(entry.with_suffix(".kicad_pcb").read_bytes())
+            inputs = {"Board.kicad_pcb": board.hexdigest()}
+            (folder / f"{'a' * 32}.json").write_text(
+                json.dumps({**kept, "checkpoint": {"inputs": inputs}}), encoding="utf-8"
+            )
+            newer = self.runner.start("verify", self.entry)
+            self.runner.recall([entry])
+            inspect.assert_called_once_with(self.entry, "inspect")
+            inspect.return_value = {"kept_preview": None}
+            self.runner.recall([entry])
+            inspect.side_effect = ValueError("KiCad cannot read Board.kicad_pcb")
+            self.runner.recall([entry])
+            with mock.patch.object(KeptPreview, "records", side_effect=PermissionError):
+                self.runner.recall([entry])
+        _, payload = self.call("GET", "/api/jobs")
+        latest, earlier = json.loads(payload)["jobs"]
+        self.assertEqual(latest["id"], newer.id)
+        self.assertEqual((earlier["action"], earlier["status"]), ("route", "paused"))
+        self.assertEqual(earlier["report"], kept)
+        ended = 1798624800.0
+        self.assertEqual((earlier["started"], earlier["finished"]), (ended, ended))
+
+        server = Server(self.app, "127.0.0.1", 0)
+        asked = threading.Event()
+        with mock.patch.object(self.runner, "recall", lambda _: asked.set()):
+            running = threading.Thread(target=server.run)
+            running.start()
+            self.assertTrue(asked.wait(10))
+            server.http.shutdown()
+            running.join(10)
 
     def test_page_is_public_but_every_api_call_needs_the_token(self):
         self.assertEqual(self.call("GET", "/", headers={})[0], 200)

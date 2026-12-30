@@ -2,7 +2,7 @@
 
 The process runs inside KiCad's Python and is started by autopcb.native. It reads
 and reports through files only: ``inspect``, ``generate``, ``compare``,
-``reference``, ``apply``, ``pair-seed`` and ``crowd``. Lengths in reports are mm.
+``reference``, ``apply``, ``undo``, ``pair-seed``, ``limits`` and ``rules``. Lengths in reports are mm.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -858,6 +858,7 @@ class NativeWorker:
         "compare",
         "reference",
         "apply",
+        "undo",
         "pair-seed",
         "limits",
         "rules",
@@ -884,7 +885,18 @@ class NativeWorker:
         """
         args = self.args
         if args.operation == "inspect":
-            return BoardGeometry(args.board).saved()
+            geometry = BoardGeometry(args.board).saved()
+            if args.argument:
+                from autopcb.kept_preview import KeptPreview
+                from core.paths import ProjectStorage
+                from core.project import ENTRY_ENV, ProjectPaths
+
+                # The board is a private copy; the runs are those of the project.
+                paths = ProjectPaths(Path(args.argument))
+                os.environ[ENTRY_ENV] = str(paths.entry)
+                storage = ProjectStorage.bound(paths.root)
+                geometry["kept_preview"] = KeptPreview(paths, storage)()
+            return geometry
         if args.operation == "reference":
             return ReferenceScreen(args.board).run()
         if args.operation == "pair-seed":
@@ -899,13 +911,16 @@ class NativeWorker:
             return UnreadRules(args.board).run()
         if args.operation == "compare":
             return PreviewComparison(args.board, args.argument).run()
-        if args.operation == "apply":
+        if args.operation in ("apply", "undo"):
             from autopcb.layout import Layout
             from core.project import ENTRY_ENV, ProjectPaths
+            from pcb.net_routing.undo_apply import undo_apply
             from pcb.net_routing.working_save import save_working
 
             paths = ProjectPaths(args.board)
             os.environ[ENTRY_ENV] = str(paths.entry)
+            if args.operation == "undo":
+                return undo_apply(paths.root, args.argument)
             return save_working(
                 paths.root,
                 Layout.check_id(args.argument),

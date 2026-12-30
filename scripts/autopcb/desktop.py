@@ -9,6 +9,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+from datetime import datetime
 from html import escape
 import json
 from pathlib import Path
@@ -17,6 +18,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import traceback
 from uuid import uuid4
 
 from PySide6.QtCore import (
@@ -31,10 +33,11 @@ from PySide6.QtCore import (
     QUrl,
     Signal,
 )
-from PySide6.QtGui import QDesktopServices, QFont, QIcon
+from PySide6.QtGui import QDesktopServices, QFont, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QDialogButtonBox,
     QFileDialog,
     QHeaderView,
     QHBoxLayout,
@@ -53,19 +56,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-
 from autopcb.about import About
 from autopcb.board_claim import BoardClaim
-from autopcb.board_picture import BoardFrame
+from autopcb.board_picture import BoardColors, BoardFrame
 from autopcb.board_view import BoardView
-from autopcb.findings import VerificationFindings
+from autopcb.findings import LastCheck, VerificationFindings
+from autopcb.jobs import ElectricalReview
 from autopcb.kicad_button import KiCadButton
 from autopcb.native import Native, own_command
+from autopcb.requirements_file import RequirementsFile
 from autopcb.run_outcome import RunOutcome
 from autopcb.version import VERSION
 from autopcb.workspace import UserData, Workspace
 from core.kicad_editor import EditorError, OpenBoards, open_boards
 from core.paths import CACHE_ENV
+from core.project import ProjectPaths
 
 
 class Desktop(QMainWindow):
@@ -76,11 +81,30 @@ class Desktop(QMainWindow):
     SIZE = QSize(1280, 820)
     ICON = Path(__file__).with_name("autopcb.svg")
     EXAMPLE = "Two-layer I2C temperature sensor at 3.3 V"
-    CHECKS = "KiCad's own checks on the saved board"
+    CHECKS = "Not checked yet. Run independent verification to see what KiCad finds."
+    # The command line names its own next step for a missing review.
+    REVIEW = "A person has to review the circuit. The guide linked on the Verify tab says how."
+    GUIDE = (
+        "A checked package also needs a person's review of the circuit: "
+        '<a style="color: #285b50" '
+        f'href="{About.SOURCE}#evidence-for-a-checked-export">'
+        "Evidence for a checked export</a>"
+    )
     # A message stays this long before a running job shows its progress again.
     NOTICE_MS = 5000
     # A KiCad that can answer does so at once, unless a dialog is open there.
     EDITOR_ANSWERS_S = 2
+    CANCELLED = "Job cancelled. Saved design left intact."
+    # These jobs change no project file, so they can end at any time.
+    CANCELLABLE = (
+        "doctor",
+        "propose",
+        "inspect",
+        "route",
+        "compare",
+        "verify",
+        "export",
+    )
     # What each job does, for the status line while it runs.
     ACTIVITIES = {
         "doctor": "Checking the KiCad installation",
@@ -91,6 +115,7 @@ class Desktop(QMainWindow):
         "route": "Preparing the routing preview",
         "compare": "Drawing the preview",
         "apply": "Saving the routing to the KiCad board",
+        "undo": "Putting back the board from before the Apply",
         "verify": "Checking the saved board with KiCad",
         "export": "Making the fabrication package",
     }
@@ -180,7 +205,7 @@ class Desktop(QMainWindow):
             "Open KiCad project",
             self.open_project,
             header,
-            primary=not self.location.is_file(),
+            keys="Ctrl+O",
         )
         self.cancel_button = self.button("Cancel job", self.cancel, header)
         self.cancel_button.setEnabled(False)
@@ -191,12 +216,23 @@ class Desktop(QMainWindow):
         kept = self.busy.sizePolicy()
         kept.setRetainSizeWhenHidden(True)
         self.busy.setSizePolicy(kept)
+        self.busy.setAccessibleName("A job is running")
         self.busy.hide()
         structure.addWidget(self.busy)
+        told = QHBoxLayout()
+        self.failed = QLabel("!  Not done")
+        self.failed.setObjectName("failed")
+        self.failed.hide()
+        told.addWidget(self.failed, 0, Qt.AlignmentFlag.AlignTop)
         self.status = QLabel("Ready")
         self.status.setObjectName("status")
         self.status.setWordWrap(True)
-        structure.addWidget(self.status)
+        self.status.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.LinksAccessibleByMouse
+        )
+        told.addWidget(self.status, 1)
+        structure.addLayout(told)
         self._requirements()
         self._design()
         self._layout()
@@ -205,7 +241,7 @@ class Desktop(QMainWindow):
         tools = self.menuBar().addMenu("Tools")
         tools.addAction(
             "Write the routing policy without routing",
-            lambda: self.start("configure-layout", self.policy_ready),
+            lambda: self.start_on_project("configure-layout", self.policy_ready),
         )
         tools.addAction("Export toolchain diagnostics", self.diagnostics)
         self.kicad_button = KiCadButton(
@@ -216,6 +252,11 @@ class Desktop(QMainWindow):
         self.in_kicad.setChecked(self.kicad_button.shown)
         self.in_kicad.triggered.connect(self.show_in_kicad)
         self.menuBar().addMenu("Help").addAction("About AutoPCB", self.about)
+        for index in range(self.tabs.count()):
+            keys = QKeySequence(f"Ctrl+{index + 1}")
+            self.tabs.setTabToolTip(index, self.named(self.tabs.tabText(index), keys))
+            QShortcut(keys, self, lambda tab=index: self.tabs.setCurrentIndex(tab))
+        self.tabs.currentChanged.connect(self.show_next_step)
         self.tabs.setCurrentIndex(2)
         if self.location.is_file():
             self.select_project(self.location)
@@ -247,6 +288,7 @@ class Desktop(QMainWindow):
 
     def show_in_kicad(self, wanted: bool) -> None:
         """Add the button to KiCad's PCB editor, or take it out."""
+        failed = False
         try:
             if wanted:
                 self.kicad_button.add()
@@ -258,9 +300,9 @@ class Desktop(QMainWindow):
                 self.kicad_button.remove()
                 message = "Removed. KiCad drops the button when it starts again."
         except OSError as error:
-            message = str(error)
+            message, failed = str(error), True
         self.in_kicad.setChecked(self.kicad_button.shown)
-        self.status.setText(message)
+        self.say(message, failed=failed)
 
     @staticmethod
     def _panel(title: str, parent: QWidget | None) -> tuple[QWidget, QVBoxLayout]:
@@ -277,7 +319,12 @@ class Desktop(QMainWindow):
         layout.addWidget(label)
         return widget, layout
 
-    def button(self, text, handler, layout, *, primary=False):
+    @staticmethod
+    def named(text: str, keys: QKeySequence) -> str:
+        """A tooltip that names the keys of a command as this system writes them."""
+        return f"{text} ({keys.toString(QKeySequence.SequenceFormat.NativeText)})"
+
+    def button(self, text, handler, layout, *, primary=False, keys=""):
         """Add a push button to a layout.
 
         Inputs:
@@ -285,11 +332,15 @@ class Desktop(QMainWindow):
             handler: Called when the button is clicked.
             layout: Layout that receives the button.
             primary: Whether the button is the tab's next step, which stands out.
+            keys: Keys that press the button while it is on screen, such as ``Ctrl+O``.
         Outputs:
             The button.
         """
         button = QPushButton(text)
         button.setProperty("primary", primary)
+        if keys:
+            button.setShortcut(QKeySequence(keys))
+            button.setToolTip(self.named(text, button.shortcut()))
         button.clicked.connect(handler)
         layout.addWidget(button)
         return button
@@ -301,6 +352,13 @@ class Desktop(QMainWindow):
         button.style().unpolish(button)
         button.style().polish(button)
 
+    def show_next_step(self) -> None:
+        """Let one button stand out: that of the tab, or the one that opens a project."""
+        opened = not self.location.is_dir()
+        self.stand_out(self.open_button, not opened and self.tabs.currentIndex() > 1)
+        for button in (self.verify_button, self.checked_button):
+            self.stand_out(button, opened)
+
     def offer_apply(self, ready: bool) -> None:
         """Allow applying a preview, and make that or a new preview the next step.
 
@@ -311,23 +369,42 @@ class Desktop(QMainWindow):
         self.stand_out(self.apply_button, ready)
         self.stand_out(self.preview_button, not ready)
 
+    @staticmethod
+    def moment(time: str) -> str:
+        """An ISO 8601 time as date and time of day on this computer."""
+        return f"{datetime.fromisoformat(time).astimezone():%Y-%m-%d %H:%M}"
+
+    def offer_undo(self, step: dict | None) -> None:
+        """Allow undoing the Apply that wrote the saved board, if one did.
+
+        Inputs:
+            step: ``undo`` of an inspect report.
+        """
+        self.undoable = step
+        self.undo_button.setEnabled(bool(step))
+        self.undo_button.setToolTip(
+            "Puts back the board from before the Apply of "
+            f"{self.moment(step['applied_at'])} and keeps a copy of the present one."
+            if step
+            else "There is no Apply to undo on this board."
+        )
+
     def _requirements(self):
         """Build the New board tab: the requirements text and its three buttons."""
         page, box = self._panel("What should the board do?", self)
-        self.requirements = QPlainTextEdit()
+        self.requirements = QPlainTextEdit(tabChangesFocus=True)
+        page.findChild(QLabel).setBuddy(self.requirements)
         self.requirements.setPlaceholderText(
             "Describe the circuit, supply voltage and layer count. Give exact board "
             "dimensions if required.\n\nThe offline catalog covers an I2C temperature "
             "sensor and a full-speed USB Type-B breakout. For any other circuit, draw "
             "the schematic in KiCad, place the parts, and open the project here."
         )
-        if self.workspace.requirements.is_file():
-            try:
-                self.requirements.setPlainText(
-                    self.workspace.requirements.read_text(encoding="utf-8-sig")
-                )
-            except (OSError, UnicodeError) as error:
-                self.status.setText(str(error))
+        self.requirements_file = RequirementsFile(self.workspace.requirements)
+        try:
+            self.requirements.setPlainText(self.requirements_file.read())
+        except (OSError, UnicodeError) as error:
+            self.say(str(error), failed=True)
         box.addWidget(self.requirements, 1)
         buttons = QHBoxLayout()
         self.button("Fill in an example", self.fill_in_example, buttons)
@@ -338,9 +415,13 @@ class Desktop(QMainWindow):
         self.tabs.addTab(page, "New board")
 
     def _design(self):
-        """Build the Design tab: the proposal text and the draft and create buttons."""
+        """Build the Proposal tab: its text and the draft and create buttons."""
         page, box = self._panel("Proposed parts and connections", self)
         self.proposal = QPlainTextEdit(readOnly=True)
+        page.findChild(QLabel).setBuddy(self.proposal)
+        self.proposal.setPlaceholderText(
+            "Describe a board on the New board tab. The proposed parts appear here."
+        )
         box.addWidget(self.proposal, 1)
         buttons = QHBoxLayout()
         buttons.addStretch()
@@ -353,7 +434,7 @@ class Desktop(QMainWindow):
         )
         self.create_button.setEnabled(False)
         box.addLayout(buttons)
-        self.tabs.addTab(page, "Design")
+        self.tabs.addTab(page, "Proposal")
 
     def _layout(self):
         """Build the Layout tab: preview controls above the saved and preview boards."""
@@ -361,22 +442,33 @@ class Desktop(QMainWindow):
         box = QVBoxLayout(page)
         bar = QHBoxLayout()
         self.button(
-            "Load saved board", lambda: self.start("inspect", self.show_saved), bar
+            "Load saved board",
+            lambda: self.start_on_project("inspect", self.show_saved),
+            bar,
+            keys="F5",
         )
         self.move_parts = QCheckBox("Let routing move parts, also locked ones")
         self.move_parts.setToolTip(
             "The placement setting of the routing policy can keep locked parts, "
             "through-hole parts or a board side in place."
         )
-        bar.addWidget(self.move_parts)
         bar.addStretch()
-        self.preview_button = self.button("Preview routing", self.preview_route, bar)
+        self.preview_button = self.button(
+            "Preview routing", self.preview_route, bar, keys="Ctrl+R"
+        )
         self.resume = self.button("Resume preview", self.resume_preview, bar)
         self.apply_button = self.button("Apply preview", self.apply_preview, bar)
         self.resume.setEnabled(False)
         self.offer_apply(False)
         self.preview_button.setEnabled(False)
         box.addLayout(bar)
+        # Beside the buttons these would keep the window from getting narrow.
+        below = QHBoxLayout()
+        below.addWidget(self.move_parts)
+        below.addStretch()
+        self.undo_button = self.button("Undo apply", self.undo_apply, below)
+        self.offer_undo(None)
+        box.addLayout(below)
         split = QSplitter()
         original, a = self._panel("Saved", self)
         candidate, b = self._panel("Preview", self)
@@ -388,23 +480,37 @@ class Desktop(QMainWindow):
             "result here while it runs. The saved board stays as it is until you apply "
             "the preview."
         )
+        self.before_title.setBuddy(self.before)
+        self.after_title.setBuddy(self.after)
         self.before.link(self.after)
         a.addWidget(self.before, 1)
         b.addWidget(self.after, 1)
         split.addWidget(original)
         split.addWidget(candidate)
+        # Equal shares; without them the longer title gets the wider board.
+        split.setSizes([1000, 1000])
         box.addWidget(split, 1)
-        legend = QLabel(
-            '<span style="color:#f08a68">●</span>&nbsp;Front&nbsp;tracks &nbsp; '
-            '<span style="color:#67c5df">●</span>&nbsp;Back&nbsp;tracks &nbsp; '
-            '<span style="color:#b7a1d8">●</span>&nbsp;Inner&nbsp;tracks &nbsp; '
-            '<span style="color:#c3a05b">●</span>&nbsp;Pads&nbsp;and&nbsp;vias &nbsp; '
-            '<span style="color:#d94fc0">●</span>&nbsp;Still&nbsp;open &nbsp; · &nbsp; '
-            "Copper fills hidden &nbsp; · &nbsp; Scroll to zoom, double-click or "
-            "press Home to see the whole board"
+        copper = BoardColors.copper
+        dots = " &nbsp; ".join(
+            f'<span style="color:{color}">●</span>&nbsp;{name.replace(" ", "&nbsp;")}'
+            for color, name in (
+                (copper("F.Cu"), "Front tracks"),
+                (copper("B.Cu"), "Back tracks"),
+                (copper("In1.Cu"), "Inner tracks"),
+                (BoardColors.PAD, "Pads and vias"),
+                (BoardColors.OPEN, "Still open"),
+            )
         )
-        legend.setWordWrap(True)
-        box.addWidget(legend)
+        self.legend = QLabel(
+            f"{dots} &nbsp; · &nbsp; Copper fills hidden &nbsp; · &nbsp; Scroll to zoom "
+            "or press + and −, double-click or press Home to see the whole board"
+        )
+        self.legend.setStyleSheet(
+            f"background: {BoardColors.HOLE}; color: {BoardColors.LABEL}; "
+            "padding: 4px 8px;"
+        )
+        self.legend.setWordWrap(True)
+        box.addWidget(self.legend)
         self.tabs.addTab(page, "Layout")
 
     def _verify(self):
@@ -412,17 +518,19 @@ class Desktop(QMainWindow):
         page = QWidget(self)
         box = QVBoxLayout(page)
         bar = QHBoxLayout()
-        self.verdict = QLabel(self.CHECKS)
+        self.last_check = LastCheck(self.CHECKS)
+        self.verdict = QLabel(self.last_check())
+        self.verdict.setWordWrap(True)
         self.verdict.setProperty("section", True)
         bar.addWidget(self.verdict, 1)
-        self.button(
+        self.verify_button = self.button(
             "Run independent verification",
-            lambda: self.start("verify", self.findings_ready),
+            lambda: self.start_on_project("verify", self.findings_ready),
             bar,
-            primary=True,
         )
         box.addLayout(bar)
         self.findings = QTreeWidget()
+        self.verdict.setBuddy(self.findings)
         self.findings.setHeaderLabels(("Check", "Finding", "Location"))
         header = self.findings.header()
         header.setStretchLastSection(False)
@@ -430,7 +538,14 @@ class Desktop(QMainWindow):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.findings.itemActivated.connect(self.finding_selected)
+        self.findings.itemClicked.connect(self.finding_selected)
         box.addWidget(self.findings, 1)
+        self.guide = QLabel(self.GUIDE, openExternalLinks=True, wordWrap=True)
+        self.guide.setTextInteractionFlags(
+            Qt.TextInteractionFlag.LinksAccessibleByMouse
+            | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
+        )
+        box.addWidget(self.guide)
         self.tabs.addTab(page, "Verify")
 
     def _export(self):
@@ -445,17 +560,31 @@ class Desktop(QMainWindow):
         self.package_button.setEnabled(False)
         bar.addStretch()
         self.button("Export draft package", lambda: self.export(True), bar)
-        self.button(
-            "Export checked package", lambda: self.export(False), bar, primary=True
+        self.checked_button = self.button(
+            "Export checked package", lambda: self.export(False), bar
         )
         box.addLayout(bar)
         self.exports = QPlainTextEdit(readOnly=True)
+        page.findChild(QLabel).setBuddy(self.exports)
         self.exports.setPlaceholderText(
             "A draft package can be made at any time and lists what still blocks "
             "production. A checked package needs passing checks and an electrical review."
         )
         box.addWidget(self.exports, 1)
         self.tabs.addTab(page, "Export")
+
+    def start_on_project(self, action, callback, *options) -> None:
+        """Run an action on the open project, or ask for a project without one.
+
+        A window that was started on the folder of a project works with that.
+
+        Inputs:
+            action, callback, options: as for ``start``.
+        """
+        if self.location.is_dir() and not ProjectPaths.entries(self.location):
+            self.say("Open a KiCad project first.", failed=True)
+        else:
+            self.start(action, callback, *options)
 
     def start(self, action, callback=None, *options):
         """Run one CLI action as a child process.
@@ -482,9 +611,9 @@ class Desktop(QMainWindow):
         self.busy.show()
         if action == "inspect":
             self.before.tell("The saved board appears here once it is loaded.")
-        self.cancel_button.setEnabled(
-            action in ("doctor", "propose", "inspect", "route", "compare", "verify")
-        )
+        elif action == "verify":
+            self.verdict.setText(self.last_check(running=True))
+        self.cancel_button.setEnabled(action in self.CANCELLABLE)
         self.open_button.setEnabled(False)
         self._launch(self.process, action, *options)
         return True
@@ -521,9 +650,14 @@ class Desktop(QMainWindow):
             program = str(Path(program).with_stem("AutoPCB"))
         process.start(program, [*invocation, *arguments, action, *map(str, options)])
 
-    def notice(self, text: str) -> None:
-        """Show a message while a job runs, for long enough to read it."""
+    def say(self, text: str, *, failed: bool = False) -> None:
+        """Show a message in the status line, with a sign when something was not done."""
         self.status.setText(text)
+        self.failed.setVisible(failed)
+
+    def notice(self, text: str, *, failed: bool = False) -> None:
+        """Show a message while a job runs, for long enough to read it."""
+        self.say(text, failed=failed)
         self.noticed.start()
 
     def show_activity(self) -> None:
@@ -534,12 +668,13 @@ class Desktop(QMainWindow):
         text = f"{self.activity}   {minutes}:{seconds:02d}"
         if self.action == "route":
             text += "   Cancel keeps the best board so far."
-        self.status.setText(text)
+        self.say(text)
 
     def _idle(self) -> None:
         """Show that no job runs."""
         self.clock.stop()
         self.busy.hide()
+        self.verdict.setText(self.last_check())
         self.cancel_button.setEnabled(False)
         self.open_button.setEnabled(True)
         if sys.platform != "win32":
@@ -646,22 +781,23 @@ class Desktop(QMainWindow):
             _exit_status: Qt exit status; unused.
         """
         raw = bytes(self.process.readAllStandardOutput()).decode("utf-8", "replace")
+        raw = raw.replace(ElectricalReview.MISSING, self.REVIEW)
         self.engine_message()
         error = self.partial.decode("utf-8", "replace").strip() or self.problem
         self._idle()
         if self.cancelled:
-            self.stopped("Job cancelled. Saved design left intact.")
+            self.stopped(self.CANCELLED)
             return
         try:
             result = json.loads(raw)
         except ValueError:
-            self.stopped(error or f"Job stopped with exit code {code}.")
+            self.stopped(error or "The job ended without a result. Run it again.")
             return
         status = result.get("status", "Result available")
         summary = result.get("error") or self.STATUS.get(
             status, status.replace("_", " ").capitalize()
         )
-        self.status.setText(summary)
+        self.say(summary)
         callback = self.callbacks.get(self.action)
         if callback and (
             not code
@@ -698,7 +834,11 @@ class Desktop(QMainWindow):
             self.offers = []
         elif self.action == "compare" and self.ended:
             why = self.ended
-        self.status.setText(why)
+        elif self.action == "export":
+            self.show_package(None, why)
+        if self.action == "inspect":
+            self.before.tell(why)
+        self.say(why, failed=why != self.CANCELLED)
         if self.offers and self.action in ("route", "compare"):
             offer = self.offers.pop(0)
             more_to_try = True if offer[0] == self.run_id else None
@@ -732,14 +872,17 @@ class Desktop(QMainWindow):
             loaded: Called with the inspect report instead of ``show_saved``.
         """
         self.location = target.resolve()
-        self.stand_out(self.open_button, False)
+        self.show_next_step()
         self.preview_button.setEnabled(False)
         self.project_label.setText(self.location.name)
         self.run_id = self.reviewed = None
         self.offer_apply(False)
+        self.offer_undo(None)
         self.resume.setEnabled(False)
         self.findings.clear()
-        self.verdict.setText(self.CHECKS)
+        self.last_check = LastCheck(self.CHECKS)
+        self.verdict.setText(self.last_check())
+        self.show_package(None, "")
         self.unrouted = []
         self.before_title.setText("Saved")
         self.after_title.setText("Preview")
@@ -749,14 +892,17 @@ class Desktop(QMainWindow):
         self.start("inspect", loaded or self.show_saved)
         self.selected.emit(self.location)
 
-    def show_saved(self, result):
+    def show_saved(self, result, said=""):
         """Show the saved board and its size, and say whether it can be routed.
 
         Inputs:
             result: Inspect report.
+            said: What to say instead, after a job that replaced the board.
         """
         geometry = result["geometry"]
         self.unrouted = []
+        self.last_check.loaded = result["inputs"]
+        self.verdict.setText(self.last_check())
         opens = self.count(geometry["open_connections"])
         self.before_title.setText(f"Saved · {opens}")
         named = filter(None, (self.location.name, BoardFrame.size(geometry)))
@@ -764,6 +910,7 @@ class Desktop(QMainWindow):
         self.before.tell("The saved board has nothing to show yet.")
         self.before.show_board(geometry)
         self.preview_button.setEnabled(result["schematic"])
+        self.offer_undo(result.get("undo"))
         if not result["schematic"]:
             name = self.location.with_suffix(".kicad_sch").name
             text = (
@@ -778,12 +925,22 @@ class Desktop(QMainWindow):
         else:
             text = f"The saved board is loaded. It has {opens}."
         # Windows tells only by trying whether a folder takes a new file.
+        protected = ""
         if not QTemporaryFile(str(self.location.with_name(".autopcb-XXXXXX"))).open():
-            text += (
-                " Its folder is write-protected, so Apply cannot save there. Copy the "
+            protected = (
+                "Its folder is write-protected, so Apply cannot save there. Copy the "
                 "project to a folder of your own and open the copy."
             )
-        self.status.setText(text)
+        self.say(said or f"{text} {protected}".strip())
+        if (kept := result.get("kept_preview")) and not self.reviewed:
+            self.parts_fixed = kept["keep_placement"]
+            ended = self.moment(kept["ended_at"])
+            note = (
+                f"{said} The preview is still there."
+                if said
+                else f"An earlier run left this preview on {ended}."
+            )
+            self.route_ready(kept, f"{note} {protected}".strip())
 
     @staticmethod
     def open_connections(before: int, after: int) -> str:
@@ -808,7 +965,14 @@ class Desktop(QMainWindow):
         """
         board = self.location.with_suffix(".kicad_pcb")
         lock = board.with_name(f"~{board.name}.lck")
-        if not lock.exists() or OpenBoards(self.EDITOR_ANSWERS_S)(board):
+        if not lock.exists():
+            return True
+        said = self.status.text()
+        self.say("Asking KiCad whether it has the board open…")
+        self.status.repaint()
+        answers = OpenBoards(self.EDITOR_ANSWERS_S)(board)
+        self.say(said)
+        if answers:
             return True
         box = QMessageBox(self)
         box.setWindowTitle("The board is open in KiCad")
@@ -830,23 +994,45 @@ class Desktop(QMainWindow):
         """Save the requirements text to the workspace, asking before it replaces a file."""
         target = self.workspace.requirements
         question = "Replace saved requirements?"
-        if target.exists() and not self._may_save(question, str(target)):
-            return
+        if not target.exists() or self._may_save(question, str(target)):
+            self._write_requirements()
+
+    def _write_requirements(self) -> bool:
+        """Write the requirements to their file, and tell whether that worked."""
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(
-                self.requirements.toPlainText().strip() + "\n", encoding="utf-8"
-            )
+            self.requirements_file.save(self.requirements.toPlainText())
         except OSError as error:
-            self.notice(str(error))
-            return
+            self.notice(str(error), failed=True)
+            return False
         self.notice("Saved to data/requirements.txt.")
+        return True
+
+    def _may_discard(self) -> bool:
+        """Offer to save requirements that closing would lose; False to stay open."""
+        text = self.requirements.toPlainText()
+        if text == self.EXAMPLE or not self.requirements_file.unsaved(text):
+            return True
+        button = QMessageBox.StandardButton
+        choice = QMessageBox.question(
+            self,
+            "Requirements not saved",
+            "Save the requirements?",
+            button.Save | button.Discard | button.Cancel,
+        )
+        if choice == button.Save:
+            return self._write_requirements()
+        return choice == button.Discard
 
     def propose(self):
         """Run the propose job on the requirements text.
 
         The proposal and a schematic draft are written to temporary files.
         """
+        if not self.requirements.toPlainText().strip():
+            self.say(
+                "Describe your board first, or press Fill in an example.", failed=True
+            )
+            return
         base = Path(self.temp.name)
         identifier = uuid4().hex
         text = base / f"{identifier}.txt"
@@ -873,7 +1059,7 @@ class Desktop(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.schematic_draft)))
 
     def proposal_ready(self, result):
-        """Show a proposal in the Design tab.
+        """Show a proposal in the Proposal tab.
 
         Inputs:
             result: Proposal report. Creating a project is enabled for a proposed design
@@ -914,7 +1100,7 @@ class Desktop(QMainWindow):
             result["status"] == "proposed" and self.schematic_draft.is_file()
         )
         if result["status"] != "proposed":
-            self.status.setText(
+            self.say(
                 "The requirements leave open questions, listed at the end. Answer them "
                 "on the New board tab and propose again."
             )
@@ -922,10 +1108,17 @@ class Desktop(QMainWindow):
 
     def create(self):
         """Ask for a project name and create the approved proposal as a KiCad project."""
-        name, accepted = QInputDialog.getText(
-            self, "Name the new KiCad project", "Project name"
+        dialog = QInputDialog(self)
+        dialog.setWindowTitle("Name the new KiCad project")
+        dialog.setLabelText("Project name")
+        dialog.setOkButtonText("Create project")
+        ok = dialog.findChild(QDialogButtonBox).button(
+            QDialogButtonBox.StandardButton.Ok
         )
-        if accepted and name and self.proposal_file is not None and self.proposal_id:
+        ok.setEnabled(False)
+        dialog.textValueChanged.connect(lambda text: ok.setEnabled(bool(text.strip())))
+        accepted, name = dialog.exec(), dialog.textValue().strip()
+        if accepted and self.proposal_file is not None and self.proposal_id:
             self.start(
                 "create",
                 self.created,
@@ -947,9 +1140,7 @@ class Desktop(QMainWindow):
         def loaded(inspected):
             """Show the new board and say where its files are."""
             self.show_saved(inspected)
-            self.status.setText(
-                f"{self.status.text()} Its KiCad project is in {project.parent}."
-            )
+            self.say(f"{self.status.text()} Its KiCad project is in {project.parent}.")
 
         self.select_project(project, loaded)
 
@@ -991,12 +1182,14 @@ class Desktop(QMainWindow):
             self.parts_fixed = not self.move_parts.isChecked()
         return started
 
-    def route_ready(self, result):
+    def route_ready(self, result, note=""):
         """Handle a routing preview report.
 
         Inputs:
-            result: Report of the preview. A preview with fewer opens than the saved board
-                is compared with it. The status says how the run ended.
+            result: Report of the preview, or the ``kept_preview`` of an inspect report. A
+                preview with fewer opens than the saved board is compared with it. The
+                status says how the run ended.
+            note: What to say before the outcome.
         """
         self.run_id = result["run_id"]
         self.cautions = self.ended = ""
@@ -1006,19 +1199,21 @@ class Desktop(QMainWindow):
             result.get("best_preview_opens"),
         )
         self.resume.setEnabled(result["status"] != "preview_zero_opens")
-        note = result.get("failure", "")
+        failure = result.get("failure", "")
         if not isinstance(before, int) or not isinstance(after, int):
-            self.status.setText(
-                note or self.why_open(result) or "The board could not be read."
+            self.say(
+                failure or self.why_open(result) or "The board could not be read.",
+                failed=True,
             )
             return
         more_to_try = {"paused": True, "stalled": False}.get(result["status"])
         outcome = RunOutcome(before, after, more_to_try, self.parts_fixed)()
         if after < before:
-            self.review((self.run_id, before, after), f"{outcome} {note}".strip())
+            told = " ".join(filter(None, (note, outcome, failure)))
+            self.review((self.run_id, before, after), told)
             return
         self.show_counts(before, after)
-        self.status.setText(f"{outcome} {note or self.why_open(result)}".strip())
+        self.say(f"{outcome} {failure or self.why_open(result)}".strip())
 
     def show_counts(self, before: int, after: int) -> None:
         """Name the open connections of the saved board and the preview above them."""
@@ -1065,7 +1260,7 @@ class Desktop(QMainWindow):
             )
         )
         checked = self.board_check(result["measured"])
-        self.status.setText(
+        self.say(
             " ".join(
                 filter(
                     None, (note, self.why_open(result), checked, drawn, self.cautions)
@@ -1171,26 +1366,56 @@ class Desktop(QMainWindow):
                 the board before, and whether a KiCad window that has the board open
                 shows it.
         """
-        copy = Path(result["preimage"])
         outcome = self.open_connections(result["saved_opens"], result["preview_opens"])
+        self.board_replaced(
+            result, "Saved to the KiCad board.", outcome, "Undo apply puts it back."
+        )
+
+    def undo_apply(self):
+        """Put back the board from before the Apply that wrote the saved one.
+
+        That can be taken back too, so there is no question. The copy names the Apply, so
+        that a board which another window has changed since stays as it is.
+        """
+        if self.undoable:
+            copy = Path(self.undoable["preimage"]).name
+            self.start("undo", self.undone, copy)
+
+    def undone(self, result):
+        """Reload the board that came back.
+
+        Inputs:
+            result: Undo report with the time of the Apply, and as after an Apply the copy
+                of the board before and what KiCad shows.
+        """
+        when = self.moment(result["applied_at"])
+        said = f"The board from before the Apply of {when} is saved again."
+        self.board_replaced(result, said)
+
+    def board_replaced(self, result, said: str, outcome="", way_back="") -> None:
+        """Load the saved board again and say what a job did to it.
+
+        Inputs:
+            result: Apply or undo report.
+            said: What the job did.
+            outcome: How the open connections changed.
+            way_back: How to get the board before again.
+        """
+        copy = Path(result["preimage"])
         window = {
             None: "",
-            True: " KiCad shows it.",
-            False: " Choose File > Revert in KiCad now: its window still shows the old "
+            True: "KiCad shows it.",
+            False: "Choose File > Revert in KiCad now: its window still shows the old "
             "board, and saving there would put it back.",
         }[result["shown_in_kicad"]]
-
-        def loaded(inspected):
-            """Show the reloaded board and the outcome of the save."""
-            self.show_saved(inspected)
-            self.status.setText(
-                f"Saved to the KiCad board.{window} {outcome} The board before is kept "
-                f"as {copy.name} in {copy.parent}."
-            )
-
-        self.select_project(self.location, loaded)
+        kept = f"The replaced board is kept as {copy.name} in {copy.parent}."
+        texts = (said, window, outcome, kept, way_back, result.get("record_error"))
+        told = " ".join(filter(None, texts))
+        self.select_project(
+            self.location, lambda inspected: self.show_saved(inspected, told)
+        )
         if window:
-            self.notice(window.strip())
+            self.notice(window)
 
     def findings_ready(self, result):
         """List what a verification found in the Verify tab, one row for each message.
@@ -1200,25 +1425,34 @@ class Desktop(QMainWindow):
                 place below it. A location is in mm.
         """
         found = VerificationFindings(result)
-        self.verdict.setText(found.summary())
+        self.last_check.found(result, datetime.now())
+        self.verdict.setText(self.last_check())
         self.findings.clear()
         for row in found.rows():
             several = len(row.places) > 1
             message = row.message + (f"   ×{len(row.places)}" if several else "")
-            item = self._finding(row.check, message, *row.places[0], row.on_board)
+            item = self._finding(row.label, message, *row.places[0], row.on_board)
             if several:
                 item.setText(2, "")
-                item.setData(0, Qt.ItemDataRole.UserRole, None)
                 for place in row.places:
                     item.addChild(self._finding("", place[0], *place, row.on_board))
             self.findings.addTopLevelItem(item)
+        if self.last_check.newer and not self.reviewed:
+            said = self.status.text()
+
+            def loaded(inspected):
+                """Draw the board that was checked, and say again what was found."""
+                self.show_saved(inspected)
+                self.say(said)
+
+            self.start("inspect", loaded)
 
     @staticmethod
     def _finding(check, message, names, point, on_board) -> QTreeWidgetItem:
         """A row of the findings list.
 
         Inputs:
-            check: Name of the check.
+            check: How serious it is and which check found it.
             message: What was found.
             names: Names of the items at the place, or an empty text.
             point: The place as (x, y) in mm, or None.
@@ -1227,16 +1461,18 @@ class Desktop(QMainWindow):
         place = f"{point[0]:.3f}, {point[1]:.3f} mm" if point else ""
         item = QTreeWidgetItem((check, message, place))
         item.setToolTip(1, "\n".join(filter(None, (message, names))))
-        if point and on_board:
-            item.setData(0, Qt.ItemDataRole.UserRole, point)
+        if point:
+            item.setData(0, Qt.ItemDataRole.UserRole, point if on_board else ())
         return item
 
     def finding_selected(self, item, _column):
-        """Show the Layout tab and mark the location of the selected finding."""
+        """Mark the place of a finding, or the first of several, on the Layout tab."""
         point = item.data(0, Qt.ItemDataRole.UserRole)
-        if point is not None:
+        if point:
             self.tabs.setCurrentIndex(2)
             self.before.locate(*point)
+        elif point is not None:
+            self.say("This place is on the schematic. Open it in KiCad.")
 
     def export(self, draft):
         """Run the export job.
@@ -1245,11 +1481,18 @@ class Desktop(QMainWindow):
             draft: True for the draft package, False for the checked package.
         """
         options = ("--draft",) if draft else ()
-        self.start(
-            "export",
-            self.exported,
-            *options,
-        )
+        self.start_on_project("export", self.exported, *options)
+
+    def show_package(self, folder: str | None, text: str) -> None:
+        """Show a package, or why there is none, in the Export tab.
+
+        Inputs:
+            folder: Folder of the package, which its button opens, or None.
+            text: What to say about it.
+        """
+        self.package = folder
+        self.package_button.setEnabled(folder is not None)
+        self.exports.setPlainText(text)
 
     def exported(self, result) -> None:
         """Say where the package is, what is left to do and which files it has.
@@ -1257,14 +1500,14 @@ class Desktop(QMainWindow):
         Inputs:
             result: Export report with the manifest of the package.
         """
-        self.package = result["package"]
-        self.package_button.setEnabled(True)
+        folder = result["package"]
         left = [f"  • {text}" for text in (*result["blockers"], self.UNTESTED)]
         files = sorted(result["artifacts"])
-        self.exports.setPlainText(
+        self.show_package(
+            folder,
             "\n".join(
                 [
-                    f"Package folder: {self.package}",
+                    f"Package folder: {folder}",
                     "",
                     "Before production:",
                     *left,
@@ -1272,14 +1515,12 @@ class Desktop(QMainWindow):
                     f"{len(files)} files, listed with their SHA-256 in manifest.json:",
                     *(f"  {name}" for name in files),
                 ]
-            )
+            ),
         )
 
     def policy_ready(self, result) -> None:
         """Say where the new routing policy is."""
-        self.status.setText(
-            f"The routing policy is ready to review: {result['policy']}"
-        )
+        self.say(f"The routing policy is ready to review: {result['policy']}")
 
     def diagnostics(self):
         """Ask for a file and save the toolchain diagnostics to it."""
@@ -1292,7 +1533,7 @@ class Desktop(QMainWindow):
         if target:
             self.start(
                 "doctor",
-                lambda _: self.status.setText("Toolchain diagnostics saved."),
+                lambda _: self.say("Toolchain diagnostics saved."),
                 "--output",
                 target,
             )
@@ -1316,9 +1557,16 @@ class Desktop(QMainWindow):
         )
 
     def closeEvent(self, event):
-        """Refuse to close while a job runs, otherwise remove the temporary files."""
+        """Stay open while a job runs or text would be lost, else remove the temporary files."""
         if self.process.state() != QProcess.ProcessState.NotRunning:
-            self.notice("Wait for the active job or cancel it before closing.")
+            self.notice(
+                "Wait for the active job or cancel it before closing."
+                if self.cancel_button.isEnabled()
+                else "Wait until the job has ended, then close."
+            )
+            event.ignore()
+            return
+        if not self._may_discard():
             event.ignore()
             return
         self.viewer.kill()
@@ -1359,6 +1607,26 @@ class SignalQuit:
         QApplication.exit()
 
 
+class UnexpectedError:
+    """Shows an error in the window that no part of the program expected.
+
+    The traceback still goes to the console, which the installed Windows program lacks.
+    """
+
+    def __init__(self, window: Desktop):
+        """Show errors in this window."""
+        self.window = window
+
+    def __call__(self, kind, error, trace) -> None:
+        """Print an error and say its reason; the arguments are those of ``sys.excepthook``."""
+        if sys.stderr:
+            traceback.print_exception(kind, error, trace)
+        self.window.say(
+            f"Something went wrong: {error or kind.__name__}. Try it again.",
+            failed=True,
+        )
+
+
 class DesktopLauncher:
     """Starts the Qt application and shows the desktop window."""
 
@@ -1369,10 +1637,12 @@ class DesktopLauncher:
         QMenuBar::item:selected, QMenu::item:enabled:selected,
         QComboBox::item:selected { background: #285b50; color: #f9fffb; }
         QMenu::item:disabled { color: #74867d; }
-        QLabel#title { font-size: 26px; font-weight: 750; padding-right: 16px; }
+        QLabel#title { font-size: 16px; font-weight: 750; padding-right: 16px; }
         QLabel#projectLabel { color: #46635a; font-size: 14px; }
         QLabel#status { color: #204639; font-size: 14px; }
-        QLabel[section="true"] { font-size: 15px; font-weight: 660; padding: 6px 0; }
+        QLabel#failed { background: #d9a441; color: #152621; font-size: 14px;
+            font-weight: 600; padding: 0 8px; border-radius: 6px; }
+        QLabel[section="true"] { font-size: 18px; font-weight: 660; padding: 6px 0; }
         QPushButton { background: #f8faf6; border: 1px solid #aac0b4;
             padding: 8px 16px; border-radius: 6px; }
         QPushButton:hover { background: #dcece2; }
@@ -1385,12 +1655,16 @@ class DesktopLauncher:
             background: #e4eae5; border-color: #c6d3cb; }
         QTabBar::tab { background: #e1eae4; padding: 10px 20px; color: #204639; }
         QTabBar::tab:selected { background: #285b50; color: #f9fffb; }
-        QPlainTextEdit, QTreeWidget { background: #fbfdf9; padding: 8px;
-            border: 1px solid #c3d2c6; }
+        QPlainTextEdit, QTreeWidget { background: #fbfdf9; padding: 7px;
+            border: 2px solid #c3d2c6; selection-background-color: #285b50;
+            selection-color: #f9fffb; }
+        QPlainTextEdit { placeholder-text-color: #5f6f68; }
+        QPlainTextEdit:focus, QTreeWidget:focus { border-color: #285b50; }
         QHeaderView::section { background: #eef1eb; border: none; padding: 5px;
             font-weight: 600; }
         QTabWidget::pane { border: 1px solid #c3d2c6; }
-        QGraphicsView { border: 1px solid #32483d; }
+        QGraphicsView { border: 2px solid #32483d; }
+        QGraphicsView:focus { border-color: #d9a441; }
         QProgressBar { background: #dde6df; border: none; max-height: 4px; }
         QProgressBar::chunk { background: #d9a441; }
     """
@@ -1440,8 +1714,9 @@ class DesktopLauncher:
         claim(window.location)
         window.selected.connect(claim)
         window.open()
+        sys.excepthook = UnexpectedError(window)
         if problem:
-            window.status.setText(problem)
+            window.say(problem, failed=True)
         if sys.platform != "win32":
             # On Windows Qt needs the paths again for each plugin that it loads.
             Native.prepare_tools()

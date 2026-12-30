@@ -204,14 +204,22 @@ class RunLock:
                     announced = True
                 time.sleep(min(0.25, remaining))
 
+    @staticmethod
+    def _open(path: Path):
+        """Open the lock file; the first run of a project makes the folder that holds it."""
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            return path.open("a+b")
+        except OSError as error:
+            raise OSError(
+                f"AutoPCB cannot write in {path.parent}: {error.strerror}. "
+                "Make the folder writable and try again."
+            ) from error
+
     @contextmanager
     def __call__(self, path: Path, *, wait_seconds: float = 0, progress=None):
-        """Use an OS-owned lock that is released even when the process is killed.
-
-        The first run of a project makes the folder that holds the lock.
-        """
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a+b") as handle:
+        """Use an OS-owned lock that is released even when the process is killed."""
+        with self._open(path) as handle:
             handle.seek(0, os.SEEK_END)
             if handle.tell() == 0:
                 handle.write(b"0")

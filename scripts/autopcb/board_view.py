@@ -7,9 +7,14 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QGraphicsScene, QGraphicsView
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsEllipseItem,
+    QGraphicsScene,
+    QGraphicsView,
+)
 
 from autopcb.board_picture import BoardColors, BoardFrame
 
@@ -85,7 +90,7 @@ class BoardView(QGraphicsView):
         self.setFocusPolicy(Qt.FocusPolicy.WheelFocus)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.highlight = None
+        self.highlight, self.located = None, QElapsedTimer()
 
     def tell(self, hint: str) -> None:
         """Show another hint from now on while there is no board."""
@@ -251,10 +256,13 @@ class BoardView(QGraphicsView):
             self.fit()
 
     def mouseDoubleClickEvent(self, event):
-        """Show the whole board again."""
+        """Show the whole board again, unless the click before it located a point."""
+        event.accept()
+        pause = QApplication.doubleClickInterval()
+        if self.located.isValid() and not self.located.hasExpired(pause):
+            return
         self.fit()
         self.share()
-        event.accept()
 
     def mouseMoveEvent(self, event):
         """Move the board, and the linked one with it, while it is dragged."""
@@ -263,9 +271,14 @@ class BoardView(QGraphicsView):
             self.share()
 
     def keyPressEvent(self, event):
-        """Show the whole board again on the Home key, and move it on the arrow keys."""
+        """Zoom on plus and minus, show the whole board on Home, move it on the arrows."""
         if event.key() == Qt.Key.Key_Home:
             self.fit()
+        elif event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Minus):
+            self.zoom(
+                event.key() == Qt.Key.Key_Plus,
+                QGraphicsView.ViewportAnchor.AnchorViewCenter,
+            )
         else:
             super().keyPressEvent(event)
         self.share()
@@ -285,11 +298,15 @@ class BoardView(QGraphicsView):
     def locate(self, x: float, y: float) -> None:
         """Mark a point and centre it, first zooming to a 14 mm square when the view is larger.
 
+        The mark is a pale ring on a wider dark one, so that it shows on every colour.
+
         Inputs:
             x: Horizontal position in mm.
             y: Vertical position in mm.
         """
         self.fitted = False
+        for view in filter(None, (self, self.linked)):
+            view.located.start()
         self.setFocus()
         if self.highlight:
             self.scene().removeItem(self.highlight)
@@ -297,6 +314,9 @@ class BoardView(QGraphicsView):
             x - 0.9, y - 0.9, 1.8, 1.8, QPen(QColor("#fff4bc"), 0.2)
         )
         self.highlight.setZValue(100)
+        dark = QGraphicsEllipseItem(self.highlight.rect(), self.highlight)
+        dark.setPen(QPen(self.HOLE, 0.5))
+        dark.setFlag(dark.GraphicsItemFlag.ItemStacksBehindParent)
         visible = self.mapToScene(self.viewport().rect()).boundingRect()
         if min(visible.width(), visible.height()) > 14:
             self.fitInView(
@@ -305,11 +325,17 @@ class BoardView(QGraphicsView):
         self.centerOn(QPointF(x, y))
         self.share()
 
-    def wheelEvent(self, event):
-        """Zoom by 15 percent per wheel step about the cursor."""
+    def zoom(self, closer: bool, about: QGraphicsView.ViewportAnchor) -> None:
+        """Zoom by 15 percent, in or out, about a place that stays where it is."""
         self.fitted = False
-        zoom = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
-        self.scale(zoom, zoom)
+        factor = 1.15 if closer else 1 / 1.15
+        self.setTransformationAnchor(about)
+        self.scale(factor, factor)
+
+    def wheelEvent(self, event):
+        """Zoom by one step about the cursor."""
+        self.zoom(
+            event.angleDelta().y() > 0, QGraphicsView.ViewportAnchor.AnchorUnderMouse
+        )
         self.share()
         event.accept()

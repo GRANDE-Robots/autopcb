@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime
 
 
 @dataclass
@@ -21,6 +22,48 @@ class Finding:
     severity: str
     on_board: bool = True
     places: list[tuple[str, tuple[float, float] | None]] = field(default_factory=list)
+
+    WORDS = {"blocked": "Switched off"}
+
+    @property
+    def label(self) -> str:
+        """How serious the finding is and which check made it, for the list."""
+        word = self.WORDS.get(self.severity, self.severity.capitalize())
+        return f"{word} · {self.check}"
+
+
+class LastCheck:
+    """The verdict of the last check of a project, and whether it still holds."""
+
+    def __init__(self, nothing: str):
+        """Start without a check, and show ``nothing`` as long as there is none."""
+        self.nothing = nothing
+        self.summary = self.checked = ""
+        self.inputs = self.loaded = None
+
+    def found(self, report: dict, at: datetime) -> None:
+        """Take over a new verify report that ended at a local time."""
+        self.summary = VerificationFindings(report).summary()
+        self.checked, self.inputs = f"{at:%Y-%m-%d %H:%M}", report["inputs"]
+
+    @property
+    def newer(self) -> bool:
+        """Whether the check read other files than the board on screen, if there is one."""
+        return self.loaded is not None and self.loaded != self.inputs
+
+    def __call__(self, *, running: bool = False) -> str:
+        """The verdict with its age.
+
+        Inputs:
+            running: Whether a new check is running.
+        """
+        if running:
+            old = f" The list is that of {self.checked}." if self.checked else ""
+            return f"Checking…{old}"
+        if not self.checked:
+            return self.nothing
+        changed = " · The files have changed since this check" if self.newer else ""
+        return f"{self.summary} · checked {self.checked}{changed}"
 
 
 class VerificationFindings:

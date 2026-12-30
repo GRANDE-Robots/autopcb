@@ -179,9 +179,11 @@ class MacAppTests(unittest.TestCase):
         self.assertEqual(self.info("1.2.3")["LSMinimumSystemVersion"], "14.4")
 
     def test_both_bundle_versions_are_the_release_number(self):
-        info = self.info("1.2.3.dev4")
-        self.assertEqual(info.get("CFBundleShortVersionString"), "1.2.3")
-        self.assertEqual(info.get("CFBundleVersion"), "1.2.3")
+        for version in ("1.2.3", "1.2.3.dev4", "1.2.3rc1", "1.2.3.post1"):
+            with self.subTest(version=version):
+                info = self.info(version)
+                self.assertEqual(info.get("CFBundleShortVersionString"), "1.2.3")
+                self.assertEqual(info.get("CFBundleVersion"), "1.2.3")
 
     def test_the_guides_name_the_minimum_that_the_app_declares(self):
         minimum = self.info("1.2.3")["LSMinimumSystemVersion"]
@@ -218,6 +220,15 @@ class WindowsInstallerTests(unittest.TestCase):
         app_id = re.search(r"^AppId=(.+)$", self.script(), re.MULTILINE).group(1)
         check = (PACKAGING / "check_windows_release.ps1").read_text(encoding="utf-8")
         self.assertIn(rf"\CurrentVersion\Uninstall\{app_id}_is1'", check)
+
+    def test_a_release_candidate_builds_with_numeric_file_versions(self):
+        module = packaging_module("build_desktop")
+        with tempfile.TemporaryDirectory(prefix="autopcb-version-") as folder:
+            resource = module.WindowsVersionResource()(
+                "1.2.3rc1", Path(folder) / "version.txt"
+            ).read_text(encoding="utf-8")
+        self.assertIn("filevers=(1, 2, 3, 0)", resource)
+        self.assertIn("StringStruct('ProductVersion', '1.2.3rc1')", resource)
 
     def test_the_programs_carry_the_version_company_product_and_copyright(self):
         module = packaging_module("build_desktop")

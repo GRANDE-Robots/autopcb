@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import shutil
 import struct
 import subprocess
@@ -36,7 +37,7 @@ class WindowsVersionResource:
             version: Project version; its release numbers become the file version.
             path: The file to write.
         Outputs:
-            ``path``. Raises ValueError when a release number is not a whole number.
+            ``path``.
         """
         release = InstallerBuilder.release(version).split(".")
         numbers = tuple(int(part) for part in release) + (0,) * (4 - len(release))
@@ -164,8 +165,8 @@ class InstallerBuilder:
 
     @staticmethod
     def release(version: str) -> str:
-        """Return the release numbers of a project version, without its ``.dev`` part."""
-        return version.partition(".dev")[0]
+        """Return the release numbers of a project version, such as 1.2.3 of 1.2.3rc1."""
+        return re.match(r"\d+(?:\.\d+)*", version).group()
 
     @staticmethod
     def run(*arguments: str | Path) -> None:

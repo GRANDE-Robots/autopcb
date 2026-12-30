@@ -55,6 +55,11 @@ impl Mask {
         self.words.clone_from(&other.words);
     }
 
+    /// Take all places out.
+    pub fn clear(&mut self) {
+        self.words.fill(0);
+    }
+
     /// Add a place.
     pub fn insert(&mut self, place: u32) {
         self.words[place as usize / 64] |= 1 << (place % 64);

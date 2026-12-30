@@ -79,8 +79,9 @@ impl<'a> Search<'a> {
         self.open.copy(&net.free);
         for &place in net.islands.iter().flatten() {
             self.open.insert(place);
-            self.goals.remove(place);
         }
+        // Islands that an earlier net had to leave open are goals until now.
+        self.goals.clear();
         for &place in waiting.iter().flat_map(|&island| &net.islands[island]) {
             self.goals.insert(place);
         }

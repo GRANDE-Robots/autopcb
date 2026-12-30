@@ -303,16 +303,20 @@ class JobRunner:
         Inputs:
             action: One of ACTIONS.
             project: Project entry path.
-            argument: The routing preview that ``apply`` saves, which it needs, or the
-                copy that ``undo`` may put back, and no other; None for other actions.
+            argument: The routing preview that ``apply`` saves, or the copy that
+                ``undo`` puts back and no other, so that a request sent twice acts
+                once; both need it. None for other actions.
         Outputs:
-            The running job. Raises ValueError for an unknown action or an apply without a
-            run ID, and RuntimeError when the project already has a running job.
+            The running job. Raises ValueError for an unknown action, an apply without
+            a run ID or an undo without a copy, and RuntimeError when the project
+            already has a running job.
         """
         if action not in self.ACTIONS:
             raise ValueError(f"Unknown action: {action}")
         if action == "apply" and not argument:
             raise ValueError("Apply needs the run ID of a routing preview")
+        if action == "undo" and not argument:
+            raise ValueError("Undo needs the name of the copy to put back")
         with self.lock:
             if any(
                 job.project == project and job.finished is None

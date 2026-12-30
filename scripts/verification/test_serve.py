@@ -358,7 +358,6 @@ class ServeTests(unittest.TestCase):
                 ["--", "20261230T100000Z-Board.kicad_pcb"],
             ),
             ({"copy": "--help"}, ["--", "--help"]),
-            ({}, []),
         ):
             with self.subTest(request=request):
                 request = {**request, "action": "undo", "project": self.entry}
@@ -374,6 +373,13 @@ class ServeTests(unittest.TestCase):
                 asked.assert_called_once_with(self.entry, "undo", *argument)
                 self.assertEqual(job.status, "undone")
                 self.assertFalse(job.can_cancel)
+
+    def test_undo_without_the_copy_is_refused_so_a_second_tap_undoes_nothing(self):
+        for request in ({}, {"copy": ""}, {"copy": None}):
+            with self.subTest(request=request):
+                request = {**request, "action": "undo", "project": self.entry}
+                self.assertEqual(self.call("POST", "/api/jobs", request)[0], 400)
+        self.assertEqual(json.loads(self.call("GET", "/api/jobs")[1])["jobs"], [])
 
     def test_the_jobs_tell_which_apply_the_saved_board_can_undo(self):
         entry = Path(self.entry)

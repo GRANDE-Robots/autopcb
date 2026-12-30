@@ -254,7 +254,7 @@ class BoardView(QGraphicsView):
             self.fit()
 
     def mouseDoubleClickEvent(self, event):
-        """Show the whole board again, unless the click before it located a point here."""
+        """Show the whole board again, unless the click before it located a point."""
         event.accept()
         pause = QApplication.doubleClickInterval()
         if self.located.isValid() and not self.located.hasExpired(pause):
@@ -303,7 +303,8 @@ class BoardView(QGraphicsView):
             y: Vertical position in mm.
         """
         self.fitted = False
-        self.located.start()
+        for view in filter(None, (self, self.linked)):
+            view.located.start()
         self.setFocus()
         if self.highlight:
             self.scene().removeItem(self.highlight)

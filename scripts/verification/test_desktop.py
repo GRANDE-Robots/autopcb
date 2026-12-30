@@ -1322,13 +1322,16 @@ class DesktopWorkflowTests(unittest.TestCase):
         marked = window.before.highlight.rect().center()
         self.assertAlmostEqual(marked.x(), 30.0)
         self.assertAlmostEqual(marked.y(), 25.0)
-        # A double-click on the list ends on the drawing, which then stays there.
-        drawing = window.before.viewport()
-        self.qtest.mouseDClick(drawing, left)
-        self.assertFalse(window.before.fitted)
+        # A double-click on the list ends on one of the drawings, which then stay there.
+        drawings = window.before.viewport(), window.after.viewport()
+        for drawing in drawings:
+            self.qtest.mouseDClick(drawing, left)
+            self.assertFalse(window.before.fitted)
         self.qtest.qWait(self.app.doubleClickInterval() + 50)
-        self.qtest.mouseDClick(drawing, left)
-        self.assertTrue(window.before.fitted)
+        for drawing in drawings:
+            window.before.fitted = False
+            self.qtest.mouseDClick(drawing, left)
+            self.assertTrue(window.before.fitted)
 
     def test_a_located_place_stands_out_on_every_colour(self):
         from autopcb.board_view import BoardView

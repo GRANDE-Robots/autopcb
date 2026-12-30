@@ -50,7 +50,10 @@ from autopcb.version import VERSION
 from autopcb.workspace import UserData, Workspace
 from core.project import ProjectPaths, SourceSnapshot
 from pcb.net_routing.apply_history import ApplyHistory
+from pcb.net_routing.controller import CheckpointDecoder
 from pcb.net_routing.coupled_pairs import CoupledPairs
+from pcb.net_routing.resources import GIB, AvailableMemory, MemoryBudget
+from pcb.policy_reader import read_config
 from pcb.open_editor import OpenEditor
 
 
@@ -1094,6 +1097,63 @@ console.log(JSON.stringify({english}.map((sentence) => page.explain(sentence))))
                     json.loads(self.page_output(tail).splitlines()[-1]),
                     [row[language] for row in rows],
                 )
+
+    def stops(self) -> list[str]:
+        """What most often stops a route or an apply, as the program writes it."""
+        folder = Path(self.folder.name)
+        (folder / "autopcb.json").write_text("{", encoding="utf-8")
+        sheet = '(kicad_sch (sheet (property "Sheetfile" "sub.kicad_sch")))'
+        (folder / "top.kicad_sch").write_text(sheet, encoding="utf-8")
+        said = [
+            CheckpointDecoder.changed_files({"a.kicad_pcb": "1"}, {}),
+            CheckpointDecoder.changed_files({"a": "1", "b": "1"}, {}),
+            CheckpointDecoder.changed_files(dict.fromkeys("abcde", "1"), {}),
+            f"The routing settings have {CheckpointDecoder.CHANGED}",
+        ]
+        room = AvailableMemory(physical=8 * GIB, commit=GIB)
+        for call in (
+            lambda: read_config(folder / "autopcb.json"),
+            lambda: ProjectPaths(folder / "top.kicad_sch").sheets(),
+            lambda: MemoryBudget.plan(room, memory_gib=1),
+            lambda: MemoryBudget.plan(room, memory_gib=3),
+        ):
+            with self.assertRaises((ValueError, MemoryError)) as stopped:
+                call()
+            said.append(str(stopped.exception))
+        return said
+
+    # Written where only KiCad's Python can bring them about.
+    STOPS_IN_KICAD = (
+        "An older KiCad saved this board, and routing cannot tell the new file format "
+        "from a change. Open the board in KiCad's PCB editor, save it once, and route "
+        "again.",
+        "The board gives several items the same ID, among them pad 1 of R1. Open the "
+        "board in KiCad's PCB editor, which gives each its own ID, then save it and "
+        "retry.",
+        "a.kicad_dru is not saved as UTF-8, so KiCad can skip a rule in it (line 3). "
+        "Save the file as UTF-8 in a text editor.",
+        "KiCad cannot read a.kicad_dru and would check the board without any of its "
+        "rules. In KiCad's PCB editor, open File > Board Setup > Custom Rules, choose "
+        "Check Rule Syntax and correct what it names.",
+        "Routing inputs or policy changed; discard this result and retry",
+        "Routing policy or design evidence changed during preparation",
+        "Routing tools changed; use run --renew RUN_ID to revalidate the preview "
+        "with current code",
+        "KiCad DRC timed out after 1800 seconds. ",
+    )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_translates_what_most_often_stops_a_route_or_an_apply(self):
+        reasons = [*self.stops(), *self.STOPS_IN_KICAD]
+        tail = f"""
+const hindi = new Localization(local.catalogue, ["hi"],
+  JSON.parse(stage.sentences.textContent).sentences);
+console.log(JSON.stringify({json.dumps(reasons)}.map((one) => hindi.explain(one))));
+"""
+        shown = json.loads(self.page_output(tail).splitlines()[-1])
+        for reason, words in zip(reasons, shown):
+            with self.subTest(reason=reason[:60]):
+                self.assertRegex(words, "[\u0900-\u097f]")
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_translates_the_program_s_reasons_and_leaves_kicad_s(self):

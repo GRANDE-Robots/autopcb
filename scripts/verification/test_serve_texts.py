@@ -31,7 +31,7 @@ from autopcb.serve import (
     TokenLockout,
 )
 from autopcb.workspace import Workspace
-from pcb.net_routing.controller import conflict_policy
+from pcb.net_routing.controller import CheckpointDecoder, conflict_policy
 from pcb.net_routing.steps import StepNews
 from utils.build_pdf import RenderTools
 
@@ -137,6 +137,11 @@ class WrittenSentences:
             # The state of a pair, which follows its names.
             *(reason.split(": ", 1)[1] for reason in reasons.values()),
             *(Layout._failure("", code) for code in (-9, -15, 3)),
+            *(
+                CheckpointDecoder.changed_files(dict.fromkeys(names, ""), {})
+                for names in ("a", "ab", "abcde")
+            ),
+            f"The routing settings have {CheckpointDecoder.CHANGED}",
         ]
 
 

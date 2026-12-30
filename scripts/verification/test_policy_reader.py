@@ -48,10 +48,33 @@ class PolicyReaderTests(unittest.TestCase):
         )
         self.assertEqual(digest, hashlib.sha256(self.path.read_bytes()).hexdigest())
 
-    def test_a_key_that_was_never_a_setting_is_refused(self):
-        self.path.write_text('{"schema": 1, "max_pins": 3, "max_net": 5}')
-        with self.assertRaisesRegex(ValueError, "unexpected fields"):
-            read_config(self.path)
+    def test_a_wrong_policy_is_refused_with_its_file_and_the_wrong_word(self):
+        for text, reason in (
+            ('"max_net": 5', "unexpected fields in AutoPCB configuration: max_net"),
+            (
+                '"route": {"width_m": 1, "stepp_mm": 1}',
+                "unexpected fields in route settings: stepp_mm, width_m",
+            ),
+            ('"route": 5', "route settings must be an object"),
+            ('"search": {"second": 5}', "Unknown search limits: second"),
+            ('"search": 5', "search must be an object"),
+            ('"recovery": {"early": true}', "Unknown recovery settings: early"),
+            ('"recovery": []', "recovery must be an object"),
+            ('"rework": {"vias": 1}', "Unknown rework weights: vias"),
+            ('"rework": 5', "rework must be an object"),
+            ('"max_pins": 0', "max_pins must be an integer from 1 to 20"),
+            ('"route": {', "Expecting ',' delimiter"),
+        ):
+            with self.subTest(text=text):
+                self.path.write_text('{"schema": 1, "max_pins": 3, ' + text + "}")
+                with self.assertRaises(ValueError) as raised:
+                    read_config(self.path)
+                self.assertTrue(
+                    str(raised.exception).startswith(
+                        f"Cannot use the routing policy {self.path}: {reason}"
+                    ),
+                    raised.exception,
+                )
 
 
 if __name__ == "__main__":

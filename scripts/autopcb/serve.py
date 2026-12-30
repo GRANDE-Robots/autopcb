@@ -275,7 +275,7 @@ class JobRunner:
         job.finished = time.time()
 
     def start(self, action: str, project: str, run_id: str | None = None) -> Job:
-        """Start a job on its own daemon thread.
+        """Start a job on its own thread, which a server that stops waits for.
 
         Inputs:
             action: One of ACTIONS.
@@ -297,7 +297,8 @@ class JobRunner:
                 raise RuntimeError("A job is already running for this project")
             job = Job(action, project)
             self.jobs[job.id] = job
-        threading.Thread(target=self._run, args=(job, run_id), daemon=True).start()
+        # A daemon, which a request's thread is, would leave the job's temporary folder.
+        threading.Thread(target=self._run, args=(job, run_id), daemon=False).start()
         return job
 
 

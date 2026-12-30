@@ -426,6 +426,25 @@ class ServeTests(unittest.TestCase):
         # A process that Windows ends by force cannot delete its own files.
         self.assertFalse(Path(scratch.read_text(encoding="utf-8")).exists())
 
+    def test_a_server_that_stops_leaves_no_temporary_folder_of_its_job(self):
+        code = (
+            "import sys, threading, time\n"
+            "from autopcb.serve import JobRunner\n"
+            "runner = JobRunner(None)\n"
+            "work = [sys.executable, '-I', '-c', 'import time; time.sleep(0.5)']\n"
+            "runner.command = lambda *_: work\n"
+            "asked = 'verify', 'a'\n"  # by a request, whose thread is a daemon
+            "threading.Thread(target=runner.start, args=asked, daemon=True).start()\n"
+            "while not any(job.process for job in [*runner.jobs.values()]):\n"
+            "    time.sleep(0.01)"
+        )
+        scratch = Path(self.folder.name) / "scratch"
+        scratch.mkdir()
+        temporary = dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(scratch))
+        environment = {**JobRunner.environment(), **temporary}
+        subprocess.run([sys.executable, "-c", code], env=environment, check=True)
+        self.assertEqual(list(scratch.iterdir()), [])
+
     def test_a_job_that_changes_or_writes_files_is_not_cancelled(self):
         asked, ended = self.cancelled("export", """print('{"status": "draft"}')""")
         self.assertEqual((asked["can_cancel"], ended["status"]), (False, "draft"))

@@ -847,7 +847,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         window = Desktop(Path(folder.name), None, None)
         self.addCleanup(window.close)
-        self.assertEqual(window.tabs.tabText(window.tabs.currentIndex()), "Layout")
+        self.assertEqual(window.tabs.tabText(window.tabs.currentIndex()), "Route")
         self.assertIn("Open a KiCad project", window.project_label.text())
         self.assertTrue(window.open_button.property("primary"))
         self.assertIn("Open a KiCad project", window.before.hint)

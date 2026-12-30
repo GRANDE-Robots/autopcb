@@ -235,7 +235,7 @@ class Desktop(QMainWindow):
         structure.addLayout(told)
         self._requirements()
         self._design()
-        self._layout()
+        self._route_tab()
         self._verify()
         self._export()
         tools = self.menuBar().addMenu("Tools")
@@ -436,8 +436,8 @@ class Desktop(QMainWindow):
         box.addLayout(buttons)
         self.tabs.addTab(page, "Proposal")
 
-    def _layout(self):
-        """Build the Layout tab: preview controls above the saved and preview boards."""
+    def _route_tab(self):
+        """Build the Route tab: preview controls above the saved and preview boards."""
         page = QWidget(self)
         box = QVBoxLayout(page)
         bar = QHBoxLayout()
@@ -511,7 +511,7 @@ class Desktop(QMainWindow):
         )
         self.legend.setWordWrap(True)
         box.addWidget(self.legend)
-        self.tabs.addTab(page, "Layout")
+        self.tabs.addTab(page, "Route")
 
     def _verify(self):
         """Build the Verify tab: the verification button and a tree of findings."""
@@ -1456,7 +1456,7 @@ class Desktop(QMainWindow):
             message: What was found.
             names: Names of the items at the place, or an empty text.
             point: The place as (x, y) in mm, or None.
-            on_board: Whether the place is on the board, which the Layout tab can show.
+            on_board: Whether the place is on the board, which the Route tab can show.
         """
         place = f"{point[0]:.3f}, {point[1]:.3f} mm" if point else ""
         item = QTreeWidgetItem((check, message, place))
@@ -1466,7 +1466,7 @@ class Desktop(QMainWindow):
         return item
 
     def finding_selected(self, item, _column):
-        """Mark the place of a finding, or the first of several, on the Layout tab."""
+        """Mark the place of a finding, or the first of several, on the Route tab."""
         point = item.data(0, Qt.ItemDataRole.UserRole)
         if point:
             self.tabs.setCurrentIndex(2)

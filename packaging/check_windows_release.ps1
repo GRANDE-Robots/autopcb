@@ -211,7 +211,7 @@ try {
         Start-Process -FilePath $shortcut
         Write-Host 'On the New board tab, enter "Four-layer full-speed Type-B USB breakout at 5 V".'
         Write-Host 'Save requirements, propose the design, and approve creation as USB Desktop QA.'
-        [void] (Read-Host 'Press Enter once AutoPCB shows the new board in Layout')
+        [void] (Read-Host 'Press Enter once AutoPCB shows the new board in Route')
         $projectDir = Join-Path $workspace 'results\projects\USB Desktop QA'
         $project = Join-Path $projectDir 'USB Desktop QA.kicad_pro'
         Assert-Check (Test-Path -LiteralPath $project) 'The Start menu launch did not create the expected native project in the default workspace.'

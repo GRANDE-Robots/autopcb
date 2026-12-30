@@ -174,6 +174,7 @@ class Desktop(QMainWindow):
             "Open a KiCad project, or describe a board on the New board tab"
         )
         self.project_label.setObjectName("projectLabel")
+        self.project_label.setWordWrap(True)
         header.addWidget(self.project_label, 1)
         self.open_button = self.button(
             "Open KiCad project",
@@ -758,6 +759,7 @@ class Desktop(QMainWindow):
         self.before_title.setText(f"Saved · {opens}")
         named = filter(None, (self.location.name, BoardFrame.size(geometry)))
         self.project_label.setText("   ·   ".join(named))
+        self.before.tell("The saved board has nothing to show yet.")
         self.before.show_board(geometry)
         self.preview_button.setEnabled(result["schematic"])
         if not result["schematic"]:
@@ -1359,8 +1361,8 @@ class DesktopLauncher:
         QMainWindow, QWidget { background: #eef1eb; color: #152621; font-size: 13px; }
         QMenuBar { background: #e4eae3; }
         QMenu { border: 1px solid #aac0b4; }
-        QMenuBar::item:selected, QMenu::item:selected, QComboBox::item:selected {
-            background: #285b50; color: #f9fffb; }
+        QMenuBar::item:selected, QMenu::item:enabled:selected,
+        QComboBox::item:selected { background: #285b50; color: #f9fffb; }
         QMenu::item:disabled { color: #74867d; }
         QLabel#title { font-size: 26px; font-weight: 750; padding-right: 16px; }
         QLabel#projectLabel { color: #46635a; font-size: 14px; }

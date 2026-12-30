@@ -744,6 +744,21 @@ class DesktopWorkflowTests(unittest.TestCase):
             window.select_project(Path(folder.name) / "board.kicad_pro")
         self.assertFalse(window.open_button.property("primary"))
         self.assertIn("appears here once it is loaded", window.before.hint)
+        with patch.object(window.before, "show_board"):
+            window.show_saved(self.inspected())
+        self.assertNotIn("once it is loaded", window.before.hint)
+
+    def test_a_long_file_name_does_not_widen_the_window(self):
+        from autopcb.desktop import Desktop
+
+        folder = tempfile.TemporaryDirectory(prefix="autopcb-window-")
+        self.addCleanup(folder.cleanup)
+        window = Desktop(Path(folder.name), None, None)
+        self.addCleanup(window.close)
+        window.location = Path("Temperature sensor " * 8 + ".kicad_pro")
+        with patch.object(window.before, "show_board"):
+            window.show_saved(self.inspected())
+        self.assertLess(window.minimumSizeHint().width(), window.SIZE.width())
 
     def test_the_help_menu_tells_the_licenses_and_where_their_texts_are(self):
         from autopcb.about import About

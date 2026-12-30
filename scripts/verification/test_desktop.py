@@ -43,6 +43,8 @@ def start_job():
     window = next(w for w in app.topLevelWidgets() if isinstance(w, Desktop))
     job = window.process
     shown_by = type(sys.excepthook).__name__
+    window.keep_timer.setInterval(60_000)
+    window.requirements.insertPlainText("Two relays")
     job.started.connect(lambda: print(job.processId(), shown_by, flush=True))
     job.start(sys.executable, ["-c", "import time; time.sleep(60)"])
 
@@ -68,6 +70,8 @@ raise SystemExit(main(["--workspace", sys.argv[1], "desktop"]))
                     sleep(0.5)
                     desktop.send_signal(number)
                     self.assertEqual(desktop.wait(timeout=15), 0)
+                    kept = Path(folder) / "data" / "requirements.draft.txt"
+                    self.assertEqual(kept.read_text(encoding="utf-8"), "Two relays\n")
                     with self.assertRaises(ProcessLookupError):
                         os.kill(int(job), 0)
                 finally:
@@ -123,7 +127,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             window: desktop window.
             label: text of the one enabled button with that text on the tab.
         """
-        buttons = window.tabs.currentWidget().findChildren(self.widgets.QPushButton)
+        buttons = window.places.page.findChildren(self.widgets.QPushButton)
         matches = [button for button in buttons if button.text() == label]
         self.assertEqual(len(matches), 1, label)
         self.assertTrue(matches[0].isEnabled(), window.status.text())
@@ -432,6 +436,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.addCleanup(self.app.setStyleSheet, style)
         self.addCleanup(self.app.setFont, font)
         DesktopLauncher.dress(self.app)
+        window.show_preview(self.board(10))
         window.show()
         window.activateWindow()
         self.assertTrue(self.qtest.qWaitForWindowActive(window))
@@ -442,7 +447,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             (0, window.requirements, "#fbfdf9", "#285b50"),
         ):
             with self.subTest(view=view.accessibleName(), tab=tab):
-                window.tabs.setCurrentIndex(tab)
+                window.places.show_page(tab)
                 window.open_button.setFocus()
                 size = view.viewport().size()
                 view.setFocus()
@@ -463,7 +468,8 @@ class DesktopWorkflowTests(unittest.TestCase):
 
         window = self._window()
         window.after_title.setMinimumWidth(400)
-        window.tabs.setCurrentIndex(2)
+        window.places.show_page(2)
+        window.show_preview(self.board(10))
         window.show()
         self.app.processEvents()
         saved, preview = window.findChild(QSplitter).sizes()
@@ -589,23 +595,49 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(view.transform(), whole)
         self.assertTrue(view.focusPolicy() & self.qt.Qt.FocusPolicy.WheelFocus)
 
+    @staticmethod
+    def board(size) -> dict:
+        """A square board with an edge of ``size`` mm, as the drawings take it."""
+        bounds = [[0, 0], [size, size]]
+        return {"outline": [], "bounds": bounds, "tracks": [], "footprints": []}
+
+    @staticmethod
+    def place(view) -> list:
+        """The scale of a view and the point in its middle, in mm."""
+        middle = view.mapToScene(view.viewport().rect().center())
+        return [view.transform().m11(), *middle.toTuple()]
+
+    @staticmethod
+    def same(one, other) -> bool:
+        """Whether two places are the same but for a few pixels."""
+        return all(abs(a - b) < 0.3 for a, b in zip(one, other))
+
+    def test_the_saved_board_has_the_whole_area_until_there_is_a_preview(self):
+        window = self._window()
+        window.show()
+        self.app.processEvents()
+        split = window.saved_panel.parentWidget()
+        self.assertTrue(window.preview_panel.isHidden())
+        self.assertEqual(window.saved_panel.width(), split.width())
+
+        window.before.show_board(self.board(50))
+        window.before.locate(10, 40)
+        window.show_preview(self.board(50))
+        self.app.processEvents()
+        self.assertFalse(window.preview_panel.isHidden())
+        self.assertLess(window.saved_panel.width(), split.width() / 2 + 8)
+        self.assertTrue(self.same(self.place(window.after), self.place(window.before)))
+
+        with patch.object(window, "_launch"):
+            window.select_project(window.location / "amp.kicad_pro")
+        self.app.processEvents()
+        self.assertTrue(window.preview_panel.isHidden())
+        self.assertEqual(window.saved_panel.width(), split.width())
+
     def test_both_boards_show_the_same_place(self):
         from autopcb.board_view import BoardView
 
-        def board(size):
-            """A square board with an edge of ``size`` mm."""
-            bounds = [[0, 0], [size, size]]
-            return {"outline": [], "bounds": bounds, "tracks": [], "footprints": []}
-
-        def place(view):
-            """The scale of a view and the point in its middle, in mm."""
-            middle = view.mapToScene(view.viewport().rect().center())
-            return [view.transform().m11(), *middle.toTuple()]
-
-        def same(one, other) -> bool:
-            """Whether two places are the same but for a few pixels."""
-            return all(abs(a - b) < 0.3 for a, b in zip(one, other))
-
+        board, place, same = self.board, self.place, self.same
         saved, preview = BoardView("Saved"), BoardView("Preview")
         saved.link(preview)
         for view in (saved, preview):
@@ -847,7 +879,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         window = Desktop(Path(folder.name), None, None)
         self.addCleanup(window.close)
-        self.assertEqual(window.tabs.tabText(window.tabs.currentIndex()), "Layout")
+        self.assertEqual(window.places.word(window.places.current), "Route")
         self.assertIn("Open a KiCad project", window.project_label.text())
         self.assertTrue(window.open_button.property("primary"))
         self.assertIn("Open a KiCad project", window.before.hint)
@@ -1248,6 +1280,145 @@ class DesktopWorkflowTests(unittest.TestCase):
                     self.assertIn(error or "", told)
                     self.assertTrue(window.apply_button.isEnabled())
 
+    def _offered_preview(self):
+        """A window that offers to apply a preview of a project's board, the board and
+        the jobs that the window has started, which do not run.
+        """
+        window = self._window()
+        entry = window.location / "amp.kicad_pro"
+        entry.write_text("{}", encoding="utf-8")
+        board = entry.with_suffix(".kicad_pcb")
+        board.write_text("(kicad_pcb)", encoding="utf-8")
+        window.location = entry
+        started = []
+
+        def start(*job):
+            """Note the job that the window starts."""
+            started.append(job)
+            return True
+
+        for part, name, stand_in in (
+            (window, "start", start),
+            (window.before, "show_board", lambda _board: None),
+            (window.after, "show_board", lambda _board: None),
+        ):
+            patcher = patch.object(part, name, stand_in)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        window.route_ready(
+            {
+                "run_id": "a" * 32,
+                "status": "paused",
+                "saved_board_opens": 9,
+                "best_preview_opens": 3,
+            }
+        )
+        _action, compared, _run = started[-1]
+        compared(
+            {
+                "before": {},
+                "after": {},
+                "moved_parts": [],
+                "pairs_side_by_side": [],
+                "pairs_as_tracks": [],
+                "rules_left_to_kicad": [],
+                "measured": {},
+            }
+        )
+        self.assertTrue(window.apply_button.isEnabled())
+        return window, board, started
+
+    def test_a_board_saved_outside_takes_apply_away_from_an_older_preview(self):
+        window, board, started = self._offered_preview()
+        os.utime(board, (0, 0))  # Saving the same content again is no change.
+        self.qtest.qWait(1500)
+        self.assertTrue(window.apply_button.isEnabled())
+
+        board.write_text("(kicad_pcb (moved))", encoding="utf-8")
+        deadline = monotonic() + 10
+        while window.apply_button.isEnabled() and monotonic() < deadline:
+            self.qtest.qWait(50)
+        self.assertFalse(window.apply_button.isEnabled())
+        self.assertFalse(window.resume.isEnabled())
+        self.assertTrue(window.preview_button.property("primary"))
+        told = "amp.kicad_pcb changed after this preview was made"
+        self.assertIn(told, window.status.text())
+        self.assertIn("Press Preview routing", window.status.text())
+        action, loaded = started[-1]
+        self.assertEqual(action, "inspect")
+        loaded(self.inspected(4))
+        self.assertIn(told, window.status.text())
+
+    def test_a_file_that_appears_after_a_preview_takes_apply_away(self):
+        for name in (
+            "amp.kicad_dru",
+            "autopcb.project.json",
+            "fp-lib-table",
+            "data/STACKUP_CURRENT.json",
+            "design/POWER_LOAD_BUDGET.csv",
+            "config/autopcb.json",
+        ):
+            with self.subTest(name=name):
+                window, board, _started = self._offered_preview()
+                new = board.parent / name
+                new.parent.mkdir(exist_ok=True)
+                new.write_text("{}", encoding="utf-8")
+                self.assertFalse(window.check_preview())
+                self.assertFalse(window.apply_button.isEnabled())
+                self.assertIn(f"{new.name} changed", window.status.text())
+
+    def test_an_earlier_preview_that_fits_again_is_told_apart_from_the_stale_one(self):
+        window, board, started = self._offered_preview()
+        board.write_text("(kicad_pcb (moved))", encoding="utf-8")
+        self.assertFalse(window.check_preview())
+        _action, loaded = started[-1]
+        kept = {
+            "run_id": "b" * 32,
+            "status": "paused",
+            "saved_board_opens": 9,
+            "best_preview_opens": 2,
+            "keep_placement": True,
+            "ended_at": "2026-12-30T10:00:00+00:00",
+        }
+        loaded({**self.inspected(9), "kept_preview": kept})
+        _action, compared, _run = started[-1]
+        compared(
+            {
+                "before": {},
+                "after": {},
+                "moved_parts": [],
+                "pairs_side_by_side": [],
+                "pairs_as_tracks": [],
+                "rules_left_to_kicad": [],
+                "measured": {},
+            }
+        )
+        told = window.status.text()
+        self.assertIn("amp.kicad_pcb changed, so the preview on screen was taken", told)
+        self.assertIn("An earlier run left this preview on 2026-12-30", told)
+        self.assertNotIn("cannot be applied", told)
+        self.assertNotIn("still there", told)
+        self.assertTrue(window.apply_button.isEnabled())
+
+    def test_a_cancelled_run_without_a_better_board_leaves_no_preview_half(self):
+        window = self._window()
+        with patch.object(window.after, "show_board"):
+            window.show_preview(self.board(10))  # The board of the running preview.
+            window.action = "route"
+            window.latest = {"run_id": "a" * 32, "saved_opens": 9, "preview_opens": 9}
+            window.stopped(window.CANCELLED)
+        self.assertTrue(window.preview_panel.isHidden())
+        self.assertEqual(window.after_title.text(), "Preview")
+
+    def test_apply_looks_at_the_board_once_more(self):
+        window, board, started = self._offered_preview()
+        board.unlink()
+        with patch.object(window, "_may_save", return_value=True) as asked:
+            window.apply_preview()
+        asked.assert_not_called()
+        self.assertNotIn("apply", [job[0] for job in started])
+        self.assertIn("amp.kicad_pcb changed", window.status.text())
+
     @staticmethod
     def verified(opens=0, findings=()) -> dict:
         """A verify report of the board that ``inspected`` reports."""
@@ -1328,19 +1499,19 @@ class DesktopWorkflowTests(unittest.TestCase):
 
         def click(item):
             """Click the message of a finding on the Verify tab."""
-            window.tabs.setCurrentIndex(3)
+            window.places.show_page(3)
             place = view.visualItemRect(item).center()
             place.setX(view.columnViewportPosition(1) + 5)
             self.qtest.mouseClick(view.viewport(), left, pos=place)
 
         click(error)
-        self.assertEqual(window.tabs.currentIndex(), 3)
+        self.assertEqual(window.places.current, 3)
         self.assertEqual(
             window.status.text(),
             "This place is on the schematic. Open it in KiCad.",
         )
         click(group)
-        self.assertEqual(window.tabs.currentIndex(), 2)
+        self.assertEqual(window.places.current, 2)
         marked = window.before.highlight.rect().center()
         self.assertAlmostEqual(marked.x(), 30.0)
         self.assertAlmostEqual(marked.y(), 25.0)
@@ -1372,7 +1543,263 @@ class DesktopWorkflowTests(unittest.TestCase):
             dark.flags() & dark.GraphicsItemFlag.ItemStacksBehindParent,
         )
 
+    def _dressed_window(self, text=1):
+        """A shown window with the look of AutoPCB, which the test takes back.
+
+        Inputs:
+            text: How many times the usual size the text has.
+        """
+        from autopcb.desktop import DesktopLauncher
+
+        font, style = self.app.font(), self.app.styleSheet()
+        self.addCleanup(self.app.setStyleSheet, style)
+        self.addCleanup(self.app.setFont, font)
+        DesktopLauncher.dress(self.app)
+        sized = re.sub(
+            r"font-size: (\d+)px",
+            lambda size: f"font-size: {text * int(size[1])}px",
+            self.app.styleSheet(),
+        )
+        self.app.setStyleSheet(sized)
+        larger = self.app.font()
+        larger.setPointSizeF(larger.pointSizeF() * text)
+        self.app.setFont(larger)
+        window = self._window()
+        window.show()
+        self.app.processEvents()
+        return window
+
+    def assertFingerSized(self, size, what):
+        """Check that something to press is at least 48 by 48 pixels."""
+        self.assertGreaterEqual(min(size.width(), size.height()), 48, what)
+
+    def test_everything_that_is_pressed_is_at_least_48_by_48_pixels(self):
+        window = self._dressed_window()
+        window.show_preview(self.board(10))
+        found = {"check": "violations", "severity": "warning", "positions_mm": []}
+        window.findings_ready(
+            self.verified(9, [{**found, "description": "Silk"} for _ in range(2)])
+        )
+        pressed = set()
+        for index in range(len(window.places.buttons)):
+            window.places.show_page(index)
+            self.app.processEvents()
+            for button in window.findChildren(self.widgets.QAbstractButton):
+                if button.isVisible():
+                    self.assertFingerSized(button.size(), button.text())
+                    pressed.add(button.text())
+        self.assertLess({"Cancel job", "Route", "Apply preview", "Undo apply"}, pressed)
+        self.assertIn(window.move_parts.text(), pressed)
+
+        window.places.show_page(window.VERIFY)
+        tree = window.findings
+        group = tree.topLevelItem(0)
+        group.setExpanded(True)
+        self.app.processEvents()
+        for item in (group, group.child(1)):
+            self.assertGreaterEqual(tree.visualItemRect(item).height(), 48)
+        self.assertGreaterEqual(tree.indentation(), 48)
+
+        bar = window.menuBar()
+        for entry in bar.actions():
+            self.assertFingerSized(bar.actionGeometry(entry).size(), entry.text())
+            menu = entry.menu()
+            menu.resize(menu.sizeHint())
+            for action in menu.actions():
+                size = menu.actionGeometry(action).size()
+                self.assertFingerSized(size, action.text())
+
+        buttons = self.widgets.QMessageBox.StandardButton
+        box = self.widgets.QMessageBox(window)
+        box.setStandardButtons(buttons.Save | buttons.Cancel)
+        dialog = self.widgets.QInputDialog(window)
+        for shown in (box, dialog):
+            shown.show()
+            self.addCleanup(shown.close)
+            self.app.processEvents()
+            for part in shown.findChildren(self.widgets.QPushButton):
+                self.assertFingerSized(part.size(), part.text())
+        field = dialog.findChild(self.widgets.QLineEdit)
+        self.assertGreaterEqual(field.height(), 48)
+
+    def assertNothingCutOff(self, window):
+        """Check that what the window shows lies inside it and has room for its text."""
+        widgets = self.widgets
+        area = window.area
+        self.assertLessEqual(area.widget().width(), area.viewport().width())
+        for part in window.findChildren(widgets.QWidget):
+            if not part.isVisible() or part.window() is not window:
+                continue
+            where = part.mapTo(window, self.qt.QPoint(0, 0)).x()
+            kind = type(part).__name__
+            if isinstance(part, (widgets.QAbstractButton, widgets.QLabel)):
+                told = f"{kind} {part.text()!r}"
+                self.assertGreaterEqual(where, 0, told)
+                self.assertLessEqual(where + part.width(), window.width(), told)
+            if isinstance(part, widgets.QLabel) and part.wordWrap():
+                needed = part.heightForWidth(part.width())
+                self.assertLessEqual(needed, part.height(), told)
+                self.assertLessEqual(part.minimumSizeHint().width(), part.width(), told)
+            if isinstance(part, widgets.QPushButton):
+                lines = part.lines(part.width()).split("\n")
+                longest = max(map(part.fontMetrics().horizontalAdvance, lines))
+                self.assertLess(longest, part.width(), told)
+                needed = part.heightForWidth(part.width())
+                self.assertLessEqual(needed, part.height(), told)
+            if isinstance(part, widgets.QToolButton):
+                words = part.fontMetrics().horizontalAdvance(part.text())
+                self.assertLess(words, part.width(), told)
+
+    def boxes(self) -> bool:
+        """Whether Qt has no font and draws every letter as a box as wide as it is
+        high, which is more than half as wide again as a letter of the window's font.
+        """
+        metrics = self.widgets.QApplication.fontMetrics()
+        return metrics.horizontalAdvance("i") == metrics.horizontalAdvance("m")
+
+    def test_the_window_holds_at_320_pixels_also_with_twice_the_text_size(self):
+        finding = {"check": "violations", "severity": "warning", "positions_mm": []}
+        for text in (1,) if self.boxes() else (1, 2):
+            window = self._dressed_window(text)
+            window.location = (
+                window.location / "temperature_sensor_board_rev_two.kicad_pro"
+            )
+            with patch.object(window.before, "show_board"):
+                window.show_saved(self.inspected(9))
+            window.show_preview(self.board(10))
+            window.say(
+                "The replaced board is kept as before.kicad_pcb in "
+                r"C:\Users\someone\AppData\Local\AutoPCB\Workspace\results\preimages."
+            )
+            window.findings_ready(
+                self.verified(9, [{**finding, "description": "Silkscreen over copper"}])
+            )
+            window.requirements.setPlainText("Two relays")
+            window.resize(320, 640)
+            for _ in range(3):
+                self.app.processEvents()
+            self.assertEqual(window.width(), 320, window.minimumSizeHint())
+            for index in range(len(window.places.buttons)):
+                with self.subTest(text=text, place=window.places.word(index)):
+                    window.places.show_page(index)
+                    for _ in range(3):
+                        self.app.processEvents()
+                    self.assertNothingCutOff(window)
+            window.requirements.clear()
+
+    def test_a_long_finding_is_shown_whole_in_three_columns_too(self):
+        window = self._dressed_window()
+        # Room for three columns in the letters of any font.
+        window.resize(max(800, 100 * window.fontMetrics().averageCharWidth() + 10), 700)
+        window.places.show_page(window.VERIFY)
+        said = "A short circuit between two nets that the copper of a track joins " * 4
+        found = {"check": "violations", "severity": "error", "description": said}
+        window.findings_ready(self.verified(1, [{**found, "positions_mm": []}]))
+        for _ in range(3):
+            self.app.processEvents()
+        tree = window.findings
+        self.assertFalse(tree.header().isHidden())
+        self.assertTrue(tree.wordWrap())
+        row = tree.visualItemRect(tree.topLevelItem(0))
+        room = self.qt.QRect(0, 0, tree.columnWidth(1), 10_000)
+        wrap = self.qt.Qt.TextFlag.TextWordWrap
+        metrics = tree.fontMetrics()
+        taken = metrics.boundingRect(room, wrap, said).height()
+        lines = (taken + metrics.leading()) // metrics.lineSpacing()
+        self.assertGreater(lines, 3)  # More than a row of 48 pixels holds.
+        self.assertGreaterEqual(row.height(), lines * metrics.height())
+
+    def test_large_text_moves_the_places_down_before_anything_is_cut_off(self):
+        window = self._dressed_window(1 if self.boxes() else 2)
+        # A name without a place to break it, which the header has to hold whole.
+        window.location /= "TemperatureSensorControllerBoardRevisionB.kicad_pro"
+        with patch.object(window.before, "show_board"):
+            window.show_saved(self.inspected(9))
+        window.show_preview(self.board(10))
+        window.show_counts(9, 0)
+        for width in (320, 600, 640, 700, 750, 800):
+            window.resize(width, 700)
+            for index in range(len(window.places.buttons)):
+                with self.subTest(width=width, place=window.places.word(index)):
+                    window.places.show_page(index)
+                    for _ in range(3):
+                        self.app.processEvents()
+                    self.assertNothingCutOff(window)
+
+    def test_a_narrow_window_has_its_places_at_the_bottom_and_one_drawing(self):
+        window = self._dressed_window()
+        window.show_preview(self.board(10))
+        places, left = window.places, self.qt.Qt.MouseButton.LeftButton
+
+        def settle(width):
+            """Give the window a width and let it lay itself out."""
+            window.resize(width, 700)
+            for _ in range(3):
+                self.app.processEvents()
+
+        def drawn():
+            """Which of the two drawings are on screen."""
+            panels = window.saved_panel, window.preview_panel
+            return [panel.isVisible() for panel in panels]
+
+        settle(560)
+        self.assertGreaterEqual(places.bar.y(), window.area.geometry().bottom())
+        self.assertEqual(len({button.y() for button in places.buttons}), 1)
+        self.assertEqual(drawn(), [False, True])
+        saved, preview = window.drawing_buttons
+        self.assertEqual((saved.text(), preview.text()), ("Saved", "Preview"))
+        self.qtest.mouseClick(saved, left)
+        self.assertEqual(drawn(), [True, False])
+        self.assertTrue(saved.isChecked())
+        self.qtest.mouseClick(preview, left)
+        self.assertEqual(drawn(), [False, True])
+
+        # A finding marks its place on the saved board, which then shows.
+        place = {"x": 3.0, "y": 4.0}
+        said = "A short circuit between two nets that the copper of a track joins " * 2
+        found = {"check": "violations", "severity": "error", "description": said}
+        window.findings_ready(self.verified(1, [{**found, "positions_mm": [place]}]))
+        places.show_page(window.VERIFY)
+        self.app.processEvents()
+        tree = window.findings
+        row = tree.topLevelItem(0)
+        self.assertTrue(tree.header().isHidden())
+        # Severity, finding and place are written below each other in one cell.
+        written = "\n".join(row.text(column) for column in range(3))
+        room = tree.visualItemRect(row).adjusted(0, 0, 0, 10_000)
+        metrics = tree.fontMetrics()
+        wrap = self.qt.Qt.TextFlag.TextWordWrap
+        taken = metrics.boundingRect(room, wrap, written).height()
+        lines = (taken + metrics.leading()) // metrics.lineSpacing()
+        self.assertGreaterEqual(
+            tree.visualItemRect(row).height(), lines * metrics.height()
+        )
+        self.qtest.mouseClick(
+            tree.viewport(), left, pos=tree.visualItemRect(row).center()
+        )
+        self.assertEqual(places.current, window.ROUTE)
+        self.assertEqual(drawn(), [True, False])
+
+        # Room for both drawings and three columns, in the letters of any font.
+        settle(max(800, 100 * window.fontMetrics().averageCharWidth() + 10))
+        self.assertLessEqual(places.bar.geometry().right(), window.area.x())
+        self.assertEqual(drawn(), [True, True])
+        self.assertFalse(saved.isVisible())
+        places.show_page(window.VERIFY)
+        self.assertFalse(tree.header().isHidden())
+
+    def test_the_whole_row_of_the_box_can_be_pressed(self):
+        window = self._dressed_window()
+        box = window.move_parts
+        for height in (2, box.height() - 3):
+            was = box.isChecked()
+            place = self.qt.QPoint(box.width() - 3, height)
+            self.qtest.mouseClick(box, self.qt.Qt.MouseButton.LeftButton, pos=place)
+            self.assertNotEqual(box.isChecked(), was)
+
     def test_the_window_links_to_the_guide_for_the_review(self):
+        from autopcb import desktop
+
         window = self._window()
         report = {
             **self.verified(),
@@ -1385,8 +1812,10 @@ class DesktopWorkflowTests(unittest.TestCase):
         text = window.findings.topLevelItem(0).text(1)
         self.assertIn("The guide linked on the Verify tab says how", text)
         self.assertNotIn("autopcb review", text)
-        self.assertIn("#evidence-for-a-checked-export", window.guide.text())
-        self.assertTrue(window.guide.openExternalLinks())
+        with patch.object(desktop.QDesktopServices, "openUrl") as opened:
+            window.guide.click()
+        address = opened.call_args.args[0].toString()
+        self.assertTrue(address.endswith("#evidence-for-a-checked-export"))
 
     def test_a_running_job_can_be_cancelled_unless_it_changes_files(self):
         window = self._window()
@@ -1408,38 +1837,183 @@ class DesktopWorkflowTests(unittest.TestCase):
                 window.cancel()
                 self._wait_for_job(window)
 
-    def test_closing_asks_about_requirements_that_are_not_saved(self):
+    def test_closing_keeps_what_is_typed_in_a_draft_of_its_own(self):
+        from autopcb.desktop import Desktop
+
+        window = self._window()
+        saved, draft = (
+            window.workspace.requirements,
+            window.workspace.requirements_draft,
+        )
+        saved.parent.mkdir()
+        saved.write_text("Two relays\n", encoding="utf-8")
+        window.requirements.setPlainText("Two relays")
+        window.requirements.insertPlainText("Three relays\n24 V ")
+        with patch.object(self.widgets.QMessageBox, "question") as question:
+            self.assertTrue(window.close())
+        question.assert_not_called()
+        self.assertEqual(saved.read_text(encoding="utf-8"), "Two relays\n")
+        typed = draft.read_text(encoding="utf-8").strip()
+
+        again = Desktop(window.location, None, None)
+        self.addCleanup(again.close)
+        self.assertEqual(again.requirements.toPlainText().strip(), typed)
+        self.assertIn("Three relays", typed)
+        self.assertFalse(again.unsaved.isHidden())
+        again.requirements.undo()
+        self.assertEqual(again.requirements.toPlainText(), "Two relays\n")
+        self.assertTrue(again.unsaved.isHidden())
+        self.assertTrue(again.close())
+        self.assertFalse(draft.exists())
+
+    def test_typed_requirements_are_kept_by_themselves(self):
+        window = self._window()
+        draft = window.workspace.requirements_draft
+        window.requirements.insertPlainText("Two relays")
+        self.assertFalse(window.unsaved.isHidden())
+        deadline = monotonic() + 10
+        while not draft.is_file() and monotonic() < deadline:
+            self.qtest.qWait(20)
+        self.assertEqual(draft.read_text(encoding="utf-8"), "Two relays\n")
+        self.assertFalse(window.workspace.requirements.exists())
+
+        # The example is not typed, so it does not take the place of what was typed.
+        window.fill_in_example()
+        self.assertTrue(window.keep_draft())
+        self.assertEqual(draft.read_text(encoding="utf-8"), "Two relays\n")
+        with patch.object(window, "_may_save", return_value=True):
+            window.save_requirements()
+        self.assertFalse(draft.exists())
+        self.assertTrue(window.unsaved.isHidden())
+
+    def test_an_unreadable_saved_file_does_not_hide_the_typed_requirements(self):
+        from autopcb.desktop import Desktop
+
+        window = self._window()
+        saved, draft = (
+            window.workspace.requirements,
+            window.workspace.requirements_draft,
+        )
+        saved.parent.mkdir()
+        saved.write_bytes("Ein Relais".encode("utf-16"))
+        draft.write_text("Two relays\n", encoding="utf-8")
+        again = Desktop(window.location, None, None)
+        self.addCleanup(again.close)
+        self.assertEqual(again.requirements.toPlainText(), "Two relays\n")
+        self.assertFalse(again.failed.isHidden())
+
+    def test_closing_asks_when_the_typed_requirements_cannot_be_kept(self):
         answers = self.widgets.QMessageBox.StandardButton
-        saved = "Two relays\n"
-        for text, answer, closed, kept in (
-            ("", None, True, None),
-            ("EXAMPLE", None, True, None),
-            ("Two relays", answers.Cancel, False, None),
-            ("Two relays", answers.Discard, True, None),
-            ("Two relays", answers.Save, True, saved),
-        ):
+        for answer, closed in ((answers.Cancel, False), (answers.Discard, True)):
+            window = self._window()
+            window.requirements.insertPlainText("Two relays")
             with (
-                self.subTest(text=text, answer=answer),
+                self.subTest(closed=closed),
+                patch.object(window.draft, "keep", side_effect=OSError("Full disk")),
                 patch.object(
                     self.widgets.QMessageBox, "question", return_value=answer
                 ) as question,
             ):
-                window = self._window()
-                window.requirements.setPlainText(
-                    window.EXAMPLE if text == "EXAMPLE" else text
-                )
                 self.assertEqual(window.close(), closed)
-                self.assertEqual(question.called, answer is not None)
-                target = window.workspace.requirements
-                self.assertEqual(target.is_file(), kept is not None)
-                if kept:
-                    self.assertEqual(target.read_text(encoding="utf-8"), kept)
-                window.requirements.clear()
+                question.assert_called_once()
+                self.assertIn("Full disk", window.status.text())
+            window.requirements.clear()
+
+    def test_the_main_places_stand_at_the_left_with_an_icon_and_one_word(self):
+        window = self._window()
+        window.show()
+        self.app.processEvents()
+        places = window.places
+        words = [places.word(index) for index in range(len(places.buttons))]
+        self.assertEqual(words, ["Describe", "Proposal", "Route", "Verify", "Export"])
+        self.assertLessEqual(places.bar.geometry().right(), window.area.x())
+        tops = [button.y() for button in places.buttons]
+        self.assertEqual(tops, sorted(set(tops)))
+        self.assertEqual(len({button.width() for button in places.buttons}), 1)
+        for index, button in enumerate(places.buttons):
+            self.assertFalse(button.icon().isNull())
+            self.assertIn(f"Ctrl+{index + 1}", button.toolTip())
+        first, second = places.buttons[:2]
+        window.activateWindow()
+        self.assertTrue(self.qtest.qWaitForWindowActive(window))
+        places.buttons[window.ROUTE].setFocus()
+        places.show_page(window.VERIFY)
+        self.assertTrue(places.buttons[window.VERIFY].hasFocus())
+        first.click()
+        first.setFocus()
+        self.qtest.keyClick(first, self.qt.Qt.Key.Key_Down)
+        self.assertEqual(places.current, 1)
+        self.assertTrue(second.isChecked())
+
+    def test_the_tab_key_goes_from_the_places_down_the_window(self):
+        window = self._window()
+        window.show()
+        window.activateWindow()
+        self.assertTrue(self.qtest.qWaitForWindowActive(window))
+        window.places.show_page(window.DESCRIBE)
+        window.places.buttons[window.DESCRIBE].setFocus()
+        seen = []
+        while window.status not in seen and len(seen) < 20:
+            seen.append(self.app.focusWidget())
+            self.qtest.keyClick(seen[-1], self.qt.Qt.Key.Key_Tab)
+            seen.append(self.app.focusWidget())
+        order = [seen.index(part) for part in (window.requirements, window.status)]
+        self.assertEqual(order, sorted(order))
+        self.assertLess(seen.index(window.open_button), order[0])
+
+    def test_a_command_key_leaves_the_focus_with_the_place_that_it_shows(self):
+        window = self._window()
+        window.show()
+        window.activateWindow()
+        self.assertTrue(self.qtest.qWaitForWindowActive(window))
+        window.places.show_page(window.DESCRIBE)
+        window.requirements.setFocus()
+        control = self.qt.Qt.KeyboardModifier.ControlModifier
+        self.qtest.keyClick(window.requirements, self.qt.Qt.Key.Key_3, control)
+        self.assertEqual(window.places.current, window.ROUTE)
+        self.assertTrue(window.places.buttons[window.ROUTE].hasFocus())
+
+    def _tabbed(self, window):
+        """What the Tab key reaches from the button that opens a project."""
+        window.open_button.setFocus()
+        seen = [window.open_button]
+        while len(seen) < 30:
+            self.qtest.keyClick(seen[-1], self.qt.Qt.Key.Key_Tab)
+            part = self.app.focusWidget()
+            if part in seen:
+                break
+            seen.append(part)
+        return seen
+
+    def test_the_tab_key_follows_the_route_tab_as_it_reads_in_either_layout(self):
+        window = self._dressed_window()
+        window.show_preview(self.board(10))
+        window.preview_button.setEnabled(True)
+        window.activateWindow()
+        self.assertTrue(self.qtest.qWaitForWindowActive(window))
+        saved, preview = window.drawing_buttons
+        for width in (560, 1280, 560):
+            with self.subTest(width=width):
+                window.resize(width, 700)
+                for _ in range(3):
+                    self.app.processEvents()
+                seen = self._tabbed(window)
+                drawn = [
+                    seen.index(part)
+                    for part in (window.before, window.after)
+                    if part in seen
+                ]
+                controls = seen.index(window.preview_button)
+                if window.narrow:
+                    self.assertLess(seen.index(saved), max(drawn))
+                    self.assertLess(max(drawn), controls)
+                else:
+                    self.assertLess(controls, min(drawn))
 
     def test_the_tab_key_goes_on_from_the_requirements(self):
         window = self._window()
         window.show()
-        window.tabs.setCurrentIndex(0)
+        window.places.show_page(0)
         window.requirements.setFocus()
         self.qtest.keyClick(window.requirements, self.qt.Qt.Key.Key_Tab)
         self.assertEqual(window.requirements.toPlainText(), "")
@@ -1458,6 +2032,10 @@ class DesktopWorkflowTests(unittest.TestCase):
             (window.findings, window.CHECKS),
             (window.exports, "Fabrication and assembly package"),
             (window.busy, "A job is running"),
+            (window.places.bar, "Places"),
+            (window.places.buttons[2], "Route"),
+            (window.status, "Status"),
+            (window.drawing_buttons[1], "Preview"),
         ):
             with self.subTest(name=name):
                 read = QAccessible.queryAccessibleInterface(part)
@@ -1476,7 +2054,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 getattr(self.qt.Qt.Key, f"Key_{number}"),
                 self.qt.Qt.KeyboardModifier.ControlModifier,
             )
-            self.assertEqual(window.tabs.currentIndex(), number - 1)
+            self.assertEqual(window.places.current, number - 1)
         native = QKeySequence.SequenceFormat.NativeText
         buttons = {
             button.text(): button
@@ -1631,7 +2209,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             4: "Export checked package",
         }
         for tab, step in steps.items():
-            window.tabs.setCurrentIndex(tab)
+            window.places.show_page(tab)
             self.assertEqual(filled(), ["Open KiCad project"] if tab else [step])
         board = window.location / "board.kicad_pro"
         board.write_text("{}", encoding="utf-8")
@@ -1639,13 +2217,13 @@ class DesktopWorkflowTests(unittest.TestCase):
             window.select_project(board)
         window.preview_button.setEnabled(True)
         for tab, step in steps.items():
-            window.tabs.setCurrentIndex(tab)
+            window.places.show_page(tab)
             self.assertEqual(filled(), [step])
 
     def test_the_first_tabs_say_where_their_content_comes_from(self):
         window = self._window()
-        self.assertEqual(window.tabs.tabText(1), "Proposal")
-        self.assertIn("New board tab", window.proposal.placeholderText())
+        self.assertEqual(window.places.word(1), "Proposal")
+        self.assertIn("Describe tab", window.proposal.placeholderText())
         self.assertIn("Run independent verification", window.verdict.text())
 
     def test_the_window_says_that_it_waits_for_an_answer_of_kicad(self):
@@ -1708,7 +2286,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             window.show()
             try:
                 window.requirements.setPlainText(requirements)
-                window.tabs.setCurrentIndex(0)
+                window.places.show_page(0)
                 self._click(window, "Save requirements")
                 self.assertEqual(
                     window.workspace.requirements.read_text(encoding="utf-8").strip(),
@@ -1771,7 +2349,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                     {project.board.name},
                 )
 
-                window.tabs.setCurrentIndex(3)
+                window.places.show_page(3)
                 self._click(window, "Run independent verification")
                 report = json.loads(
                     (storage.results / "verification.json").read_text(encoding="utf-8")
@@ -1791,12 +2369,12 @@ class DesktopWorkflowTests(unittest.TestCase):
                     )
                     self.assertEqual(len(rows), 1, name)
                     window.findings.itemActivated.emit(rows[0], 1)
-                    self.assertEqual(window.tabs.currentIndex(), 2)
+                    self.assertEqual(window.places.current, 2)
                     marker = window.before.highlight.rect().center()
                     self.assertAlmostEqual(marker.x(), span["position_mm"]["x"])
                     self.assertAlmostEqual(marker.y(), span["position_mm"]["y"])
 
-                window.tabs.setCurrentIndex(4)
+                window.places.show_page(4)
                 self._click(window, "Export draft package")
                 draft = Path(window.package)
                 self.assertEqual(draft.parent, workspace / "results" / "exports")

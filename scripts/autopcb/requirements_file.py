@@ -1,4 +1,4 @@
-"""requirements_file.py: the text file that keeps the requirements of a workspace.
+"""requirements_file.py: the text files that keep the requirements of a workspace.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """
@@ -54,3 +54,26 @@ class RequirementsFile:
     def unsaved(self, text: str) -> bool:
         """Whether a text would be lost, which an empty one is not."""
         return text.strip() not in ("", self.text)
+
+
+class RequirementsDraft:
+    """What was typed in the window and not saved yet, in a file of its own."""
+
+    def __init__(self, saved: RequirementsFile, path: Path):
+        """Name the file that keeps the text beside the saved one, never writing that."""
+        self.saved, self.file = saved, RequirementsFile(path)
+
+    def read(self) -> str:
+        """The kept text, or an empty text without one; fails as ``RequirementsFile``."""
+        return self.file.read()
+
+    def keep(self, text: str) -> None:
+        """Keep a text that the saved file lacks, or drop the kept one without such.
+
+        Outputs:
+            None. Raises OSError when the file cannot be written or removed.
+        """
+        if self.saved.unsaved(text):
+            self.file.save(text)
+        else:
+            self.file.path.unlink(missing_ok=True)

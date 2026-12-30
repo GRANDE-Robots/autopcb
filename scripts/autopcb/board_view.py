@@ -86,6 +86,8 @@ class BoardView(QGraphicsView):
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setBackgroundBrush(self.HOLE)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        # A zoomed drawing keeps its middle when the preview takes half its width.
+        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         # The Home key works after a zoom without a click on the board.
         self.setFocusPolicy(Qt.FocusPolicy.WheelFocus)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)

@@ -13,6 +13,7 @@ from datetime import datetime
 from html import escape
 import json
 from pathlib import Path
+import re
 import signal
 import socket
 import subprocess
@@ -36,9 +37,10 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QDesktopServices, QFont, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
+    QBoxLayout,
     QDialogButtonBox,
     QFileDialog,
+    QFrame,
     QHeaderView,
     QHBoxLayout,
     QInputDialog,
@@ -48,8 +50,9 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QSplitter,
-    QTabWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -64,32 +67,50 @@ from autopcb.findings import LastCheck, VerificationFindings
 from autopcb.jobs import ElectricalReview
 from autopcb.kicad_button import KiCadButton
 from autopcb.native import Native, own_command
-from autopcb.requirements_file import RequirementsFile
+from autopcb.places import PlaceIcons, Places
+from autopcb.private_copy import EVIDENCE
+from autopcb.reflow import Reflow
+from autopcb.requirements_file import RequirementsDraft, RequirementsFile
 from autopcb.run_outcome import RunOutcome
+from autopcb.saved_files import SavedFiles
 from autopcb.version import VERSION
+from autopcb.window_widgets import (
+    Button,
+    CheckBox,
+    FindingRows,
+    StatusText,
+    Touch,
+)
 from autopcb.workspace import UserData, Workspace
 from core.kicad_editor import EditorError, OpenBoards, open_boards
 from core.paths import CACHE_ENV
-from core.project import ProjectPaths
+from core.project import LIBRARY_TABLES, PROFILE_NAME, ProjectPaths
 
 
 class Desktop(QMainWindow):
-    """The main window: tabs that run AutoPCB jobs and show their reports."""
+    """The main window: places that run AutoPCB jobs and show their reports."""
 
     # Emitted with the file of a project that the window now shows.
     selected = Signal(Path)
     SIZE = QSize(1280, 820)
+    # Below this width the places go to the bottom and one drawing shows at a time.
+    # The window gets as narrow as ``NARROWEST_PX``.
+    NARROW_PX, NARROWEST_PX = 600, 320
+    # Large text raises ``NARROW_PX``: each drawing is at least as wide as the longest
+    # word of its title, beside the places, margins and a scroll bar.
+    TITLE_WORD, BESIDE_PX = "connections", 208
+    # The places in the order of their buttons.
+    DESCRIBE, PROPOSAL, ROUTE, VERIFY, EXPORT = range(5)
     ICON = Path(__file__).with_name("autopcb.svg")
     EXAMPLE = "Two-layer I2C temperature sensor at 3.3 V"
     CHECKS = "Not checked yet. Run independent verification to see what KiCad finds."
     # The command line names its own next step for a missing review.
     REVIEW = "A person has to review the circuit. The guide linked on the Verify tab says how."
-    GUIDE = (
-        "A checked package also needs a person's review of the circuit: "
-        '<a style="color: #285b50" '
-        f'href="{About.SOURCE}#evidence-for-a-checked-export">'
-        "Evidence for a checked export</a>"
-    )
+    GUIDE = About.SOURCE + "#evidence-for-a-checked-export"
+    # How often the window looks whether the files of the preview on screen changed.
+    WATCH_MS = 1000
+    # A pause in typing this long writes the typed requirements to their draft.
+    KEEP_MS = 500
     # A message stays this long before a running job shows its progress again.
     NOTICE_MS = 5000
     # A KiCad that can answer does so at once, unless a dialog is open there.
@@ -151,6 +172,8 @@ class Desktop(QMainWindow):
         self.setWindowTitle("AutoPCB")
         self.setWindowIcon(QIcon(str(self.ICON)))
         self.resize(self.SIZE)
+        # Without this, the wide layout would keep the window from turning narrow.
+        self.setMinimumWidth(self.NARROWEST_PX)
         self.temp = tempfile.TemporaryDirectory(
             prefix="autopcb-desktop-", ignore_cleanup_errors=True
         )
@@ -182,62 +205,97 @@ class Desktop(QMainWindow):
         self.running_time, self.noticed = QElapsedTimer(), QElapsedTimer()
         self.clock = QTimer(self, interval=1000)
         self.clock.timeout.connect(self.show_activity)
+        self.sources = SavedFiles()
+        self.watch = QTimer(self, interval=self.WATCH_MS)
+        self.watch.timeout.connect(self.check_preview)
         self.cancelled = False
+        # The window starts wide, with room for both drawings and no preview yet.
+        self.narrow = self.previewed = self.preview_chosen = False
         root = QWidget()
         self.setCentralWidget(root)
-        structure = QVBoxLayout(root)
+        self.structure = structure = QVBoxLayout(root)
         structure.setContentsMargins(24, 14, 24, 14)
         structure.setSpacing(12)
-        header = QHBoxLayout()
+        header = Reflow()
+        logo = QWidget()
+        named = QHBoxLayout(logo)
+        named.setContentsMargins(0, 0, 0, 0)
         icon = QLabel()
         icon.setPixmap(self.windowIcon().pixmap(QSize(34, 34), self.devicePixelRatio()))
-        header.addWidget(icon)
-        logo = QLabel("AutoPCB")
-        logo.setObjectName("title")
+        named.addWidget(icon)
+        self.title_label = QLabel("AutoPCB")
+        self.title_label.setObjectName("title")
+        named.addWidget(self.title_label)
+        logo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         header.addWidget(logo)
+        # Also in a row that it has to itself, the name stays at the left.
+        header.setAlignment(logo, Qt.AlignmentFlag.AlignLeft)
         self.project_label = QLabel(
-            "Open a KiCad project, or describe a board on the New board tab"
+            "Open a KiCad project, or describe a board on the Describe tab"
         )
         self.project_label.setObjectName("projectLabel")
         self.project_label.setWordWrap(True)
-        header.addWidget(self.project_label, 1)
+        # It takes what the row leaves over, and a row of its own when that is little.
+        self.project_label.setMinimumWidth(140)
+        self.project_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
+        header.addWidget(self.project_label)
         self.open_button = self.button(
             "Open KiCad project",
             self.open_project,
             header,
             keys="Ctrl+O",
         )
-        self.cancel_button = self.button("Cancel job", self.cancel, header)
-        self.cancel_button.setEnabled(False)
-        structure.addLayout(header)
-        self.tabs = QTabWidget()
-        structure.addWidget(self.tabs, 1)
+        self.places = Places(root)
         self.busy = QProgressBar(textVisible=False, maximum=0)
         kept = self.busy.sizePolicy()
         kept.setRetainSizeWhenHidden(True)
         self.busy.setSizePolicy(kept)
         self.busy.setAccessibleName("A job is running")
         self.busy.hide()
-        structure.addWidget(self.busy)
-        told = QHBoxLayout()
+        # What a job does, and the button that ends it, stay in sight below the page.
+        told = Reflow()
         self.failed = QLabel("!  Not done")
         self.failed.setObjectName("failed")
         self.failed.hide()
-        told.addWidget(self.failed, 0, Qt.AlignmentFlag.AlignTop)
-        self.status = QLabel("Ready")
-        self.status.setObjectName("status")
-        self.status.setWordWrap(True)
-        self.status.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-            | Qt.TextInteractionFlag.LinksAccessibleByMouse
-        )
-        told.addWidget(self.status, 1)
-        structure.addLayout(told)
-        self._requirements()
-        self._design()
-        self._layout()
-        self._verify()
-        self._export()
+        told.addWidget(self.failed)
+        self.status = StatusText()
+        self.status.setText("Ready")
+        self.status.setMinimumWidth(150)
+        told.addWidget(self.status)
+        self.cancel_button = self.button("Cancel job", self.cancel, told)
+        self.cancel_button.setEnabled(False)
+        # A window too low for them scrolls the header and the page together.
+        sheet = QWidget()
+        content = QVBoxLayout(sheet)
+        content.setContentsMargins(0, 0, 0, 0)
+        content.setSpacing(12)
+        content.addLayout(header)
+        content.addWidget(self.places.pages, 1)
+        self.area = QScrollArea(widgetResizable=True)
+        self.area.setFrameShape(QFrame.Shape.NoFrame)
+        self.area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.area.setWidget(sheet)
+        self.body = body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        column = QVBoxLayout()
+        column.addWidget(self.area, 1)
+        column.addWidget(self.busy)
+        body.addWidget(self.places.bar)
+        body.addLayout(column, 1)
+        structure.addLayout(body, 1)
+        self._place("Describe", PlaceIcons.pencil(), self._requirements())
+        self._place("Proposal", PlaceIcons.parts(), self._design())
+        self._place("Route", PlaceIcons.track(), self._route_tab())
+        self._place("Verify", PlaceIcons.tick(), self._verify())
+        self._place("Export", PlaceIcons.package(), self._export())
+        column.addLayout(told)
+        # Tab goes from the places over the header and the page to what stands below.
+        before = self.cancel_button
+        for button in self.places.buttons:
+            self.setTabOrder(before, button)
+            before = button
         tools = self.menuBar().addMenu("Tools")
         tools.addAction(
             "Write the routing policy without routing",
@@ -252,14 +310,26 @@ class Desktop(QMainWindow):
         self.in_kicad.setChecked(self.kicad_button.shown)
         self.in_kicad.triggered.connect(self.show_in_kicad)
         self.menuBar().addMenu("Help").addAction("About AutoPCB", self.about)
-        for index in range(self.tabs.count()):
-            keys = QKeySequence(f"Ctrl+{index + 1}")
-            self.tabs.setTabToolTip(index, self.named(self.tabs.tabText(index), keys))
-            QShortcut(keys, self, lambda tab=index: self.tabs.setCurrentIndex(tab))
-        self.tabs.currentChanged.connect(self.show_next_step)
-        self.tabs.setCurrentIndex(2)
+        self.places.changed.connect(lambda: self.area.verticalScrollBar().setValue(0))
+        self.places.changed.connect(self.show_next_step)
+        self.places.show_page(self.ROUTE)
+        self.places.buttons[self.ROUTE].setFocus()
         if self.location.is_file():
             self.select_project(self.location)
+
+    def _place(self, word: str, drawing, page: QWidget) -> None:
+        """Add a main place with its icon, shown by its button or by Ctrl and its number.
+
+        Inputs:
+            word: Name of the place.
+            drawing: Its icon, on a 24 by 24 grid.
+            page: What the place shows.
+        """
+        button = self.places.add(page, word, drawing)
+        index = len(self.places.buttons) - 1
+        keys = QKeySequence(f"Ctrl+{index + 1}")
+        button.setToolTip(self.named(word, keys))
+        QShortcut(keys, self, lambda: self.places.show_page(index))
 
     def open(self) -> None:
         """Show the window, maximized on a screen that is too small for its normal size."""
@@ -267,6 +337,106 @@ class Desktop(QMainWindow):
             self.showNormal()
         else:
             self.showMaximized()
+
+    def resizeEvent(self, event) -> None:
+        """Lay the window out for its new size."""
+        super().resizeEvent(event)
+        width = event.size().width()
+        word = self.before_title.fontMetrics().horizontalAdvance(self.TITLE_WORD)
+        beside = self.places.bar.widest() + 2 * word + self.BESIDE_PX
+        self.arrange(width < max(self.NARROW_PX, beside))
+        # The findings in three columns need a window about a hundred letters wide.
+        self.stack_findings(width < 100 * self.fontMetrics().averageCharWidth())
+        self.status.fit()
+
+    def arrange(self, narrow: bool) -> None:
+        """Lay the window out for a narrow or a wide screen.
+
+        Inputs:
+            narrow: Whether the places go to the bottom and one drawing shows at a
+                time.
+        """
+        if narrow == self.narrow:
+            return
+        self.narrow = narrow
+        across, down = (8, 8) if narrow else (24, 14)
+        self.structure.setContentsMargins(across, down, across, down)
+        # The window's title says the name too, and the project needs the room.
+        self.title_label.setVisible(not narrow)
+        direction = QBoxLayout.Direction
+        self.body.setDirection(
+            direction.BottomToTop if narrow else direction.LeftToRight
+        )
+        self.places.lay(narrow)
+        self.offer_cancel(self.cancel_button.isEnabled())
+        # In a narrow window the drawing comes before the controls, to be in sight.
+        self.route_box.removeWidget(self.route_controls)
+        below = self.route_box.indexOf(self.split) + 1 if narrow else 0
+        self.route_box.insertWidget(below, self.route_controls)
+        self.order_route_keys()
+        self.choose_drawing(self.preview_chosen)
+
+    def order_route_keys(self) -> None:
+        """Let the Tab key go over the Route tab as it reads: in a narrow window the
+        drawing comes before the controls.
+        """
+        drawing = (*self.drawing_buttons, self.before, self.after)
+        controls = (
+            self.load_button,
+            self.preview_button,
+            self.resume,
+            self.apply_button,
+            self.move_parts,
+            self.undo_button,
+        )
+        parts = drawing + controls if self.narrow else controls + drawing
+        before = self.open_button
+        for part in parts:
+            self.setTabOrder(before, part)
+            before = part
+
+    def stack_findings(self, stacked: bool) -> None:
+        """Write each finding in one column, or in a column for each part of it."""
+        if stacked == self.rows.stacked:
+            return
+        self.rows.stacked = stacked
+        header = self.findings.header()
+        header.setHidden(stacked)
+        for column in (1, 2):
+            self.findings.setColumnHidden(column, stacked)
+        mode = QHeaderView.ResizeMode
+        header.setSectionResizeMode(
+            0, mode.Stretch if stacked else mode.ResizeToContents
+        )
+        self.findings.doItemsLayout()
+
+    def fit_findings(self) -> None:
+        """Give rows of several lines their height again, after a column changed."""
+        self.findings.doItemsLayout()
+
+    def choose_drawing(self, preview: bool) -> None:
+        """Choose the drawing that a narrow window shows, at the place of the other one.
+
+        Inputs:
+            preview: Whether it is the preview rather than the saved board.
+        """
+        changed = preview != self.preview_chosen
+        self.preview_chosen = preview
+        self.drawing_buttons[preview].setChecked(True)
+        self.arrange_drawings()
+        if changed and self.narrow:
+            (self.before if preview else self.after).share()
+
+    def arrange_drawings(self) -> None:
+        """Show the saved board, beside it the preview when there is one, or in a
+        narrow window the one of the two that was chosen.
+        """
+        self.switch.setVisible(self.narrow and self.previewed)
+        second = self.previewed and (self.preview_chosen or not self.narrow)
+        self.saved_panel.setVisible(not (self.narrow and second))
+        self.preview_panel.setVisible(second)
+        # Both drawings take their new widths first, so that they show the same place.
+        self.split.refresh()
 
     def called(self) -> None:
         """Come to the front and, unless a job runs or a preview waits, load the board.
@@ -314,7 +484,7 @@ class Desktop(QMainWindow):
         """
         widget = QWidget(parent)
         layout = QVBoxLayout(widget)
-        label = QLabel(title)
+        label = QLabel(title, wordWrap=True)
         label.setProperty("section", True)
         layout.addWidget(label)
         return widget, layout
@@ -336,7 +506,7 @@ class Desktop(QMainWindow):
         Outputs:
             The button.
         """
-        button = QPushButton(text)
+        button = Button(text)
         button.setProperty("primary", primary)
         if keys:
             button.setShortcut(QKeySequence(keys))
@@ -355,7 +525,8 @@ class Desktop(QMainWindow):
     def show_next_step(self) -> None:
         """Let one button stand out: that of the tab, or the one that opens a project."""
         opened = not self.location.is_dir()
-        self.stand_out(self.open_button, not opened and self.tabs.currentIndex() > 1)
+        first = self.places.current > self.PROPOSAL
+        self.stand_out(self.open_button, not opened and first)
         for button in (self.verify_button, self.checked_button):
             self.stand_out(button, opened)
 
@@ -366,6 +537,10 @@ class Desktop(QMainWindow):
             ready: Whether a preview is on screen that can be applied.
         """
         self.apply_button.setEnabled(ready)
+        if ready:
+            self.watch.start()
+        else:
+            self.watch.stop()
         self.stand_out(self.apply_button, ready)
         self.stand_out(self.preview_button, not ready)
 
@@ -389,8 +564,8 @@ class Desktop(QMainWindow):
             else "There is no Apply to undo on this board."
         )
 
-    def _requirements(self):
-        """Build the New board tab: the requirements text and its three buttons."""
+    def _requirements(self) -> QWidget:
+        """Build the Describe tab: the requirements text and its three buttons."""
         page, box = self._panel("What should the board do?", self)
         self.requirements = QPlainTextEdit(tabChangesFocus=True)
         page.findChild(QLabel).setBuddy(self.requirements)
@@ -400,30 +575,92 @@ class Desktop(QMainWindow):
             "sensor and a full-speed USB Type-B breakout. For any other circuit, draw "
             "the schematic in KiCad, place the parts, and open the project here."
         )
-        self.requirements_file = RequirementsFile(self.workspace.requirements)
-        try:
-            self.requirements.setPlainText(self.requirements_file.read())
-        except (OSError, UnicodeError) as error:
-            self.say(str(error), failed=True)
         box.addWidget(self.requirements, 1)
-        buttons = QHBoxLayout()
+        self.unsaved = QLabel("Not yet saved to data/requirements.txt.", wordWrap=True)
+        box.addWidget(self.unsaved)
+        self.restore_requirements()
+        buttons = Reflow()
         self.button("Fill in an example", self.fill_in_example, buttons)
         buttons.addStretch()
         self.button("Save requirements", self.save_requirements, buttons)
         self.button("Propose design", self.propose, buttons, primary=True)
         box.addLayout(buttons)
-        self.tabs.addTab(page, "New board")
+        return page
 
-    def _design(self):
+    def restore_requirements(self) -> None:
+        """Show the saved requirements, or what was typed after them and not saved.
+
+        Undo gives the saved text again.
+        """
+        self.requirements_file = RequirementsFile(self.workspace.requirements)
+        self.draft = RequirementsDraft(
+            self.requirements_file, self.workspace.requirements_draft
+        )
+        self.unkept = False
+        self.keep_timer = QTimer(self, singleShot=True, interval=self.KEEP_MS)
+        self.keep_timer.timeout.connect(self.keep_draft)
+        saved = self._read_text(self.requirements_file)
+        self.requirements.setPlainText(saved)
+        kept = self._read_text(self.draft)
+        if kept.strip() not in ("", saved.strip()):
+            self.requirements.selectAll()
+            self.requirements.insertPlainText(kept)
+        self.requirements.textChanged.connect(self.requirements_changed)
+        self.show_unsaved()
+
+    def _read_text(self, source: RequirementsFile | RequirementsDraft) -> str:
+        """What a requirements file or the draft holds, or nothing and why in the
+        status, so that one that cannot be read does not hide the other.
+        """
+        try:
+            return source.read()
+        except (OSError, UnicodeError) as error:
+            self.say(str(error), failed=True)
+            return ""
+
+    def requirements_changed(self) -> None:
+        """Note that the text is to be kept, and whether the saved file has it."""
+        self.unkept = True
+        self.keep_timer.start()
+        self.show_unsaved()
+
+    def show_unsaved(self) -> None:
+        """Say below the requirements when the saved file lacks what they say."""
+        text = self.requirements.toPlainText()
+        lacks = text != self.EXAMPLE and self.requirements_file.unsaved(text)
+        self.unsaved.setVisible(lacks)
+
+    def keep_draft(self) -> bool:
+        """Keep what was typed in the draft, so that closing loses nothing.
+
+        The example is not typed, so it leaves the draft as it is until it is saved.
+
+        Outputs:
+            Whether nothing would be lost now.
+        """
+        self.keep_timer.stop()
+        text = self.requirements.toPlainText()
+        example = text == self.EXAMPLE and self.requirements_file.unsaved(text)
+        if not self.unkept or example:
+            return True
+        try:
+            self.draft.keep(text)
+        except OSError as error:
+            self.notice(f"Could not keep your text: {error}", failed=True)
+            return False
+        self.unkept = False
+        return True
+
+    def _design(self) -> QWidget:
         """Build the Proposal tab: its text and the draft and create buttons."""
         page, box = self._panel("Proposed parts and connections", self)
         self.proposal = QPlainTextEdit(readOnly=True)
         page.findChild(QLabel).setBuddy(self.proposal)
         self.proposal.setPlaceholderText(
-            "Describe a board on the New board tab. The proposed parts appear here."
+            "Describe a board on the Describe tab. The proposed parts appear here."
         )
         box.addWidget(self.proposal, 1)
-        buttons = QHBoxLayout()
+        buttons = Reflow()
         buttons.addStretch()
         self.draft_button = self.button(
             "Open schematic draft in KiCad", self.open_draft, buttons
@@ -434,20 +671,23 @@ class Desktop(QMainWindow):
         )
         self.create_button.setEnabled(False)
         box.addLayout(buttons)
-        self.tabs.addTab(page, "Proposal")
+        return page
 
-    def _layout(self):
-        """Build the Layout tab: preview controls above the saved and preview boards."""
+    def _route_tab(self) -> QWidget:
+        """Build the Route tab: preview controls above the saved and preview boards."""
         page = QWidget(self)
-        box = QVBoxLayout(page)
-        bar = QHBoxLayout()
-        self.button(
+        self.route_box = box = QVBoxLayout(page)
+        self.route_controls = QWidget()
+        controls = QVBoxLayout(self.route_controls)
+        controls.setContentsMargins(0, 0, 0, 0)
+        bar = Reflow()
+        self.load_button = self.button(
             "Load saved board",
             lambda: self.start_on_project("inspect", self.show_saved),
             bar,
             keys="F5",
         )
-        self.move_parts = QCheckBox("Let routing move parts, also locked ones")
+        self.move_parts = CheckBox("Let routing move parts, also locked ones")
         self.move_parts.setToolTip(
             "The placement setting of the routing policy can keep locked parts, "
             "through-hole parts or a board side in place."
@@ -458,37 +698,41 @@ class Desktop(QMainWindow):
         )
         self.resume = self.button("Resume preview", self.resume_preview, bar)
         self.apply_button = self.button("Apply preview", self.apply_preview, bar)
+        self.preview_button.setToolTip(
+            f"{self.preview_button.toolTip()}: routes a private copy of the board. "
+            "The saved board stays as it is until you apply the preview."
+        )
         self.resume.setEnabled(False)
         self.offer_apply(False)
         self.preview_button.setEnabled(False)
-        box.addLayout(bar)
-        # Beside the buttons these would keep the window from getting narrow.
-        below = QHBoxLayout()
+        controls.addLayout(bar)
+        below = Reflow()
         below.addWidget(self.move_parts)
         below.addStretch()
         self.undo_button = self.button("Undo apply", self.undo_apply, below)
         self.offer_undo(None)
-        box.addLayout(below)
-        split = QSplitter()
-        original, a = self._panel("Saved", self)
-        candidate, b = self._panel("Preview", self)
-        self.before_title = original.findChild(QLabel)
-        self.after_title = candidate.findChild(QLabel)
+        controls.addLayout(below)
+        box.addWidget(self.route_controls)
+        box.addWidget(self._drawing_switch())
+        self.split = split = QSplitter()
+        self.saved_panel, a = self._panel("Saved", self)
+        self.preview_panel, b = self._panel("Preview", self)
+        self.before_title = self.saved_panel.findChild(QLabel)
+        self.after_title = self.preview_panel.findChild(QLabel)
         self.before = BoardView("Open a KiCad project to see its saved board here.")
-        self.after = BoardView(
-            "Preview routing works on a private copy of the board and draws its best "
-            "result here while it runs. The saved board stays as it is until you apply "
-            "the preview."
-        )
+        # Its half of the area appears with a board to draw.
+        self.after = BoardView("")
+        self.preview_panel.hide()
         self.before_title.setBuddy(self.before)
         self.after_title.setBuddy(self.after)
         self.before.link(self.after)
         a.addWidget(self.before, 1)
         b.addWidget(self.after, 1)
-        split.addWidget(original)
-        split.addWidget(candidate)
+        split.addWidget(self.saved_panel)
+        split.addWidget(self.preview_panel)
         # Equal shares; without them the longer title gets the wider board.
         split.setSizes([1000, 1000])
+        split.setMinimumHeight(260)
         box.addWidget(split, 1)
         copper = BoardColors.copper
         dots = " &nbsp; ".join(
@@ -511,18 +755,37 @@ class Desktop(QMainWindow):
         )
         self.legend.setWordWrap(True)
         box.addWidget(self.legend)
-        self.tabs.addTab(page, "Layout")
+        return page
 
-    def _verify(self):
+    def _drawing_switch(self) -> QWidget:
+        """Build the buttons of a narrow window that choose the drawing on screen."""
+        self.switch = QWidget()
+        row = Reflow(self.switch)
+        self.drawing_buttons = tuple(
+            self.button(name, lambda _=False, p=preview: self.choose_drawing(p), row)
+            for preview, name in enumerate(("Saved", "Preview"))
+        )
+        for button in self.drawing_buttons:
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.switch.hide()
+        return self.switch
+
+    def _verify(self) -> QWidget:
         """Build the Verify tab: the verification button and a tree of findings."""
         page = QWidget(self)
         box = QVBoxLayout(page)
-        bar = QHBoxLayout()
+        bar = Reflow()
         self.last_check = LastCheck(self.CHECKS)
         self.verdict = QLabel(self.last_check())
         self.verdict.setWordWrap(True)
         self.verdict.setProperty("section", True)
-        bar.addWidget(self.verdict, 1)
+        self.verdict.setMinimumWidth(200)
+        self.verdict.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
+        bar.addWidget(self.verdict)
         self.verify_button = self.button(
             "Run independent verification",
             lambda: self.start_on_project("verify", self.findings_ready),
@@ -530,9 +793,18 @@ class Desktop(QMainWindow):
         )
         box.addLayout(bar)
         self.findings = QTreeWidget()
+        self.findings.setMinimumHeight(200)
+        self.rows = FindingRows(self.findings)
+        self.findings.setItemDelegate(self.rows)
+        # A long finding takes more lines, which the colours of the rows tell apart.
+        self.findings.setWordWrap(True)
+        self.findings.setAlternatingRowColors(True)
+        # The arrow that opens a row is as wide as the indentation.
+        self.findings.setIndentation(Touch.SIDE)
         self.verdict.setBuddy(self.findings)
         self.findings.setHeaderLabels(("Check", "Finding", "Location"))
         header = self.findings.header()
+        header.sectionResized.connect(self.fit_findings)
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
@@ -540,18 +812,26 @@ class Desktop(QMainWindow):
         self.findings.itemActivated.connect(self.finding_selected)
         self.findings.itemClicked.connect(self.finding_selected)
         box.addWidget(self.findings, 1)
-        self.guide = QLabel(self.GUIDE, openExternalLinks=True, wordWrap=True)
-        self.guide.setTextInteractionFlags(
-            Qt.TextInteractionFlag.LinksAccessibleByMouse
-            | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
+        box.addWidget(
+            QLabel(
+                "A checked package also needs a person's review of the circuit.",
+                wordWrap=True,
+            )
         )
-        box.addWidget(self.guide)
-        self.tabs.addTab(page, "Verify")
+        guide = Reflow()
+        self.guide = self.button(
+            "Open the guide for that review",
+            lambda: QDesktopServices.openUrl(QUrl(self.GUIDE)),
+            guide,
+        )
+        self.guide.setProperty("link", True)
+        box.addLayout(guide)
+        return page
 
-    def _export(self):
+    def _export(self) -> QWidget:
         """Build the Export tab: the package buttons and what the last package has."""
         page, box = self._panel("Fabrication and assembly package", self)
-        bar = QHBoxLayout()
+        bar = Reflow()
         self.package_button = self.button(
             "Open package folder",
             lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.package)),
@@ -571,7 +851,7 @@ class Desktop(QMainWindow):
             "production. A checked package needs passing checks and an electrical review."
         )
         box.addWidget(self.exports, 1)
-        self.tabs.addTab(page, "Export")
+        return page
 
     def start_on_project(self, action, callback, *options) -> None:
         """Run an action on the open project, or ask for a project without one.
@@ -613,7 +893,7 @@ class Desktop(QMainWindow):
             self.before.tell("The saved board appears here once it is loaded.")
         elif action == "verify":
             self.verdict.setText(self.last_check(running=True))
-        self.cancel_button.setEnabled(action in self.CANCELLABLE)
+        self.offer_cancel(action in self.CANCELLABLE)
         self.open_button.setEnabled(False)
         self._launch(self.process, action, *options)
         return True
@@ -670,12 +950,17 @@ class Desktop(QMainWindow):
             text += "   Cancel keeps the best board so far."
         self.say(text)
 
+    def offer_cancel(self, offered: bool) -> None:
+        """Allow cancelling the job. A narrow window gives the button room only then."""
+        self.cancel_button.setEnabled(offered)
+        self.cancel_button.setVisible(offered or not self.narrow)
+
     def _idle(self) -> None:
         """Show that no job runs."""
         self.clock.stop()
         self.busy.hide()
         self.verdict.setText(self.last_check())
-        self.cancel_button.setEnabled(False)
+        self.offer_cancel(False)
         self.open_button.setEnabled(True)
         if sys.platform != "win32":
             self.viewer.terminate()
@@ -747,7 +1032,7 @@ class Desktop(QMainWindow):
             # Nothing is routed yet, so the saved board has the same open connections.
             self.unrouted = after["open"]
             self.before.show_board({**before, "open": self.unrouted})
-        self.after.show_board(after)
+        self.show_preview(after)
         self.after_title.setText(
             f"Preview · {self.count(self.shown_opens)} of {self.latest['saved_opens']} "
             "so far"
@@ -844,6 +1129,10 @@ class Desktop(QMainWindow):
             more_to_try = True if offer[0] == self.run_id else None
             outcome = RunOutcome(*offer[1:], more_to_try, self.parts_fixed)()
             self.review(offer, f"{self.ended} {outcome}")
+        elif self.action in ("route", "compare"):
+            # A board that a run drew and that cannot be applied is no preview.
+            self.show_preview({})
+            self.after_title.setText("Preview")
 
     def open_project(self):
         """Ask for a KiCad project, board or schematic and select it.
@@ -874,7 +1163,7 @@ class Desktop(QMainWindow):
         self.location = target.resolve()
         self.show_next_step()
         self.preview_button.setEnabled(False)
-        self.project_label.setText(self.location.name)
+        self.project_label.setText(self.breakable(self.location.name))
         self.run_id = self.reviewed = None
         self.offer_apply(False)
         self.offer_undo(None)
@@ -887,17 +1176,20 @@ class Desktop(QMainWindow):
         self.before_title.setText("Saved")
         self.after_title.setText("Preview")
         self.before.show_board({})
-        self.after.show_board({})
-        self.tabs.setCurrentIndex(2)
+        self.show_preview({})
+        self.places.show_page(self.ROUTE)
         self.start("inspect", loaded or self.show_saved)
         self.selected.emit(self.location)
 
-    def show_saved(self, result, said=""):
+    def show_saved(self, result, said="", gone=""):
         """Show the saved board and its size, and say whether it can be routed.
 
         Inputs:
             result: Inspect report.
-            said: What to say instead, after a job that replaced the board.
+            said: What to say instead, after a job that replaced the board or a change
+                that took the preview away.
+            gone: With such a change, what to say before naming an earlier preview that
+                fits the files now.
         """
         geometry = result["geometry"]
         self.unrouted = []
@@ -905,7 +1197,9 @@ class Desktop(QMainWindow):
         self.verdict.setText(self.last_check())
         opens = self.count(geometry["open_connections"])
         self.before_title.setText(f"Saved · {opens}")
-        named = filter(None, (self.location.name, BoardFrame.size(geometry)))
+        named = filter(
+            None, (self.breakable(self.location.name), BoardFrame.size(geometry))
+        )
         self.project_label.setText("   ·   ".join(named))
         self.before.tell("The saved board has nothing to show yet.")
         self.before.show_board(geometry)
@@ -940,12 +1234,19 @@ class Desktop(QMainWindow):
         if (kept := result.get("kept_preview")) and not self.reviewed:
             self.parts_fixed = kept["keep_placement"]
             ended = self.moment(kept["ended_at"])
-            note = (
-                f"{said} The preview is still there."
-                if said
-                else f"An earlier run left this preview on {ended}."
-            )
+            earlier = f"An earlier run left this preview on {ended}."
+            if gone:
+                note = f"{gone} {earlier}"
+            else:
+                note = f"{said} The preview is still there." if said else earlier
             self.route_ready(kept, f"{note} {protected}".strip())
+
+    @staticmethod
+    def breakable(name: str) -> str:
+        """A file name that a label can break also after an underscore, a dot or eight
+        other characters, so that a long one is not cut off.
+        """
+        return re.sub(r"[_.]|[^_.\s]{8}(?=[^_.\s])", "\\g<0>\u200b", name)
 
     @staticmethod
     def open_connections(before: int, after: int) -> str:
@@ -1009,11 +1310,13 @@ class Desktop(QMainWindow):
         except OSError as error:
             self.notice(str(error), failed=True)
             return False
+        self.requirements_changed()
+        self.keep_draft()
         self.notice("Saved to data/requirements.txt.")
         return True
 
     def _may_discard(self) -> bool:
-        """Offer to save requirements that closing would lose; False to stay open."""
+        """Offer to save requirements that could not be kept; False to stay open."""
         text = self.requirements.toPlainText()
         if text == self.EXAMPLE or not self.requirements_file.unsaved(text):
             return True
@@ -1107,9 +1410,9 @@ class Desktop(QMainWindow):
         if result["status"] != "proposed":
             self.say(
                 "The requirements leave open questions, listed at the end. Answer them "
-                "on the New board tab and propose again."
+                "on the Describe tab and propose again."
             )
-        self.tabs.setCurrentIndex(1)
+        self.places.show_page(self.PROPOSAL)
 
     def create(self):
         """Ask for a project name and create the approved proposal as a KiCad project."""
@@ -1217,8 +1520,25 @@ class Desktop(QMainWindow):
             told = " ".join(filter(None, (note, outcome, failure)))
             self.review((self.run_id, before, after), told)
             return
+        self.reviewed = None
+        self.show_preview({})
         self.show_counts(before, after)
         self.say(f"{outcome} {failure or self.why_open(result)}".strip())
+
+    def show_preview(self, board: dict) -> None:
+        """Draw the preview, or without one give its area to the saved board. A new
+        preview is the drawing that a narrow window shows.
+
+        Inputs:
+            board: Geometry of the preview, or an empty record.
+        """
+        new = bool(board) and not self.previewed
+        self.previewed = bool(board)
+        if new:
+            self.choose_drawing(True)
+        else:
+            self.arrange_drawings()
+        self.after.show_board(board)
 
     def show_counts(self, before: int, after: int) -> None:
         """Name the open connections of the saved board and the preview above them."""
@@ -1233,11 +1553,66 @@ class Desktop(QMainWindow):
                 and the preview.
             note: How the run ended.
         """
-        self.start(
+        sources = SavedFiles(self.preview_files())
+        if self.start(
             "compare",
             lambda comparison: self.comparison_ready(comparison, preview, note),
             preview[0],
+        ):
+            self.sources = sources
+
+    def preview_files(self) -> list[Path]:
+        """The saved files that a preview is made from, and the places where a run
+        would read one that is not there yet: custom rules, the routing policy, the
+        project profile, library tables and the engineering inputs.
+        """
+        paths = ProjectPaths(self.location)
+        storage = self.workspace.storage(paths.entry)
+        legacy = storage.legacy
+        files = [
+            *paths.sources,
+            *(paths.root / name for name in (PROFILE_NAME, *LIBRARY_TABLES)),
+            *(f / "autopcb.json" for f in (storage.config, legacy / "config")),
+            *(
+                folder / name
+                for folder in (storage.data, legacy / "data", legacy / "design")
+                for name in EVIDENCE
+            ),
+        ]
+        try:
+            files.extend(paths.audit_inputs())
+        except (OSError, ValueError):
+            # The compare job says what is wrong with such a project.
+            pass
+        return files
+
+    def check_preview(self) -> bool:
+        """Take back the offer to apply a preview whose saved files have changed.
+
+        Nothing is looked at while a job runs, which may write them, or a dialog is
+        open.
+
+        Outputs:
+            Whether no change was found.
+        """
+        busy = self.process.state() != QProcess.ProcessState.NotRunning
+        if not self.apply_button.isEnabled() or busy:
+            return True
+        if QApplication.activeModalWidget() or not (changed := self.sources.changed()):
+            return True
+        told = (
+            f"{changed.name} changed after this preview was made, so it cannot be "
+            "applied. Press Preview routing for a new one."
         )
+        gone = f"{changed.name} changed, so the preview on screen was taken away."
+        self.reviewed, self.offers = None, []
+        self.offer_apply(False)
+        self.resume.setEnabled(False)
+        self.show_preview({})
+        self.after_title.setText("Preview")
+        self.start("inspect", lambda inspected: self.show_saved(inspected, told, gone))
+        self.notice(told)
+        return False
 
     def comparison_ready(self, result, preview: tuple[str, int, int], note: str):
         """Show the saved and previewed boards and allow applying the preview.
@@ -1250,7 +1625,7 @@ class Desktop(QMainWindow):
         self.show_counts(*preview[1:])
         drawn = self.pairs("Pairs drawn side by side", result["pairs_side_by_side"])
         self.before.show_board({**result["before"], "open": self.unrouted})
-        self.after.show_board(result["after"])
+        self.show_preview(result["after"])
         self.offer_apply(True)
         self.cautions = " ".join(
             filter(
@@ -1354,13 +1729,13 @@ class Desktop(QMainWindow):
 
     def apply_preview(self):
         """After confirmation, save the previewed routing and reload the saved board."""
-        if not self.reviewed:
+        if not self.reviewed or not self.check_preview():
             return
         question = (
             "Save the checked routing to the KiCad board? AutoPCB keeps a copy of the "
             f"board as it is now. {self.cautions}"
         ).strip()
-        if self._may_save("Apply routing preview", question):
+        if self._may_save("Apply routing preview", question) and self.check_preview():
             self.start("apply", self.preview_saved, self.reviewed[0])
 
     def preview_saved(self, result):
@@ -1461,7 +1836,7 @@ class Desktop(QMainWindow):
             message: What was found.
             names: Names of the items at the place, or an empty text.
             point: The place as (x, y) in mm, or None.
-            on_board: Whether the place is on the board, which the Layout tab can show.
+            on_board: Whether the place is on the board, which the Route tab can show.
         """
         place = f"{point[0]:.3f}, {point[1]:.3f} mm" if point else ""
         item = QTreeWidgetItem((check, message, place))
@@ -1471,11 +1846,13 @@ class Desktop(QMainWindow):
         return item
 
     def finding_selected(self, item, _column):
-        """Mark the place of a finding, or the first of several, on the Layout tab."""
+        """Mark the place of a finding, or the first of several, on the Route tab."""
         point = item.data(0, Qt.ItemDataRole.UserRole)
         if point:
-            self.tabs.setCurrentIndex(2)
+            self.places.show_page(self.ROUTE)
+            self.choose_drawing(False)
             self.before.locate(*point)
+            self.area.ensureWidgetVisible(self.before)
         elif point is not None:
             self.say("This place is on the schematic. Open it in KiCad.")
 
@@ -1562,7 +1939,9 @@ class Desktop(QMainWindow):
         )
 
     def closeEvent(self, event):
-        """Stay open while a job runs or text would be lost, else remove the temporary files."""
+        """Stay open while a job runs or text would be lost, else keep the typed text
+        and remove the temporary files.
+        """
         if self.process.state() != QProcess.ProcessState.NotRunning:
             self.notice(
                 "Wait for the active job or cancel it before closing."
@@ -1571,9 +1950,10 @@ class Desktop(QMainWindow):
             )
             event.ignore()
             return
-        if not self._may_discard():
+        if not self.keep_draft() and not self._may_discard():
             event.ignore()
             return
+        self.watch.stop()
         self.viewer.kill()
         self.viewer.waitForFinished(10_000)
         self.temp.cleanup()
@@ -1604,8 +1984,11 @@ class SignalQuit:
         self.notifier.activated.connect(self)
 
     def __call__(self, *_event) -> None:
-        """Cancel the running job, wait up to 10 s for it to end, and leave Qt's loop."""
+        """Keep the typed text, cancel the running job, wait up to 10 s for it to end,
+        and leave Qt's loop.
+        """
         self.received.recv(1)
+        self.window.keep_draft()
         if self.window.process.state() != QProcess.ProcessState.NotRunning:
             self.window.cancel()
             self.window.process.waitForFinished(10_000)
@@ -1638,19 +2021,27 @@ class DesktopLauncher:
     STYLE = """
         QMainWindow, QWidget { background: #eef1eb; color: #152621; font-size: 13px; }
         QMenuBar { background: #e4eae3; }
+        QMenuBar::item { padding: 18px 16px; }
+        QMenu::item { padding: 18px 24px 18px 32px; }
         QMenu { border: 1px solid #aac0b4; }
         QMenuBar::item:selected, QMenu::item:enabled:selected,
         QComboBox::item:selected { background: #285b50; color: #f9fffb; }
         QMenu::item:disabled { color: #74867d; }
         QLabel#title { font-size: 16px; font-weight: 750; padding-right: 16px; }
         QLabel#projectLabel { color: #46635a; font-size: 14px; }
-        QLabel#status { color: #204639; font-size: 14px; }
+        QPlainTextEdit#status { background: transparent; color: #204639; padding: 0;
+            border: 2px solid transparent; font-size: 14px; }
+        QPlainTextEdit#status:focus { border-color: #285b50; }
         QLabel#failed { background: #d9a441; color: #152621; font-size: 14px;
             font-weight: 600; padding: 0 8px; border-radius: 6px; }
         QLabel[section="true"] { font-size: 18px; font-weight: 660; padding: 6px 0; }
         QPushButton { background: #f8faf6; border: 1px solid #aac0b4;
-            padding: 8px 16px; border-radius: 6px; }
+            padding: 8px 16px; border-radius: 6px; min-height: 30px; min-width: 30px; }
+        QPushButton[link="true"] { background: transparent; border-color: transparent;
+            color: #285b50; text-decoration: underline; }
         QPushButton:hover { background: #dcece2; }
+        QPushButton:checked { background: #cfe0d6; border: 2px solid #285b50;
+            padding: 7px 15px; font-weight: 600; }
         QPushButton:focus { border: 2px solid #285b50; padding: 7px 15px; }
         QPushButton[primary="true"] { background: #285b50; color: #f9fffb;
             border-color: #1d463d; font-weight: 600; }
@@ -1658,16 +2049,23 @@ class DesktopLauncher:
         QPushButton[primary="true"]:focus { border-color: #d9a441; }
         QPushButton:disabled, QPushButton[primary="true"]:disabled { color: #74867d;
             background: #e4eae5; border-color: #c6d3cb; }
-        QTabBar::tab { background: #e1eae4; padding: 10px 20px; color: #204639; }
-        QTabBar::tab:selected { background: #285b50; color: #f9fffb; }
+        QWidget#places { background: #e1eae4; border-radius: 8px; }
+        QToolButton#place { background: transparent; color: #204639;
+            border: 2px solid transparent; border-radius: 6px; padding: 4px 2px; }
+        QToolButton#place:hover { background: #dcece2; }
+        QToolButton#place:focus { border-color: #285b50; }
+        QToolButton#place:checked { background: #285b50; color: #f9fffb; }
+        QToolButton#place:checked:focus { border-color: #d9a441; }
         QPlainTextEdit, QTreeWidget { background: #fbfdf9; padding: 7px;
             border: 2px solid #c3d2c6; selection-background-color: #285b50;
             selection-color: #f9fffb; }
         QPlainTextEdit { placeholder-text-color: #5f6f68; }
+        QLineEdit { background: #fbfdf9; border: 1px solid #aac0b4; padding: 8px;
+            min-height: 30px; }
         QPlainTextEdit:focus, QTreeWidget:focus { border-color: #285b50; }
+        QTreeWidget { alternate-background-color: #e4eae3; }
         QHeaderView::section { background: #eef1eb; border: none; padding: 5px;
             font-weight: 600; }
-        QTabWidget::pane { border: 1px solid #c3d2c6; }
         QGraphicsView { border: 2px solid #32483d; }
         QGraphicsView:focus { border-color: #d9a441; }
         QProgressBar { background: #dde6df; border: none; max-height: 4px; }

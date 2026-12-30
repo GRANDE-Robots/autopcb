@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from autopcb.requirements_file import RequirementsFile
+from autopcb.requirements_file import RequirementsDraft, RequirementsFile
 
 
 class RequirementsFileTests(unittest.TestCase):
@@ -54,6 +54,19 @@ class RequirementsFileTests(unittest.TestCase):
         again = RequirementsFile(self.path)
         again.read()
         self.assertFalse(again.unsaved("Written by hand"))
+
+    def test_a_draft_keeps_what_is_not_saved_and_leaves_the_saved_file_alone(self):
+        self.file.save("The saved text")
+        draft = RequirementsDraft(self.file, self.path.with_name("draft.txt"))
+        draft.keep("The saved text, and a relay")
+        self.assertEqual(draft.read(), "The saved text, and a relay\n")
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "The saved text\n")
+        for text in ("The saved text\n\n", " "):
+            with self.subTest(text=text):
+                draft.keep("Two relays")
+                draft.keep(text)
+                self.assertEqual(draft.read(), "")
+                self.assertFalse(self.path.with_name("draft.txt").exists())
 
 
 if __name__ == "__main__":

@@ -757,7 +757,13 @@ let token = linkToken || "";
 try { token = token || sessionStorage.getItem(tokenKey) || ""; } catch (error) { /* private mode */ }
 const places = new Places(document.querySelectorAll("nav button"));
 const latest = new LatestJob(document.getElementById("latest"), places);
-globalThis.onpopstate = (event) => places.show(event.state?.place || "board");
+// Back closes a dialog that is on top, which Android does itself before the history moves.
+globalThis.onpopstate = (event) => {
+  const open = document.querySelector("dialog[open]");
+  if (!open) return places.show(event.state?.place || "board");
+  open.close();
+  history.forward();  // the place under the dialog stays
+};
 if (history.state?.place) places.show(history.state.place);  // a reload stays where it was
 const viewer = new BoardViewer(document.getElementById("viewer"));
 viewer.attach(document.getElementById("board"));

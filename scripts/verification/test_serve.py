@@ -983,7 +983,7 @@ actions.forEach((button, n) => {
 parts.undo = actions.at(-1);
 document.getElementById = part;
 document.createElement = (tag) => new Part(tag);
-document.querySelector = part;
+document.querySelector = (which) => which === "dialog[open]" ? globalThis.top : part(which);
 document.querySelectorAll = (which) => which === ".project" ? part("projects").parts : [
   ...actions, ...(which.startsWith("main") ? part("jobs").all().filter((node) => node.tag === "button") : []),
 ];
@@ -1294,6 +1294,15 @@ await settled();
         self.assertEqual(jobs, ["jobs", False, True, False, "false,page,false"])
         self.assertEqual(again, 0)  # a tap on the place shown is no new step
         self.assertEqual(board, ["board", True, False, False, "page,false,false"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_back_closes_a_dialog_on_top_and_keeps_the_place(self):
+        shown = self.screen_output(
+            "tabs[1].onclick(); globalThis.top = part('viewer'); top.showModal();"
+            "history.forward = () => history.state = { place: 'jobs' };"
+            "onpopstate({ state: null }); return [top.open, places.current];"
+        )
+        self.assertEqual(shown, [[False, "jobs"]])
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_a_started_job_is_shown_and_a_refused_one_stays_with_the_board(self):

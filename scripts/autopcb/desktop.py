@@ -37,7 +37,6 @@ from PySide6.QtGui import QDesktopServices, QFont, QIcon, QKeySequence, QShortcu
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
-    QCheckBox,
     QDialogButtonBox,
     QFileDialog,
     QHeaderView,
@@ -69,6 +68,7 @@ from autopcb.requirements_file import RequirementsDraft, RequirementsFile
 from autopcb.run_outcome import RunOutcome
 from autopcb.saved_files import SavedFiles
 from autopcb.version import VERSION
+from autopcb.window_widgets import CheckBox, FindingRows, Touch
 from autopcb.workspace import UserData, Workspace
 from core.kicad_editor import EditorError, OpenBoards, open_boards
 from core.paths import CACHE_ENV
@@ -88,12 +88,7 @@ class Desktop(QMainWindow):
     CHECKS = "Not checked yet. Run independent verification to see what KiCad finds."
     # The command line names its own next step for a missing review.
     REVIEW = "A person has to review the circuit. The guide linked on the Verify tab says how."
-    GUIDE = (
-        "A checked package also needs a person's review of the circuit: "
-        '<a style="color: #285b50" '
-        f'href="{About.SOURCE}#evidence-for-a-checked-export">'
-        "Evidence for a checked export</a>"
-    )
+    GUIDE = About.SOURCE + "#evidence-for-a-checked-export"
     # How often the window looks whether the files of the preview on screen changed.
     WATCH_MS = 1000
     # A pause in typing this long writes the typed requirements to their draft.
@@ -536,7 +531,7 @@ class Desktop(QMainWindow):
             bar,
             keys="F5",
         )
-        self.move_parts = QCheckBox("Let routing move parts, also locked ones")
+        self.move_parts = CheckBox("Let routing move parts, also locked ones")
         self.move_parts.setToolTip(
             "The placement setting of the routing policy can keep locked parts, "
             "through-hole parts or a board side in place."
@@ -621,6 +616,9 @@ class Desktop(QMainWindow):
         )
         box.addLayout(bar)
         self.findings = QTreeWidget()
+        self.findings.setItemDelegate(FindingRows(self.findings))
+        # The arrow that opens a row is as wide as the indentation.
+        self.findings.setIndentation(Touch.SIDE)
         self.verdict.setBuddy(self.findings)
         self.findings.setHeaderLabels(("Check", "Finding", "Location"))
         header = self.findings.header()
@@ -631,12 +629,21 @@ class Desktop(QMainWindow):
         self.findings.itemActivated.connect(self.finding_selected)
         self.findings.itemClicked.connect(self.finding_selected)
         box.addWidget(self.findings, 1)
-        self.guide = QLabel(self.GUIDE, openExternalLinks=True, wordWrap=True)
-        self.guide.setTextInteractionFlags(
-            Qt.TextInteractionFlag.LinksAccessibleByMouse
-            | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
+        box.addWidget(
+            QLabel(
+                "A checked package also needs a person's review of the circuit.",
+                wordWrap=True,
+            )
         )
-        box.addWidget(self.guide)
+        guide = QHBoxLayout()
+        self.guide = self.button(
+            "Open the guide for that review",
+            lambda: QDesktopServices.openUrl(QUrl(self.GUIDE)),
+            guide,
+        )
+        self.guide.setProperty("link", True)
+        guide.addStretch()
+        box.addLayout(guide)
         return page
 
     def _export(self) -> QWidget:
@@ -1785,6 +1792,8 @@ class DesktopLauncher:
     STYLE = """
         QMainWindow, QWidget { background: #eef1eb; color: #152621; font-size: 13px; }
         QMenuBar { background: #e4eae3; }
+        QMenuBar::item { padding: 18px 16px; }
+        QMenu::item { padding: 18px 24px 18px 32px; }
         QMenu { border: 1px solid #aac0b4; }
         QMenuBar::item:selected, QMenu::item:enabled:selected,
         QComboBox::item:selected { background: #285b50; color: #f9fffb; }
@@ -1796,7 +1805,9 @@ class DesktopLauncher:
             font-weight: 600; padding: 0 8px; border-radius: 6px; }
         QLabel[section="true"] { font-size: 18px; font-weight: 660; padding: 6px 0; }
         QPushButton { background: #f8faf6; border: 1px solid #aac0b4;
-            padding: 8px 16px; border-radius: 6px; }
+            padding: 8px 16px; border-radius: 6px; min-height: 30px; min-width: 30px; }
+        QPushButton[link="true"] { background: transparent; border-color: transparent;
+            color: #285b50; text-decoration: underline; }
         QPushButton:hover { background: #dcece2; }
         QPushButton:focus { border: 2px solid #285b50; padding: 7px 15px; }
         QPushButton[primary="true"] { background: #285b50; color: #f9fffb;
@@ -1816,6 +1827,8 @@ class DesktopLauncher:
             border: 2px solid #c3d2c6; selection-background-color: #285b50;
             selection-color: #f9fffb; }
         QPlainTextEdit { placeholder-text-color: #5f6f68; }
+        QLineEdit { background: #fbfdf9; border: 1px solid #aac0b4; padding: 8px;
+            min-height: 30px; }
         QPlainTextEdit:focus, QTreeWidget:focus { border-color: #285b50; }
         QHeaderView::section { background: #eef1eb; border: none; padding: 5px;
             font-weight: 600; }

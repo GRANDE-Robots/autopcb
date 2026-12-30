@@ -1468,7 +1468,84 @@ class DesktopWorkflowTests(unittest.TestCase):
             dark.flags() & dark.GraphicsItemFlag.ItemStacksBehindParent,
         )
 
+    def _dressed_window(self):
+        """A shown window with the look of AutoPCB, which the test takes back."""
+        from autopcb.desktop import DesktopLauncher
+
+        font, style = self.app.font(), self.app.styleSheet()
+        self.addCleanup(self.app.setStyleSheet, style)
+        self.addCleanup(self.app.setFont, font)
+        DesktopLauncher.dress(self.app)
+        window = self._window()
+        window.show()
+        self.app.processEvents()
+        return window
+
+    def assertFingerSized(self, size, what):
+        """Check that something to press is at least 48 by 48 pixels."""
+        self.assertGreaterEqual(min(size.width(), size.height()), 48, what)
+
+    def test_everything_that_is_pressed_is_at_least_48_by_48_pixels(self):
+        window = self._dressed_window()
+        window.show_preview(self.board(10))
+        found = {"check": "violations", "severity": "warning", "positions_mm": []}
+        window.findings_ready(
+            self.verified(9, [{**found, "description": "Silk"} for _ in range(2)])
+        )
+        pressed = set()
+        for index in range(len(window.places.buttons)):
+            window.places.show_page(index)
+            self.app.processEvents()
+            for button in window.findChildren(self.widgets.QAbstractButton):
+                if button.isVisible():
+                    self.assertFingerSized(button.size(), button.text())
+                    pressed.add(button.text())
+        self.assertLess({"Cancel job", "Route", "Apply preview", "Undo apply"}, pressed)
+        self.assertIn(window.move_parts.text(), pressed)
+
+        window.places.show_page(window.VERIFY)
+        tree = window.findings
+        group = tree.topLevelItem(0)
+        group.setExpanded(True)
+        self.app.processEvents()
+        for item in (group, group.child(1)):
+            self.assertGreaterEqual(tree.visualItemRect(item).height(), 48)
+        self.assertGreaterEqual(tree.indentation(), 48)
+
+        bar = window.menuBar()
+        for entry in bar.actions():
+            self.assertFingerSized(bar.actionGeometry(entry).size(), entry.text())
+            menu = entry.menu()
+            menu.resize(menu.sizeHint())
+            for action in menu.actions():
+                size = menu.actionGeometry(action).size()
+                self.assertFingerSized(size, action.text())
+
+        buttons = self.widgets.QMessageBox.StandardButton
+        box = self.widgets.QMessageBox(window)
+        box.setStandardButtons(buttons.Save | buttons.Cancel)
+        dialog = self.widgets.QInputDialog(window)
+        for shown in (box, dialog):
+            shown.show()
+            self.addCleanup(shown.close)
+            self.app.processEvents()
+            for part in shown.findChildren(self.widgets.QPushButton):
+                self.assertFingerSized(part.size(), part.text())
+        field = dialog.findChild(self.widgets.QLineEdit)
+        self.assertGreaterEqual(field.height(), 48)
+
+    def test_the_whole_row_of_the_box_can_be_pressed(self):
+        window = self._dressed_window()
+        box = window.move_parts
+        for height in (2, box.height() - 3):
+            was = box.isChecked()
+            place = self.qt.QPoint(box.width() - 3, height)
+            self.qtest.mouseClick(box, self.qt.Qt.MouseButton.LeftButton, pos=place)
+            self.assertNotEqual(box.isChecked(), was)
+
     def test_the_window_links_to_the_guide_for_the_review(self):
+        from autopcb import desktop
+
         window = self._window()
         report = {
             **self.verified(),
@@ -1481,8 +1558,10 @@ class DesktopWorkflowTests(unittest.TestCase):
         text = window.findings.topLevelItem(0).text(1)
         self.assertIn("The guide linked on the Verify tab says how", text)
         self.assertNotIn("autopcb review", text)
-        self.assertIn("#evidence-for-a-checked-export", window.guide.text())
-        self.assertTrue(window.guide.openExternalLinks())
+        with patch.object(desktop.QDesktopServices, "openUrl") as opened:
+            window.guide.click()
+        address = opened.call_args.args[0].toString()
+        self.assertTrue(address.endswith("#evidence-for-a-checked-export"))
 
     def test_a_running_job_can_be_cancelled_unless_it_changes_files(self):
         window = self._window()

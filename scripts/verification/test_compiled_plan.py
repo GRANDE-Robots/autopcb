@@ -5,6 +5,7 @@ Copyright: GRANDE Robots and Aaron John Sabu
 
 from __future__ import annotations
 
+import itertools
 import os
 from pathlib import Path
 import random
@@ -121,6 +122,10 @@ class PlannerProgramTests(unittest.TestCase):
         )
         self.assertEqual(named.stdout, path.with_suffix(".answer").read_bytes())
         self.assertEqual(piped.stdout, named.stdout)
+        cut = subprocess.run(
+            [*program, path, "--looks", "3"], capture_output=True, check=True
+        )
+        self.assertIn(b"\nout_of_time 1\n", cut.stdout)
 
     @unittest.skipUnless(PROGRAMS, "no planner in another language is built")
     def test_built_programs_give_the_kept_answers(self):
@@ -134,15 +139,17 @@ class PlannerProgramTests(unittest.TestCase):
 
     @unittest.skipUnless(PROGRAMS, "no planner in another language is built")
     def test_built_programs_plan_random_problems_like_python(self):
-        for seed in range(200):
+        for seed, looks in itertools.product(range(200), (None, 0, 7, 40)):
             problem = RandomProblem()(seed)
+            answers = itertools.repeat(False, *() if looks is None else (looks,))
             result = NegotiatedPlan(problem.shape)(
-                problem.nets, lambda: False, leave_out=problem.leave_out
+                problem.nets, lambda: next(answers, True), leave_out=problem.leave_out
             )
+            limit = [] if looks is None else ["--looks", str(looks)]
             for name, program in self.PROGRAMS.items():
-                with self.subTest(program=name, seed=seed):
+                with self.subTest(program=name, seed=seed, looks=looks):
                     answer = subprocess.run(
-                        [program], input=problem.encode(), capture_output=True
+                        [program, *limit], input=problem.encode(), capture_output=True
                     )
                     self.assertEqual(
                         answer.stdout, PlanningAnswer(problem.nets).encode(result)

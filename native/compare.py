@@ -92,37 +92,42 @@ class PlannerComparison:
         """Run the planners in turn, one program at a time.
 
         Outputs:
-            Exit status 1 when a planner that had all the time it needed gave another
-            answer than the kept one, or than the first planner when none is kept.
+            Exit status 1 when a planner failed, or gave another answer although no
+            time limit was set. Answers are compared with the kept one, or with that
+            of the first planner when none is kept or the work is limited.
         """
         planners, wrong = self.planners(), False
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("problem", type=Path, nargs="+")
         parser.add_argument("--seconds", type=float, help="time limit of each run")
+        parser.add_argument("--looks", type=int, help="limit of the work of each run")
         parser.add_argument("--runs", type=int, default=1, help="show the fastest of N")
         parser.add_argument(
             "--planner", action="append", choices=planners, help="run only this one"
         )
         args = parser.parse_args()
-        limit = [] if args.seconds is None else ["--seconds", str(args.seconds)]
+        timed, limits = args.seconds is not None, []
+        for option in ("seconds", "looks"):
+            if (most := getattr(args, option)) is not None:
+                limits += (f"--{option}", str(most))
         print(f"fastest of {args.runs} by CPU time, load {os.getloadavg()[0]:.1f}")
         self.row(self.HEAD)
         for problem in args.problem:
             kept = problem.with_suffix(".answer")
-            expected = kept.read_bytes() if kept.exists() else None
+            expected = kept.read_bytes() if kept.exists() and not limits else None
             # Reading it here also has the file in memory for every planner alike.
             data = problem.read_bytes()
             wanted = data.count(b"\nisland ") - data.count(b"\nnet ")
             del data
             for name in args.planner or planners:
                 runs = [
-                    PlannerRun.of([*planners[name], problem, *limit])
+                    PlannerRun.of([*planners[name], problem, *limits])
                     for _ in range(args.runs)
                 ]
                 expected = expected or runs[0].answer
                 same = all(run.answer == expected for run in runs)
                 best = min(runs, key=lambda run: run.cpu_s)
-                wrong |= not (same or limit and best.answer)
+                wrong |= not (same or timed and best.answer)
                 verdict = "same" if same else "differs" if best.answer else "failed"
                 times = (f"{s:.3f}" for s in (best.plan_s, best.cpu_s, best.wall_s))
                 row = problem.stem, name, verdict, best.connections, wanted, *times

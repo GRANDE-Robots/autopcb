@@ -20,6 +20,24 @@ from pcb.net_routing.negotiation import NegotiatedPlan  # noqa: E402
 from pcb.net_routing.plan_files import PlanningAnswer, PlanningProblem  # noqa: E402
 
 
+class PlanningClock:
+    """Tells whether the time for planning is up."""
+
+    def __init__(self, seconds: float, looks: float):
+        """Set the limits.
+
+        Inputs:
+            seconds: time from the start of the program.
+            looks: how often the time may be looked at before it is up.
+        """
+        self.seconds, self.looks = seconds, looks
+
+    def __call__(self) -> bool:
+        """Look at the time."""
+        self.looks -= 1
+        return self.looks < 0 or time.monotonic() - STARTED >= self.seconds
+
+
 class PlannerProgram:
     """Command-line entry: read a problem, plan it and write the answer."""
 
@@ -31,13 +49,14 @@ class PlannerProgram:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("problem", type=Path, nargs="?")
         parser.add_argument("--seconds", type=float, default=math.inf)
+        parser.add_argument("--looks", type=int, default=math.inf)
         args = parser.parse_args()
         data = args.problem.read_bytes() if args.problem else sys.stdin.buffer.read()
         problem = PlanningProblem.decode(data)
         read = time.monotonic()
         result = NegotiatedPlan(problem.shape)(
             problem.nets,
-            lambda: time.monotonic() - STARTED >= args.seconds,
+            PlanningClock(args.seconds, args.looks),
             leave_out=problem.leave_out,
         )
         planned = time.monotonic()

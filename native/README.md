@@ -8,11 +8,12 @@ An experiment on the branch `blood`: the planner that plans all nets of a board 
 bash native/rust/build.sh                    # makes native/rust/build/planner
 python native/compare.py native/problems/*.problem
 python native/make_problems.py FOLDER RECORDED...
-python native/compare.py FOLDER/*.problem --runs 5 --seconds 30 --planner rust --planner blood
+python native/compare.py FOLDER/*.problem --looks 10000
+python native/compare.py FOLDER/*.problem --seconds 30 --runs 5 --planner rust --planner blood
 AUTOPCB_PLANNER=$PWD/native/rust/build/planner autopcb route ...
 ```
 
-`compare.py` runs Python and every program `native/NAME/build/planner`, one at a time, and prints a row for each problem and program: whether the answer is the kept one, the planned connections, and the seconds and memory of the run with the least CPU time. `plan s` is the planning alone, as the program reports it. `CPU s` and `wall s` are the whole program with reading and writing. It ends with status 1 when a program fails, or gives another answer without `--seconds`. With a time limit the answers usually differ. The kept answer of `NAME.problem` is `NAME.answer` beside it; `python native/planner.py NAME.problem > NAME.answer` makes it. Without one, the answers are compared with that of the first program.
+`compare.py` runs Python and every program `native/NAME/build/planner`, one at a time, and prints a row for each problem and program: whether the answer is the kept one, the planned connections, and the seconds and memory of the run with the least CPU time. `plan s` is the planning alone, as the program reports it. `CPU s` and `wall s` are the whole program with reading and writing. It ends with status 1 when a program fails, or gives another answer without `--seconds`. With a time limit the answers usually differ. `--looks` limits the work instead: every program does the same and the answers must be the same, which makes large boards comparable that Python plans for hours. The kept answer of `NAME.problem` is `NAME.answer` beside it; `python native/planner.py NAME.problem > NAME.answer` makes it. Without one, and with a limit, the answers are compared with that of the first program.
 
 `python -m unittest verification.test_compiled_plan` in `scripts/` runs every built program on the kept problems and on 200 random ones and compares the answers with Python's.
 
@@ -22,8 +23,8 @@ AUTOPCB_PLANNER=$PWD/native/rust/build/planner autopcb route ...
 
 ## What a program does
 
-- `planner [PROBLEM] [--seconds S]` reads the problem from the file, or from standard input when no file is named, and writes the answer to standard output. The options may stand before or after the file.
-- The time is up S seconds after the program started. Without `--seconds` it never is.
+- `planner [PROBLEM] [--seconds S] [--looks N]` reads the problem from the file, or from standard input when no file is named, and writes the answer to standard output. The options may stand before or after the file.
+- The time is up S seconds after the program started. With `--looks N` it is up when it is looked at for the time N + 1, which rule 10 fixes, so that every program stops at the same place of a plan that would take hours. Without either option it never is.
 - Standard error gets the line `seconds READ PLAN WRITE`, the time each part took.
 - The exit status is 0 when there is an answer, also one without a plan.
 - `native/NAME/build.sh` builds `native/NAME/build/planner`. Git ignores `build/`.
@@ -69,7 +70,7 @@ An answer that has not converged has no `net` lines and an empty order. The plan
 
 ## The rules for the same plan
 
-A program that follows these rules writes the same answer as Python, byte for byte, when no time limit ends it. The method in between is free. The sums in floating point are part of the rules: ties between them decide which path is taken.
+A program that follows these rules writes the same answer as Python, byte for byte, when `--seconds` does not end it. The method in between is free. The sums in floating point are part of the rules: ties between them decide which path is taken.
 
 1. **Arithmetic.** 64-bit floating point, each operation rounded once, in the order that the formulas below show with their brackets, products from left to right. No fused multiply-add and no option that lets the compiler reorder. `SQRT2` is 1.4142135623730951 and `DIAGONAL` is `SQRT2 - 1`, which is 0.41421356237309515.
 
@@ -102,7 +103,7 @@ A program that follows these rules writes the same answer as Python, byte for by
 
 9. **Order of the nets.** Sort by the number of islands given up, then by `growth`, then by the first length, longest first, then by the name, compared by its UTF-8 bytes. The length of a tree adds up in order, from 0, `via_cost` for each via and `layer_cost * 1` or `layer_cost * SQRT2` for each step. The first length is that of the first tree the net ever had. `growth` is the length of the last tree divided by the first, 1 if that is 0, and rounded to 9 decimals as Python's `round` does it: to the decimal number nearest to the exact value of the 64-bit number, to the even digit when two are equally near. Multiplying by 1e9 and rounding that is not the same.
 
-10. **Time.** It is looked at before a search closes its 1st, 1025th, 2049th state and so on, and when a tree ends early. When it is up, the net keeps the tree of the round before, the round ends there and its places are counted. Without `leave_out` the answer is not converged and out of time, with the contested places. With it, nets are cut by rule 8 until nothing is contested, but prices and pressures stay, and no further round follows. This takes longer than the limit.
+10. **Time.** It is looked at before a search closes its 1st, 1025th, 2049th state and so on. With `leave_out` it is also looked at when a search ends while islands wait, and in either case once more when a turn ends without a tree. When it is up at one of these looks, the turn brings no tree and no island is given up: the net keeps the tree of the round before, the round ends there and its places are counted. Without `leave_out` the answer is not converged and out of time, with the contested places. With it, nets are cut by rule 8 until nothing is contested, but prices and pressures stay, and no further round follows. This takes longer than the limit.
 
 Nothing else depends on an order: states in sets, nets in the claims, the eight steps and the discs may be taken in any.
 

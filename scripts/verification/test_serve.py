@@ -1421,6 +1421,17 @@ await settled();
         self.assertEqual(failed, ["", "gone", True])
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_line_about_the_check_is_written_only_when_it_changes(self):
+        told = self.screen_output(
+            "let writes = 0, words = '';"
+            "Object.defineProperty(part('problems-head'), 'textContent',"
+            " { get: () => words, set: (now) => { writes += 1; words = now; } });"
+            "for (const running of [true, true, false, false]) problems.title(running);"
+            "return writes;"
+        )
+        self.assertEqual(told, [2])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_a_finished_check_is_read_into_the_problems_place_that_is_shown(self):
         check = {"id": 1, "action": "verify", "project": "a", "status": "running"}
         done = {**check, "status": "blocked", "finished": 1}

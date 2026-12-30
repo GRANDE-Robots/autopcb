@@ -711,7 +711,9 @@ class Problems {
   /** Say above the list how old it is, and whether a new check runs. */
   title(running = this.running) {
     this.running = running;
-    this.head.textContent = [this.when, running ? local.text("checking") : ""].filter(Boolean).join(" · ");
+    const words = [this.when, running ? local.text("checking") : ""].filter(Boolean).join(" · ");
+    // Written only when it changes, else a screen reader says it again at every refresh.
+    if (this.head.textContent !== words) this.head.textContent = words;
   }
   /** The list's entry of the findings with one message. */
   entry(row) {

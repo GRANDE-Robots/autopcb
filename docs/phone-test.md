@@ -49,18 +49,18 @@ If you return to the app while the computer is out of reach, "Cannot reach the c
 
 | Step | Do this | You should see |
 | --- | --- | --- |
-| 1 | Open AutoPCB, tap "Scan QR code", allow the camera, and point it at the code. | "Checking the computer…", then a page with "Projects", "phonetest", "Jobs" and "No jobs yet." If it says "Cannot reach the computer", see [below](#if-the-phone-cannot-reach-the-computer). |
+| 1 | Open AutoPCB, tap "Scan QR code", allow the camera, and point it at the code. | "Checking the computer…", then a page with "Projects", "phonetest", "Jobs" and "No jobs yet. Tap a project to begin." If it says "Cannot reach the computer", see [below](#if-the-phone-cannot-reach-the-computer). |
 | 2 | Look at the top and the bottom edge of the screen. | The clock and the battery sign are readable, and nothing of the page lies under them or under the buttons of the phone. |
-| 3 | Tap "phonetest". Hold the phone in one hand. | A green board without lines, and "Verify", "Route" and "Export", all in reach of your thumb. |
+| 3 | Tap "phonetest". Hold the phone in one hand. | A green board without lines, and "Verify", "Preview routing" and "Export draft", all in reach of your thumb. |
 | 4 | Tap the board, zoom with two fingers, turn the phone sideways and back, then go back as you do in other apps. | The board fills the screen both ways. Going back closes the picture and stays in AutoPCB. |
-| 5 | Tap "Route", wait until it says "Running", and tap "Route" again. | "A job is already running for this project". "Close" removes the message. |
-| 6 | Lock the phone for half a minute, and unlock it. Then use another app for half a minute, and come back. | The job went on. Within a few seconds the words after "preview 87 open" change, for example to "Drawing tracks: net 22 of 49". |
+| 5 | Tap "Preview routing", wait until it says "Running", and tap "Cancel". When it says "Cancelled", tap "Preview routing" again, wait for "Running", and tap it once more. | "Cancelled" within a few seconds. After the last tap "A job is already running for this project". "Close" removes the message. |
+| 6 | Lock the phone for half a minute, and unlock it. Then use another app for half a minute, and come back. | The job went on, and so did its time. Within a few seconds the words after "preview 87 open" change, for example to "Drawing tracks: net 22 of 49". |
 | 7 | Without leaving AutoPCB, swipe down from the top of the screen and turn on airplane mode. If the Wi-Fi stays on, turn it off too. Wait 15 seconds, and turn everything back. | "Cannot reach the computer. Check that autopcb serve is running and that this phone is on the same network or Tailscale." Once the phone has Wi-Fi again, the jobs return without a tap. |
 | 8 | In the phone's settings choose the dark theme and the largest text. Return to AutoPCB and tap "phonetest". Then open the menu at the top right, tap "About and licenses", scroll a little, and go back. | A dark page with large text. Nothing is cut off, and you need not scroll sideways. The licenses are dark and large too. |
 | 9 | Set the phone's language to Spanish, Hindi and Simplified Chinese in turn, and return to AutoPCB each time. Then set your own language again. | "Proyectos", "प्रोजेक्ट" or "工程" in place of "Projects". |
-| 10 | When the run has ended, tap "See the preview", and then "Apply this preview". | "Preview: 0 open" and a board with colored lines. After about a minute "Saved, work in progress", and the board at the top has the lines too. A few connections left open are not a fault of the phone. |
+| 10 | When the run has ended, tap "See the preview", and then "Apply this preview". | "Preview: 0 open" and a board with colored lines. After about a minute "Saved, work in progress" with the name of the copy of the board before, and the board at the top has the lines too. A few connections left open are not a fault of the phone. |
 | 11 | Leave the page open and put the computer to sleep for half a minute. Wake it and sign in. | The message of step 7, and then the jobs again. |
-| 12 | Walk away until the Wi-Fi is weak, and tap "Verify". | "Running", or the message of step 7. Never an empty page. The result is "Blocked" with "0 open, checks do not pass", because this demo board has findings of its own. |
+| 12 | Walk away until the Wi-Fi is weak, and tap "Verify". | "Running", or the message of step 7. Never an empty page. The result is "Blocked" with "0 open, checks do not pass" and the numbers of errors and warnings, because this demo board has findings of its own. |
 | 13 | Open the `.apk` file again and choose to update. Open AutoPCB. | The page opens without a new pairing. |
 
 If you also have the `.apk` of an older release, install that one first, pair it, and use the new one in step 13. Android refuses the update if the two were signed with different keys. In that case write that down, remove AutoPCB, install the new file and pair again.
@@ -72,7 +72,7 @@ If you also have the `.apk` of an older release, install that one first, pair it
 | 14 | Point the Camera app at the QR code and tap the link. | Safari warns "This Connection Is Not Private", because the computer signs its own certificate. |
 | 15 | Tap "Show Details", then "visit this website", then "Visit Website". | The page with "Projects" and "phonetest". If Safari does not let you through, that is the most important result of this part: write down its words and stop here. If the page says "Missing or wrong access token", scan the code again and write that down. |
 | 16 | Tap "phonetest", tap the board, zoom, turn the phone sideways and back, and tap "Close". | The board fills the screen both ways, and "Close" is not under the clock or the camera. |
-| 17 | Tap "Verify", lock the phone at once, and unlock it after a minute. | "Blocked" with "0 open, checks do not pass", without a tap. Without the Android part it says "87 open, checks do not pass". |
+| 17 | Tap "Verify", lock the phone at once, and unlock it after a minute. | "Blocked" with "0 open, checks do not pass" and the numbers of errors and warnings, without a tap. Without the Android part it says "87 open, checks do not pass". |
 | 18 | Repeat step 7, and switch the phone to dark mode. | The message, then the jobs again. The page is dark. |
 
 Then press Ctrl+C in the terminal to stop the server.

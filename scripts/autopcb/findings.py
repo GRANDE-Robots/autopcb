@@ -1,4 +1,4 @@
-"""findings.py: turn a verification report into the rows that the desktop lists, and count them.
+"""findings.py: turn a verification report into the rows and counts that AutoPCB shows.
 
 Copyright: GRANDE Robots and Aaron John Sabu
 """

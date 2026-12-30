@@ -72,7 +72,9 @@ class ServeTextTests(unittest.TestCase):
     def test_every_text_the_page_asks_for_exists_and_none_is_unused(self):
         asked = set(re.findall(r'\b(?:local|this)\.text\("(\w+)"', self.texts.source))
         asked |= set(re.findall(r'data-text="(\w+)"', self.texts.source))
-        asked |= set(re.findall(r'\? "(\w+)" : "(\w+)"', self.texts.source)[0])
+        either = r'local\.text\([^"]*\? "(\w+)" : "(\w+)"'
+        for pair in re.findall(either, self.texts.source):
+            asked |= set(pair)
         asked |= set(JobRunner.ACTIONS)
         asked.remove("step_")
         asked |= {f"step_{step}" for step in StepNews.TEXTS}
@@ -228,13 +230,22 @@ class ServeLanguageTests(ServedBoardCase):
                 self.assertIn(f'<html lang="{language}">', page)
                 self.assertIn(f"{self.texts[language]['route']} · Board<", page)
 
-    def test_text_of_twice_the_size_stays_on_a_narrow_phone(self):
-        widest = """<style>body { width: 360px; }</style><script>setTimeout(() => {
+    def test_a_narrow_phone_holds_text_of_twice_the_size_and_buttons_for_a_finger(self):
+        widest = """<style>body { width: 320px; }</style><script>setTimeout(() => {
           document.getElementById("selected").hidden = false;
           const nodes = [...document.querySelectorAll("main *")];
           const sizes = nodes.map((node) => parseFloat(getComputedStyle(node).fontSize));
+          const buttons = [...document.querySelectorAll("main button")];
+          const lowest = Math.min(...buttons.map((node) => node.getBoundingClientRect().height));
           nodes.forEach((node, at) => node.style.fontSize = 2 * sizes[at] + "px");
-          document.title = Math.max(...nodes.map((node) => node.getBoundingClientRect().right));
+          const right = Math.max(...nodes.map((node) => node.getBoundingClientRect().right));
+          const broken = buttons.flatMap(({ firstChild }) => [...firstChild.data.matchAll(/\\S+/g)].filter((word) => {
+            const range = new Range();
+            range.setStart(firstChild, word.index);
+            range.setEnd(firstChild, word.index + word[0].length);
+            return new Set([...range.getClientRects()].map(({ top }) => top)).size > 1;
+          }).map(String));
+          document.title = JSON.stringify({ right, lowest, broken });
         }, 4000)</script>"""
         larger = Path(self.folder.name) / "larger.html"
         larger.write_text(PAGE.read_text("utf-8") + widest, encoding="utf-8")
@@ -242,7 +253,11 @@ class ServeLanguageTests(ServedBoardCase):
             for language in self.texts:
                 with self.subTest(language=language):
                     title = re.search("<title>(.*)</title>", self.page(language))
-                    self.assertLessEqual(float(title.group(1)), 360)
+                    found = json.loads(title.group(1))
+                    self.assertLessEqual(found["right"], 320)
+                    self.assertGreaterEqual(found["lowest"], 48)
+                    # Chinese has no spaces, and a line may end after any sign.
+                    self.assertTrue(language == "zh-Hans" or not found["broken"], found)
 
     def test_a_wrong_token_is_explained_in_the_preferred_language(self):
         for accept, language in (("es", "es"), ("hi", "hi"), ("zh-CN", "zh-Hans")):

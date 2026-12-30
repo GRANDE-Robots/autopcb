@@ -691,6 +691,62 @@ globalThis.setInterval = (callback) => timers.push(callback);
 globalThis.clearInterval = (id) => { timers[id - 1] = null; };
 """
 
+    SCREEN = """
+/** An element that remembers what the page puts into it. */
+class Part {
+  constructor(tag, parts = []) { Object.assign(this, { tag, parts, words: "", marks: {}, built: 0, dataset: {}, style: {} }); }
+  get textContent() { return this.words + this.parts.map((part) => part.textContent ?? part).join(""); }
+  set textContent(words) { Object.assign(this, { words, parts: [] }); }
+  append(...parts) { this.parts.push(...parts); }
+  replaceChildren(...parts) { this.textContent = ""; this.append(...parts); this.built += 1; }
+  setAttribute(name, value) { this.marks[name] = value; }
+  removeAttribute(name) { delete this[name]; }
+  querySelector() { return this.inner ||= new Part("p"); }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  all() { return [this, ...this.parts.flatMap((part) => part.all ? part.all() : [])]; }
+}
+const parts = {}, actions = ["verify", "route", "export"].map(() => new Part("button"));
+const part = (id) => parts[id] ||= new Part(id);
+document.getElementById = part;
+document.createElement = (tag) => new Part(tag);
+document.querySelector = part;
+document.querySelectorAll = (which) => which === ".project" ? part("projects").parts : [
+  ...actions, ...(which.startsWith("main") ? part("jobs").all().filter((node) => node.tag === "button") : []),
+];
+URL.createObjectURL = (blob) => blob;
+URL.revokeObjectURL = () => {};
+globalThis.scrollTo = (across, down) => { part("scrolled").to = down; };
+const asked = [];
+const lost = async () => { throw new TypeError("Failed to fetch"); };
+const says = (body, status = 200) => async () => ({ ok: status < 400, status, json: async () => body, blob: async () => body });
+let answers = {};  // by path, for the requests to come
+globalThis.fetch = async (path, { body }) => {
+  const name = path.split("?")[0].slice(5) + (body ? "+" : "");
+  asked.push(body ? `${name} ${body}` : name);
+  return (answers[name] || says({ jobs: [], projects: [] }))();
+};
+const settled = () => new Promise((done) => setTimeout(done, 5));
+"""
+
+    def screen_output(self, *steps: str) -> list:
+        """What the page's document says after its script and some steps ran in Node.js.
+
+        Inputs:
+            steps: Script of each step, which returns a value.
+        Outputs:
+            The value of each step.
+        """
+        runs = "\n".join(
+            f"told.push(await (async () => {{ {step} }})());" for step in steps
+        )
+        tail = (
+            f"(async () => {{ {self.SCREEN}\nawait settled(); refresh(); await settled();"
+            f" asked.length = 0; const told = [];\n{runs}\n"
+            "console.log(JSON.stringify(told)); })();"
+        )
+        return json.loads(self.page_output(tail).splitlines()[-1])
+
     def page_output(self, tail: str, status: str = "200") -> str:
         """Run the page's script in Node.js and return what it prints.
 
@@ -778,11 +834,195 @@ setImmediate(async () => {
             self.page_output(tail).splitlines()[-4:],
             [
                 f"{silent}|{silent}",
-                "Board|No jobs yet.",
+                "Board|No jobs yet. Tap a project to begin.",
                 f"Board|{silent}",
-                "Board|No jobs yet.",
+                "Board|No jobs yet. Tap a project to begin.",
             ],
         )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_buttons_are_pale_until_the_server_has_answered(self):
+        preview = {"run_id": "r", "saved_board_opens": 4, "best_preview_opens": 0}
+        route = {"id": 1, "action": "route", "project": "a", "status": "paused"}
+        jobs = json.dumps({"jobs": [{**route, "finished": 1, "report": preview}]})
+        pale = "return document.querySelectorAll('main .act').map((node) => node.disabled);"
+        steps = (
+            f"answers.jobs = says({jobs}); await loadJobs(); {pale}",
+            f"answers['jobs+'] = lost; start('verify', {{}}, 'a'); {pale}",
+            f"await settled(); {pale}",
+            "return asked;",
+        )
+        before, waiting, after, asked = self.screen_output(*steps)
+        self.assertEqual((before[3:], waiting), ([False], [True] * 4))
+        self.assertEqual(after, [False] * 4)
+        self.assertEqual(
+            asked, ["jobs", 'jobs+ {"action":"verify","project":"a"}', "jobs"]
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_job_list_is_built_anew_only_when_a_job_has_changed(self):
+        job = {"id": 1, "action": "route", "project": "a", "status": "running"}
+        first = {**job, "seconds": 59}
+        step = {"event": "step", "step": "check"}
+        show = (
+            "answers.jobs = says({{ jobs: [{}] }}); await loadJobs();"
+            "return [part('jobs').built, part('jobs').textContent];"
+        )
+        shown = self.screen_output(
+            *(
+                show.format(json.dumps(state))
+                for state in (
+                    first,
+                    {**job, "seconds": 62},
+                    {**job, "seconds": 65, "report": {"step": step}},
+                )
+            ),
+            "answers.jobs = lost; await loadJobs(); return part('jobs').built;",
+            show.format(json.dumps(first)),
+        )
+        builds = [count for count, _ in (*shown[:3], shown[4])]
+        self.assertEqual(
+            [count - builds[0] for count in (*builds, shown[3])], [0, 0, 1, 3, 2]
+        )
+        for (_, text), clock in zip((*shown[:3], shown[4]), ("0:59", "1:02", "1:05")):
+            self.assertIn(clock, text)
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_only_the_time_of_a_running_job_is_kept_from_a_screen_reader(self):
+        job = {"id": 1, "action": "route", "project": "a", "status": "running"}
+        ended = {**job, "id": 2, "status": "paused", "finished": 1798628400}
+        jobs = json.dumps({"jobs": [{**job, "seconds": 5}, ended]})
+        silent, dated = self.screen_output(
+            f"answers.jobs = says({jobs}); await loadJobs();"
+            "return part('jobs').all().filter((node) => node.marks?.['aria-live'])"
+            ".map((node) => [node.marks['aria-live'], node.textContent]);",
+            "return part('jobs').textContent;",
+        )
+        self.assertEqual(silent, [["off", "0:05"]])
+        self.assertRegex(dated, r"Dec (29|30|31), \d+:\d\d")
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_job_that_can_be_cancelled_has_a_button_for_it(self):
+        job = {"id": "j", "action": "route", "project": "a", "status": "running"}
+        for can_cancel, pressed in (
+            (True, ['cancel+ {"job":"j"}', "jobs"]),
+            (False, []),
+        ):
+            jobs = json.dumps({"jobs": [{**job, "can_cancel": can_cancel}]})
+            with self.subTest(can_cancel=can_cancel):
+                buttons, asked = self.screen_output(
+                    f"answers.jobs = says({jobs}); await loadJobs(); asked.length = 0;"
+                    "globalThis.stop = part('jobs').all().filter((node) => node.tag === 'button');"
+                    "return stop.map((node) => node.textContent);",
+                    "stop.forEach((node) => node.onclick()); await settled(); return asked;",
+                )
+                self.assertEqual(buttons, ["Cancel"] if can_cancel else [])
+                self.assertEqual(asked, pressed)
+
+    CHOSEN = """
+part("projects").append(part("row"));
+part("header").offsetHeight = 50;
+part("selected").offsetTop = 600;
+const seen = () => [part("board").hidden, part("board").src || "", part("board-state").textContent];
+globalThis.seen = seen;
+answers["board.svg"] = () => new Promise((done, fail) => { globalThis.drawn = done; globalThis.failed = fail; });
+choose({ path: "a", name: "A" }, part("row"));
+await settled();
+"""
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_line_below_a_board_tells_whether_it_is_drawn(self):
+        loading, drawn, place = self.screen_output(
+            f"{self.CHOSEN} return seen();",
+            "drawn(await says('picture')()); await settled(); return seen();",
+            "return part('scrolled').to;",
+        )
+        self.assertEqual(loading, [True, "", "Loading…"])
+        self.assertEqual(drawn, [False, "picture", "Tap the board to enlarge it."])
+        # The chosen board is moved to just below the title bar.
+        self.assertEqual(place, 600 - 50 - 16)
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_board_is_asked_for_again_only_after_a_lost_connection(self):
+        for ending, told, again in (
+            (
+                "failed(new TypeError('Failed to fetch'))",
+                "Cannot reach",
+                ["Loading…", 1],
+            ),
+            ("drawn(await says({ error: 'No board' }, 400)())", "No board", None),
+        ):
+            with self.subTest(ending=ending):
+                shown, later = self.screen_output(
+                    f"{self.CHOSEN} {ending}; await settled(); asked.length = 0; return seen();",
+                    "await refresh(); await settled();"
+                    "return [part('board-state').textContent,"
+                    " asked.filter((name) => name === 'board.svg').length];",
+                )
+                self.assertTrue(shown[0])
+                self.assertTrue(shown[2].startswith(told), shown)
+                self.assertEqual(later, again or [told, 0])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_message_that_nothing_answered_goes_when_the_job_turns_up(self):
+        old = {"id": 1, "action": "verify", "project": "a", "status": "blocked"}
+        new = {**old, "id": 2, "action": "route", "status": "running"}
+        other = {**new, "id": 3, "project": "b"}
+        told = "await settled(); return part('message').open || false;"
+        steps = [
+            f"answers.jobs = says({{ jobs: {json.dumps(jobs)} }}); await loadJobs(); {told}"
+            for jobs in ([old], [other, old], [new, other, old])
+        ]
+        steps.insert(1, f"answers['jobs+'] = lost; start('route', {{}}, 'a'); {told}")
+        self.assertEqual(self.screen_output(*steps), [False, True, True, False])
+        refused = "answers['jobs+'] = says({ error: 'busy' }, 409);"
+        steps[1] = f"{refused} start('route', {{}}, 'a'); {told}"
+        self.assertEqual(self.screen_output(*steps), [False, True, True, True])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_preview_that_is_being_drawn_says_so(self):
+        report = {"run_id": "r", "saved_board_opens": 4, "best_preview_opens": 0}
+        route = {"id": 1, "action": "route", "project": "a", "status": "paused"}
+        jobs = json.dumps({"jobs": [{**route, "finished": 1, "report": report}]})
+        button = "return part('jobs').all().find((node) => node.tag === 'button').textContent;"
+        self.assertEqual(
+            self.screen_output(
+                f"answers.jobs = says({jobs}); await loadJobs(); {button}",
+                "answers['board.svg'] = () => new Promise((done) => { globalThis.drawn = done; });"
+                f"review('a', 'A', 'r'); await settled(); {button}",
+                f"drawn(await says('picture')()); await settled(); {button}",
+            ),
+            ["See the preview", "Loading…", "Apply this preview"],
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_red_and_green_are_kept_for_what_failed_and_what_is_done(self):
+        colors = {
+            "ok": ("native_passed", "preview_zero_opens", "saved_work_in_progress"),
+            "bad": ("blocked", "failed", "interrupted"),
+            "": ("running", "paused", "stalled", "cancelled", "draft"),
+        }
+        for color, states in colors.items():
+            jobs = [{"id": n, "action": "x", "status": s} for n, s in enumerate(states)]
+            shown = self.screen_output(
+                f"answers.jobs = says({{ jobs: {json.dumps(jobs)} }}); await loadJobs();"
+                "return part('jobs').all().map((node) => node.className || '')"
+                ".filter((name) => name.startsWith('pill'));"
+            )[0]
+            self.assertEqual(shown, [f"pill {color}"] * len(states))
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_both_dialogs_have_a_name_for_a_screen_reader(self):
+        page = PAGE.read_text("utf-8")
+        self.assertIn(
+            '<dialog id="message" aria-labelledby="reason"><p id="reason">', page
+        )
+        tail = """
+viewer.dialog = { setAttribute: (name, value) => console.log(name, value), showModal() {} };
+viewer.show = () => {};
+viewer.open({ naturalWidth: 1, naturalHeight: 1, src: "", alt: "Board preview of A" });
+"""
+        self.assertEqual(self.page_output(tail), "aria-label Board preview of A")
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_itself_tells_why_an_action_was_refused(self):
@@ -872,6 +1112,37 @@ answers.slow();
 Promise.all(drawn).then(() => console.log(picture.src));
 """
         self.assertEqual(self.page_output(tail).splitlines()[-1], "quick")
+
+    def told(self, job: dict) -> str:
+        """The page's words on a job."""
+        return self.page_output(f"console.log(summary({json.dumps(job)}));")
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_names_the_copy_of_the_board_before_an_apply(self):
+        for path in ("/home/a/preimages/1-A.kicad_pcb", "C:\\a\\1-A.kicad_pcb"):
+            self.assertEqual(
+                self.told({"action": "apply", "report": {"preimage": path}}),
+                "the board before is kept as 1-A.kicad_pcb",
+            )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_counts_what_a_check_found(self):
+        native = {"open_connections": 0, "passed": False}
+        report = {"native": native, "found": "0 errors · 2 warnings", "blockers": ["x"]}
+        self.assertEqual(
+            self.told({"action": "verify", "report": report}),
+            "0 open, checks do not pass · 0 errors · 2 warnings",
+        )
+        report = {"native": {**native, "passed": True}, "found": ""}
+        self.assertEqual(self.told({"report": report}), "0 open, checks pass")
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_page_tells_what_a_draft_still_lacks(self):
+        report = {"blockers": ["a", "b", "c", "d"], "package": "/results/draft"}
+        self.assertEqual(
+            self.told({"action": "export", "report": report}),
+            "a · b · c · more reasons: 1 · /results/draft",
+        )
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_page_says_once_why_nets_stay_open(self):

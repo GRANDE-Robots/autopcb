@@ -85,6 +85,18 @@ class BoardPictureTests(unittest.TestCase):
         shapes = self.shapes({**self.BOARD, "open": [missing]})
         self.assertEqual(shapes[-1], ("path", BoardColors.OPEN))
 
+    def test_an_open_connection_differs_from_a_track_without_its_color(self):
+        missing = {"start": [12, 22], "end": [20, 30], "label": "GND: R1.1 to R2.1"}
+        image = ElementTree.fromstring(
+            BoardPicture()({**self.BOARD, "open": [missing]})
+        )
+        dashed = [
+            shape.get("stroke")
+            for shape in image.iter()
+            if "stroke-dasharray" in shape.attrib
+        ]
+        self.assertEqual(dashed, [BoardColors.OPEN])
+
     def test_an_open_connection_to_a_copper_area_is_a_dot_that_can_be_seen(self):
         widths = [
             ElementTree.fromstring(

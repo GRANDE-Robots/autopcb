@@ -259,6 +259,25 @@ class ServeLanguageTests(ServedBoardCase):
                     # Chinese has no spaces, and a line may end after any sign.
                     self.assertTrue(language == "zh-Hans" or not found["broken"], found)
 
+    def test_a_board_that_loads_takes_its_place_before_it_is_drawn(self):
+        moved = """<style>body { width: 390px; }</style><script>setTimeout(() => {
+          const picture = document.getElementById("board");
+          const buttons = () => document.querySelector(".actions").getBoundingClientRect().top;
+          let drawn;
+          draw = () => new Promise((done) => { drawn = done; });
+          choose({ path: "a", name: "A" });
+          const loading = buttons();
+          picture.onload = () => setTimeout(() => { document.title = buttons() - loading; });
+          drawn(true);
+          picture.src = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='200'/>";
+        }, 4000)</script>"""
+        chosen = Path(self.folder.name) / "chosen.html"
+        chosen.write_text(PAGE.read_text("utf-8") + moved, encoding="utf-8")
+        with mock.patch("autopcb.serve.PAGE", chosen):
+            title = re.search("<title>(.*)</title>", self.page("en"))
+        # Else a finger that is on its way to a button meets the board.
+        self.assertLess(abs(float(title.group(1))), 48)
+
     def test_a_wrong_token_is_explained_in_the_preferred_language(self):
         for accept, language in (("es", "es"), ("hi", "hi"), ("zh-CN", "zh-Hans")):
             with self.subTest(accept=accept):

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from html import escape
 import json
-import os
 from pathlib import Path
 import signal
 import socket
@@ -27,6 +26,7 @@ from PySide6.QtCore import (
     QSize,
     QSocketNotifier,
     Qt,
+    QTemporaryFile,
     QTimer,
     QUrl,
     Signal,
@@ -62,7 +62,7 @@ from autopcb.kicad_button import KiCadButton
 from autopcb.native import Native, own_command
 from autopcb.run_outcome import RunOutcome
 from autopcb.version import VERSION
-from autopcb.workspace import Workspace
+from autopcb.workspace import UserData, Workspace
 from core.kicad_editor import EditorError, OpenBoards, open_boards
 from core.paths import CACHE_ENV
 
@@ -686,10 +686,12 @@ class Desktop(QMainWindow):
     def open_project(self):
         """Ask for a KiCad project, board or schematic and select it.
 
-        The dialog starts in the home folder while the workspace holds no project.
+        The dialog starts in the home folder instead of a per-user workspace, which is
+        hidden, while that holds no project.
         """
         start = self.location
-        if start == self.workspace.root and not self.workspace.entries():
+        hidden = start.is_relative_to(UserData()().resolve())
+        if hidden and not self.workspace.entries():
             start = Path.home()
         target, _ = QFileDialog.getOpenFileName(
             self,
@@ -750,7 +752,8 @@ class Desktop(QMainWindow):
             )
         else:
             text = f"The saved board is loaded. It has {opens}."
-        if not os.access(self.location.parent, os.W_OK):
+        # Windows tells only by trying whether a folder takes a new file.
+        if not QTemporaryFile(str(self.location.with_name(".autopcb-XXXXXX"))).open():
             text += (
                 " Its folder is write-protected, so Apply cannot save there. Copy the "
                 "project to a folder of your own and open the copy."
@@ -1051,18 +1054,20 @@ class Desktop(QMainWindow):
 
     @classmethod
     def why_open(cls, report: dict) -> str:
-        """A sentence with the reasons why nets stay open, or nothing without any.
+        """The reasons why nets stay open and the notes on the policy, or nothing.
 
         Inputs:
             report: Routing or comparison report. Each open pair has a reason of its own,
                 which would hide those of other nets, so the pairs come last.
         """
         reasons = sorted(
-            {*report.get("policy_notes", ()), *report.get("blocked_nets", {}).values()},
+            set(report.get("blocked_nets", {}).values()),
             key=lambda reason: (reason.startswith("differential pair "), reason),
         )
-        listed = cls.listed(reasons, "; ")
-        return f"Why connections stay open: {listed}." if reasons else ""
+        texts = [*report.get("policy_notes", ())]
+        if reasons:
+            texts.insert(0, "Why connections stay open: " + cls.listed(reasons, "; "))
+        return " ".join(f"{text}." for text in texts)
 
     @staticmethod
     def board_check(measured: dict) -> str:

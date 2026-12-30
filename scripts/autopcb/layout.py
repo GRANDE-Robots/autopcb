@@ -130,8 +130,9 @@ class Layout:
         record = self.storage.stored("autoroute", f"{self.check_id(run_id)}.json")
         if not record.is_file():
             raise ValueError(
-                f"There is no preview {run_id} of {self.project.board.name} in "
-                f"{record.parent}. Name the workspace that has it with --workspace."
+                f"There is no preview {run_id} of {self.project.board} in "
+                f"{record.parent}. Name the project and the workspace that it was made "
+                "with: --project and --workspace."
             )
         return run_id
 

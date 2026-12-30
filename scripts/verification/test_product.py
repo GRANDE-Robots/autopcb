@@ -616,7 +616,7 @@ class MachineBudgetTests(unittest.TestCase):
                 lambda run_id: layout.preview(rounds=1, seconds=1, renew=run_id),
             ):
                 with self.assertRaisesRegex(
-                    ValueError, f"no preview {run_id} of amp.kicad_pcb.*--workspace"
+                    ValueError, f"no preview {run_id} of .*amp.kicad_pcb.*--workspace"
                 ):
                     action(run_id)
             self.assertFalse(storage.config.exists())

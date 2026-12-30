@@ -417,7 +417,8 @@ class BoardSaveGuard:
                     raise RuntimeError(
                         "PCB temporary directory moved outside the temp root."
                     )
-                shutil.rmtree(temporary_dir)
+                # The board may be replaced by now, so a folder that stays is no failure.
+                shutil.rmtree(temporary_dir, ignore_errors=True)
 
 
 copper_width = CopperWidth()

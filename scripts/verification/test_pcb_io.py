@@ -271,6 +271,17 @@ class BoardSaveGuardTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), b"original")
             self.assertEqual(list(Path(directory).glob(".board-save-*")), [])
 
+    def test_a_saved_board_is_no_failure_when_the_temporary_folder_stays(self):
+        with tempfile.TemporaryDirectory(prefix="autopcb-pcb-test-") as directory:
+            source = self.board_file(directory)
+            guard = BoardSaveGuard.capture(source, self.digest(source))
+            with (
+                mock.patch.object(tempfile, "gettempdir", return_value=directory),
+                mock.patch.object(os, "rmdir", side_effect=PermissionError("in use")),
+            ):
+                guard.save(object(), source, self.save_new)
+            self.assertEqual(source.read_bytes(), b"updated")
+
     def test_kicad_can_save_and_reload_a_synthetic_board(self):
         import pcbnew
 

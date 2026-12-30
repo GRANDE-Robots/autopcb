@@ -185,11 +185,31 @@ class UndoApplyTests(unittest.TestCase):
 
         told = self.told(self.command(after=full).undo)
         self.assertEqual(self.board.read_bytes(), self.boards[1])
+        # "Try again" would undo a second Apply.
         self.assertEqual(
             told,
-            "AutoPCB could not save, because the disk is full. The saved board has "
-            "changed, so load it again and check it. Free some space, then try again.",
+            "AutoPCB could not finish, because the disk is full. The saved board has "
+            "changed. Free some space, then load the board again and check it.",
         )
+
+    def test_a_disk_without_room_for_a_temporary_file_is_called_full(self):
+        layout = self.command()
+        # What Python raises when the one disk has not even four bytes left.
+        none = FileNotFoundError(
+            errno.ENOENT, "No usable temporary directory found in ['/tmp', '/var/tmp']"
+        )
+        for name, action in (
+            ("undo", layout.undo),
+            ("apply", lambda: layout.apply(self.run_id)),
+        ):
+            with self.subTest(name), patch.object(tempfile, "gettempdir") as folder:
+                folder.side_effect = none
+                self.assertEqual(
+                    self.told(action),
+                    "AutoPCB could not save, because the disk is full. The board was "
+                    "not changed. Free some space, then try again.",
+                )
+                self.assertEqual(self.board.read_bytes(), self.boards[2])
 
     def test_undo_goes_back_step_by_step_and_apply_forward_again(self):
         first, second, third = self.boards

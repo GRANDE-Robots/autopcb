@@ -101,6 +101,9 @@ class SaveFailure:
     words of its error, often those of the system.
     """
 
+    # What Python says when no temporary folder takes even four bytes: a full disk.
+    NO_TEMPORARY = "No usable temporary directory"
+
     def __init__(self, board: Path):
         """Remember the saved board, to tell afterwards whether it was changed."""
         self.board, self.saved = board, self._content(board)
@@ -139,15 +142,15 @@ class SaveFailure:
         Outputs:
             The message, or None when the reason is to be passed on as it is.
         """
-        if self._says(reason, write_failure.FULL, 112):
+        if self._says(reason, write_failure.FULL, 112) or self.NO_TEMPORARY in reason:
             number, what = errno.ENOSPC, "AutoPCB could not save"
         elif self._says(reason, write_failure.PROTECTED, 5) and self._protected():
             number, what = errno.EACCES, f"AutoPCB cannot save in {self.board.parent}"
         else:
             return None
-        if self._content(self.board) == self.saved:
-            return write_failure(number, what)
-        changed = "The saved board has changed, so load it again and check it."
+        changed = self._content(self.board) != self.saved
+        if changed:
+            what = "AutoPCB could not finish"
         return write_failure(number, what, changed)
 
 

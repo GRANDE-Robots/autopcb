@@ -142,7 +142,7 @@ The `checkpoint` object inside the record is the retained candidate board. It ho
 
 A copy without a `.json` file of the same name is from an older AutoPCB, and `undo` does not know it. `undo` still works when the whole workspace was moved. A project that was renamed, or moved in any other way, gets another key, so its copies stay in the folder of the old one. In both cases close KiCad and copy the file over the board yourself.
 
-A full disk or a write-protected folder stops `apply` and `undo` with an `error` that says which of the two it is, whether the board was changed and what to do. After freeing space or making the folder writable, the same command works. A copy of the project is another project to AutoPCB, without the earlier boards, so `undo` cannot work in it. For a folder that cannot be made writable, copy the project folder to one of your own, then copy the kept board, which `inspect` names in `undo.preimage`, over the board in that copy.
+A full disk or a write-protected folder stops `apply` and `undo` with an `error` that says which of the two it is, whether the board was changed and what to do. After freeing space or making the folder writable, the same command works when the board was not changed. When it was changed, load and check it first: a second `undo` goes back one Apply further. A copy of the project is another project to AutoPCB, without the earlier boards, so `undo` cannot work in it. For a folder that cannot be made writable, copy the project folder to one of your own, then copy the kept board, which `inspect` names in `undo.preimage`, over the board in that copy.
 
 ## results/exports/
 

@@ -44,6 +44,7 @@ from autopcb.board_picture import BoardPicture
 from autopcb.findings import VerificationFindings
 from autopcb.kept_preview import KeptPreview
 from autopcb.native import engine_path, own_command
+from autopcb.phone_problems import LastProblems
 from autopcb.version import VERSION
 from autopcb.workspace import Workspace
 from core.paths import CACHE_ENV
@@ -398,6 +399,7 @@ class ServeApp:
             chosen,
         )
         self.picture = BoardPicture()
+        self.problems = LastProblems()
         self.lockout = TokenLockout()
 
     def authorized(self, headers) -> bool:
@@ -545,6 +547,10 @@ class ServeApp:
                         query.get("run_id", [None])[0],
                     ),
                 )
+            if method == "GET" and parts.path == "/api/problems":
+                entry = self.project(query.get("project", [""])[0])
+                report = self.workspace.storage(entry).results / "verification.json"
+                return self.json(200, self.problems(ProjectPaths(entry), report))
             if method == "POST" and parts.path == "/api/jobs":
                 request = json.loads(body or b"{}")
                 action = request.get("action", "")

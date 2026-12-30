@@ -78,9 +78,11 @@ class ServeTextTests(unittest.TestCase):
         asked |= set(JobRunner.ACTIONS)
         asked.remove("step_")
         asked |= {f"step_{step}" for step in StepNews.TEXTS}
-        coded = {key for key in self.english if key.startswith(("status_", "error_"))}
+        prefixes = "status_", "error_", "severity_"
+        coded = {key for key in self.english if key.startswith(prefixes)}
         self.assertEqual(asked | coded, set(self.english))
         self.assertIn('textOr("status_" + job.status, job.status)', self.texts.source)
+        self.assertIn('textOr("severity_" + row.severity', self.texts.source)
         self.assertIn('name.startsWith("error_")', self.texts.source)
 
 

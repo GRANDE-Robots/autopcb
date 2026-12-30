@@ -30,6 +30,7 @@ from pathlib import Path
 from unittest import mock
 
 from autopcb import cli
+from autopcb.jobs import publish_report
 from autopcb.board_picture import BoardColors
 from autopcb.kept_preview import KeptPreview
 from autopcb.serve import (
@@ -46,6 +47,7 @@ from autopcb.serve import (
 )
 from autopcb.version import VERSION
 from autopcb.workspace import UserData, Workspace
+from core.project import ProjectPaths, SourceSnapshot
 from pcb.net_routing.apply_history import ApplyHistory
 
 
@@ -389,6 +391,68 @@ class ServeTests(unittest.TestCase):
         board.write_bytes(b"routed")
         board.unlink()
         self.assertEqual(offers(), {})
+
+    def checked(self, findings: list, opens: int = 0) -> Path:
+        """Publish a check of the project's files with these findings, as verify does."""
+        entry = Path(self.entry)
+        report = self.app.workspace.storage(entry).results / "verification.json"
+        native = {"passed": False, "open_connections": opens, "findings": findings}
+        hashes = SourceSnapshot.capture(ProjectPaths(entry)).hashes
+        publish_report(report, {"native": native, "inputs": hashes})
+        return report
+
+    def problems(self) -> tuple[int, dict]:
+        """The answer to the page's question for the project's problems."""
+        url = "/api/problems?" + urllib.parse.urlencode({"project": self.entry})
+        status, payload = self.call("GET", url)
+        return status, json.loads(payload)
+
+    def test_the_problems_of_the_last_check_are_listed_with_their_places(self):
+        self.assertEqual(self.problems()[1], {"checked": None, "rows": []})
+        found = {"check": "violations", "severity": "warning", "description": "Clipped"}
+        places = [
+            {**found, "positions_mm": [{"x": n, "y": 2, "description": f"Line {n}"}]}
+            for n in range(60)
+        ]
+        sheet = {
+            "check": "erc",
+            "severity": "error",
+            "description": "Pin not connected",
+            "positions_mm": [{"x": 1, "y": 1, "description": "Pin 1"}],
+        }
+        report = self.checked([*places, sheet])
+        status, listed = self.problems()
+        self.assertEqual((status, listed["changed"]), (200, False))
+        self.assertEqual(listed["checked"], report.stat().st_mtime)
+        error, warning = listed["rows"]
+        self.assertEqual(
+            error,
+            {
+                "check": "Schematic",
+                "severity": "error",
+                "message": "Pin not connected",
+                "on_board": False,
+                "count": 1,
+                "places": [{"name": "Pin 1", "at": [1, 1]}],
+            },
+        )
+        self.assertEqual((warning["check"], warning["count"]), ("Board", 60))
+        self.assertEqual(len(warning["places"]), 50)
+        self.assertEqual(warning["places"][0], {"name": "Line 0", "at": [0, 2]})
+        board = Path(self.entry).with_suffix(".kicad_pcb")
+        board.write_text("drawn on since", encoding="utf-8")
+        self.assertTrue(self.problems()[1]["changed"])
+        board.unlink()
+        self.assertTrue(self.problems()[1]["changed"])
+
+    def test_a_check_report_that_cannot_be_read_is_told(self):
+        report = self.checked([])
+        report.write_text('{"inputs": {}}', encoding="utf-8")
+        status, answer = self.problems()
+        self.assertEqual(status, 400)
+        self.assertEqual(
+            answer["error"], f"The report of the last check cannot be read: {report}"
+        )
 
     def test_a_board_picture_shows_the_saved_board_or_a_preview(self):
         saved = {"bounds": [[0, 0], [10, 10]], "tracks": [], "footprints": []}
@@ -866,10 +930,10 @@ class ServeTests(unittest.TestCase):
 const box = () => ({ textContent: process.argv.at(-2), replaceChildren() {}, append() {}, setAttribute() {}, addEventListener() {}, querySelector: box });
 const tabs = ["board", "jobs", "problems"].map((place) => (
   { dataset: { place }, marks: {}, setAttribute(name, value) { this.marks[name] = value; } }));
-globalThis.stage = { tabs, latest: box() };
+globalThis.stage = { tabs, latest: box(), check: box() };
 globalThis.document = {
   documentElement: {}, createElement: box, querySelector: box,
-  getElementById: (id) => id === "latest" ? stage.latest : box(),
+  getElementById: (id) => stage[id] || box(),
   querySelectorAll: (which) => which === "nav button" ? tabs : [],
 };
 Object.defineProperty(globalThis, "navigator", { value: { languages: ["en"] } });
@@ -897,6 +961,7 @@ class Part {
   setAttribute(name, value) { this.marks[name] = value; }
   removeAttribute(name) { delete this[name]; }
   querySelector() { return this.inner ||= new Part("p"); }
+  scrollIntoView() {}
   showModal() { this.open = true; }
   close() { this.open = false; }
   all() { return [this, ...this.parts.flatMap((part) => part.all ? part.all() : [])]; }
@@ -905,6 +970,9 @@ const parts = {}, actions = ["verify", "route", "export", "undo"].map(() => new 
 const part = (id) => parts[id] ||= new Part(id);
 const tabs = stage.tabs;
 parts.latest = stage.latest;  // the page gave these their handlers when it loaded
+parts.check = stage.check;
+Object.assign(marks, { picture: part("board"), line: part("marked") });
+Object.assign(problems, { head: part("problems-head"), box: part("problems"), check: part("check") });
 actions.forEach((button, n) => {
   const action = ["verify", "route", "export", "undo"][n];
   button.onclick = () => start(action, action === "undo" ? { copy: offers[selected.path] } : {});
@@ -1172,6 +1240,127 @@ await settled();
         self.assertEqual(nothing, [True, ""])
         self.assertEqual(named, [False, "Preview routing · Running · 0:07"])
         self.assertEqual(tapped[0], "jobs")
+
+    SVG = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"'
+        ' width="300" height="200"></svg>'
+    )
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_problem_marks_its_place_on_the_board(self):
+        found = {
+            "checked": 1798628400,
+            "changed": False,
+            "rows": [
+                {
+                    "check": "Board",
+                    "severity": "error",
+                    "message": "Short",
+                    "on_board": True,
+                    "count": 1,
+                    "places": [{"name": "Via", "at": [12, 7]}],
+                }
+            ],
+        }
+        ring = 'return marks.picture.src.text().then((svg) => (svg.match(/cx="12" cy="7"/g) || []).length);'
+        shown, place, rings, told, after = self.screen_output(
+            f"{self.CHOSEN} drawn(await says(new Blob([{json.dumps(self.SVG)}]))());"
+            f"await settled(); answers.problems = says({json.dumps(found)});"
+            "tabs[2].onclick(); await settled();"
+            "return part('problems').all().filter((node) => node.tag === 'button')"
+            ".map((node) => node.textContent);",
+            "part('problems').all().find((node) => node.tag === 'button').onclick();"
+            "await settled(); return places.current;",
+            ring,
+            "return [part('marked').hidden, part('marked').querySelector().textContent];",
+            f"marks.put(null); await settled(); {ring}",
+        )
+        self.assertEqual((shown, place), (["Show on board"], "board"))
+        self.assertEqual((rings, after), (2, 0))  # a dark ring under a light one
+        self.assertEqual(told, [False, "Marked: Error · Board · Short · Via"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_the_problems_place_tells_how_it_stands(self):
+        listed = {
+            "checked": 1798628400,
+            "changed": True,
+            "rows": [
+                {
+                    "check": "Schematic",
+                    "severity": "warning",
+                    "message": "Pin",
+                    "on_board": False,
+                    "count": 1,
+                    "places": [{"name": "Pin 1", "at": [1, 1]}],
+                },
+                {
+                    "check": "Open connection",
+                    "severity": "error",
+                    "message": "Missing",
+                    "on_board": True,
+                    "count": 9,
+                    "places": [{"name": "A", "at": [1, 1]}, {"name": "", "at": [2, 2]}],
+                },
+            ],
+        }
+        state = (
+            "return [part('problems-head').textContent, part('problems').textContent,"
+            " part('check').hidden];"
+        )
+        unchosen, unchecked, found, none, failed = self.screen_output(
+            f"tabs[2].onclick(); await settled(); {state}",
+            f"tabs[0].onclick(); {self.CHOSEN} answers.problems = says({{ checked: null, rows: [] }});"
+            f"tabs[2].onclick(); await settled(); {state}",
+            f"answers.problems = says({json.dumps(listed)}); await problems.load('a'); {state}",
+            "answers.problems = says({ checked: 1, changed: false, rows: [] });"
+            f"await problems.load('a'); {state}",
+            f"answers.problems = says({{ error: 'gone' }}, 404); await problems.load('a'); {state}",
+        )
+        self.assertEqual(unchosen, ["", "Choose a project on Board first.", True])
+        self.assertEqual(
+            unchecked, ["", "This project has not been checked yet.", False]
+        )
+        self.assertRegex(found[0], r"^Checked Dec .*the files have changed since")
+        self.assertEqual(
+            found[1],
+            "WarningSchematicPinOn the schematic. Open it in KiCad."
+            "ErrorOpen connectionMissing9 placesAPlace 2more places: 7",
+        )
+        self.assertEqual(none[1:], ["The last check found nothing.", True])
+        self.assertEqual(failed, ["", "gone", True])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_finished_check_is_read_into_the_problems_place_that_is_shown(self):
+        check = {"id": 1, "action": "verify", "project": "a", "status": "running"}
+        done = {**check, "status": "blocked", "finished": 1}
+        running = json.dumps({"jobs": [check]})
+        finished = json.dumps({"jobs": [done]})
+        before, told, after = self.screen_output(
+            f"{self.CHOSEN} answers.jobs = says({running}); await loadJobs();"
+            "tabs[2].onclick(); await settled(); asked.length = 0; await loadJobs();"
+            "return [...asked];",
+            "return part('problems-head').textContent;",
+            f"asked.length = 0; answers.jobs = says({finished}); await loadJobs();"
+            "await settled(); return asked;",
+        )
+        self.assertEqual(before, ["jobs"])
+        self.assertEqual(told, "a new check is running")
+        self.assertEqual(after, ["jobs", "problems"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_a_ring_shows_a_place_also_off_the_board(self):
+        tail = f"""
+const svg = {json.dumps(self.SVG)};
+console.log(/viewBox="[^"]*" width="[^"]*" height="[^"]*"/.exec(BoardMark.ringed(svg, [15, 10]))[0]);
+console.log(/viewBox="[^"]*" width="[^"]*" height="[^"]*"/.exec(BoardMark.ringed(svg, [40, 10]))[0]);
+"""
+        self.assertEqual(
+            self.page_output(tail).splitlines(),
+            [
+                'viewBox="0 0 30 20" width="300" height="200"',
+                'viewBox="0 0 42 20" width="420" height="200"',
+            ],
+        )
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_the_line_below_a_board_tells_whether_it_is_drawn(self):

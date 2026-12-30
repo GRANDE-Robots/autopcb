@@ -60,7 +60,7 @@ If you return to the app while the computer is out of reach, "Cannot reach the c
 | 9 | Set the phone's language to Spanish, Hindi and Simplified Chinese in turn, and return to AutoPCB each time. Then set your own language again. | "Placa", "बोर्ड" or "电路板" in place of "Board". |
 | 10 | When the run has ended, tap "See the preview", and then "Apply this preview". Then tap "Undo apply". | "Preview: 0 open" and a board with colored lines. After about a minute "Saved, work in progress" with the name of the copy of the board before, and "Board" shows the lines too. After "Undo apply", "Undone", and "Board" shows no lines again. A few connections left open are not a fault of the phone. |
 | 11 | Leave the page open and put the computer to sleep for half a minute. Wake it and sign in. | The message of step 7, and then the jobs again. |
-| 12 | Walk away until the Wi-Fi is weak, and tap "Board" and "Verify". | "Running", or the message of step 7. Never an empty page. The result is "Blocked" with "0 open, checks do not pass" and the numbers of errors and warnings, because this demo board has findings of its own. |
+| 12 | Walk away until the Wi-Fi is weak, and tap "Board" and "Verify". When the check has ended, tap "Problems", open the first "87 places" and tap one of them. | "Running", or the message of step 7. Never an empty page. The result is "Blocked" with "87 open, checks do not pass" and the numbers of errors and warnings. "Board" then shows that place with a white ring. |
 | 13 | Open the `.apk` file again and choose to update. Open AutoPCB. | The page opens without a new pairing. |
 
 If you also have the `.apk` of an older release, install that one first, pair it, and use the new one in step 13. Android refuses the update if the two were signed with different keys. In that case write that down, remove AutoPCB, install the new file and pair again.
@@ -72,7 +72,7 @@ If you also have the `.apk` of an older release, install that one first, pair it
 | 14 | Point the Camera app at the QR code and tap the link. | Safari warns "This Connection Is Not Private", because the computer signs its own certificate. |
 | 15 | Tap "Show Details", then "visit this website", then "Visit Website". | The page with "Projects" and "phonetest". If Safari does not let you through, that is the most important result of this part: write down its words and stop here. If the page says "Missing or wrong access token", scan the code again and write that down. |
 | 16 | Tap "phonetest", tap the board, zoom, turn the phone sideways and back, and tap "Close". | The board fills the screen both ways, and "Close" is not under the clock or the camera. |
-| 17 | Tap "Verify", lock the phone at once, and unlock it after a minute. | "Blocked" with "0 open, checks do not pass" and the numbers of errors and warnings, without a tap. Without the Android part it says "87 open, checks do not pass". |
+| 17 | Tap "Verify", lock the phone at once, and unlock it after a minute. | "Blocked" with "87 open, checks do not pass" and the numbers of errors and warnings, without a tap. |
 | 18 | Repeat step 7, and switch the phone to dark mode. | The message, then the jobs again. The page is dark. |
 
 Then press Ctrl+C in the terminal to stop the server.

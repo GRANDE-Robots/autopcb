@@ -26,6 +26,11 @@ summary h2 { display: inline; }
 details[open] > summary { margin-bottom: 8px; }
 .latest { display: block; width: 100%; min-height: 48px; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--muted); border-radius: 10px; background: none; color: var(--ink); font: inherit; text-align: left; }
 .latest[hidden] { display: none; }
+.quiet { min-height: 48px; padding: 6px 14px; border: 1px solid var(--muted); border-radius: 10px; background: none; color: var(--ink); font: inherit; }
+.finding .quiet { display: block; width: 100%; margin-top: 8px; text-align: left; }
+#marked { margin-top: 8px; }
+#marked[hidden], #check[hidden] { display: none; }
+#check { width: 100%; margin-top: 12px; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; overflow-wrap: anywhere; }
 h2 { margin: 0 0 10px; font-size: 15px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 #name { text-transform: none; letter-spacing: 0; color: var(--ink); }
@@ -74,11 +79,12 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
 }
 /* Where the screen is wide or low, the actions stand beside the board, which gets the room. */
 @media (min-width: 1000px), (min-width: 500px) and (max-height: 500px) {
-  #selected { display: grid; grid-template-columns: minmax(0, 1fr) minmax(128px, 25%); grid-template-rows: auto auto auto 1fr; grid-template-areas: "name name" "board actions" "state actions" "latest actions"; column-gap: 16px; }
+  #selected { display: grid; grid-template-columns: minmax(0, 1fr) minmax(128px, 25%); grid-template-rows: auto auto auto auto 1fr; grid-template-areas: "name name" "board actions" "state actions" "mark actions" "latest actions"; column-gap: 16px; }
   #selected[hidden] { display: none; }
   #name { grid-area: name; }
   #board, .board[hidden] + #board-state { grid-area: board; }
   #board-state { grid-area: state; }
+  #marked { grid-area: mark; }
   #latest { grid-area: latest; align-self: start; }
   .actions { grid-area: actions; flex-direction: column; flex-wrap: nowrap; justify-content: flex-start; margin-top: 0; }
   .actions .act { flex: none; }
@@ -100,6 +106,7 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
       <h2 id="name"></h2>
       <img id="board" class="board" alt="" hidden>
       <div id="board-state" class="detail" aria-live="polite"></div>
+      <div id="marked" class="detail" aria-live="polite" hidden><span></span> <button type="button" class="quiet" data-text="remove_mark"></button></div>
       <button type="button" id="latest" class="latest" hidden></button>
       <div class="actions" role="group">
         <button class="act" data-action="verify"></button>
@@ -113,7 +120,12 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
     <section aria-labelledby="jobs-title"><h2 id="jobs-title" data-text="jobs"></h2><div id="jobs" class="empty" role="status" aria-live="polite" data-text="no_jobs"></div></section>
   </div>
   <div id="place-problems" class="place" hidden>
-    <section aria-labelledby="problems-title"><h2 id="problems-title" data-text="problems"></h2><div id="problems" class="empty" data-text="no_check"></div></section>
+    <section aria-labelledby="problems-title">
+      <h2 id="problems-title" data-text="problems"></h2>
+      <div id="problems-head" class="detail" aria-live="polite"></div>
+      <div id="problems" class="empty" data-text="no_project"></div>
+      <button type="button" class="act main" id="check" data-text="verify" hidden></button>
+    </section>
   </div>
 </main>
 <footer class="detail" data-text="notice"></footer>
@@ -131,7 +143,23 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "projects": "Projects",
   "board": "Board",
   "problems": "Problems",
-  "no_check": "No check yet. Choose a project on Board and tap Verify.",
+  "no_project": "Choose a project on Board first.",
+  "no_check": "This project has not been checked yet.",
+  "no_problems": "The last check found nothing.",
+  "checked_at": "Checked {time}",
+  "changed_since": "the files have changed since this check",
+  "checking": "a new check is running",
+  "severity_error": "Error",
+  "severity_warning": "Warning",
+  "severity_blocked": "Switched off",
+  "severity_review": "Review",
+  "show_place": "Show on board",
+  "places": "{count} places",
+  "more_places": "more places: {count}",
+  "place_n": "Place {number}",
+  "on_schematic": "On the schematic. Open it in KiCad.",
+  "marked": "Marked: {what}",
+  "remove_mark": "Remove mark",
   "loading": "Loading…",
   "no_projects": "No KiCad projects in this workspace. To show a board, start this on the computer: autopcb --project board.kicad_pro serve --host ADDRESS",
   "run_group": "Run on this project",
@@ -191,7 +219,23 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "projects": "Proyectos",
   "board": "Placa",
   "problems": "Problemas",
-  "no_check": "Todavía no hay ninguna verificación. Elija un proyecto en Placa y toque Verificar.",
+  "no_project": "Primero elija un proyecto en Placa.",
+  "no_check": "Este proyecto todavía no se ha verificado.",
+  "no_problems": "La última verificación no encontró nada.",
+  "checked_at": "Verificado: {time}",
+  "changed_since": "los archivos cambiaron después de esta verificación",
+  "checking": "hay una verificación nueva en curso",
+  "severity_error": "Error",
+  "severity_warning": "Advertencia",
+  "severity_blocked": "Desactivada",
+  "severity_review": "Revisar",
+  "show_place": "Mostrar en la placa",
+  "places": "Lugares: {count}",
+  "more_places": "más lugares: {count}",
+  "place_n": "Lugar {number}",
+  "on_schematic": "Está en el esquema. Ábralo en KiCad.",
+  "marked": "Marcado: {what}",
+  "remove_mark": "Quitar la marca",
   "loading": "Cargando…",
   "no_projects": "No hay proyectos de KiCad en este espacio de trabajo. Para mostrar una placa, ejecute esto en la computadora: autopcb --project board.kicad_pro serve --host ADDRESS",
   "run_group": "Ejecutar en este proyecto",
@@ -251,7 +295,23 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "projects": "प्रोजेक्ट",
   "board": "बोर्ड",
   "problems": "समस्याएँ",
-  "no_check": "अभी तक कोई जाँच नहीं हुई है। बोर्ड में कोई प्रोजेक्ट चुनें और जाँचें पर टैप करें।",
+  "no_project": "पहले बोर्ड में कोई प्रोजेक्ट चुनें।",
+  "no_check": "इस प्रोजेक्ट की अभी तक जाँच नहीं हुई है।",
+  "no_problems": "पिछली जाँच में कुछ नहीं मिला।",
+  "checked_at": "जाँच का समय: {time}",
+  "changed_since": "इस जाँच के बाद फ़ाइलें बदल गई हैं",
+  "checking": "एक नई जाँच चल रही है",
+  "severity_error": "त्रुटि",
+  "severity_warning": "चेतावनी",
+  "severity_blocked": "बंद की गई जाँच",
+  "severity_review": "समीक्षा करें",
+  "show_place": "बोर्ड पर दिखाएँ",
+  "places": "जगहें: {count}",
+  "more_places": "और जगहें: {count}",
+  "place_n": "जगह {number}",
+  "on_schematic": "यह स्कीमैटिक पर है। इसे KiCad में खोलें।",
+  "marked": "चिह्नित: {what}",
+  "remove_mark": "निशान हटाएँ",
   "loading": "लोड हो रहा है…",
   "no_projects": "इस कार्यक्षेत्र में कोई KiCad प्रोजेक्ट नहीं है। बोर्ड दिखाने के लिए कंप्यूटर पर यह चलाएँ: autopcb --project board.kicad_pro serve --host ADDRESS",
   "run_group": "इस प्रोजेक्ट पर चलाएँ",
@@ -311,7 +371,23 @@ footer { max-width: 720px; margin: auto; padding: 0 28px calc(20px + env(safe-ar
   "projects": "工程",
   "board": "电路板",
   "problems": "问题",
-  "no_check": "尚未检查。请在“电路板”中选择一个工程，然后点按“验证”。",
+  "no_project": "请先在“电路板”中选择一个工程。",
+  "no_check": "此工程尚未检查。",
+  "no_problems": "上次检查未发现任何问题。",
+  "checked_at": "检查时间：{time}",
+  "changed_since": "此次检查之后文件已更改",
+  "checking": "正在进行新的检查",
+  "severity_error": "错误",
+  "severity_warning": "警告",
+  "severity_blocked": "已关闭的检查",
+  "severity_review": "需复核",
+  "show_place": "在电路板上显示",
+  "places": "{count} 处位置",
+  "more_places": "另有 {count} 处",
+  "place_n": "位置 {number}",
+  "on_schematic": "位于原理图上。请在 KiCad 中打开。",
+  "marked": "已标记：{what}",
+  "remove_mark": "移除标记",
   "loading": "加载中…",
   "no_projects": "此工作区中没有 KiCad 工程。要显示电路板，请在电脑上运行：autopcb --project board.kicad_pro serve --host ADDRESS",
   "run_group": "在此工程上运行",
@@ -509,6 +585,7 @@ class Places {
     this.current = "board";
     this.scrolled = {};  // where each place was left
     for (const button of this.buttons) button.onclick = () => this.open(button.dataset.place);
+    this.shown = () => {};
   }
   /** Go to a place, as a tap on its button does. */
   open(place) {
@@ -516,13 +593,14 @@ class Places {
     history.pushState({ place }, "");
     this.show(place);
   }
-  /** Put a place on the screen; the others keep what they hold. */
+  /** Put a place on the screen; the others keep what they hold. ``shown`` is told. */
   show(place) {
     this.scrolled[this.current] = globalThis.scrollY;
     this.current = place;
     for (const button of this.buttons) button.setAttribute("aria-current", button.dataset.place === place ? "page" : "false");
     for (const name of Places.NAMES) document.getElementById("place-" + name).hidden = name !== place;
     scrollTo(0, this.scrolled[place] || 0);
+    this.shown(place);
   }
 }
 /** The newest job of the chosen project, named below its board; a tap goes to the jobs. */
@@ -536,6 +614,123 @@ class LatestJob {
   show(words) {
     this.button.hidden = !words;
     this.button.textContent = words;
+  }
+}
+/** The ring on the saved board's picture around the place of a finding. */
+class BoardMark {
+  /** Inputs: picture: the saved board. line: where the mark is told, with a button to remove it. */
+  constructor(picture, line) {
+    this.picture = picture;
+    this.line = line;
+    this.mark = null;
+    line.querySelector("button").onclick = () => this.put(null);
+  }
+  /** Mark a place, as its ``at`` in mm and ``words``, or nothing. */
+  put(mark) {
+    this.mark = mark;
+    this.line.hidden = !mark;
+    this.line.querySelector("span").textContent = mark ? local.text("marked", { what: mark.words }) : "";
+    return this.paint();
+  }
+  /** Show the saved board as it was drawn, with the ring of the mark. */
+  async paint() {
+    const { drawn } = this.picture;
+    if (!drawn) return;
+    const image = this.mark ? new Blob([BoardMark.ringed(await drawn.text(), this.mark.at)], { type: "image/svg+xml" }) : drawn;
+    URL.revokeObjectURL(this.picture.src);
+    this.picture.src = URL.createObjectURL(image);
+  }
+  /** A board picture with a ring around a place in mm, which it shows also off the board. */
+  static ringed(svg, [x, y]) {
+    const [left, top, width, height] = /viewBox="([^"]*)"/.exec(svg)[1].split(" ").map(Number);
+    const radius = Math.max(width, height) / 30;
+    const from = [Math.min(left, x - 2 * radius), Math.min(top, y - 2 * radius)];
+    const size = [Math.max(left + width, x + 2 * radius) - from[0], Math.max(top + height, y + 2 * radius) - from[1]];
+    const ring = (color, px) => `<circle cx="${x}" cy="${y}" r="${radius}" fill="none" stroke="${color}" stroke-width="${px}" vector-effect="non-scaling-stroke"/>`;
+    return svg
+      .replace(/viewBox="[^"]*" width="[^"]*" height="[^"]*"/, `viewBox="${from.join(" ")} ${size.join(" ")}" width="${size[0] * 10}" height="${size[1] * 10}"`)
+      .replace("</svg>", ring("#000", 8) + ring("#fff", 4) + "</svg>");
+  }
+}
+/** The Problems place: the findings of the last check of the chosen project. */
+class Problems {
+  /**
+   * Inputs: head: the line about the check. box: the list. check: the button that starts
+   * one. jump: called with a finding and its place when one is tapped.
+   */
+  constructor(head, box, check, jump) {
+    this.head = head;
+    this.box = box;
+    this.check = check;
+    this.jump = jump;
+    this.when = "";  // of the listed check
+    this.running = false;
+  }
+  /** Ask for the findings of a project and list them. */
+  async load(project) {
+    const asked = this.asked = {};
+    if (!project) return this.tell(local.text("no_project"), "empty");
+    if (this.project !== project) this.tell(local.text("loading"), "empty");
+    this.project = project;
+    try {
+      const found = await api("/api/problems?" + new URLSearchParams({ project }));
+      if (this.asked === asked) this.list(found);
+    } catch (error) {
+      if (this.asked !== asked) return;
+      this.project = null;
+      this.tell(error.message, "error");
+    }
+  }
+  /** Put one message in the place of the list. */
+  tell(words, className) {
+    this.when = "";
+    this.head.textContent = "";
+    this.check.hidden = true;
+    this.box.className = className;
+    this.box.textContent = words;
+  }
+  list({ checked, changed, rows }) {
+    if (checked === null) {
+      this.tell(local.text("no_check"), "empty");
+      this.check.hidden = false;
+      return;
+    }
+    this.when = [local.text("checked_at", { time: moment(checked) }), changed ? local.text("changed_since") : ""].filter(Boolean).join(" · ");
+    this.title();
+    this.check.hidden = true;
+    this.box.className = rows.length ? "" : "empty";
+    this.box.replaceChildren(...rows.length ? rows.map((row) => this.entry(row)) : [text("div", local.text("no_problems"))]);
+  }
+  /** Say above the list how old it is, and whether a new check runs. */
+  title(running = this.running) {
+    this.running = running;
+    this.head.textContent = [this.when, running ? local.text("checking") : ""].filter(Boolean).join(" · ");
+  }
+  /** The list's entry of the findings with one message. */
+  entry(row) {
+    const item = text("div", "", "job finding");
+    const kind = text("div", "", "row");
+    const severity = local.textOr("severity_" + row.severity, row.severity);
+    kind.append(text("span", severity, "pill " + (row.severity === "error" ? "bad" : "")), text("span", local.explain(row.check), "detail"));
+    item.append(kind, text("div", local.explain(row.message)));
+    const places = row.on_board ? row.places.filter((place) => place.at) : [];
+    if (!row.on_board) item.append(text("div", local.text("on_schematic"), "detail"));
+    else if (row.count === 1 && places.length) {
+      item.append(text("div", places[0].name, "detail"), this.tap(local.text("show_place"), row, places[0]));
+    } else if (places.length) {
+      const all = document.createElement("details");
+      all.append(text("summary", local.text("places", { count: row.count })));
+      all.append(...places.map((place, n) => this.tap(place.name || local.text("place_n", { number: n + 1 }), row, place)));
+      if (row.count > row.places.length) all.append(text("div", local.text("more_places", { count: row.count - row.places.length }), "detail"));
+      item.append(all);
+    }
+    return item;
+  }
+  tap(words, row, place) {
+    const button = text("button", words, "quiet");
+    button.type = "button";
+    button.onclick = () => this.jump(row, place);
+    return button;
   }
 }
 const fragment = new URLSearchParams(location.hash.slice(1));
@@ -558,6 +753,17 @@ globalThis.onpopstate = (event) => places.show(event.state?.place || "board");
 if (history.state?.place) places.show(history.state.place);  // a reload stays where it was
 const viewer = new BoardViewer(document.getElementById("viewer"));
 viewer.attach(document.getElementById("board"));
+const marks = new BoardMark(document.getElementById("board"), document.getElementById("marked"));
+const problems = new Problems(
+  document.getElementById("problems-head"), document.getElementById("problems"), document.getElementById("check"),
+  (row, place) => {
+    const severity = local.textOr("severity_" + row.severity, row.severity);
+    const words = [severity, local.explain(row.check), local.explain(row.message), place.name].filter(Boolean).join(" · ");
+    marks.put({ at: place.at, words });
+    places.open("board");
+    document.getElementById("board").scrollIntoView({ block: "nearest" });
+  },
+);
 const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
 let selected = null;
 const names = {};  // of the projects, by path
@@ -609,6 +815,7 @@ async function draw(picture, board) {
   if (answer instanceof Error) throw answer;
   URL.revokeObjectURL(picture.src);
   picture.src = URL.createObjectURL(answer);
+  picture.drawn = answer;
   return true;
 }
 
@@ -621,6 +828,7 @@ async function showBoard() {
     if (!await draw(picture, { project: selected.path })) return;
     picture.hidden = false;
     state.textContent = local.text("enlarge");
+    marks.paint();
   } catch (error) {
     picture.hidden = true;
     state.className = "detail error";
@@ -735,6 +943,8 @@ function choose(project, button) {
   document.getElementById("name").textContent = project.name;
   const picture = document.getElementById("board");
   picture.asked = null;  // the answer for the board shown before comes too late
+  picture.drawn = null;
+  marks.put(null);
   picture.hidden = true;
   picture.alt = local.text("board_alt", { name: project.name });
   scrollTo(0, 0);  // the list has folded away, so the board is at the top
@@ -761,7 +971,7 @@ async function send(path, wish) {
     if (error.lost) unanswered = { project: wish.project, before };
   }
   waiting = false;
-  document.querySelectorAll(".actions .act").forEach((button) => button.disabled = false);
+  document.querySelectorAll(".actions .act, #check").forEach((button) => button.disabled = false);
   built = "";
   loadJobs();
   return done;
@@ -772,11 +982,16 @@ async function start(action, extra = {}, project = selected && selected.path) {
   if (project && await send("/api/jobs", { action, project, ...extra })) places.open("jobs");
 }
 
+/** A time of the server, in seconds since 1970, as day and time of day. */
+function moment(seconds) {
+  const parts = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+  return new Date(seconds * 1000).toLocaleString(local.language, parts);
+}
+
 /** For how long a job runs, as 0:42, or when it ended. */
 function timeOf({ finished, seconds }) {
   if (!finished) return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-  const parts = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
-  return new Date(finished * 1000).toLocaleString(local.language, parts);
+  return moment(finished);
 }
 
 /** The action of a job and its status, as one line. */
@@ -843,11 +1058,23 @@ async function loadJobs() {
     const project = (selected || {}).path;
     // Changes when a job or somebody else saved the board: its Apply can be undone, or not.
     const saves = [offers[project], ...jobs.filter((job) => job.project === project && ["saved_work_in_progress", "undone"].includes(job.status)).map((job) => job.id)].join();
+    const checks = jobs.filter((job) => job.project === project && job.action === "verify" && job.finished).map((job) => job.id).join();
+    let again = false;  // whether the problems have to be read anew
     if (selected && selected.saves !== saves) {
       const anew = selected.saves !== undefined;  // changed by an apply, or lost on its way
+      again = anew;
       selected.saves = saves;
-      if (anew) showBoard();
+      if (anew) {
+        marks.put(null);  // the place was on the board before
+        showBoard();
+      }
     }
+    if (selected && selected.checks !== checks) {
+      again = again || selected.checks !== undefined;
+      selected.checks = checks;
+    }
+    problems.title(jobs.some((job) => job.project === project && job.action === "verify" && !job.finished));
+    if (again && places.current === "problems") problems.load(project);
     const last = jobs.find((job) => job.project === project);
     latest.show(last ? headline(last) : "");
     const busy = new Set(jobs.filter((job) => !job.finished).map((job) => job.project));
@@ -876,6 +1103,9 @@ async function loadJobs() {
   }
 }
 
+places.shown = (place) => { if (place === "problems") problems.load(selected && selected.path); };
+places.shown(places.current);  // a reload may have opened on the problems
+document.getElementById("check").onclick = () => start("verify");
 document.querySelectorAll(".actions .act").forEach((button) => {
   const action = button.dataset.action;
   button.textContent = local.text(action);

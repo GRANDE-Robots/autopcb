@@ -132,6 +132,34 @@ class JunctionTests(unittest.TestCase):
             )
             self.assertEqual(source.read_bytes(), original)
 
+    def test_open_connections_beyond_those_that_kicad_lists_are_counted(self):
+        # A DRC report of KiCad lists at most 499 open connections.
+        with tempfile.TemporaryDirectory(prefix="autopcb-many-open-") as folder:
+            source = route_tests.RouteOptimizerTests.make_board(Path(folder))
+            board = pcbnew.LoadBoard(str(source))
+            for index in range(500):
+                net_tests.NativeNetRoutingTests.add_pad(
+                    board, f"P{index}", (20 + index % 25, 20 + index // 25)
+                )
+            pcbnew.SaveBoard(str(source), board)
+            original = source.read_bytes()
+            proposed = route(
+                Segment(point(2, 2), point(5, 5), "F.Cu"),
+                Segment(point(5, 5), point(8, 5), "F.Cu"),
+            )
+            changes, _ = junction_changes(
+                board, original, proposed, "SIGNAL", mm(0.2), mm(0.6), mm(0.3)
+            )
+            evidence = validate_routes(
+                source,
+                hashlib.sha256(original).hexdigest(),
+                changes,
+                [RouteContract("SIGNAL", point(2, 2), "F.Cu", point(8, 5), "F.Cu")],
+            )
+            self.assertEqual(evidence["status"], "no_new_drc_violations", evidence)
+            self.assertEqual(evidence["baseline_unconnected"], 501)
+            self.assertEqual(evidence["candidate_unconnected"], 500)
+
     def test_native_parity_is_checked_and_new_findings_reject_candidate(self):
         from pcb import route_validation
 

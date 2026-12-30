@@ -15,7 +15,7 @@ import math
 import time
 
 from pcb.net_routing.backend import NativeBackend, Settings
-from pcb.net_routing.congestion import GridShape
+from pcb.net_routing.congestion import CopperSize, GridShape
 from pcb.net_routing.geometry import RouteGeometryError, branch_sites
 from pcb.net_routing.lean_path import lean_path
 from pcb.net_routing.model import Budget, BudgetExhausted, Net, NetPlan, Site
@@ -47,20 +47,13 @@ class PlanningGrid:
             nets: the nets to plan.
             backend: the detailed search the plan is for.
         """
-        settings = [backend.settings[net.name] for net in nets]
-        first = settings[0]
+        first = backend.settings[nets[0].name]
         self.lower, self.step, self.layers = first.lower, first.step, first.layers
         self.columns = (first.upper.x - first.lower.x) // first.step + 1
-        width = max(s.width for s in settings)
-        clearance = max(s.clearance for s in settings) - Obstacle.ROUNDING
-        via = max(s.size for s in settings)
         self.shape = GridShape(
             self.columns,
             (first.upper.y - first.lower.y) // first.step + 1,
             len(first.layers),
-            (width + clearance) / first.step,
-            ((width + via) / 2 + clearance) / first.step,
-            (via + clearance) / first.step,
         )
         self._growth = TreeGrowth(self.shape)
         self._cuts: dict[Obstacle, tuple[tuple[int, int], ...]] = {}
@@ -105,6 +98,11 @@ class PlanningGrid:
                 for layer in self.layers
             ),
             weights.via / (self.step / 1e6),
+            CopperSize(
+                settings.width / self.step,
+                settings.size / self.step,
+                (settings.clearance - Obstacle.ROUNDING) / self.step,
+            ),
         )
         islands = list(planned.islands)
         for inside in self._growth.pockets(planned):
@@ -289,14 +287,16 @@ class PlannedTreeSearch:
             name: NetPlan(name, grid.copper(links))
             for name, links in connections.items()
         }
-        # The islands that a net's plan has joined before each of its connections.
-        self._before = {}
+        # The islands of the planned part that each connection of a net starts from.
+        self._before: dict[str, dict[int, frozenset[int]]] = {}
         for name, links in connections.items():
-            islands, before = {self._root(name, links)}, {}
+            before = self._before[name] = {}
+            parts: dict[int, set[int]] = {}
             for link in links:
-                before[link.island] = frozenset(islands)
-                islands.add(link.island)
-            self._before[name] = before
+                part = parts.setdefault(link.origin, {link.origin})
+                before[link.island] = frozenset(part)
+                part.add(link.island)
+                parts[link.island] = part
 
     def __call__(
         self,
@@ -420,18 +420,10 @@ class PlannedTreeSearch:
         return parts
 
     def _waits(self, net: Net, parts: NetParts, connection: Connection) -> bool:
-        """Whether a planned connection leads to an island that is still apart from
-        those the plan joins before it."""
+        """Whether a planned connection leads to an island that is still apart from the
+        planned part it starts from."""
         before = self._before[net.name][connection.island]
         return not parts.of(connection.island).connected & before
-
-    def _root(self, name: str, connections: list[Connection]) -> int:
-        """The island of a net that its planned connections start from."""
-        if not connections:
-            return 0
-        (islands,) = (net.islands for net in self.grid.nets if net.name == name)
-        start = connections[0].states[0]
-        return next(i for i, states in enumerate(islands) if start in states)
 
     def _connect(
         self,
@@ -445,7 +437,7 @@ class PlannedTreeSearch:
     ) -> NetParts | None:
         """Join parts of a net by one planned connection.
 
-        It starts from any part with an island that the plan joins before it.
+        It starts from any part with an island of the planned part it belongs to.
 
         Inputs:
             surroundings: copper of other nets to keep clear, by what is tried first.

@@ -151,6 +151,32 @@ class RuleConsistencyTests(unittest.TestCase):
                     asked = [call.args[0] for call in resolve.call_args_list]
                     self.assertEqual(asked.count(track), lookups)
 
+    def test_no_region_is_searched_beside_a_via_when_no_clearance_depends_on_one(self):
+        neck = """(version 1)
+        (rule "neck" (condition "A.intersectsCourtyard('U1')")
+          (constraint track_width (min 0.15mm)))"""
+        power = """(rule "power" (condition "B.NetClass == 'POWER'")
+          (constraint clearance (min 0.40mm)))"""
+        box = Point.from_mm((1.5, 1.5)), Point.from_mm((1.6, 1.6)), ("F.Cu",)
+        for source, beside_power in ((neck, 0.3), (neck + power, 0.4)):
+            rules = compiler(source)
+            rules.classes["POWER"] = mm(0.5), mm(0.3)
+            profile = rules.profile("S", mm(0.25), mm(0.2))
+            with patch.object(
+                rules.index, "beside", wraps=rules.index.beside
+            ) as search:
+                for obstacle, clearance in (
+                    (Obstacle(*box, "X"), 0.2),
+                    (Obstacle(*box, "P"), beside_power),
+                    (Obstacle(*box, "P", own_clearance=mm(0.1)), 0.1),
+                ):
+                    with self.subTest(obstacle=obstacle, rules=len(rules.rules)):
+                        self.assertEqual(
+                            profile.via_clearance(obstacle, mm(0.6), mm(0.3)),
+                            mm(clearance),
+                        )
+            search.assert_not_called()
+
     def test_board_edge_inset_respects_smaller_local_clearance(self):
         from pcb.net_routing.backend import Settings
         from pcb.net_routing.native import NativeNet

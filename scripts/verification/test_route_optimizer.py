@@ -1044,6 +1044,18 @@ class RouteOptimizerTests(unittest.TestCase):
             router(obstacles=obstacles, check_budget=stop)
         self.assertEqual(len(calls), 3)
 
+    def test_a_search_of_a_few_states_counts_as_work(self):
+        work = []
+        wall = Obstacle(point(1.9, -1), point(2.1, 1), ("F.Cu",), "", "pad")
+        search = router(
+            layers=("F.Cu",),
+            obstacles=(wall,),
+            check_budget=lambda units=0: work.append(units),
+        )
+        found = search.route(point(0, 0), "F.Cu", point(4, 0), "F.Cu")
+        self.assertIn(found.expanded, range(1, 128))
+        self.assertIn(128 * search.STATE_WORK, work)
+
     def test_large_obstacle_rasterization_can_be_interrupted(self):
         calls = []
 

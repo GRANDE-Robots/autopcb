@@ -131,7 +131,7 @@ class DrcSummary:
         report: object,
         *,
         segment_identities: dict[str, str] | None = None,
-        dangling_identities: dict[str, tuple[str, ...]] | None = None,
+        board=None,
     ) -> dict:
         """Summarize a native DRC report.
 
@@ -140,8 +140,9 @@ class DrcSummary:
                 schematic_parity, included_severities and ignored_checks lists.
             segment_identities: Optional map that gives violation keys stable track
                 identities.
-            dangling_identities: Optional dangling-track identities; when given,
-                dangling warnings are summarized.
+            board: The checked board, loaded with its zones filled. When given, dangling
+                warnings are summarized, and every open connection counts instead of the
+                499 at most that KiCad lists.
         Outputs:
             A dict with sorted violation, error-detail and parity keys, dangling
             warnings
@@ -181,7 +182,13 @@ class DrcSummary:
         errors = sum(item["severity"] == "error" for item in issues)
         warnings = sum(item["severity"] == "warning" for item in issues)
         exclusions = sum(item["severity"] == "exclusion" for item in issues)
-        from pcb.route_validation import _dangling_summary, _key, open_items
+        from pcb.route_validation import (
+            _dangling_summary,
+            _dangling_track_identities,
+            _key,
+            open_connections,
+            open_items,
+        )
 
         if any(not isinstance(item, dict) for item in report["schematic_parity"]):
             raise ValueError("KiCad DRC returned invalid schematic-parity records")
@@ -201,8 +208,8 @@ class DrcSummary:
                 if item["severity"] == "error"
             ),
             "dangling_warnings": (
-                _dangling_summary(report, dangling_identities)
-                if dangling_identities is not None
+                _dangling_summary(report, _dangling_track_identities(board, report))
+                if board is not None
                 else None
             ),
             "parity_keys": sorted(
@@ -211,7 +218,11 @@ class DrcSummary:
                     for item in report["schematic_parity"]
                 ]
             ),
-            "open_connections": len(report["unconnected_items"]),
+            "open_connections": (
+                open_connections(board)
+                if board is not None
+                else len(report["unconnected_items"])
+            ),
             "open_items": open_items(report),
             "errors": errors,
             "warnings": warnings,
@@ -276,7 +287,6 @@ class ProjectPreparation:
             output = snapshot.directory / "autoroute-drc.json"
             stage("2/6 | Running KiCad checks and refilling a temporary board")
             from pcb.route_validation import (
-                _dangling_track_identities,
                 _drc,
                 _segment_identities,
             )
@@ -307,7 +317,7 @@ class ProjectPreparation:
                 segment_identities=_segment_identities(
                     snapshot.board_path.read_bytes()
                 ),
-                dangling_identities=_dangling_track_identities(board, report),
+                board=board,
             )
             try:
                 pads = {

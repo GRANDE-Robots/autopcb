@@ -222,19 +222,19 @@ class NativeReport:
 
 
 class NativeChecks:
-    """Runs KiCad's schematic and board checks on a saved project."""
+    """Runs KiCad's schematic and board checks on a copy of a saved project."""
 
-    @staticmethod
-    def run(
-        native: Native, paths: ProjectPaths, output: Path, *, save_zones: bool = False
-    ) -> dict:
+    # KiCad's board check lists no more open connections than this.
+    LISTED = 499
+
+    @classmethod
+    def run(cls, native: Native, paths: ProjectPaths, output: Path) -> dict:
         """Run ERC and DRC on a saved project and list their findings.
 
         Inputs:
             native: KiCad toolchain.
-            paths: Project with a saved schematic and board.
-            output: New folder for the two reports.
-            save_zones: Also save the refilled zones to the board.
+            paths: Project with a saved schematic and board, which gets refilled zones.
+            output: New folder for the reports.
         Outputs:
             Whether nothing was found, every finding (an ignored check counts as a blocked
             finding, a rules file that KiCad cannot read as an error) and the number of
@@ -245,10 +245,8 @@ class NativeChecks:
             raise ValueError("Native verification needs a saved schematic and PCB")
         output.mkdir()
         erc = native.report(("sch", "erc"), paths.schematic, output / "erc.json")
-        flags = ["pcb", "drc", "--schematic-parity", "--refill-zones"]
-        if save_zones:
-            flags.append("--save-board")
-        drc = native.report(tuple(flags), paths.board, output / "drc.json")
+        flags = "pcb", "drc", "--schematic-parity", "--refill-zones", "--save-board"
+        drc = native.report(flags, paths.board, output / "drc.json")
         findings = []
         for sheet in NativeReport.issues(erc, "sheets"):
             findings.extend(
@@ -286,11 +284,12 @@ class NativeChecks:
                         "positions_mm": [],
                     }
                 )
-        return {
-            "passed": not findings,
-            "findings": findings,
-            "open_connections": len(NativeReport.issues(drc, "unconnected_items")),
-        }
+        opens = len(NativeReport.issues(drc, "unconnected_items"))
+        if opens == cls.LISTED:
+            record = output / "geometry.json"
+            native.worker("inspect", paths.board, record, output=record)
+            opens = json.loads(record.read_text(encoding="utf-8"))["open_connections"]
+        return {"passed": not findings, "findings": findings, "open_connections": opens}
 
 
 class DraftPlacement:
@@ -712,24 +711,21 @@ class DesignChecks:
         output: Path,
         snapshot: SourceSnapshot,
         storage: ProjectStorage | None,
-        *,
-        save_zones: bool,
     ):
         """Run the native checks and the reference screen and collect the blockers.
 
         Inputs:
             native: KiCad toolchain.
             paths: The saved project.
-            working: Isolated copy the checks run on.
+            working: Isolated copy the checks run on. It gets refilled zones.
             output: New folder for the reports.
             snapshot: Hashes of the saved sources.
             storage: Where project data lives; the project's own storage when None.
-            save_zones: Also save the refilled zones in the copy.
         Outputs:
             The native checks, the reference screen, the review report bytes (or None),
             the review blocker (or None) and every blocker as text.
         """
-        checks = NativeChecks.run(native, working, output, save_zones=save_zones)
+        checks = NativeChecks.run(native, working, output)
         report_path = output / "reference.json"
         native.worker("reference", working.entry, report_path, output=report_path)
         reference = json.loads(report_path.read_text(encoding="utf-8"))
@@ -782,9 +778,6 @@ class Verification:
                 working.root / "autopcb-native-reports",
                 snapshot,
                 storage,
-                save_zones=bool(
-                    ProjectProfile.read(working.root).get("differential_pairs")
-                ),
             )
         snapshot.verify_unchanged()
         return {
@@ -1103,7 +1096,7 @@ class ManufacturingExport:
         ):
             evidence = stage / "evidence"
             _, _, proof, _, blockers = DesignChecks.run(
-                native, paths, working, evidence, snapshot, storage, save_zones=True
+                native, paths, working, evidence, snapshot, storage
             )
             if proof is not None:
                 (evidence / "electrical.json").write_bytes(proof)

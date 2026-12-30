@@ -582,6 +582,7 @@ class RoutingProfile:
         self._widths, self._clearances = {}, {}
         self._ranges, self._minimum_clearances = {}, {}
         self._last_track = None
+        self._ruled = any(rule.kind in self.CLEARANCES for rule in source.rules)
         # Regions that the rest of a track may meet, though the part at hand does not.
         self._elsewhere = frozenset()
         ranges = [self._range(layer) for layer in source.layer_names]
@@ -713,6 +714,12 @@ class RoutingProfile:
             self.source.minimum_clearance,
         )
 
+    def _class_clearance(self, obstacle: Obstacle) -> int:
+        """Clearance, in nm, to an obstacle that no custom rule names."""
+        if obstacle.own_clearance:
+            return max(self.clearance_floor, obstacle.own_clearance)
+        return self._default_clearance(obstacle.net)
+
     @staticmethod
     def _asker(obstacle: Obstacle) -> tuple:
         """What the clearance to an obstacle depends on, apart from its place."""
@@ -735,8 +742,9 @@ class RoutingProfile:
             obstacle: the obstacle.
             facts: selectors of the regions it surely meets, and of those it can meet.
         """
+        default = self._class_clearance(obstacle)
         if obstacle.own_clearance:
-            return (max(self.clearance_floor, obstacle.own_clearance),)
+            return (default,)
         names = self.source.layer_names
         other = RuleItem(
             self.KINDS[obstacle.kind],
@@ -749,7 +757,6 @@ class RoutingProfile:
             layers=tuple(n for on in obstacle.layers for n in names.get(on, (on,))),
             pad_type=obstacle.pad_type,
         )
-        default = self._default_clearance(obstacle.net)
         found = tuple(
             max(self.clearance_floor, rule.minimum)
             if rule is not None and rule.minimum
@@ -782,16 +789,20 @@ class RoutingProfile:
             size: width of the track or diameter of the via, in nm.
             via: whether the new copper is a via instead of a track.
         """
-        index, every = self.source.index, self.source.layer_names
-        reach = size + self.maximum_clearance
         shared = tuple(layer for layer in obstacle.layers if layer in layers)
-        facts = tuple(
-            (
-                index.beside(obstacle, every if via else (layer,), reach),
-                self.source.of_obstacle(obstacle, layer),
+        if not self._ruled:
+            return self._class_clearance(obstacle) if shared else 0
+        facts = ((frozenset(), (frozenset(), frozenset())),) * len(shared)
+        if self.anywhere is not None:
+            index, every = self.source.index, self.source.layer_names
+            reach = size + self.maximum_clearance
+            facts = tuple(
+                (
+                    index.beside(obstacle, every if via else (layer,), reach),
+                    self.source.of_obstacle(obstacle, layer),
+                )
+                for layer in shared
             )
-            for layer in shared
-        )
         key = via, shared, self._asker(obstacle), facts
         if key not in self._clearances:
             clearances = [0]

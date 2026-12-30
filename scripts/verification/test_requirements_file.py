@@ -27,6 +27,12 @@ class RequirementsFileTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), "A 5 V board, 20 °C\n".encode())
         self.assertEqual(RequirementsFile(self.path).read(), "A 5 V board, 20 °C\n")
 
+    def test_a_new_file_can_be_read_by_whoever_can_read_the_others(self):
+        self.file.save("Two relays")
+        other = self.path.with_name("other.txt")
+        other.write_text("Three relays", encoding="utf-8")
+        self.assertEqual(self.path.stat().st_mode, other.stat().st_mode)
+
     def test_a_full_disk_leaves_the_old_text_and_nothing_else(self):
         self.file.save("The old text")
         with (

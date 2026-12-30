@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import tempfile
+from uuid import uuid4
 
 from core.replace_file import replace_file
 
@@ -39,17 +39,15 @@ class RequirementsFile:
             None. Raises OSError when the file cannot be written.
         """
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        number, name = tempfile.mkstemp(
-            prefix=f".{self.path.name}-", dir=self.path.parent
-        )
+        staged = self.path.with_name(f".{self.path.name}-{uuid4().hex}")
         try:
-            with open(number, "w", encoding="utf-8", newline="\n") as file:
+            with staged.open("x", encoding="utf-8", newline="\n") as file:
                 file.write(text.strip() + "\n")
                 file.flush()
                 os.fsync(file.fileno())
-            replace_file(Path(name), self.path)
+            replace_file(staged, self.path)
         except BaseException:
-            Path(name).unlink(missing_ok=True)
+            staged.unlink(missing_ok=True)
             raise
         self.text = text.strip()
 

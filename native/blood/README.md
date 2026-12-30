@@ -2,6 +2,8 @@
 
 The planner in Blood. [The guide above](../README.md) says what the program does, which files it reads and writes and which rules make its plan the same as Python's. `bash native/blood/build.sh` builds `build/planner` here. It needs Blood 0.0.27 with its standard library alone.
 
+The queue and the arrays of a search are laid out like those of [the planner in Rust](../rust/README.md#where-the-time-goes), so that the two compare the languages and not two methods. One thing differs: Blood estimates the way to four islands at once (`approach.blood`). The same in Rust saved no time.
+
 ## File Structure
 
 | File | Relevance | Dependencies | Used by |

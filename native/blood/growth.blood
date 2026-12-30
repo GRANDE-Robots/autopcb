@@ -3,40 +3,32 @@
 /// Copyright: GRANDE Robots and Aaron John Sabu
 namespace planner
 
-/// What a search knows of a state. It holds for the search with this number.
-@derive(Copy)
-priv struct Node {
-    cost: f64
-    /// The state before it on the way, or `NONE` at a start.
-    before: u32
-    search: u32
-}
-
 /// What the current search knows of all states.
 priv struct Reached {
-    nodes: Vec<Node>
-    /// The number of the search.
-    search: u32
+    /// The cost of each state, infinite until the search reaches it.
+    costs: Vec<f64>
+    /// The state before each on the way, or `NONE` at a start.
+    before: Vec<u32>
+    /// The states that have a cost, some more than once.
+    states: Vec<u32>
+}
+
+/// Forget all ways.
+priv fn Reached.clear(mut r: Reached) {
+    for state in r.states { r.costs[state.to_u64()] = std.f64.INFINITY }
+    r.states.clear()
 }
 
 /// The cost of a state, infinite until the search reaches it.
 @inline(always)
-priv fn Reached.cost(r: Reached, state: u64) -> f64 {
-    let node = r.nodes[state]
-    if node.search == r.search { node.cost } else { std.f64.INFINITY }
-}
+priv fn Reached.cost(r: Reached, state: u64) -> f64 { r.costs[state] }
 
 /// Note what a state costs and the state before it.
 @inline(always)
 priv fn Reached.note(mut r: Reached, state: u64, cost: f64, before: u32) {
-    r.nodes[state] = Node { cost, before, search: r.search }
-}
-
-/// The least cost of a via from a cell in the search with this number.
-@derive(Copy)
-priv struct Drill {
-    cost: f64
-    search: u32
+    r.costs[state] = cost
+    r.before[state] = before
+    r.states.push(state.to_u32())
 }
 
 priv const NONE: u32 = 0xFFFF_FFFF
@@ -48,7 +40,6 @@ priv struct Step {
     change: u64
     down: f64
     across: f64
-    length: f64
 }
 
 /// Joins the islands of a net one by one, each time by the cheapest connection.
@@ -62,7 +53,9 @@ pub struct TreeGrowth {
     priv approach: Approach
     priv queue: SearchQueue
     priv reached: Reached
-    priv drills: Vec<Drill>
+    /// The least cost of a state in each cell from which vias were tried, and those cells.
+    priv drills: Vec<f64>
+    priv drilled: Vec<u32>
     /// States that no track of the net may enter, and those with the closed ones.
     priv shut: Bits
     priv closed: Bits
@@ -83,7 +76,6 @@ pub fn TreeGrowth.new(p: Problem, move deadline: Deadline) -> TreeGrowth {
                 change: (row - 1) * g.stride + column - 1
                 down: row.to_f64() - 1.0
                 across: column.to_f64() - 1.0
-                length: if row != 1 && column != 1 { SQRT2 } else { 1.0 }
             })
         }
     }
@@ -94,10 +86,12 @@ pub fn TreeGrowth.new(p: Problem, move deadline: Deadline) -> TreeGrowth {
         approach: Approach.new(g)
         queue: SearchQueue.new()
         reached: Reached {
-            nodes: Vec.filled(g.states, Node { cost: 0.0, before: NONE, search: 0 })
-            search: 0
+            costs: Vec.filled(g.states, std.f64.INFINITY)
+            before: Vec.filled(g.states, NONE)
+            states: []
         }
-        drills: Vec.filled(g.plane, Drill { cost: 0.0, search: 0 })
+        drills: Vec.filled(g.plane, std.f64.INFINITY)
+        drilled: []
         shut: Bits.new(g.states)
         closed: Bits.new(g.states)
         goals: Bits.new(g.states)
@@ -144,7 +138,9 @@ priv fn TreeGrowth.join(
     let links: Vec<Link> = []
     if waiting.is_empty() { return links }
     t.queue.clear()
-    t.reached.search += 1
+    t.reached.clear()
+    for cell in t.drilled { t.drills[cell.to_u64()] = std.f64.INFINITY }
+    t.drilled.clear()
     net.shut(mut t.shut)
     t.closed.copy_from(t.shut)
     t.mark_goals(net, waiting)
@@ -171,6 +167,7 @@ priv fn TreeGrowth.join(
             let joined = [i for i in waiting if net.islands[i].contains(entry.state)]
             waiting.retain { i => !joined.contains(i) }
             t.approach.aim(net, waiting)
+            t.queue.renew()
             t.start(path)
             for island in joined {
                 t.start(net.islands[island])
@@ -226,19 +223,33 @@ priv fn TreeGrowth.walk(
     mut t: TreeGrowth, from: Entry, row: f64, column: f64, travel: f64, places: Congestion
 ) {
     let state = from.state.to_u64()
+    // The processor cannot foresee which steps make a cheaper way, so all are worked out first.
+    let first = state - t.grid.stride - 1
+    let diagonal = SQRT2 * travel
+    let values: [f64; 9] = [0.0; 9]
+    let cheaper: u64 = 0
+    for down in 0u64..3 {
+        let at = first + down * t.grid.stride
+        let tolls = places.tracks.view_of()[at..at + 3]
+        let known = t.reached.costs.view_of()[at..at + 3]
+        for across in 0u64..3 {
+            let base = if down != 1 && across != 1 { diagonal } else { travel }
+            let value = from.value + tolls[across].charge(base, places.crowd)
+            values[3 * down + across] = value
+            cheaper |= if value < known[across] { 1u64 << (3 * down + across) } else { 0 }
+        }
+    }
     let closed = t.closed.around(state - t.grid.stride) | t.closed.around(state) << 3
         | t.closed.around(state + t.grid.stride) << 6
-    let open = ~closed & 0b1_1110_1111
+    let open = ~closed & cheaper & 0b1_1110_1111
     while open != 0 {
-        let step = t.steps[open.trailing_zeros()]
+        let i = open.trailing_zeros()
         open &= open - 1
+        let step = t.steps[i]
         let next = state + step.change
-        let value = from.value + places.tracks[next].charge(step.length * travel, places.price)
-        if value < t.reached.cost(next) {
-            t.reached.note(next, value, from.state)
-            let whole = value + t.approach.from(row + step.down, column + step.across)
-            t.queue.push(Entry { whole, value, state: next.to_u32() })
-        }
+        t.reached.note(next, values[i], from.state)
+        let whole = values[i] + t.approach.from(row + step.down, column + step.across)
+        t.queue.push(Entry { whole, value: values[i], state: next.to_u32() })
     }
 }
 
@@ -248,11 +259,11 @@ priv fn TreeGrowth.walk(
 priv fn TreeGrowth.drill(
     mut t: TreeGrowth, from: Entry, cell: u64, ahead: f64, net: Net, places: Congestion
 ) {
-    let value = from.value + places.vias[cell].charge(net.via_cost, places.price)
-    // A via that costs no less than an earlier one from the cell leads to no lower cost.
-    let earlier = t.drills[cell]
-    if earlier.search == t.reached.search && earlier.cost <= value { return }
-    t.drills[cell] = Drill { cost: value, search: t.reached.search }
+    // A via from a state that costs no less than an earlier one of the cell leads to no lower cost.
+    if from.value >= t.drills[cell] { return }
+    t.drills[cell] = from.value
+    t.drilled.push(cell.to_u32())
+    let value = from.value + places.vias[cell].charge(net.via_cost, places.crowd)
     let next = cell
     while next < t.grid.states {
         if value < t.reached.cost(next) && !net.blocked.has(next) {
@@ -273,8 +284,8 @@ priv fn TreeGrowth.path_to(t: TreeGrowth, goal: u64) -> Vec<u32> {
     let state = goal
     // The last step back, as the change of the state; 0 at the goal and after a via.
     let heading: i64 = 0
-    while t.reached.nodes[state].before != NONE {
-        let before = t.reached.nodes[state].before.to_u64()
+    while t.reached.before[state] != NONE {
+        let before = t.reached.before[state].to_u64()
         let step = if before / g.plane == state / g.plane { before.to_i64() - state.to_i64() } else { 0 }
         if heading != 0 && step != 0 {
             let straight = (state.to_i64() + heading).to_u64()

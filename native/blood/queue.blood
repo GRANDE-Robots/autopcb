@@ -11,6 +11,8 @@ pub struct Entry {
     /// Cost up to the state.
     pub value: f64
     pub state: u32
+    /// The entry behind it in the list of its range, once it is in one.
+    link: u32 = END
 }
 
 /// Whether an entry comes before another.
@@ -80,85 +82,110 @@ priv fn Heap.sink(mut h: Heap, place: u64, entry: Entry) {
     entries[hole] = entry
 }
 
-/// Piles that the queue is divided into, and how many of them a cell of travel fills at first.
-priv const PILES: u64 = 4096
-priv const PER_CELL: f64 = 16.0
+/// The end of a list of entries.
+priv const END: u32 = 0xFFFF_FFFF
+
+/// Ranges for the estimates from one power of two to the next, as a power of two.
+priv const FINE: u64 = 12
+/// Ranges in all: 24 powers of two from 1 up have their own.
+priv const RANGES: u64 = 24 << 12
+/// The leading bits of the number 1 as a range.
+priv const ONE: u64 = 0x3FF << 12
 
 /// A queue that keeps only the cheapest entries in order.
 ///
-/// The others lie in piles by their first number, and a pile is put in order when its turn comes.
-/// Many entries of a search never have a turn.
+/// The estimates are split into ranges. The entries of a later range are a list without order,
+/// which is sorted when its turn comes. Many entries of a search never have a turn.
 pub struct SearchQueue {
-    /// The entries of the piles before `next`: those of an opened pile, of which some are taken,
-    /// and those that came later.
-    priv opened: Vec<Entry>
+    /// Entries in order, of which some are taken, and those that came after they were sorted.
+    priv front: Vec<Entry>
     priv taken: u64
     priv late: Heap
-    priv piles: Vec<Vec<Entry>>
-    priv next: u64
-    /// Piles in use.
-    priv used: u64
-    /// The first number at which pile 0 begins, and piles for each unit of it. The last pile
-    /// has no end.
-    priv origin: f64
-    priv scale: f64
+    /// The entries of the ranges below this one are at the front.
+    priv bound: u64
+    /// The entries that came into later ranges, also those that left them.
+    priv later: Vec<Entry>
+    /// The first entry of the list of each range, and a bit for each range that has entries.
+    priv heads: Vec<u32>
+    priv filled: Vec<u64>
 }
 
 /// An empty queue.
 pub fn SearchQueue.new() -> SearchQueue {
     SearchQueue {
-        opened: []
+        front: []
         taken: 0
         late: Heap { entries: [] }
-        piles: [[] for _ in 0..PILES]
-        next: 0
-        used: 0
-        origin: 0.0
-        scale: PER_CELL
+        bound: 0
+        later: []
+        heads: Vec.filled(RANGES, END)
+        filled: Vec.filled(RANGES / 64, 0)
     }
 }
 
 /// Take all entries out.
 pub fn SearchQueue.clear(mut q: SearchQueue) {
-    q.opened.clear()
+    q.front.clear()
     q.taken = 0
     q.late.entries.clear()
-    for i in 0..q.used { q.piles[i].clear() }
-    q.next = 0
-    q.used = 0
-    q.origin = 0.0
-    q.scale = PER_CELL
+    q.bound = 0
+    while q.first() is .Some(range) {
+        let _ = q.take(range)
+        q.bound = range
+    }
+    q.bound = 0
+    q.later.clear()
 }
 
-/// The pile of an entry. A larger first number never has an earlier pile.
+/// The range of an entry. A larger first number never has an earlier range.
 @inline(always)
-priv fn SearchQueue.pile(q: SearchQueue, whole: f64) -> u64 {
-    let place = std.f64.max((whole - q.origin) * q.scale, 0.0)
-    std.f64.min(place, (PILES - 1).to_f64()).to_i64().to_u64()
+@overflow(wrap)
+priv fn range_of(whole: f64) -> u64 {
+    let bits = std.f64.to_bits(whole) >> (52 - FINE)
+    if bits <= ONE { 0 } else { std.num.min(bits - ONE, RANGES - 1) }
 }
 
 /// Put an entry into the queue.
 @inline
 pub fn SearchQueue.push(mut q: SearchQueue, entry: Entry) {
-    let pile = q.pile(entry.whole)
-    if pile + 1 == q.next {
+    let range = range_of(entry.whole)
+    if range < q.bound {
         q.late.push(entry)
         return
     }
-    if pile < q.next { q.rewind(pile) }
-    q.used = std.num.max(q.used, pile + 1)
-    q.piles[pile].push(entry)
+    let number = q.later.len().to_u32()
+    q.later.push(Entry { link: q.heads[range], ..entry })
+    q.heads[range] = number
+    q.filled[range >> 6] |= 1u64 << (range & 63)
 }
 
-/// Go back to an earlier pile.
-@cold
-priv fn SearchQueue.rewind(mut q: SearchQueue, pile: u64) {
-    for entry in q.opened.view_of()[q.taken..] { q.piles[q.pile(entry.whole)].push(entry) }
-    for entry in q.late.entries { q.piles[q.pile(entry.whole)].push(entry) }
-    q.opened.clear()
+/// The first later range that has entries.
+@inline
+priv fn SearchQueue.first(q: SearchQueue) -> Option<u64> {
+    for word in (q.bound >> 6)..q.filled.len() {
+        if q.filled[word] != 0 { return .Some(word * 64 + q.filled[word].trailing_zeros()) }
+    }
+    .None
+}
+
+/// Empty the list of a range.
+///
+/// Outputs:
+///     Its first entry.
+@inline
+priv fn SearchQueue.take(mut q: SearchQueue, range: u64) -> u32 {
+    q.filled[range >> 6] &= ~(1u64 << (range & 63))
+    std.mem.replace(mut q.heads[range], END)
+}
+
+/// Note that entries will come before those that wait, as the estimates change.
+pub fn SearchQueue.renew(mut q: SearchQueue) {
+    q.bound = 0
+    let front = std.mem.take(mut q.front)
+    let late = std.mem.take(mut q.late.entries)
+    for entry in front.view_of()[q.taken..] { q.push(entry) }
+    for entry in late { q.push(entry) }
     q.taken = 0
-    q.late.entries.clear()
-    q.next = pile
 }
 
 /// Take the first entry out.
@@ -167,44 +194,24 @@ priv fn SearchQueue.rewind(mut q: SearchQueue, pile: u64) {
 ///     fresh: whether an entry is still of use. The queue may lose those that are not.
 @inline
 pub fn SearchQueue.pop(mut q: SearchQueue, fresh: |Entry| -> bool) -> Option<Entry> {
-    while q.taken == q.opened.len() && q.late.entries.is_empty() {
-        if q.next == q.used { return .None }
-        if q.next == PILES - 1 { q.spread() }
-        q.opened.clear()
+    while q.taken == q.front.len() && q.late.entries.is_empty() {
+        let .Some(range) = q.first() else { return .None }
+        q.bound = range + 1
+        q.front.clear()
         q.taken = 0
-        for entry in q.piles[q.next] {
-            if fresh(entry) { q.opened.push(entry) }
+        let number = q.take(range)
+        while number != END {
+            let entry = q.later[number.to_u64()]
+            if fresh(entry) { q.front.push(entry) }
+            number = entry.link
         }
-        q.piles[q.next].clear()
-        q.next += 1
-        q.opened.sort_unstable()
+        q.front.sort_unstable()
     }
-    if q.taken == q.opened.len() { return .Some(q.late.pop()) }
-    let first = q.opened[q.taken]
+    if q.taken == q.front.len() { return .Some(q.late.pop()) }
+    let first = q.front[q.taken]
     if !q.late.entries.is_empty() && q.late.entries[0].leads(first) { return .Some(q.late.pop()) }
     q.taken += 1
     .Some(first)
-}
-
-/// Divide the last pile among all of them, each wider than before.
-@cold
-priv fn SearchQueue.spread(mut q: SearchQueue) {
-    let rest = std.mem.take(mut q.piles[PILES - 1])
-    let least = std.f64.INFINITY
-    for entry in rest { least = std.f64.min(least, entry.whole) }
-    if least == std.f64.INFINITY {
-        q.piles[PILES - 1] = move rest
-        return
-    }
-    q.origin = least
-    q.scale /= 2.0
-    q.next = 0
-    q.used = 0
-    for entry in rest {
-        let pile = q.pile(entry.whole)
-        q.used = std.num.max(q.used, pile + 1)
-        q.piles[pile].push(entry)
-    }
 }
 
 test "fresh entries come out in order, whenever they went in" {

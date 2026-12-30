@@ -27,20 +27,20 @@ pub struct Contest {
 /// What makes a place dearer.
 @derive(Copy)
 pub struct Toll {
+    /// 1 and what was added each time that nets contested the place.
+    pub history: f32
     /// How many nets claim the place now.
     pub claimed: u32
-    /// How many other nets contested it in all earlier rounds together.
-    pub contested: u32
 }
 
 /// The cost of a place.
 ///
 /// Inputs:
 ///     base: its cost without a toll.
-///     price: the price now of each net that claims it.
+///     crowd: by what factor a number of claims makes a place dearer now.
 @inline(always)
-pub fn Toll.charge(t: Toll, base: f64, price: f64) -> f64 {
-    base * (1.0 + 0.5 * t.contested.to_f64()) * (1.0 + price * t.claimed.to_f64())
+pub fn Toll.charge(t: Toll, base: f64, crowd: Vec<f64>) -> f64 {
+    base * t.history.to_f64() * crowd[t.claimed.to_u64()]
 }
 
 /// Rounds without a new low in contested places after which nets do not all fit.
@@ -54,7 +54,9 @@ pub struct Congestion {
     pub tracks: Vec<Toll>
     pub vias: Vec<Toll>
     /// Price now of a place that another net claims.
-    pub price: f64
+    priv price: f64
+    /// By what factor a number of claims makes a place dearer now.
+    pub crowd: Vec<f64>
     /// Contested places of each net in this row of rounds.
     pub pressure: Vec<u64>
     priv lowest: u64
@@ -73,9 +75,10 @@ pub fn Congestion.new(p: Problem) -> Congestion {
     let grid = p.grid
     Congestion {
         grid
-        tracks: Vec.filled(grid.states, Toll { claimed: 0, contested: 0 })
-        vias: Vec.filled(grid.plane, Toll { claimed: 0, contested: 0 })
+        tracks: Vec.filled(grid.states, Toll { history: 1.0, claimed: 0 })
+        vias: Vec.filled(grid.plane, Toll { history: 1.0, claimed: 0 })
         price: 0.0
+        crowd: Vec.filled(p.nets.len() + 1, 1.0)
         pressure: Vec.filled(p.nets.len(), 0)
         lowest: std.u64.MAX
         stale: 0
@@ -167,22 +170,28 @@ pub fn Congestion.rise(mut c: Congestion, contests: Vec<Contest>) -> u64 {
     }
     c.stale = if total < c.lowest { 0 } else { c.stale + 1 }
     c.lowest = std.num.min(total, c.lowest)
-    c.price = if c.price == 0.0 { 1.0 } else { c.price * 1.6 }
+    c.demand(if c.price == 0.0 { 1.0 } else { c.price * 1.6 })
     total
 }
 
-/// Count the other nets that claim a place of a net.
-priv fn Toll.contest(mut t: Toll) { t.contested += t.claimed - 1 }
+/// Make a place dearer for good by the number of other nets that claim it.
+priv fn Toll.contest(mut t: Toll) { t.history += 0.5 * (t.claimed - 1).to_f32() }
+
+/// Set the price of a place that another net claims.
+priv fn Congestion.demand(mut c: Congestion, price: f64) {
+    c.price = price
+    for claimed in 0..c.crowd.len() { c.crowd[claimed] = 1.0 + price * claimed.to_f64() }
+}
 
 /// Whether more rounds have stopped helping.
 pub fn Congestion.settled(c: Congestion) -> bool { c.stale >= PATIENCE }
 
 /// Begin a new row of rounds, for which no place was ever contested.
 pub fn Congestion.restart(mut c: Congestion) {
-    for toll in mut c.tracks { toll.contested = 0 }
-    for toll in mut c.vias { toll.contested = 0 }
+    for toll in mut c.tracks { toll.history = 1.0 }
+    for toll in mut c.vias { toll.history = 1.0 }
     for pressure in mut c.pressure { pressure = 0 }
-    c.price = 1.0
+    c.demand(1.0)
     c.lowest = std.u64.MAX
     c.stale = 0
 }

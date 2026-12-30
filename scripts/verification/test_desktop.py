@@ -401,6 +401,71 @@ class DesktopWorkflowTests(unittest.TestCase):
             row = menu.actionGeometry(entries[0]).center().y()
             self.assertNotEqual(image.pixelColor(0, row), other)
 
+    @staticmethod
+    def contrast(one, other) -> float:
+        """The contrast of two colours as WCAG 2 defines it, from 1 to 21."""
+
+        def light(color):
+            """The relative luminance of a colour."""
+            parts = color.redF(), color.greenF(), color.blueF()
+            red, green, blue = (
+                part / 12.92 if part <= 0.04045 else ((part + 0.055) / 1.055) ** 2.4
+                for part in parts
+            )
+            return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+        dark, bright = sorted((light(one), light(other)))
+        return (bright + 0.05) / (dark + 0.05)
+
+    def test_the_style_tells_the_focus_and_keeps_every_text_readable(self):
+        from autopcb.desktop import DesktopLauncher
+        from PySide6.QtGui import QColor, QPalette
+
+        window = self._window()
+        font, style = self.app.font(), self.app.styleSheet()
+        self.addCleanup(self.app.setStyleSheet, style)
+        self.addCleanup(self.app.setFont, font)
+        DesktopLauncher.dress(self.app)
+        window.show()
+        window.activateWindow()
+        self.assertTrue(self.qtest.qWaitForWindowActive(window))
+        for tab, view, ground, focus in (
+            (2, window.before, "#131c21", "#d9a441"),
+            (2, window.after, "#131c21", "#d9a441"),
+            (4, window.exports, "#fbfdf9", "#285b50"),
+            (0, window.requirements, "#fbfdf9", "#285b50"),
+        ):
+            with self.subTest(view=view.accessibleName(), tab=tab):
+                window.tabs.setCurrentIndex(tab)
+                window.open_button.setFocus()
+                size = view.viewport().size()
+                view.setFocus()
+                edge = view.grab().toImage().pixelColor(1, view.height() // 2)
+                self.assertEqual(edge.name(), focus)
+                self.assertEqual(view.viewport().size(), size)
+                self.assertGreater(self.contrast(edge, QColor(ground)), 4.5)
+        role = QPalette.ColorRole
+        for field in (window.requirements, window.exports, window.findings):
+            colors = field.palette()
+            self.assertEqual(colors.color(role.Highlight).name(), "#285b50")
+            self.assertEqual(colors.color(role.HighlightedText).name(), "#f9fffb")
+        placeholder = window.requirements.palette().color(role.PlaceholderText)
+        self.assertGreater(self.contrast(placeholder, QColor("#fbfdf9")), 4.5)
+
+    def test_the_legend_has_the_colours_of_the_drawing(self):
+        from autopcb.board_picture import BoardColors
+        from PySide6.QtGui import QColor
+
+        window = self._window()
+        colors = re.findall(r"color:(#\w+)", window.legend.text())
+        layers = map(BoardColors.copper, ("F.Cu", "B.Cu", "In1.Cu"))
+        self.assertEqual(colors, [*layers, BoardColors.PAD, BoardColors.OPEN])
+        self.assertIn(BoardColors.HOLE, window.legend.styleSheet())
+        for color in (*colors, BoardColors.LABEL):
+            self.assertGreater(
+                self.contrast(QColor(color), QColor(BoardColors.HOLE)), 4.5
+            )
+
     def test_a_long_check_names_the_step_that_it_is_at(self):
         window = self._window()
         record = {"event": "stage", "message": "Step 2 of 3: board check"}

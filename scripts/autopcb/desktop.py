@@ -58,7 +58,7 @@ from PySide6.QtWidgets import (
 
 from autopcb.about import About
 from autopcb.board_claim import BoardClaim
-from autopcb.board_picture import BoardFrame
+from autopcb.board_picture import BoardColors, BoardFrame
 from autopcb.board_view import BoardView
 from autopcb.findings import LastCheck, VerificationFindings
 from autopcb.jobs import ElectricalReview
@@ -430,7 +430,6 @@ class Desktop(QMainWindow):
             "The placement setting of the routing policy can keep locked parts, "
             "through-hole parts or a board side in place."
         )
-        bar.addWidget(self.move_parts)
         bar.addStretch()
         self.preview_button = self.button(
             "Preview routing", self.preview_route, bar, keys="Ctrl+R"
@@ -441,6 +440,8 @@ class Desktop(QMainWindow):
         self.offer_apply(False)
         self.preview_button.setEnabled(False)
         box.addLayout(bar)
+        # Beside the buttons it would keep the window from getting narrow.
+        box.addWidget(self.move_parts)
         split = QSplitter()
         original, a = self._panel("Saved", self)
         candidate, b = self._panel("Preview", self)
@@ -460,17 +461,27 @@ class Desktop(QMainWindow):
         split.addWidget(original)
         split.addWidget(candidate)
         box.addWidget(split, 1)
-        legend = QLabel(
-            '<span style="color:#f08a68">●</span>&nbsp;Front&nbsp;tracks &nbsp; '
-            '<span style="color:#67c5df">●</span>&nbsp;Back&nbsp;tracks &nbsp; '
-            '<span style="color:#b7a1d8">●</span>&nbsp;Inner&nbsp;tracks &nbsp; '
-            '<span style="color:#c3a05b">●</span>&nbsp;Pads&nbsp;and&nbsp;vias &nbsp; '
-            '<span style="color:#d94fc0">●</span>&nbsp;Still&nbsp;open &nbsp; · &nbsp; '
-            "Copper fills hidden &nbsp; · &nbsp; Scroll to zoom, double-click or "
-            "press Home to see the whole board"
+        copper = BoardColors.copper
+        dots = " &nbsp; ".join(
+            f'<span style="color:{color}">●</span>&nbsp;{name.replace(" ", "&nbsp;")}'
+            for color, name in (
+                (copper("F.Cu"), "Front tracks"),
+                (copper("B.Cu"), "Back tracks"),
+                (copper("In1.Cu"), "Inner tracks"),
+                (BoardColors.PAD, "Pads and vias"),
+                (BoardColors.OPEN, "Still open"),
+            )
         )
-        legend.setWordWrap(True)
-        box.addWidget(legend)
+        self.legend = QLabel(
+            f"{dots} &nbsp; · &nbsp; Copper fills hidden &nbsp; · &nbsp; Scroll to zoom "
+            "or press + and −, double-click or press Home to see the whole board"
+        )
+        self.legend.setStyleSheet(
+            f"background: {BoardColors.HOLE}; color: {BoardColors.LABEL}; "
+            "padding: 4px 8px;"
+        )
+        self.legend.setWordWrap(True)
+        box.addWidget(self.legend)
         self.tabs.addTab(page, "Layout")
 
     def _verify(self):
@@ -1559,10 +1570,12 @@ class DesktopLauncher:
         QMenuBar::item:selected, QMenu::item:enabled:selected,
         QComboBox::item:selected { background: #285b50; color: #f9fffb; }
         QMenu::item:disabled { color: #74867d; }
-        QLabel#title { font-size: 26px; font-weight: 750; padding-right: 16px; }
+        QLabel#title { font-size: 16px; font-weight: 750; padding-right: 16px; }
         QLabel#projectLabel { color: #46635a; font-size: 14px; }
         QLabel#status { color: #204639; font-size: 14px; }
-        QLabel[section="true"] { font-size: 15px; font-weight: 660; padding: 6px 0; }
+        QLabel#failed { background: #d9a441; color: #152621; font-size: 14px;
+            font-weight: 600; padding: 0 8px; border-radius: 6px; }
+        QLabel[section="true"] { font-size: 18px; font-weight: 660; padding: 6px 0; }
         QPushButton { background: #f8faf6; border: 1px solid #aac0b4;
             padding: 8px 16px; border-radius: 6px; }
         QPushButton:hover { background: #dcece2; }
@@ -1575,12 +1588,16 @@ class DesktopLauncher:
             background: #e4eae5; border-color: #c6d3cb; }
         QTabBar::tab { background: #e1eae4; padding: 10px 20px; color: #204639; }
         QTabBar::tab:selected { background: #285b50; color: #f9fffb; }
-        QPlainTextEdit, QTreeWidget { background: #fbfdf9; padding: 8px;
-            border: 1px solid #c3d2c6; }
+        QPlainTextEdit, QTreeWidget { background: #fbfdf9; padding: 7px;
+            border: 2px solid #c3d2c6; selection-background-color: #285b50;
+            selection-color: #f9fffb; }
+        QPlainTextEdit { placeholder-text-color: #5f6f68; }
+        QPlainTextEdit:focus, QTreeWidget:focus { border-color: #285b50; }
         QHeaderView::section { background: #eef1eb; border: none; padding: 5px;
             font-weight: 600; }
         QTabWidget::pane { border: 1px solid #c3d2c6; }
-        QGraphicsView { border: 1px solid #32483d; }
+        QGraphicsView { border: 2px solid #32483d; }
+        QGraphicsView:focus { border-color: #d9a441; }
         QProgressBar { background: #dde6df; border: none; max-height: 4px; }
         QProgressBar::chunk { background: #d9a441; }
     """

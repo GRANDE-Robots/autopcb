@@ -226,9 +226,9 @@ class JobRunner:
         """
         for entry in entries:
             storage = self.workspace.storage(entry)
-            if not any(KeptPreview(ProjectPaths(entry), storage).records()):
-                continue
             try:
+                if not any(KeptPreview(ProjectPaths(entry), storage).records()):
+                    continue
                 kept = self.read(str(entry), "inspect")["kept_preview"]
             except (OSError, ValueError) as error:
                 print(f"No preview for {entry.name}: {error}", file=sys.stderr)

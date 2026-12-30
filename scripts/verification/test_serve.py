@@ -31,6 +31,7 @@ from unittest import mock
 
 from autopcb import cli
 from autopcb.board_picture import BoardColors
+from autopcb.kept_preview import KeptPreview
 from autopcb.serve import (
     PAGE,
     Job,
@@ -132,6 +133,8 @@ class ServeTests(unittest.TestCase):
             self.runner.recall([entry])
             inspect.side_effect = ValueError("KiCad cannot read Board.kicad_pcb")
             self.runner.recall([entry])
+            with mock.patch.object(KeptPreview, "records", side_effect=PermissionError):
+                self.runner.recall([entry])
         _, payload = self.call("GET", "/api/jobs")
         latest, earlier = json.loads(payload)["jobs"]
         self.assertEqual(latest["id"], newer.id)

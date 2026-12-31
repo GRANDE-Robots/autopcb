@@ -1,10 +1,12 @@
 """serve.py: serve AutoPCB to a phone or any browser that can reach this computer.
 
 KiCad runs only on desktop systems, so a phone drives the jobs here. Every
-request except the page and the version check needs the access token printed
-at startup, sent in the Authorization header and nowhere else. The token is kept
-between runs until it is replaced with --new-token. The default address is this
-computer only; pass --host to reach it over a LAN or Tailscale.
+request except the page and the version check needs the access token of the
+pairing link, sent in the Authorization header and nowhere else. The link is
+printed at startup to a terminal only; other output gets the name of a private
+file that holds it. The token is kept between runs until it is replaced with
+--new-token. The default address is this computer only; pass --host to reach it
+over a LAN or Tailscale.
 Off this computer the server speaks TLS with a self-signed certificate whose
 fingerprint the pairing link carries, so the apps trust that certificate alone.
 
@@ -43,12 +45,27 @@ from autopcb.findings import VerificationFindings
 from autopcb.kept_preview import KeptPreview
 from autopcb.layout import SaveFailure
 from autopcb.native import engine_path, own_command
+from autopcb.phone_problems import LastProblems
 from autopcb.version import VERSION
 from autopcb.workspace import Workspace
 from core.paths import CACHE_ENV
 from core.project import ProjectPaths
+from pcb.net_routing.apply_history import ApplyHistory
 
 PAGE = Path(__file__).with_name("serve.html")
+SENTENCES = Path(__file__).with_name("phone_sentences.json")
+
+
+class SentencePage:
+    """The page, with the sentences that the program writes in every language of it."""
+
+    EMPTY = b'<script id="sentences" type="application/json">'
+
+    def __call__(self) -> bytes:
+        """The page as it is sent: the sentences stand in their block."""
+        return PAGE.read_bytes().replace(
+            self.EMPTY, self.EMPTY + SENTENCES.read_bytes().strip()
+        )
 
 
 class ServeLog:
@@ -109,6 +126,7 @@ class JobRunner:
         "verify": (),
         "route": (),
         "apply": (),
+        "undo": (),
         "export": ("--draft",),
     }
 
@@ -253,21 +271,22 @@ class JobRunner:
             return json.loads(printed)
         return {"error": "".join(notes)[-2000:]}
 
-    def _run(self, job: Job, run_id: str | None) -> None:
+    def _run(self, job: Job, argument: str | None) -> None:
         """Run a job to its end and store its report and status.
 
         Outputs:
             None. The report of a check counts its findings in ``found``. The status
             comes from the report. It is ``failed`` when the report has none or anything
             goes wrong, and ``cancelled`` when the command was ended before it reported.
-            A full disk that stopped an apply is told in plain words.
+            A full disk that stopped an apply or an undo is told in plain words.
         """
         arguments = [*self.ACTIONS[job.action]]
-        if job.action == "apply":
-            arguments.append(run_id)
+        if argument:
+            # After "--" a value that starts with a dash is not read as an option.
+            arguments += ["--", argument]
         save = None
         try:
-            if job.action == "apply":
+            if job.action in ("apply", "undo"):
                 save = SaveFailure(ProjectPaths(Path(job.project)).board)
             report = self._report(job, *arguments)
             # The page asks for every report again and again, and shows only the counts.
@@ -287,21 +306,26 @@ class JobRunner:
         job.report, job.status = report, status
         job.finished = time.time()
 
-    def start(self, action: str, project: str, run_id: str | None = None) -> Job:
+    def start(self, action: str, project: str, argument: str | None = None) -> Job:
         """Start a job on its own thread, which a server that stops waits for.
 
         Inputs:
             action: One of ACTIONS.
             project: Project entry path.
-            run_id: Routing preview to apply; required by ``apply``.
+            argument: The routing preview that ``apply`` saves, or the copy that
+                ``undo`` puts back and no other, so that a request sent twice acts
+                once; both need it. None for other actions.
         Outputs:
-            The running job. Raises ValueError for an unknown action or an apply without a
-            run ID, and RuntimeError when the project already has a running job.
+            The running job. Raises ValueError for an unknown action, an apply without
+            a run ID or an undo without a copy, and RuntimeError when the project
+            already has a running job.
         """
         if action not in self.ACTIONS:
             raise ValueError(f"Unknown action: {action}")
-        if action == "apply" and not run_id:
+        if action == "apply" and not argument:
             raise ValueError("Apply needs the run ID of a routing preview")
+        if action == "undo" and not argument:
+            raise ValueError("Undo needs the name of the copy to put back")
         with self.lock:
             if any(
                 job.project == project and job.finished is None
@@ -311,7 +335,7 @@ class JobRunner:
             job = Job(action, project)
             self.jobs[job.id] = job
         # A daemon, which a request's thread is, would leave the job's temporary folder.
-        threading.Thread(target=self._run, args=(job, run_id), daemon=False).start()
+        threading.Thread(target=self._run, args=(job, argument), daemon=False).start()
         return job
 
     def recall(self, entries: Iterable[Path]) -> None:
@@ -401,6 +425,7 @@ class ServeApp:
             chosen,
         )
         self.picture = BoardPicture()
+        self.problems = LastProblems()
         self.lockout = TokenLockout()
 
     def authorized(self, headers) -> bool:
@@ -447,6 +472,27 @@ class ServeApp:
             raise LookupError("That project is not in this workspace")
         return entry
 
+    def undoable(self) -> dict[str, str]:
+        """The copy that ``autopcb undo`` would put back, by project.
+
+        Outputs:
+            For each project whose saved board an apply wrote, the name of the copy
+            that it kept of the board before, found as ``inspect`` finds it. The others
+            are left out, also a board that was changed since.
+        """
+        offers = {}
+        for entry in self.entries():
+            results = self.workspace.storage(entry).results
+            history = ApplyHistory(results / "autoroute" / "preimages")
+            if not history.folder.is_dir():
+                continue
+            # Where the board or its records cannot be read, undo would refuse too.
+            with contextlib.suppress(OSError, ValueError):
+                board = ProjectPaths(entry).board.read_bytes()
+                if step := history.last(hashlib.sha256(board).hexdigest()):
+                    offers[str(entry)] = step["copy"].name
+        return offers
+
     def board_svg(self, entry: Path, run_id: str | None) -> bytes:
         """Draw the saved board of a project, or the board of a routing preview.
 
@@ -486,7 +532,7 @@ class ServeApp:
         parts = urlsplit(url)
         query = parse_qs(parts.query)
         if method == "GET" and parts.path == "/":
-            return 200, "text/html; charset=utf-8", PAGE.read_bytes()
+            return 200, "text/html; charset=utf-8", SentencePage()()
         info = method == "GET" and parts.path == "/api/info"
         authorized = self.authorized(headers)
         silenced = False
@@ -516,14 +562,8 @@ class ServeApp:
             if method == "GET" and parts.path == "/api/projects":
                 return self.json(200, {"projects": self.projects()})
             if method == "GET" and parts.path == "/api/jobs":
-                return self.json(
-                    200,
-                    {
-                        "jobs": [
-                            job.as_dict() for job in reversed(self.runner.jobs.values())
-                        ]
-                    },
-                )
+                jobs = [job.as_dict() for job in reversed(self.runner.jobs.values())]
+                return self.json(200, {"jobs": jobs, "undo": self.undoable()})
             if method == "GET" and parts.path == "/api/board.svg":
                 return (
                     200,
@@ -533,13 +573,20 @@ class ServeApp:
                         query.get("run_id", [None])[0],
                     ),
                 )
+            if method == "GET" and parts.path == "/api/problems":
+                entry = self.project(query.get("project", [""])[0])
+                report = self.workspace.storage(entry).results / "verification.json"
+                return self.json(200, self.problems(ProjectPaths(entry), report))
             if method == "POST" and parts.path == "/api/jobs":
                 request = json.loads(body or b"{}")
-                job = self.runner.start(
-                    request.get("action", ""),
-                    str(self.project(request.get("project", ""))),
-                    request.get("run_id"),
-                )
+                action = request.get("action", "")
+                argument = None
+                if action == "apply":
+                    argument = request.get("run_id")
+                elif action == "undo":
+                    argument = request.get("copy")
+                project = str(self.project(request.get("project", "")))
+                job = self.runner.start(action, project, argument)
                 return self.json(202, job.as_dict())
             if method == "POST" and parts.path == "/api/cancel":
                 job = self.runner.cancel(json.loads(body or b"{}").get("job", ""))
@@ -590,7 +637,7 @@ class PairingCode:
 
 
 class PrivateFile:
-    """A file that only its owner can read: the TLS key or the access token."""
+    """A file that only its owner can read: the TLS key, access token or pairing link."""
 
     def __init__(self, path: Path):
         """Inputs:
@@ -871,6 +918,13 @@ class Server:
         return host
 
     @property
+    def address(self) -> str:
+        """Where the page is, without the access token."""
+        host, port = self.http.server_address[:2]
+        scheme = "https" if self.pin else "http"
+        return f"{scheme}://{self.reachable(host)}:{port}/"
+
+    @property
     def url(self) -> str:
         """The pairing link: the address with the token, and any pin, in the fragment.
 
@@ -878,11 +932,8 @@ class Server:
         Over TLS the link is https and carries ``pin``, the certificate's SHA-256
         fingerprint, which the apps require the server to present.
         """
-        host, port = self.http.server_address[:2]
-        host = self.reachable(host)
-        if self.pin:
-            return f"https://{host}:{port}/#token={self.app.token}&pin={self.pin}"
-        return f"http://{host}:{port}/#token={self.app.token}"
+        pin = f"&pin={self.pin}" if self.pin else ""
+        return f"{self.address}#token={self.app.token}{pin}"
 
     def run(self) -> None:
         """Serve until interrupted, then close the socket.
@@ -896,3 +947,54 @@ class Server:
             self.http.serve_forever()
         finally:
             self.http.server_close()
+
+
+class LinkNotice:
+    """Tells where the page is, and the link with the access token to a terminal only.
+
+    Output that goes to a file or another program may be read by others, so the link
+    then goes to a private file in the workspace, which goes when the server stops.
+    """
+
+    def __init__(self, server: Server, workspace: Workspace):
+        """Inputs:
+        server: The bound server whose link is told.
+        workspace: Workspace whose results folder holds the file of the link.
+        """
+        port = server.http.server_address[1]
+        self.server, self.written = server, False
+        self.file = PrivateFile(
+            workspace.results / "serve" / f"pairing-link-{port}.txt"
+        )
+
+    def __call__(self, reader: str, terminal: bool) -> str:
+        """What to print about the link.
+
+        Inputs:
+            reader: Who opens the link.
+            terminal: Whether the output is a terminal.
+        Outputs:
+            The link, or where it was written and the address without the token.
+            Raises OSError when the file cannot be written.
+        """
+        if terminal:
+            return f"Open this link on {reader}:\n{self.server.url}"
+        try:
+            self.file.write(f"{self.server.url}\n".encode("ascii"))
+        except OSError as error:
+            raise OSError(
+                f"The pairing link cannot be written to {self.file.path}: {error}. "
+                "Run autopcb serve in a terminal to see the link."
+            ) from error
+        self.written = True
+        return (
+            f"Open this link on {reader}. The link holds the access token, so it is "
+            "not printed into output that is not a terminal. It is in this file, "
+            f"which only you can read:\n{self.file.path}\n"
+            f"Address without the token: {self.server.address}"
+        )
+
+    def remove(self) -> None:
+        """Delete the file that this server wrote."""
+        if self.written:
+            self.file.path.unlink(missing_ok=True)

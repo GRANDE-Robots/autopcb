@@ -4,7 +4,7 @@ Keep requirements and reviewed engineering evidence in `data/`. Use `data/projec
 
 | Input | Where it belongs |
 | --- | --- |
-| Project brief | `data/requirements.txt`. See [example requirements](requirements.example.txt). |
+| Project brief | `data/requirements.txt`. See [example requirements](requirements.example.txt). What the desktop keeps of a text that is not saved goes to `data/requirements.draft.txt`, which `propose` does not read. |
 | Optional offline component catalog | `data/catalog.json` |
 | Stackup and branch load budget | `STACKUP_CURRENT.json` and `POWER_LOAD_BUDGET.csv` in the project's data folder |
 

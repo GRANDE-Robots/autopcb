@@ -80,6 +80,11 @@ class Workspace:
         """Default requirements text file, under data."""
         return self.data / "requirements.txt"
 
+    @property
+    def requirements_draft(self) -> Path:
+        """What the desktop keeps of requirements that are not saved, under data."""
+        return self.data / "requirements.draft.txt"
+
     def entries(self) -> tuple[Path, ...]:
         """Find the native project entries in the workspace.
 

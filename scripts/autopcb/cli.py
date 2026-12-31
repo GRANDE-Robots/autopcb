@@ -638,23 +638,27 @@ class AutoPcbCommand:
 
     @staticmethod
     def _serve(args) -> int:
-        """Serve the phone page until interrupted, printing its link first.
+        """Serve the phone page until interrupted, telling its link first.
 
         Inputs:
             args: Parsed command line with the project, host, port and new-token switch.
         Outputs:
-            0 after the server stops. The page lists the project given with
+            0 after the server stops. The link holds the access token, so only a
+            terminal is told it, with its QR code; other output gets the name of a
+            private file in the workspace that holds it while the server runs. The
+            page lists the project given with
             ``--project`` before those of the workspace. An address beyond this
             computer is served over TLS with the certificate kept in the per-user
             AutoPCB folder. The access token is kept there too, and replaced only once
-            the port is bound. Over
-            plain HTTP beyond this computer, or when the folder cannot be written,
-            the run uses a token of its own and leaves any kept one alone. Raises
-            ValueError without a workspace, and OSError when the port cannot be bound
-            or a new token was asked for and cannot be kept.
+            the port is bound. Over plain HTTP beyond this computer, or when the folder
+            cannot be written, the run uses a token of its own and leaves any kept one
+            alone. Raises ValueError without a workspace, and OSError when the port
+            cannot be bound, a new token was asked for and cannot be kept, or the link
+            cannot be written to its file.
         """
         from autopcb.serve import (
             JobRunner,
+            LinkNotice,
             PairingCode,
             ServeApp,
             ServeCertificate,
@@ -706,11 +710,14 @@ class AutoPcbCommand:
             if local
             else "your phone"
         )
-        print(
-            f"AutoPCB is serving {workspace.root}. Open this link on {reader}:\n"
-            f"{server.url}",
-            flush=True,
-        )
+        notice = LinkNotice(server, workspace)
+        terminal = bool(sys.stdout and sys.stdout.isatty())
+        try:
+            told = notice(reader, terminal)
+        except OSError:
+            server.http.server_close()
+            raise
+        print(f"AutoPCB is serving {workspace.root}. {told}", flush=True)
         if server.pin:
             print(
                 "A browser warns about the self-signed certificate; the AutoPCB apps "
@@ -725,11 +732,10 @@ class AutoPcbCommand:
                 flush=True,
             )
         print(lifetime, flush=True)
-        if not local:
+        if terminal and not local:
             # An older Windows console would print the escape codes; it is dark anyway.
-            colored = os.name == "posix" and sys.stdout.isatty()
-            code = PairingCode.draw(server.url, colored)
-            # A redirected output on Windows cannot hold the code's block characters.
+            code = PairingCode.draw(server.url, os.name == "posix")
+            # A terminal with another character set cannot hold the code's blocks.
             with contextlib.suppress(UnicodeEncodeError):
                 print(
                     code
@@ -740,6 +746,8 @@ class AutoPcbCommand:
             server.run()
         except KeyboardInterrupt:
             pass
+        finally:
+            notice.remove()
         return 0
 
     def _report(self, args) -> int:
